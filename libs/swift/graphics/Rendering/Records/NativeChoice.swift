@@ -44,7 +44,7 @@ extension NativeChoice {
     public var name: String? { listed?.name }
     package var meaning: String? { listed?.meaning }
     public var codingKey: any CodingKey { StringCodingKey(stringValue: name ?? "\(rawValue)") }
-    package var stated: JSONValue { Self.cases.stated(Int128(rawValue), isCombined: Self.isCombined) }
+    package var stated: JSONValue { Int128(exactly: rawValue).map { Self.cases.stated($0, isCombined: Self.isCombined) } ?? .unsignedInteger(UInt128(rawValue)) }
 
     public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder), at: DesignParts.path(for: decoder.codingPath)) }
     public func write(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
@@ -79,7 +79,8 @@ extension [RecordParameter.Case] {
             let word: Int128? =
                 switch part {
                 case .string(let name): first { choice in choice.name == name }?.value
-                case .integer, .unsignedInteger, .number: part.whole.flatMap { number in (isCombined ? number & ~mask == 0 : contains { choice in choice.value == number }) ? number : nil }
+                case .integer, .unsignedInteger, .number, .decimal:
+                    part.whole(as: Int128.self).flatMap { number in (isCombined ? number & ~mask == 0 : contains { choice in choice.value == number }) ? number : nil }
                 default: nil
                 }
             return try RenderingError.require(

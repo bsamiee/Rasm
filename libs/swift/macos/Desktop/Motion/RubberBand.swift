@@ -11,31 +11,66 @@ internal import MemberwiseInit
     public var resistance: Double = 0.075
     public var limit: Double? = nil
 
-    public func offset(for overscroll: Double, dimension: Double) -> Double {
-        reach(across: dimension).flatMap { reach in overscroll == 0 || overscroll.isNaN ? nil : copysign(min(reach.nextDown, 1 / (1 / (resistance * abs(overscroll)) + 1 / reach)), overscroll) } ?? 0
-    }
+    public func offset(for overscroll: Double, dimension: Double) -> Double { response(to: overscroll, across: dimension).offset }
 
     public func inverseOffset(for visualOffset: Double, dimension: Double) -> Double {
-        reach(across: dimension).flatMap { reach in
-            let magnitude = min(abs(visualOffset), reach.nextDown)
-            return visualOffset == 0 || visualOffset.isNaN ? nil : copysign(min(magnitude / resistance / (1 - magnitude / reach), .greatestFiniteMagnitude), visualOffset)
+        projected(visualOffset, across: dimension) { magnitude, remaining in
+            let distance = resistance <= 1 ? magnitude / resistance / remaining : magnitude / (resistance * remaining)
+            return copysign(min(distance, .greatestFiniteMagnitude), visualOffset)
+        }
+    }
+
+    public func derivative(at overscroll: Double, dimension: Double) -> Double { response(to: overscroll, across: dimension).slope }
+
+    public func derivative(atOffset visualOffset: Double, dimension: Double) -> Double { projected(visualOffset, across: dimension) { _, remaining in resistance * remaining * remaining } }
+
+    public func clampedOffset(_ proposed: Double, within limits: ClosedRange<Double>, dimension: Double) -> Double { adjusted(proposed, within: limits, dimension: dimension, using: offset) }
+
+    public func clampedPoint(_ proposed: CGPoint, within limits: CGRect, viewport: CGSize) -> CGPoint { adjusted(proposed, within: limits, viewport: viewport, using: clampedOffset) }
+
+    public func unclampedOffset(_ displayed: Double, within limits: ClosedRange<Double>, dimension: Double) -> Double {
+        adjusted(displayed, within: limits, dimension: dimension, using: inverseOffset)
+    }
+
+    public func unclampedPoint(_ displayed: CGPoint, within limits: CGRect, viewport: CGSize) -> CGPoint { adjusted(displayed, within: limits, viewport: viewport, using: unclampedOffset) }
+
+    private func adjusted(_ value: Double, within limits: ClosedRange<Double>, dimension: Double, using transform: (Double, Double) -> Double) -> Double {
+        let boundary = min(max(value, limits.lowerBound), limits.upperBound)
+        switch boundary {
+        case _ where boundary.isFinite && value != boundary:
+            let adjusted = boundary + transform(value - boundary, dimension)
+            return adjusted.isInfinite ? copysign(.greatestFiniteMagnitude, adjusted) : adjusted
+        default: return value
+        }
+    }
+
+    private func adjusted(_ point: CGPoint, within limits: CGRect, viewport: CGSize, using transform: (Double, ClosedRange<Double>, Double) -> Double) -> CGPoint {
+        let lower = CGPoint(x: limits.minX, y: limits.minY)
+        let upper = CGPoint(x: limits.maxX, y: limits.maxY)
+        return !limits.isNull && !limits.isInfinite && lower.isFinite && upper.isFinite
+            ? CGPoint(x: transform(point.x, lower.x...upper.x, viewport.width), y: transform(point.y, lower.y...upper.y, viewport.height)) : point
+    }
+
+    private func response(to overscroll: Double, across dimension: Double) -> (offset: Double, slope: Double) {
+        switch reach(across: dimension) {
+        case let reach? where !overscroll.isNaN:
+            let distance = abs(overscroll)
+            let scaled = resistance * distance
+            let smaller = min(scaled, reach)
+            let ratio = scaled.isFinite ? smaller / max(scaled, reach) : reach / distance / resistance
+            let denominator = 1 + ratio
+            let magnitude = smaller / denominator
+            let remaining = (scaled <= reach ? 1 : ratio) / denominator
+            return (copysign(min(magnitude, reach.nextDown), overscroll), resistance * remaining * remaining)
+        default: return (0, 0)
+        }
+    }
+
+    private func projected(_ offset: Double, across dimension: Double, using transform: (Double, Double) -> Double) -> Double {
+        reach(across: dimension).map { reach in
+            let magnitude = min(abs(offset), reach.nextDown)
+            return offset.isNaN ? 0 : transform(magnitude, (reach - magnitude) / reach)
         } ?? 0
-    }
-
-    public func derivative(at overscroll: Double, dimension: Double) -> Double {
-        reach(across: dimension).flatMap { reach in
-            let stretch = 1 + resistance * abs(overscroll) / reach
-            return overscroll.isNaN ? nil : resistance / stretch / stretch
-        } ?? 0
-    }
-
-    public func clampedOffset(_ proposed: Double, within limits: ClosedRange<Double>, dimension: Double) -> Double {
-        let boundary = min(max(proposed, limits.lowerBound), limits.upperBound)
-        return boundary + offset(for: proposed - boundary, dimension: dimension)
-    }
-
-    public func clampedPoint(_ proposed: CGPoint, within limits: CGRect, viewport: CGSize) -> CGPoint {
-        CGPoint(x: clampedOffset(proposed.x, within: limits.minX...limits.maxX, dimension: viewport.width), y: clampedOffset(proposed.y, within: limits.minY...limits.maxY, dimension: viewport.height))
     }
 
     private func reach(across dimension: Double) -> Double? {

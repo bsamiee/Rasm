@@ -21,35 +21,10 @@ public struct PlotArea: View {
         var tap: UUID?
     }
 
-    private struct Query: ViewModifier {
-        @Environment(\.effectRenderer) private var renderer
-        @State private var reply: (request: Request, result: Result<ChartHit?, RenderingError>)?
-
-        let request: Request?
-        let receive: ((Result<ChartHit?, RenderingError>) -> Void)?
-
-        func body(content: Content) -> some View {
-            content.task(id: request) {
-                switch request {
-                case let request?:
-                    let sample = request.display
-                    let source = renderer.flatMap { renderer in renderer.device === sample.device ? renderer : nil }
-                    let result = await Result { () async throws(RenderingError) in
-                        try await sample.state.frame.hit(
-                            at: request.place, of: sample.state.layers, size: sample.frame.bounds.size, reach: request.reach, raster: sample.frame.raster, in: sample.context,
-                            on: source.orShared(for: sample.device))
-                    }
-                    reply = Task.isCancelled ? reply : (request, result)
-                case nil: reply = nil
-                }
-            }.onChange(of: reply?.request) {
-                switch reply {
-                case let reply? where reply.request == request: receive?(reply.result)
-                default: ()
-                }
-                reply = nil
-            }
-        }
+    private struct Target: Equatable {
+        let shown: Shown
+        let device: ObjectIdentifier?
+        let configuration: MetalSurfaceConfiguration
     }
 
     private static let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
@@ -57,9 +32,9 @@ public struct PlotArea: View {
         try shown.frame.encode(shown.layers, into: drawing.target, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
     }
 
-    @Environment(\.effectFailures) private var failures
     @Environment(\.effectRenderer) private var renderer
 
+    @State private var mounted: Target?
     @State private var displayed: SurfacePresentation<Shown>?
     @State private var tapped: Request?
     @State private var pointed: CGPoint?
@@ -83,51 +58,73 @@ public struct PlotArea: View {
     }
 
     public var body: some View {
-        let display = current
-        let hover = onPointing == nil ? nil : pointed.flatMap { place in display.map { display in Request(display: display, place: place, reach: reach) } }
-        let tap = onSelection != nil && tapped?.reach == reach && tapped?.display == display ? tapped : nil
-        return MetalSurface(content, configuration: configuration, colors: shown.layers.flatMap(\.authoredColors), onPresentation: observer, onStatusChange: report).contentShape(Rectangle()).gesture(
+        let (selection, pointing) = (tap, hover)
+        MetalSurface(content, configuration: configuration, colors: shown.layers.flatMap(\.authoredColors), onPresentation: present, onStatusChange: report).contentShape(Rectangle()).gesture(
             SpatialTapGesture().onEnded { tap in tapped = current.map { display in Request(display: display, place: tap.location, reach: reach, tap: UUID()) } }, isEnabled: onSelection != nil
-        ).onPointerSample(isEnabled: onPointing != nil, perform: follow).onChange(of: shown) {
-            (displayed, tapped) = (current, nil)
-            (displayed == nil ? onPointing : nil)?(.success(nil))
-        }.onChange(of: tap) { tapped = tap }.modifier(Query(request: tap, receive: onSelection)).modifier(Query(request: hover, receive: onPointing)).onDisappear {
-            (displayed, tapped, pointed) = (nil, nil, nil)
+        ).onPointerSample(isEnabled: onPointing != nil, perform: follow).onChange(of: target, initial: true) { _, next in
+            let clear = displayed != nil
+            (mounted, displayed, tapped) = (next, nil, nil)
+            (clear ? onPointing : nil)?(.success(nil))
+        }.onChange(of: onSelection == nil ? nil : reach) { tapped = nil }.task(id: selection) { await query(selection, current: tap, receive: onSelection) }.task(id: pointing) {
+            await query(pointing, current: hover, receive: onPointing)
+        }.onDisappear {
+            (mounted, displayed, tapped, pointed) = (nil, nil, nil, nil)
             onPresentation?(nil)
             onPointing?(.success(nil))
         }
     }
 
-    private var target: (any MTLDevice)? { device ?? renderer?.device }
-    private func accepts(_ sample: SurfacePresentation<Shown>) -> Bool { sample.state == shown && (target == nil || target === sample.device) }
-    private var current: SurfacePresentation<Shown>? { displayed.flatMap { sample in accepts(sample) ? sample : nil } }
+    private var target: Target { Target(shown: shown, device: (device ?? renderer?.device).map(ObjectIdentifier.init), configuration: configuration) }
+    private var current: SurfacePresentation<Shown>? { mounted == target ? displayed : nil }
+    private var tap: Request? { onSelection != nil && tapped?.reach == reach && tapped?.display == current ? tapped : nil }
+    private var hover: Request? { onPointing == nil ? nil : pointed.flatMap { place in current.map { display in Request(display: display, place: place, reach: reach) } } }
     private var content: MetalSurfaceContent<Shown> { MetalSurfaceContent(state: shown, program: Self.program, cadence: .demand, device: device) }
-    private var observer: (@MainActor @Sendable (SurfacePresentation<Shown>?) -> Void)? { onSelection == nil && onPointing == nil && onPresentation == nil ? nil : present }
+
+    private func query(_ request: Request?, current: @autoclosure () -> Request?, receive: ((Result<ChartHit?, RenderingError>) -> Void)?) async {
+        switch request {
+        case let request? where !Task.isCancelled && request == current():
+            let sample = request.display
+            let source = renderer.flatMap { renderer in renderer.device === sample.device ? renderer : nil }
+            let result = await Result { () async throws(RenderingError) in
+                try await sample.state.frame.hit(
+                    at: request.place, of: sample.state.layers, size: sample.frame.bounds.size, reach: request.reach, raster: sample.frame.raster, in: sample.context,
+                    on: source.orShared(for: sample.device))
+            }
+            (Task.isCancelled || request != current() ? nil : receive)?(result)
+        case .some, nil: ()
+        }
+    }
 
     private func report(_ status: MetalSurfaceStatus) {
-        failures?.found([status.error].compactMap(\.self))
-        status.error.map { error in
+        switch status.error {
+        case let error? where mounted == target:
             (displayed, tapped) = (nil, nil)
             onPresentation?(.failure(error))
             onPointing?(.success(nil))
+        case .some, nil: ()
         }
     }
 
     private func follow(_ pointer: PointerSample) {
-        pointed = pointer.isInside ? pointer.location : nil
-        (pointer.isInside ? nil : onPointing)?(.success(nil))
+        switch mounted {
+        case target?:
+            pointed = pointer.isInside ? pointer.location : nil
+            (pointer.isInside ? nil : onPointing)?(.success(nil))
+        case .some, nil: ()
+        }
     }
 
     private func present(_ latest: SurfacePresentation<Shown>?) {
         switch latest {
-        case let sample? where !accepts(sample): ()
-        case let sample? where sample.presented.map({ $0.isFinite && $0 > 0 }) == true && !sample.frame.bounds.isEmpty:
+        case _ where mounted != target: ()
+        case let sample? where sample.presented != nil && !sample.frame.bounds.isEmpty && sample.state == shown && target.device.map({ $0 == ObjectIdentifier(sample.device) }) != false:
             (displayed, tapped) = (sample, nil)
             onPresentation?(.success(()))
-        case .some, nil:
+        case nil where displayed != nil:
             (displayed, tapped) = (nil, nil)
             onPresentation?(nil)
             onPointing?(.success(nil))
+        case .some, nil: ()
         }
     }
 }

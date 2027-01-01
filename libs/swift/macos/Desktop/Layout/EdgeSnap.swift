@@ -10,9 +10,9 @@ public struct EdgeSnap: Hashable, Sendable {
         public static let halvesAndThirds: [Self] =
             [Direction.left, .right].flatMap { edge in
                 let regions = edge.snapRegions
-                return strip(edge, [regions.low, regions.side, regions.side, regions.high])
-            } + strip(.up, (0..<3).map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
-            + strip(.down, (0..<2).map { column in WindowPlacement.gridRegion(columns: 2, column: column) })
+                return strip(edge, regions: [regions.low, regions.side, regions.side, regions.high])
+            } + strip(.up, regions: (0..<3).lazy.map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
+            + strip(.down, regions: (0..<2).lazy.map { column in WindowPlacement.gridRegion(columns: 2, column: column) })
 
         public let edge: Direction
         public let triggerRange: ClosedRange<Double>
@@ -21,13 +21,13 @@ public struct EdgeSnap: Hashable, Sendable {
         public static func grid(columns: Int, rows: Int = 1) -> [Self] {
             let (columns, rows) = (max(1, columns), max(1, rows))
             let cell = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row) }
-            return strip(.up, (0..<columns).map { column in cell(column, 0) }) + strip(.down, (0..<columns).map { column in cell(column, rows - 1) })
-                + strip(.left, (0..<rows).map { row in cell(0, row) }) + strip(.right, (0..<rows).map { row in cell(columns - 1, row) })
+            return strip(.up, regions: (0..<columns).lazy.map { column in cell(column, 0) }) + strip(.down, regions: (0..<columns).lazy.map { column in cell(column, rows - 1) })
+                + strip(.left, regions: (0..<rows).lazy.map { row in cell(0, row) }) + strip(.right, regions: (0..<rows).lazy.map { row in cell(columns - 1, row) })
         }
 
-        private static func strip(_ edge: Direction, _ regions: [CGRect]) -> [Self] {
+        public static func strip(_ edge: Direction, regions: some Collection<CGRect>) -> [Self] {
             let count = Double(regions.count)
-            return regions.indexed().map { index, region in Self(edge: edge, triggerRange: Double(index) / count...Double(index + 1) / count, region: region) }
+            return regions.enumerated().map { index, region in Self(edge: edge, triggerRange: Double(index) / count...Double(index + 1) / count, region: region) }
         }
     }
 
@@ -49,13 +49,17 @@ public struct EdgeSnap: Hashable, Sendable {
         public var seamCrossingVelocityThreshold: Double = 420
     }
 
-    package struct Candidate: Hashable, Sendable {
-        package let displayID: Display.ID
-        package let edge: Direction
-        package let region: CGRect
+    public struct Candidate: Hashable, Sendable {
+        public let displayID: Display.ID
+        public let edge: Direction
+        public let region: CGRect
+
+        public func placement(on display: Display, padding: PaddingPolicy = PaddingPolicy()) -> WindowPlacement? {
+            display.id == displayID && display.isUsable ? WindowPlacement(.region(rect: region), on: display, padding: padding) : nil
+        }
     }
 
-    private let candidate: Candidate
+    public let candidate: Candidate
     public let frame: CGRect
 
     public init?(
@@ -63,9 +67,9 @@ public struct EdgeSnap: Hashable, Sendable {
         padding: PaddingPolicy = PaddingPolicy()
     ) {
         let candidate = Candidate(at: cursor, on: display, among: displays, velocity: velocity, previous: previous?.candidate, mode: mode, policy: policy)
-        switch candidate.flatMap({ candidate in WindowPlacement(.region(rect: candidate.region), on: display, padding: padding).map { placement in (candidate, placement.frame) } }) {
-        case (let candidate, let frame)?: (self.candidate, self.frame) = (candidate, frame)
-        case nil: return nil
+        switch (candidate, candidate?.placement(on: display, padding: padding)) {
+        case (let candidate?, let placement?): (self.candidate, frame) = (candidate, placement.frame)
+        default: return nil
         }
     }
 
@@ -75,31 +79,37 @@ public struct EdgeSnap: Hashable, Sendable {
 }
 
 extension EdgeSnap.Candidate {
-    package init?(
+    public init?(
         at cursor: CGPoint, on display: Display, among displays: [Display] = [], velocity: CGVector = .zero, previous: Self? = nil, mode: EdgeSnap.Mode = .edgeAndCorner,
         policy: EdgeSnap.Policy = EdgeSnap.Policy()
     ) {
         let (bounds, usable) = (display.bounds, display.usableBounds)
         let point = cursor.clamped(to: usable)
         let position = { (edge: Direction) in edge.axis == .horizontal ? (point.y - usable.minY) / usable.height : (point.x - usable.minX) / usable.width }
-        let threshold = { (edge: Direction, fraction: CGFloat) in max(policy.snapThreshold, usable.size[keyPath: edge.axis.length] * fraction) }
+        let distance = { (edge: Direction) -> CGFloat in
+            switch edge {
+            case .left: cursor.x - bounds.minX
+            case .right: bounds.maxX - cursor.x
+            case .up: cursor.y - bounds.minY
+            case .down: bounds.maxY - cursor.y
+            }
+        }
+        let threshold = { (edge: Direction, fraction: CGFloat) in max(policy.snapThreshold, (edge.axis == .horizontal ? usable.width : usable.height) * fraction) }
         let reaches = { (edge: Direction, fraction: CGFloat) -> Bool in
             let reserved = edge == .up ? max(0, usable.minY - bounds.minY) / 2 : 0
-            let distance = bounds[keyPath: edge.coordinate] - (edge.axis == .horizontal ? cursor.x : cursor.y)
-            return policy.edges.contains(edge) && abs(distance) <= max(threshold(edge, fraction), reserved)
+            return distance(edge) <= max(threshold(edge, fraction), reserved)
         }
         let crosses = { (edge: Direction) -> Bool in
-            let (origin, point) = (bounds.facing(edge), cursor.applying(edge.outward))
             let seam = threshold(edge, policy.seamStripFraction)
-            return origin.maxX - point.x <= seam && CGPoint(x: velocity.dx, y: velocity.dy).applying(edge.outward).x >= policy.seamCrossingVelocityThreshold
+            let speed = abs(edge.axis == .horizontal ? velocity.dx : velocity.dy)
+            let (along, source) = (edge.axis == .horizontal ? cursor.y : cursor.x, bounds.facing(edge))
+            return speed.isFinite && speed >= policy.seamCrossingVelocityThreshold && distance(edge) <= seam
                 && displays.contains { other in
                     let neighbor = other.bounds.facing(edge)
-                    return other.id != display.id && other.isUsable && abs(neighbor.minX - origin.maxX) <= seam && neighbor.minY <= point.y && point.y <= neighbor.maxY
+                    return other.id != display.id && other.isUsable && abs(neighbor.minX - source.maxX) <= seam && neighbor.minY <= along && along <= neighbor.maxY
+                        && source.verticalOverlap(with: neighbor).shared > 0
                 }
         }
-        let isEligible =
-            mode != .zones && mode != .areas([]) && cursor.isFinite && display.isUsable && usable.isFiniteNonEmpty && cursor.clamped(to: bounds) == cursor
-            && (displays.isEmpty || !Direction.allCases.contains(where: crosses))
         let snapped = { (edge: Direction, region: CGRect) in Self(displayID: display.id, edge: edge, region: region) }
         let corner = { (edge: Direction) -> Self? in
             switch position(edge) {
@@ -109,21 +119,33 @@ extension EdgeSnap.Candidate {
             }
         }
         let side = { (edge: Direction) -> Self in
-            let (position, third) = (position(edge), snapped(edge, edge.snapRegions.third))
+            let (position, regions) = (position(edge), edge.snapRegions)
+            let third = snapped(edge, regions.third)
             let isCentered = policy.centerHysteresis.contains(position) || previous == third && policy.retainedCenterHysteresis.contains(position)
-            return policy.squareAspectRange.contains(usable.width / usable.height) && isCentered ? third : snapped(edge, edge.snapRegions.side)
+            return policy.squareAspectRange.contains(usable.width / usable.height) && isCentered ? third : snapped(edge, regions.side)
         }
-        let found: Self? =
-            switch mode {
-            case .edgeAndCorner where isEligible:
-                [Direction.up, .down, .left, .right].lazy.filter { edge in reaches(edge, 0) }.firstNonNil(corner) ?? Direction.allCases.first { edge in reaches(edge, 0) }.map(side)
-            case .areas(let areas) where isEligible:
-                areas.first { area in reaches(area.edge, policy.areaStripFraction) && area.triggerRange.contains(position(area.edge)) }.map { area in snapped(area.edge, area.region) }
-            case .edgeAndCorner, .areas, .zones: nil
+        let found: Self?
+        switch mode {
+        case .zones: return nil
+        case .areas(let areas) where areas.isEmpty: return nil
+        case _ where !cursor.isFinite || !display.isUsable || !usable.isFiniteNonEmpty || cursor.clamped(to: bounds) != cursor: return nil
+        case .edgeAndCorner:
+            let reached = { (axis: LayoutAxis) -> Direction? in
+                let (near, far) = axis.edges
+                return policy.edges.contains(near) && reaches(near, 0) ? near : policy.edges.contains(far) && reaches(far, 0) ? far : nil
             }
+            let (vertical, horizontal) = (reached(.vertical), reached(.horizontal))
+            found = vertical.flatMap(corner) ?? horizontal.flatMap(corner) ?? (horizontal ?? vertical).map(side)
+        case .areas(let areas):
+            let candidates = policy.edges.filter { reaches($0, policy.areaStripFraction) }
+            found =
+                candidates.isEmpty
+                ? nil
+                : areas.firstNonNil { area in candidates.contains(area.edge) && area.triggerRange.contains(position(area.edge)) ? area.region.clippedToUnitSquare.map { snapped(area.edge, $0) } : nil }
+        }
         switch found {
-        case let found?: self = found
-        case nil: return nil
+        case let found? where displays.isEmpty || !Direction.allCases.contains(where: crosses): self = found
+        case .some, nil: return nil
         }
     }
 }

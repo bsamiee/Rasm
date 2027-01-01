@@ -63,7 +63,7 @@ internal import Synchronization
         public let revision: UInt64
         public let lamps: [SceneLamp]
         public let surroundings: Surroundings
-        private let maps: Result<Environment, RenderingError>
+        private let maps: Environment?
 
         @unsafe fileprivate init(_ rig: Rig, revision: UInt64, from lighting: material_lighting, by runtime: material_interface) {
             let stated = unsafe runtime.lighting_sources_read(lighting)
@@ -76,56 +76,62 @@ internal import Synchronization
             let record = unsafe runtime.lighting_environment_read(lighting, &radiance, &filtered, &sun)
             maps =
                 switch (radiance, filtered) {
-                case (let radiance?, let filtered?): .success(Environment(record: record, sun: sun, radiance: radiance, filtered: filtered))
-                case (nil, _), (_, nil): .failure(.unmet(.requiredInput))
+                case (let radiance?, let filtered?): Environment(record: record, sun: sun, radiance: radiance, filtered: filtered)
+                case (nil, _), (_, nil): nil
                 }
         }
 
-        public var environment: Environment { get throws(RenderingError) { try maps.get() } }
+        public var environment: Environment { get throws(RenderingError) { try RenderingError.require(maps, or: .unmet(.requiredInput)) } }
     }
 
     fileprivate struct Rig: Sendable {
         var lamps: [SceneLamp]
         var surroundings: Surroundings
 
-        init(_ placed: PlacedRig) throws(RenderingError) { try self.init(placed.lamps, in: Surroundings(illumination: Map(.backdrop(placed.surroundings)), masks: placed.masks)) }
-
-        init(_ lamps: [SceneLamp], in surroundings: Surroundings) throws(RenderingError) {
-            try lamps.enumerated().forEach { entry throws(RenderingError) in
-                let place = "lights[\(entry.offset)]"
-                try entry.element.requirePortable(at: place)
-                try RenderingError.require(entry.element.masks.isEmpty, .invalid, at: "\(place).masks", stating: "A studio applies one ordered mask list to every lamp")
-            }
-            try surroundings.masks.enumerated().forEach { entry throws(RenderingError) in try entry.element.requirePortable(at: "masks[\(entry.offset)]") }
-            (self.lamps, self.surroundings) = (lamps, surroundings)
-        }
+        init(_ placed: PlacedRig) { self.init(placed.lamps, in: Surroundings(illumination: Map(.backdrop(placed.surroundings)), masks: placed.masks)) }
+        init(_ lamps: [SceneLamp], in surroundings: Surroundings) { (self.lamps, self.surroundings) = (lamps, surroundings) }
 
         func resolved(in library: MaterialLibrary) async throws(RenderingError) -> Self {
+            try RenderingError.checkCancellation()
             @Sendable func opened(_ picture: FieldPicture?, at place: String) async throws(RenderingError) -> FieldPicture? {
-                switch picture {
-                case let picture?:
+                switch (picture, picture?.source) {
+                case (nil, _), (_, .texture?): return picture
+                case (let picture?, _):
                     return try await RenderingError.placed(at: place) { () async throws(RenderingError) in
                         try await .texture(library.requiredPictures.texture(of: MaterialPicture(picture)), holds: picture.holds)
                     }
-                case nil: return nil
                 }
             }
             var rig = self
-            rig.lamps = try await Array(lamps.enumerated()).concurrentMap { index, stated async throws(RenderingError) in
-                var lamp = stated
-                lamp.picture = try await opened(stated.picture, at: "lights[\(index)].picture")
-                lamp.profile = try await opened(stated.profile?.holding(.data), at: "lights[\(index)].profile")
-                return lamp
-            }
-            rig.surroundings.masks = try await Array(surroundings.masks.enumerated()).concurrentMap { index, stated async throws(RenderingError) in
-                var mask = stated
-                mask.picture = try await opened(stated.picture, at: "masks[\(index)].picture")
-                return mask
-            }
+            func bare(_ lamp: SceneLamp) -> Bool { lamp.picture == nil && lamp.profile == nil }
+            rig.lamps =
+                lamps.allSatisfy(bare)
+                ? lamps
+                : try await lamps.enumerated().concurrentMap(
+                    reusing: { _, lamp in bare(lamp) ? lamp : nil },
+                    { index, stated async throws(RenderingError) in
+                        var lamp = stated
+                        lamp.picture = try await opened(stated.picture, at: "lights[\(index)].picture")
+                        lamp.profile = try await opened(stated.profile?.holding(.data), at: "lights[\(index)].profile")
+                        return lamp
+                    })
+            let masks = surroundings.masks
+            rig.surroundings.masks =
+                masks.allSatisfy { $0.picture == nil }
+                ? masks
+                : try await masks.enumerated().concurrentMap(
+                    reusing: { _, mask in mask.picture == nil ? mask : nil },
+                    { index, stated async throws(RenderingError) in
+                        var mask = stated
+                        mask.picture = try await opened(stated.picture, at: "masks[\(index)].picture")
+                        return mask
+                    })
+            try RenderingError.checkCancellation()
             return rig
         }
 
         @safe func lent<Value>(to device: any MTLDevice, _ body: (UnsafePointer<material_light_sources>) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+            defer { extendLifetime(self) }
             func handle(_ picture: FieldPicture?, at place: String) throws(RenderingError) -> UInt64 {
                 switch picture?.source {
                 case .texture(let texture)?:
@@ -135,32 +141,39 @@ internal import Synchronization
                 case nil: return 0
                 }
             }
-            let numbers = lamps.reductions(UInt32(0)) { count, lamp in lamp.emitter == nil ? count : count + 1 }.dropFirst()
+            let numbers = lamps.lazy.reductions(UInt32(0)) { count, lamp in lamp.emitter == nil ? count : count + 1 }.dropFirst()
             let lights = try zip(lamps, numbers).enumerated().map { entry throws(RenderingError) in
                 let (place, (lamp, number)) = ("lights[\(entry.offset)]", entry.element)
+                try lamp.requirePortable(at: place)
+                try RenderingError.require(lamp.masks.isEmpty, .invalid, at: "\(place).masks", stating: "A studio applies one ordered mask list to every lamp")
                 var row = lamp.record
                 (row.picture.handle, row.profile.handle) = try (handle(lamp.picture, at: "\(place).picture"), handle(lamp.profile, at: "\(place).profile"))
                 row.emitter = lamp.emitter == nil ? 0 : number
                 return row
             }
-            let masks = try surroundings.masks.enumerated().map { entry throws(RenderingError) in
-                var row = entry.element.record
-                row.picture.handle = try handle(entry.element.picture, at: "masks[\(entry.offset)].picture")
+            let masks = try surroundings.masks.enumerated().map { index, mask throws(RenderingError) in
+                let place = "masks[\(index)]"
+                try mask.requirePortable(at: place)
+                var row = mask.record
+                row.picture.handle = try handle(mask.picture, at: "\(place).picture")
                 return row
             }
             let emitters = lamps.compactMap(\.emitter)
-            return try RecordArena.with { arena throws(RenderingError) in
-                defer { extendLifetime(self) }
-                let illumination = try unsafe surroundings.illumination.record(on: device, at: "illumination")
-                var rig = unsafe material_light_sources()
-                unsafe (rig.lights.first, rig.lights.count) = try (arena.buffer(lights), UInt32(whole: lights.count, at: "lights"))
-                unsafe (rig.masks.first, rig.masks.count) = try (arena.buffer(masks), UInt32(whole: masks.count, at: "masks"))
-                unsafe (rig.emitters.first, rig.emitters.count) = try (arena.buffer(emitters), UInt32(whole: emitters.count, at: "emitters"))
-                unsafe (rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain) = (illumination.panorama, illumination.radiance, illumination.backdrop, illumination.turn, illumination.gain)
-                unsafe rig.reflection = try surroundings.reflection?.record(on: device, at: "reflection") ?? .init()
-                unsafe rig.background = try surroundings.background?.record(on: device, at: "background") ?? .init()
-                unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
-                return try unsafe body(arena.value(rig))
+            let illumination = try unsafe surroundings.illumination.record(on: device, at: "illumination")
+            var rig = unsafe material_light_sources()
+            unsafe (rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain) = (illumination.panorama, illumination.radiance, illumination.backdrop, illumination.turn, illumination.gain)
+            unsafe rig.reflection = try surroundings.reflection?.record(on: device, at: "reflection") ?? .init()
+            unsafe rig.background = try surroundings.background?.record(on: device, at: "background") ?? .init()
+            unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
+            return try lights.withUnsafeBufferPointer { lights throws(RenderingError) in
+                try masks.withUnsafeBufferPointer { masks throws(RenderingError) in
+                    try emitters.withUnsafeBufferPointer { emitters throws(RenderingError) in
+                        unsafe (rig.lights.first, rig.lights.count) = try (lights.baseAddress, UInt32(whole: lights.count, at: "lights"))
+                        unsafe (rig.masks.first, rig.masks.count) = try (masks.baseAddress, UInt32(whole: masks.count, at: "masks"))
+                        unsafe (rig.emitters.first, rig.emitters.count) = try (emitters.baseAddress, UInt32(whole: emitters.count, at: "emitters"))
+                        return try withUnsafePointer(to: rig, body)
+                    }
+                }
             }
         }
     }
@@ -168,16 +181,15 @@ internal import Synchronization
     let library: MaterialLibrary
     let handle: material_lighting
     let turns = AsyncLock()
-    private let device: any MTLDevice
+    private let edits = AsyncLock()
     private let registrar = ObservationRegistrar()
     private let state: Mutex<Sources>
 
     private init(_ rig: Rig, in library: MaterialLibrary) throws(RenderingError) {
-        let device = try library.requiredDevice
-        let lighting = try rig.lent(to: device) { record throws(RenderingError) in
-            try unsafe library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, record, lighting, error) }
+        let lighting = try rig.lent(to: library.requiredDevice) { record throws(RenderingError) in
+            try unsafe library.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, record, lighting, error) }
         }
-        unsafe (self.library, self.device, handle) = (library, device, lighting)
+        unsafe (self.library, handle) = (library, lighting)
         state = unsafe Mutex(Sources(rig, revision: 0, from: lighting, by: library.runtime))
     }
 
@@ -193,7 +205,7 @@ internal import Synchronization
 
     public convenience init(_ preset: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
         try library.require(preset, stage: String(describing: shading_light_rig.self))
-        try self.init(Rig(unsafe preset.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_light_rig.self).placed() }), in: library)
+        try unsafe self.init(preset.bytes.unsafeLoadUnaligned(as: shading_light_rig.self), in: library)
     }
 
     @unsafe public convenience init(_ rig: shading_light_rig, in library: MaterialLibrary) throws(RenderingError) { try self.init(Rig(unsafe rig.placed()), in: library) }
@@ -215,24 +227,29 @@ internal import Synchronization
         extendLifetime(library)
     }
 
-    public var sources: Sources {
+    private func observed<Value: Sendable>(_ path: KeyPath<Sources, Value>) -> Value {
         registrar.access(self, keyPath: \.revision)
-        return state.withLock(\.self)
+        return state.withLock { held in held[keyPath: path] }
     }
 
-    public var revision: UInt64 { sources.revision }
-    public var lamps: [SceneLamp] { sources.lamps }
+    public var sources: Sources { observed(\.self) }
+    public var revision: UInt64 { observed(\.revision) }
+    public var lamps: [SceneLamp] { observed(\.lamps) }
     public var environment: Environment { get throws(RenderingError) { try sources.environment } }
 
     @concurrent public func edit(_ lamps: [SceneLamp], in surroundings: Surroundings = Surroundings()) async throws(RenderingError) {
-        try await turns.withLock { () async throws(RenderingError) in
+        let prior = try await edits.withLock { () async throws(RenderingError) in
             let rig = try await Rig(lamps, in: surroundings).resolved(in: library)
-            try RenderingError.checkCancellation()
-            try rig.lent(to: device) { record throws(RenderingError) in try unsafe library.runtime.settled { error in unsafe library.runtime.lighting_edit(handle, record, error) } }
-            let next = unsafe Sources(rig, revision: state.withLock(\.revision) + 1, from: handle, by: library.runtime)
-            let displaced = registrar.withMutation(of: self, keyPath: \.revision) { state.withLock { held in exchange(&held, with: next) } }
-            extendLifetime(displaced)
+            return try await turns.withLock { () async throws(RenderingError) in
+                try rig.lent(to: library.requiredDevice) { record throws(RenderingError) in
+                    try RenderingError.checkCancellation()
+                    try unsafe library.settled { error in unsafe library.runtime.lighting_edit(handle, record, error) }
+                }
+                let next = unsafe Sources(rig, revision: state.withLock(\.revision) + 1, from: handle, by: library.runtime)
+                return registrar.withMutation(of: self, keyPath: \.revision) { state.withLock { held in exchange(&held, with: next) } }
+            }
         }
+        extendLifetime(prior)
     }
 }
 

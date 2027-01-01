@@ -42,21 +42,21 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, in: frame, settling: nil, into: &graph) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, settling settled: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
-        try storm.admit()
-        let (dry, encoding) = try textures.working(in: shading_color_encoding(), of: frame, into: &graph)
-        let share = try textures.share(of: amount, in: frame, into: &graph)
-        let target = try graph.effectTexture(like: dry, format: .rgba16Float, label: "Effects.GroundWeather")
-        let (seen, shelter) = (try scene.pictures(beside: dry, over: textures, in: frame, into: &graph), try storm.sheltered(by: textures, in: frame, into: &graph))
-        let laid: [effect_ground_weather_role: any MTLTexture] = try graph.textures(
-            of: [.normals: normals?.holding(.data), .sky: openness?.holding(.data), .sunlight: sunlight?.holding(.data)], over: textures, in: frame)
-        let given: [effect_ground_weather_role: (any MTLTexture)?] = [
-            .scene: dry, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings
-        ]
-        let plan = try plan(
-            size: SIMD2(target.width, target.height), raining: share.value, in: frame, under: shelter.view, reading: .pictures(given.merging(laid) { given, _ in given }),
-            writing: .pictures([.picture: target, .settled: settled]))
-        try graph.encode(plan)
-        try textures.present(target, as: encoding, in: frame, into: &graph)
+        try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.GroundWeather", into: &graph) { light, target, graph throws(RenderingError) in
+            let dry = try RenderingError.require(light, or: .unmet(.requiredInput))
+            let share = try textures.share(of: amount, in: frame, into: &graph)
+            let seen = try scene.pictures(beside: dry, over: textures, in: frame, into: &graph)
+            let shelter = try storm.sheltered(by: textures, in: frame, into: &graph)
+            let laid: [effect_ground_weather_role: any MTLTexture] = try graph.textures(
+                of: [.normals: normals?.holding(.data), .sky: openness?.holding(.data), .sunlight: sunlight?.holding(.data)], over: textures, in: frame)
+            let given: [effect_ground_weather_role: (any MTLTexture)?] = [
+                .scene: dry, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings
+            ]
+            try graph.encode(
+                plan(
+                    size: target.extent, raining: share.value, in: frame, under: shelter.view, reading: .pictures(given.merging(laid) { given, _ in given }),
+                    writing: .pictures([.picture: target, .settled: settled])))
+        }
     }
 
     private func plan(
@@ -64,15 +64,14 @@ internal import ShadingLayout
         writing: [effect_ground_weather_role: Pass.Plan.Resource] = [:]
     ) throws(RenderingError) -> Pass.Plan {
         let views = try scene.views(of: size, in: frame)
-        var record = record(under: try storm.record(raining: share), at: frame.context.time).held
-        (record.view, record.whole, record.shelter) = (views.seen, views.whole, shelter)
+        let record = try record(under: storm.record(raining: share), at: frame.context.time, seen: views.seen, whole: views.whole, shelter: shelter).held
         return unsafe Pass.Plan(effect_ground_weather_plan, record, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary)
     }
 
-    private func record(under storm: shading_weather_storm, at time: Double) -> effect_ground_weather_scene {
-        var record = effect_ground_weather_scene()
-        (record.storm, record.time, record.ground, record.light, record.level, record.steps) = (storm, time, ground, light, level, steps)
-        (record.surroundings, record.encoding) = (scene.environment, shading_color_encoding())
-        return record
+    private func record(
+        under storm: shading_weather_storm, at time: Double, seen: shading_camera_view = .init(), whole: shading_camera_view = .init(), shelter: shading_camera_view = .init()
+    ) -> effect_ground_weather_scene {
+        effect_ground_weather_scene(
+            time: time, surroundings: scene.environment, storm: storm, ground: ground, view: seen, whole: whole, shelter: shelter, light: light, level: level, steps: steps, encoding: .init())
     }
 }

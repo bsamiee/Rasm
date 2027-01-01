@@ -61,6 +61,26 @@ extension ListedRecord {
     public var isCombined: Bool { mask != nil }
 }
 
+extension JSONValue {
+    var listedInteger: Int128? {
+        switch self {
+        case .string(let literal): Int128(literal)
+        default: whole(as: Int128.self)
+        }
+    }
+
+    fileprivate func integerBound(_ direction: Decimal.RoundingMode) -> Int128? {
+        switch self {
+        case .decimal(var value):
+            var rounded = Decimal()
+            unsafe NSDecimalRound(&rounded, &value, 0, direction)
+            return JSONValue.decimal(rounded).whole(as: Int128.self)
+        case .number(let value): return JSONValue.number(value.rounded(direction == .up ? .up : .down)).whole(as: Int128.self)
+        default: return listedInteger
+        }
+    }
+}
+
 extension RecordParameter.Case: Decodable {
     private enum Key: String, CodingKey { case name, title, meaning, value }
 
@@ -69,7 +89,7 @@ extension RecordParameter.Case: Decodable {
         let stated = try row.decode(JSONValue.self, forKey: .value)
         try self.init(
             name: row.decode(forKey: .name), title: row.decode(forKey: .title), meaning: row.decodeIfPresent(String.self, forKey: .meaning),
-            value: DecodingError.require(stated.whole, or: .dataCorruptedError(forKey: .value, in: row, debugDescription: "\(stated.text) is not an integer")))
+            value: DecodingError.require(stated.listedInteger, or: .dataCorruptedError(forKey: .value, in: row, debugDescription: "\(stated.text) is not an integer")))
     }
 }
 
@@ -82,33 +102,39 @@ extension RecordParameter: Decodable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
-        func endpoint(_ key: Key, default missing: Double) throws(any Error) -> (value: Double, whole: Int128?) {
-            let stated = try row.decodeIfPresent(JSONValue.self, forKey: key) ?? .number(missing)
-            let value = try DecodingError.require(
-                stated.stated.flatMap { value in value.isNaN ? nil : value }, or: .dataCorruptedError(forKey: key, in: row, debugDescription: "\(stated.text) is not a limit"))
-            return (value, stated.whole)
+        let scalar = try row.decodeIfPresent(String.self, forKey: .scalar).flatMap { RecordLayout.Field.listed[$0]?.scalar }
+        let domain: ClosedRange<Int128>? =
+            switch scalar {
+            case .integer(let bounds)? where bounds != 0...1: bounds
+            default: nil
+            }
+        let cases = try row.decode(forKey: .cases, default: [Case]())
+        let mask = try row.decode(forKey: .flags, default: false) ? cases.mask : nil
+        let integral = domain != nil || mask != nil
+        func endpoint(_ key: Key, default missing: (Double, Int128)) throws(any Error) -> (value: Double, word: Int128) {
+            func bound(_ source: JSONValue) throws(any Error) -> (Double, Int128) {
+                let direction: Decimal.RoundingMode = key == .least || key == .usualLeast ? .up : .down
+                switch (direction, source) {
+                case (.up, .string(JSONValue.nonfinite.negative)): return (-.infinity, .min)
+                case (.down, .string(JSONValue.nonfinite.positive)): return (.infinity, .max)
+                default:
+                    let word = integral ? source.integerBound(direction) : nil
+                    let limit = integral ? source.double ?? word.map { Double($0) } : source.stated
+                    let value = try DecodingError.require(limit.flatMap { $0.isFinite ? $0 : nil }, or: .dataCorruptedError(forKey: key, in: row, debugDescription: "\(source.text) is not a limit"))
+                    return (value, word ?? (value < 0 ? .min : .max))
+                }
+            }
+            return row.contains(key) ? try bound(row.decode(JSONValue.self, forKey: key)) : missing
         }
         func range<Number: Comparable>(_ low: Number, _ high: Number, at key: Key) throws(any Error) -> ClosedRange<Number> {
             try DecodingError.require(low <= high, .dataCorruptedError(forKey: key, in: row, debugDescription: "The limits \(low) and \(high) are out of order"))
             return low...high
         }
-        let low = try endpoint(.least, default: -.infinity)
-        let high = try endpoint(.most, default: .infinity)
-        let scalar = try row.decodeIfPresent(String.self, forKey: .scalar).flatMap { RecordLayout.Field.listed[$0]?.scalar }
-        let whole =
-            switch scalar {
-            case .integer(let bounds)?: bounds != 0...1
-            default: false
-            }
-        let cases = try row.decode(forKey: .cases, default: [Case]())
-        let mask = try row.decode(forKey: .flags, default: false) ? cases.mask : nil
-        func bounds() throws(any Error) -> ClosedRange<Int128>? {
-            switch (whole, mask) {
-            case (false, nil): return nil
-            default: break
-            }
-            let first = low.whole ?? Int128(exactly: low.value.rounded(.up)) ?? (low.value < 0 ? .min : .max)
-            let last = high.whole ?? Int128(exactly: high.value.rounded(.down)) ?? (high.value < 0 ? .min : .max)
+        let low = try endpoint(.least, default: (-.infinity, .min))
+        let high = try endpoint(.most, default: (.infinity, .max))
+        func bounds() throws(any Error) -> ClosedRange<Int128> {
+            let first = max(domain?.lowerBound ?? .min, low.word)
+            let last = min(domain?.upperBound ?? .max, high.word)
             switch mask {
             case nil: return try range(first, last, at: .most)
             case let mask?:
@@ -120,18 +146,21 @@ extension RecordParameter: Decodable {
                 return try range(mask - below(mask - allowed.lowerBound), below(allowed.upperBound), at: .most)
             }
         }
-        let integers = try bounds()
+        let integers = integral ? try bounds() : nil
         let hard =
             switch (mask, integers) {
             case (.some, let bounds?): Double(bounds.lowerBound)...Double(bounds.upperBound)
             default: try range(low.value, high.value, at: .most)
             }
-        let usual = try range(endpoint(.usualLeast, default: hard.lowerBound).value, endpoint(.usualMost, default: hard.upperBound).value, at: .usualMost)
+        let start = try endpoint(.usualLeast, default: (hard.lowerBound, integers?.lowerBound ?? .min))
+        let end = try endpoint(.usualMost, default: (hard.upperBound, integers?.upperBound ?? .max))
+        try DecodingError.require(!integral || start.word <= end.word, .dataCorruptedError(forKey: .usualMost, in: row, debugDescription: "The usual limits contain no whole value"))
+        let usual = try range(start.value, end.value, at: .usualMost)
         let code = try row.decode(forKey: .unit, default: parameter_unit.one.rawValue)
         let unit = try DecodingError.require(parameter_unit(rawValue: code), or: .dataCorruptedError(forKey: .unit, in: row, debugDescription: "Unknown parameter unit \(code)"))
         try self.init(
             name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
-            kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: whole, isSeed: row.contains(.seed), limits: hard, usual: usual, cases: cases,
+            kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: domain != nil, isSeed: row.contains(.seed), limits: hard, usual: usual, cases: cases,
             mask: mask, integerLimits: integers)
     }
 }
@@ -163,14 +192,25 @@ extension RecordParameter {
     public func refusal(of number: Double) -> RenderingError.Refusal? { refusal(of: .number(number), at: name) }
 
     func refusal(of value: JSONValue, at place: String, row: Int? = nil) -> RenderingError.Refusal? {
-        let number = value.double ?? .nan
-        return switch (number.isNaN, value.whole, mask) {
-        case (true, _, _): .init(.invalid, at: place, row: row, stating: "\(title) is not a number")
-        case (_, nil, _) where isWhole || isCombined: .init(.invalid, at: place, row: row, value: number, stating: "\(title) is \(number), and takes a whole number")
-        case (_, let word?, let mask?) where word & ~mask != 0: .init(.unknown, at: place, row: row, value: Double(exactly: word), stating: "\(title) has unknown bits in \(word)")
-        case (_, let word?, _) where integerLimits?.contains(word) == true: nil
-        case _ where integerLimits == nil && limits.contains(number): nil
-        default: .init(value, outside: limits, at: place, titled: title, row: row, integers: integerLimits)
+        func outside() -> RenderingError.Refusal { .init(value, outside: limits, at: place, titled: title, row: row, integers: integerLimits) }
+        let integral = isWhole || isCombined
+        switch integral ? value.whole(as: Int128.self) : nil {
+        case let word?:
+            switch mask {
+            case let mask? where word & ~mask != 0: return .init(.unknown, at: place, row: row, value: Double(exactly: word), stating: "\(title) has unknown bits in \(word)")
+            default:
+                let low = integerLimits?.lowerBound ?? Int128(exactly: limits.lowerBound.rounded(.up)) ?? .min
+                let high = integerLimits?.upperBound ?? Int128(exactly: limits.upperBound.rounded(.down)) ?? .max
+                return low <= word && word <= high ? nil : outside()
+            }
+        case nil:
+            let number = Double(exactly: value)
+            return switch number {
+            case let real? where !integral && !real.isNaN: limits.contains(real) ? nil : outside()
+            case _ where integral && value.double?.isFinite == true: .init(.invalid, at: place, row: row, value: number, stating: "\(title) is \(value.text), and takes a whole number")
+            case _ where value.double?.isFinite == true: .init(.unfit, at: place, row: row, stating: "\(title) cannot represent \(value.text)")
+            default: .init(.invalid, at: place, row: row, stating: "\(title) is not a number")
+            }
         }
     }
 }

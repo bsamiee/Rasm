@@ -22,7 +22,9 @@ internal import SwiftUI
         let size = frame.bounds.size
         let shown = display.screen.rate > 0 ? imaging_display_viewing_shown(seen, Float(frame.context.paced(Double(display.screen.rate))), frame.context.looped(frame.context.time)) : seen
         let fitted = imaging_display_fitted(display, Float(size.width), Float(size.height))
-        return EffectDraw(effect_display(view: shown), payload: RecordRows([fitted]), reach: size, spread: .zero)
+        return EffectDraw(effect_display(view: shown), payload: RecordRows([fitted]), reach: size, spread: .zero).with { draw in
+            draw.usesPyramid = imaging_display_halo_radius(fitted.screen.face.glass) > 0
+        }
     }
 }
 

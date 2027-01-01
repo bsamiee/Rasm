@@ -18,6 +18,8 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
         public let id = Tagged<Attachment, UUID>(UUID())
         public let reference: Reference
         let key: Key
+
+        public var registryID: UInt64 { key.deviceID }
     }
 
     public enum Change: Sendable {
@@ -37,10 +39,10 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
 
     struct Key: Hashable, Sendable {
         let deviceID: UInt64
+        let isCollection: Bool
         let object: UInt64?
 
-        var isCollection: Bool { object != nil }
-        var service: Self { Self(deviceID: deviceID, object: object.map { _ in 0 }) }
+        var service: Self { Self(deviceID: deviceID, isCollection: isCollection, object: nil) }
     }
 
     struct Presence: Sendable {
@@ -63,26 +65,22 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
     }
 
     final class Watch: Sendable {
-        struct State: Sendable {
-            var revision: UInt64? = 0
+        private struct State: Sendable {
             var present: [Key: Presence] = [:]
             var retired: Set<Key> = []
             var stop: (@Sendable () -> Void)?
             var failure: (any Error)?
             var changes = Deque<Change>()
             var signal: Deferred<Void, Never>?
-
-            mutating func publish(_ change: Change) -> Deferred<Void, Never>? {
-                revision? += 1
-                changes.append(change)
-                return signal.take()
-            }
         }
 
         let registry: Registry
         let now: @Sendable () -> ContinuousClock.Instant
         let sleep: @Sendable (ContinuousClock.Instant) async throws(CancellationError) -> Void
-        let state: Mutex<State>
+        private let state: Mutex<State>
+        private let published = Atomic<UInt128>(0)
+
+        fileprivate var revision: UInt64? { UInt64(exactly: published.load(ordering: .acquiring)) }
 
         init<C: Clock>(registry: Registry, clock: C, stop: @escaping @Sendable () -> Void) where C.Instant == ContinuousClock.Instant {
             (self.registry, now) = (registry, { clock.now })
@@ -91,34 +89,38 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
         }
 
         func install(_ stop: @escaping @Sendable () -> Void) {
-            let late = state.withLock { state in
-                state.stop = state.revision == nil ? nil : stop
-                return state.revision == nil ? stop : nil
-            }
-            late?()
+            state.withLock { state -> (@Sendable () -> Void)? in
+                state.stop = revision == nil ? nil : stop
+                return state.stop == nil ? stop : nil
+            }?()
+        }
+
+        private func publish(_ change: Change, in state: inout State) -> Deferred<Void, Never>? {
+            state.changes.append(change)
+            published.add(1, ordering: .releasing)
+            return state.signal.take()
         }
 
         @discardableResult func match(
             _ reference: Attachment.Reference, deviceID: UInt64, object: UInt64? = nil, open: @escaping @Sendable (HIDConnection) async throws(DeviceError) -> HIDConnection.Client
         ) -> Attachment? {
-            let attachment = Attachment(reference: reference, key: Key(deviceID: deviceID, object: object))
-            let found = state.withLock { state -> Result<Deferred<Void, Never>?, DeviceError>? in
-                switch (state.revision, state.present[attachment.key], state.retired.contains(attachment.key)) {
-                case (.some, nil, false):
-                    state.present[attachment.key] = Presence(attachment: attachment, open: open)
-                    return .success(state.publish(.matched(attachment)))
-                case (.some, nil, true): return .failure(.inputLost)
-                default: return nil
+            let key = Key(deviceID: deviceID, object: object)
+            do throws(DeviceError) {
+                let match = try state.withLock { state throws(DeviceError) -> (attachment: Attachment, signal: Deferred<Void, Never>?)? in
+                    switch (revision, state.present[key]) {
+                    case (.some, nil):
+                        try DeviceError.require(deviceID != 0 && !state.retired.contains(key), .inputLost)
+                        let attachment = Attachment(reference: reference, key: key)
+                        state.present[key] = Presence(attachment: attachment, open: open)
+                        return (attachment, publish(.matched(attachment), in: &state))
+                    default: return nil
+                    }
                 }
-            }
-            switch found {
-            case .success(let signal)?:
-                signal?.resolve()
-                return attachment
-            case .failure(let error)?:
+                match?.signal?.resolve()
+                return match?.attachment
+            } catch {
                 finish(error)
                 return nil
-            case nil: return nil
             }
         }
 
@@ -134,7 +136,7 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
                     case (.some, .some): state.retired.insert(key)
                     default: ()
                     }
-                    return (removed, removed.flatMap { state.publish(.removed($0.attachment)) })
+                    return (removed, removed.flatMap { publish(.removed($0.attachment), in: &state) })
                 }
                 return (removed, current?.attachment.id == removed?.attachment.id ? current : nil, signal)
             }
@@ -145,10 +147,12 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
 
         func finish(_ failure: (any Error)? = nil, discarding: Bool = false) {
             let (stop, present, signal) = state.withLock { state in
-                state.failure = state.revision == nil ? state.failure : failure
-                state.revision = nil
+                state.failure = revision == nil ? state.failure : failure
+                state.retired.removeAll()
                 state.changes = discarding ? [] : state.changes
-                return (state.stop.take(), exchange(&state.present, with: [:]), state.signal.take())
+                let present = exchange(&state.present, with: [:])
+                published.store(.max, ordering: .releasing)
+                return (state.stop.take(), present, state.signal.take())
             }
             present.values.forEach { presence in
                 let connection = registry.state.withLock { $0.openings[presence.attachment.key.service] }
@@ -158,15 +162,15 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
             stop?()
         }
 
-        func presence(of attachment: Attachment) throws(DeviceError) -> Presence {
+        func presence(of attachment: Attachment, exclusive: Bool = true) throws(DeviceError) -> Presence {
             try state.withLock { state throws(DeviceError) in
                 let presence = try DeviceError.require(state.present[attachment.key].flatMap { $0.attachment.id == attachment.id ? $0 : nil }, or: .closed)
-                try DeviceError.require(!attachment.key.isCollection || !state.present.keys.contains { $0 != attachment.key && $0.service == attachment.key.service }, .busy)
+                try DeviceError.require(!exclusive || !attachment.key.isCollection || !state.present.keys.contains { $0 != attachment.key && $0.service == attachment.key.service }, .busy)
                 return presence
             }
         }
 
-        fileprivate func read() -> Reader<Change, any Error>.Read { state.withLock { .init(&$0.changes, ended: $0.revision == nil, failure: &$0.failure, signal: &$0.signal) } }
+        fileprivate func read() -> Reader<Change, any Error>.Read { state.withLock { .init(&$0.changes, ended: revision == nil, failure: &$0.failure, signal: &$0.signal) } }
     }
 
     let watch: Watch
@@ -179,31 +183,37 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
     }
 
     public convenience init(matching criteria: [HIDDeviceManager.DeviceMatchingCriteria]) async {
-        let manager = HIDDeviceManager()
-        let notifications = await manager.monitorNotifications(matchingCriteria: criteria)
         self.init()
-        let producer = Task { [watch] in
-            defer { extendLifetime(manager) }
-            do {
-                var notices = notifications.makeAsyncIterator()
-                while let notice = try await notices.next(isolation: nil) {
-                    switch notice {
-                    case .deviceMatched(let reference):
-                        watch.match(.device(reference), deviceID: reference.deviceID) { [manager] connection async throws(DeviceError) in
-                            defer { extendLifetime(manager) }
-                            return try await DeviceError.require(HIDDeviceClient(deviceReference: reference), or: .openFailed).opened(for: connection)
+        do {
+            try Task.checkCancellation()
+            let manager = HIDDeviceManager()
+            let notifications = await manager.monitorNotifications(matchingCriteria: criteria)
+            try Task.checkCancellation()
+            let producer = Task { [watch] in
+                defer { extendLifetime(manager) }
+                do {
+                    var notices = notifications.makeAsyncIterator()
+                    while let notice = try await notices.next(isolation: nil) {
+                        try Task.checkCancellation()
+                        switch notice {
+                        case .deviceMatched(let reference):
+                            watch.match(.device(reference), deviceID: reference.deviceID) { [manager] connection async throws(DeviceError) in
+                                defer { extendLifetime(manager) }
+                                return try await DeviceError.require(HIDDeviceClient(deviceReference: reference), or: .openFailed).opened(for: connection)
+                            }
+                        case .deviceRemoved(let reference): watch.remove(deviceID: reference.deviceID)
+                        @unknown default: return watch.finish(DeviceError.inputLost)
                         }
-                    case .deviceRemoved(let reference): watch.remove(deviceID: reference.deviceID)
-                    @unknown default: watch.finish(DeviceError.inputLost)
                     }
-                }
-                watch.finish()
-            } catch { watch.finish(error) }
-        }
-        watch.install(producer.cancel)
+                    watch.finish()
+                } catch { watch.finish(error) }
+            }
+            watch.install(producer.cancel)
+            try Task.checkCancellation()
+        } catch { watch.finish(error, discarding: true) }
     }
 
-    package var revision: UInt64? { watch.state.withLock(\.revision) }
+    package var revision: UInt64? { watch.revision }
 
     public func makeAsyncIterator() -> some AsyncIteratorProtocol<Change, any Error> { changes.makeAsyncIterator() }
 
@@ -220,3 +230,5 @@ public final class HIDDiscovery: AsyncSequence, Sendable {
         return Exclusion { registry.state.withLock { state in state.exclusions[deviceID] = state.exclusions[deviceID].flatMap { $0 > 1 ? $0 - 1 : nil } } }
     }
 }
+
+extension HIDDiscovery.Key { fileprivate init(deviceID: UInt64, object: UInt64?) { self.init(deviceID: deviceID, isCollection: object != nil, object: object) } }

@@ -191,6 +191,13 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         let environment = context.environment
         var drawing = content
         drawing.renderer = content.renderer ?? environment.effectRenderer.flatMap { renderer in content.device == nil || content.device === renderer.device ? renderer : nil }
+        var settings = configuration
+        settings.dynamicRangePreference =
+            switch (environment.allowedDynamicRange, configuration.dynamicRangePreference) {
+            case (.standard?, _), (_, .standard?): .standard
+            case (.constrainedHigh?, _): .constrainedHigh
+            default: configuration.dynamicRangePreference
+            }
         let isVisible = showsSurfaces && policy.isWindowVisible && policy.scenePhase != .background
         let (activity, budget) = policy.resolution(isVisible: isVisible)
         view.isInView = isVisible
@@ -202,19 +209,19 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
             statusHandler?(status)
         }
         view.update(
-            content: drawing, configuration: configuration, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: budget, renderActivity: activity,
+            content: drawing, configuration: settings, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: budget, renderActivity: activity,
             pipelines: pipelines)
     }
 
     static func dismantleNSView(_ view: MetalSurfaceView<State>, coordinator _: ()) { view.tearDown() }
 }
 
-@MemberwiseInit(.package) package struct SurfaceFrame: Sendable {
-    package let owner: any AnyObject & Sendable
-    package let leads: @MainActor (Bool) -> Void
-    package let present: @MainActor () -> Void
+@MemberwiseInit(.public) public struct SurfaceFrame: Sendable {
+    public let owner: any AnyObject & Sendable
+    public let leads: @MainActor (Bool) -> Void
+    public let present: @MainActor () -> Void
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry package var surfaceFrame: SurfaceFrame? }
+extension EnvironmentValues { @Entry public var surfaceFrame: SurfaceFrame? }

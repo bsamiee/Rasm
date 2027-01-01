@@ -9,7 +9,9 @@ public protocol NativeRecord: ListedRecord, Codable, Editable, Equatable { init(
 extension NativeRecord {
     public init(from decoder: any Decoder) throws(any Error) {
         self.init()
-        let (name, base) = (String(describing: Self.self), withUnsafeBytes(of: self) { record in unsafe Data(record) })
+        let path = DesignParts.path(for: decoder.codingPath)
+        let name = path.isEmpty ? String(describing: Self.self) : path
+        let base = withUnsafeBytes(of: self) { record in unsafe Data(record) }
         let read = try Self.layout.read(JSONValue(from: decoder), as: name, by: DesignParts.of(decoder.userInfo), starting: base)
         try RenderingError.require(none: read.refusals)
         try RenderingError.require(read.members.isEmpty, .unfit, at: name, stating: "\(name) stands alone here, so none of its numbers can follow a field")
@@ -31,7 +33,8 @@ extension NativeRecord {
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         let bytes = withUnsafeBytes(of: self) { record in unsafe Data(record) }
-        try Self.layout.stated(bytes, of: String(describing: Self.self), by: DesignParts.of(encoder.userInfo)).encode(to: encoder)
+        let path = DesignParts.path(for: encoder.codingPath)
+        try Self.layout.stated(bytes, of: path.isEmpty ? String(describing: Self.self) : path, by: DesignParts.of(encoder.userInfo)).encode(to: encoder)
     }
 }
 

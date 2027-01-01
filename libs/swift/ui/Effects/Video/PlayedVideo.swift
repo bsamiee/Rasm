@@ -13,8 +13,6 @@ internal import Synchronization
 @DefaultedCodable @MemberwiseInit(.public) public struct PlayedVideo: ComputeEffect {
     private enum CodingKeys: CodingKey { case path, display, view, yearsPerPicture, later, drives, tile, wall, clock }
 
-    private static let driveCount = 0...(imaging_video_role.first_drive.rawValue...imaging_video_role.fourth_drive.rawValue).count
-
     public var path: imaging_video_path = .vhs
     public var display: imaging_display = .television_27Inch
     public var view: imaging_display_viewing? = nil
@@ -44,7 +42,7 @@ internal import Synchronization
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let video = with { video in changes?(&video, at: frame.context.looped(frame.context.time)) }
-        let crowded = RenderingError.Refusal.count(video.drives.count, within: Self.driveCount, at: "drives")
+        let crowded = RenderingError.Refusal.count(video.drives.count, within: imaging_video.driveCount, at: "drives")
         return [crowded].compactMap(\.self) + video.path.refusals + video.display.refusals + video.display.viewed(from: video.view).refusals
     }
 
@@ -54,15 +52,11 @@ internal import Synchronization
         let (light, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_video_role: Pass.Plan.Resource] {
             let video = sample?(frame.context.time) ?? self
-            try RenderingError.require(count: video.drives.count, within: Self.driveCount, at: "drives")
-            let drives = try video.drives.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame) }
-            return try imaging_video_role.first_drive.resources(
-                following: drives,
-                beside: [
-                    .later: try graph.texture(laying: video.later, as: encoding, over: textures, in: frame),
-                    .tile: try graph.leveled(graph.texture(of: video.tile, as: encoding, over: textures, in: frame)),
-                    .wall: try graph.texture(laying: video.wall, as: encoding, atAnySize: true, over: textures, in: frame)
-                ])
+            try RenderingError.require(count: video.drives.count, within: imaging_video.driveCount, at: "drives")
+            return try imaging_video.inputs(
+                drives: video.drives.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame) },
+                later: graph.texture(laying: video.later, as: encoding, over: textures, in: frame), tile: graph.leveled(graph.texture(of: video.tile, as: encoding, over: textures, in: frame)),
+                wall: graph.texture(laying: video.wall, as: encoding, atAnySize: true, over: textures, in: frame))
         }
         let answered = Mutex<(record: imaging_video, inputs: (Int, Bool, Bool, Bool), past: Pass.Plan.Past)?>(nil)
         let past = { @Sendable (step: SimulationStep) throws(RenderingError) -> Pass.Plan.Past in
@@ -73,7 +67,9 @@ internal import Synchronization
             switch cached {
             case let past?: return past
             case nil:
-                let asked = try video.plan(of: light, beside: nil, at: frame.context.looped(step.time), step, into: light, on: nil).past
+                var shown = record
+                shown.seconds = frame.context.looped(step.time)
+                let asked = try shown.plan(of: light, reading: video.inputs(over: light), into: light, step: step.index).past
                 let past = Pass.Plan.Past(pictures: asked.pictures, carried: sample == nil ? 0 : asked.carried)
                 answered.withLock { held in held = (record, inputs, past) }
                 return past
@@ -82,7 +78,13 @@ internal import Synchronization
         let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: clock, reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
             step, picture, stream, read, _ throws(RenderingError) in
             let video = sample?(step.time) ?? self
-            return try video.plan(of: light, beside: read, at: frame.context.looped(step.time), step, into: picture, on: stream)
+            let record = video.record(over: light, at: frame.context.looped(step.time), step)
+            let inputs =
+                switch read {
+                case let inputs?: inputs
+                case nil: try video.inputs(over: light)
+                }
+            return record.plan(of: light, reading: inputs, into: picture, on: stream, step: step.index)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
@@ -95,26 +97,13 @@ internal import Synchronization
     }
 
     private func record(over light: any MTLTexture, at time: Double, _ step: SimulationStep) -> imaging_video {
-        var played = imaging_video()
-        (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))
-        (played.view, played.seconds, played.interval, played.wear) = (display.viewed(from: view), time, Float(step.seconds), yearsPerPicture)
-        return played
+        imaging_video(
+            path: path, display: imaging_display_fitted(display, Float(light.width), Float(light.height)), view: display.viewed(from: view), seconds: time, interval: Float(step.seconds),
+            wear: yearsPerPicture)
     }
 
-    private func plan(
-        of light: any MTLTexture, beside pictures: [imaging_video_role: Pass.Plan.Resource]?, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream?
-    ) throws(RenderingError) -> Pass.Plan {
-        var reading: [imaging_video_role: Pass.Plan.Resource]
-        switch pictures {
-        case let pictures?: reading = pictures
-        case nil:
-            try RenderingError.require(count: drives.count, within: Self.driveCount, at: "drives")
-            reading = try imaging_video_role.first_drive.resources(
-                following: drives.map { _ in light }, beside: [.later: later.map { _ in light }, .tile: tile.map { _ in light }, .wall: wall.map { _ in light }])
-        }
-        reading[path.standard.raster.lines > 0 ? .picture : .shown] = .texture(light)
-        return Pass.Plan(
-            unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: reading, writing: [.seen: .texture(picture)], stream: stream,
-            step: step.index, library: .imaging)
+    private func inputs(over light: any MTLTexture) throws(RenderingError) -> [imaging_video_role: Pass.Plan.Resource] {
+        try RenderingError.require(count: drives.count, within: imaging_video.driveCount, at: "drives")
+        return try imaging_video.inputs(drives: drives.map { _ in light }, later: later.map { _ in light }, tile: tile.map { _ in light }, wall: wall.map { _ in light })
     }
 }

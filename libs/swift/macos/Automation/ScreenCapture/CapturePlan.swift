@@ -133,9 +133,11 @@ extension ApplicationSession {
             case (.some, nil): await Result { () async throws(AutomationError) in try await CaptureService.Screen(CapturePlan.shareable()) }
             }
         let discovered: [SCWindow] = content?.success?.windows ?? []
-        let positions = [CGWindowID: Int](discovered.enumerated().compactMap { index, window in window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil }) { first, _ in
-            first
-        }
+        let positions: [CGWindowID: Int] =
+            requested.contains { children[$0] != nil }
+            ? Dictionary(
+                discovered.enumerated().lazy.compactMap { index, window in window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil },
+                uniquingKeysWith: { first, _ in first }) : [:]
         return targets.map { entry in
             Result { () throws(AutomationError) -> CapturePlan in
                 let target = try entry.get()
@@ -149,12 +151,12 @@ extension ApplicationSession {
                 let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                 try AutomationError.require(bounds.isFiniteNonEmpty, .absent)
                 let joined: [SCWindow] =
-                    try (target.crop == nil ? named : nil).map { window throws(AutomationError) in
+                    try (target.crop == nil && !positions.isEmpty ? named : nil).map { window throws(AutomationError) in
                         let order = CaptureService.Catalog.descendants(of: window.windowID, in: children).compactMap { positions[$0] }.sorted()
                         return try order.map { index throws(AutomationError) in try visible(discovered[index].windowID) }.compactMap(\.self)
                     } ?? []
                 let area = joined.reduce(bounds) { joint, next in joint.union(next.frame) }
-                let displays = shareable?.displays.filter { $0.frame.intersects(area) } ?? []
+                let displays = shareable?.displays.filter { $0.frame.intersection(area).isFiniteNonEmpty } ?? []
                 func regions(_ windows: [SCWindow]) throws(AutomationError) -> (CapturePlan.Content, CGRect, [CGWindowID]) {
                     try AutomationError.require(!windows.isEmpty, .absent)
                     let parts = displays.map { display in (filter: SCContentFilter(display: display, including: windows), frame: area.intersection(display.frame)) }
@@ -168,8 +170,8 @@ extension ApplicationSession {
                     case (_, let window?, .some): try regions([window] + joined)
                     case (nil, nil, .some):
                         try regions(
-                            discovered.filter { $0.isOnScreen && $0.owningApplication?.processID == owner && $0.frame.intersects(area) }.uniqued(on: \.windowID).map { window throws(AutomationError) in
-                                try AutomationError.require(visible(window.windowID), or: .absent)
+                            discovered.filter { $0.isOnScreen && $0.owningApplication?.processID == owner && $0.frame.intersection(area).isFiniteNonEmpty }.uniqued(on: \.windowID).map {
+                                window throws(AutomationError) in try AutomationError.require(visible(window.windowID), or: .absent)
                             })
                     }
                 return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)

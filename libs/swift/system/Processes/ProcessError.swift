@@ -10,7 +10,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum ProcessError: CancellableError, ClassifyingError {
+@CasePathable @DomainError public enum ProcessError: AggregateError, CancellableError, ClassifyingError {
     case subprocess(SubprocessError)
     case coding(CodingError)
     case file(FileError)
@@ -22,6 +22,7 @@ public import System
     case system(Errno)
     case mach(MachStatus)
     case foundation(NSError)
+    case aggregate([Self])
 
     public init(classifying error: any Error) {
         self =
@@ -31,10 +32,25 @@ public import System
             case let value as CodingError: .coding(value)
             case let value as FileError: .file(value)
             case let value as Errno: .system(value)
+            case let value as POSIXError: .system(Errno(rawValue: value.code.rawValue))
             case let value as MachStatus: .mach(value)
             case let value as DecodingError: .coding(.decoding(value))
+            case let value as EncodingError: .coding(.encoding(value))
             default: .foundation(error as NSError)
             }
+    }
+
+    static func withDeadline<Value: Sendable>(
+        in timeout: Duration?, clock: some Clock<Duration>, _ work: @escaping @Sendable () async throws(ProcessError) -> Value
+    ) async throws(ProcessError) -> Value {
+        try checkCancellation()
+        let value =
+            switch timeout {
+            case nil: try await work()
+            case let timeout?: try await Task.withDeadline(in: timeout, clock: clock, or: .timedOut(timeout), work)
+            }
+        try checkCancellation()
+        return value
     }
 }
 

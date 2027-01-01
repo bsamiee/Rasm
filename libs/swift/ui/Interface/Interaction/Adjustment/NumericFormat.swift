@@ -2,7 +2,7 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol NumericFormatStyle: FormatStyle, RegexComponent where FormatInput == Double, FormatOutput == String, RegexOutput == Double {
+public protocol NumericFormatStyle: FormatStyle, RegexComponent, Sendable where FormatInput == Double, FormatOutput == String, RegexOutput == Double {
     func precision(_ precision: NumberFormatStyleConfiguration.Precision) -> Self
 }
 
@@ -23,11 +23,11 @@ extension NumericFormatStyle {
 
     func text(_ value: Double, on scale: NumericScale, locale: Locale) -> String {
         let style = self.locale(locale)
-        let value = scale.clamp(value)
         let text = style.format(value)
-        let neighbors = [-1, 1].map { scale.advance(value, by: $0) }
-        let overlaps = neighbors.contains { $0 != value && style.format($0) == text }
-        return overlaps ? style.precision(.fractionLength(0...scale.fractionDigits(around: value))).format(value) : text
+        let neighbors = [-1, 1].compactMap { scale.neighbor(of: value, by: $0) }
+        let overlaps = neighbors.contains { style.format($0) == text }
+        let gap = neighbors.lazy.map { abs($0 - value) }.min() ?? scale.increment
+        return overlaps ? style.precision(.fractionLength(0...scale.fractionDigits(for: gap))).format(value) : text
     }
 }
 

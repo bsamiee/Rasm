@@ -1,8 +1,9 @@
 internal import Algorithms
+internal import Concurrency
 internal import Containers
 internal import Encoding
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,7 +15,7 @@ public struct SimulationStep: Hashable, Sendable {
 
     public func states<State>(in pair: [State]) -> (before: State, after: State) { (pair[index == 0 ? 0 : (index - 1) % 2], pair[index % 2]) }
 
-    func follows(_ earlier: Self) -> Bool { index > 0 && abs(time - seconds - earlier.time) <= 0.5 * seconds }
+    func follows(_ earlier: Self) -> Bool { index > 0 && earlier.index == index - 1 && abs(time - seconds - earlier.time) <= 0.5 * seconds }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct SimulationClock: Hashable, Sendable {
@@ -25,27 +26,26 @@ public struct SimulationStep: Hashable, Sendable {
     public var mostSnapshots: Int = 64
 
     fileprivate var most: Double { Double(mostSteps) }
-    var reach: Double { max(most, (mostLag * stepsPerSecond).rounded(.down)) }
+    var reach: Double { max(most, EffectClock.periods(through: mostLag, at: stepsPerSecond)) }
 
     func reaches(_ time: Double) -> Bool {
         let target = tick(reaching: time)
         return time.isFinite && stepsPerSecond.isFinite && stepsPerSecond > 0 && (1 / stepsPerSecond).isFinite && target < 2 / Double.ulpOfOne && self.time(of: target).isFinite
-            && (1...(1 << 20)).contains(mostSteps) && (0..<Double.infinity).contains(mostLag) && (0..<Double.infinity).contains(loopOverlap) && mostSnapshots >= 0
+            && (target == 0 || self.time(of: target - 1) < time) && (1...(1 << 20)).contains(mostSteps) && (0..<Double.infinity).contains(mostLag) && (0..<Double.infinity).contains(loopOverlap)
+            && mostSnapshots >= 0
     }
 
-    fileprivate func place(of time: Double) -> Double { max(0, time) * stepsPerSecond }
+    func tick(reaching time: Double) -> Double { -EffectClock.periods(through: -max(0, time), at: stepsPerSecond) }
 
-    func tick(reaching time: Double) -> Double { max(0, (place(of: time) - 1e-6).rounded(.up)) }
-
-    fileprivate func tick(of step: SimulationStep) -> Double { (step.time * stepsPerSecond).rounded() }
+    fileprivate func tick(of step: SimulationStep) -> Double { tick(reaching: step.time) }
 
     fileprivate func time(of tick: Double) -> Double { tick / stepsPerSecond }
 
-    fileprivate func spans(_ time: Double, endingAt step: SimulationStep) -> Bool { tick(of: step) - 1 <= place(of: time) + 1e-6 }
+    fileprivate func spans(_ time: Double, endingAt step: SimulationStep) -> Bool { self.time(of: tick(of: step) - 1) <= max(0, time) }
 
     fileprivate func step(_ index: Int, at tick: Double) -> SimulationStep { SimulationStep(index: index, time: time(of: tick), seconds: index > 0 ? 1 / stepsPerSecond : 0) }
 
-    func step(reaching time: Double) throws(RenderingError) -> SimulationStep {
+    public func step(reaching time: Double) throws(RenderingError) -> SimulationStep {
         try RenderingError.require(reaches(time), .parameters)
         let tick = tick(reaching: time)
         return step(Int(tick), at: tick)
@@ -53,6 +53,7 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func first(for target: Double, after held: Double, remembering past: @escaping (SimulationStep) throws(RenderingError) -> Pass.Plan.Past) throws(RenderingError) -> Double {
         var asked = Asked { tick throws(RenderingError) in
+            try RenderingError.checkCancellation()
             let past = try past(step(Int(tick), at: Double(tick)))
             return (try RenderingError.require(UInt32(exactly: past.pictures ?? 0), or: .unmet(.capacity(past.pictures ?? 0, limit: Int(UInt32.max)))), past.carried)
         }
@@ -113,6 +114,7 @@ struct StageTime: Editable, Sendable {
         case (true, _): first
         case (false, false): last
         case (false, true) where !first.isFinite || !last.isFinite: last
+        case (false, true) where paced == nil && played == nil && shift == 0: time
         case (false, true): spans.first { span in span.before.nextUp >= span.after }?.after ?? last
         }
     }
@@ -130,14 +132,14 @@ struct SolverCourse: Sendable {
     struct Way: Sendable {
         var slot: Int? = nil
         var begins = false
-        var counts = true
+        var action = SolverReader.Action.advance
         var whole = Double.infinity
         let next: Double
     }
 
     struct Mark: Hashable, Sendable {
         let held: State?
-        let kept: [SimulationStep?]
+        let kept: [SimulationStep]
         let first: Double?
         let asked: Double?
         let isTurn: Bool?
@@ -154,7 +156,8 @@ struct SolverCourse: Sendable {
 
     private(set) var clock: SimulationClock
     private(set) var reached: State?
-    private(set) var kept: [State?] = []
+    private var room: Int
+    private var kept: [(slot: Int, state: State)] = []
     var origin: (memory: SolverMemory, extent: [Int])? = nil
     private(set) var aim = -Double.infinity
     private var screen: Double? = nil
@@ -165,20 +168,23 @@ struct SolverCourse: Sendable {
     private var forgets = false
     private var search: Search? = nil
 
-    init(by clock: SimulationClock = SimulationClock(), from reached: State? = nil, keeping room: Int = 0) { (self.clock, self.reached, kept) = (clock, reached, Array(repeating: nil, count: room)) }
+    init(by clock: SimulationClock = SimulationClock(), from reached: State? = nil, keeping room: Int = 0) { (self.clock, self.reached, self.room) = (clock, reached, room) }
 
-    var mark: Mark { Mark(held: reached, kept: kept.map { state in state?.step }, first: search?.first, asked: search?.asked, isTurn: search?.isTurn) }
+    var mark: Mark { Mark(held: reached, kept: kept.map { entry in entry.state.step }, first: search?.first, asked: search?.asked, isTurn: search?.isTurn) }
     var behind: Double { held.map { held in max(0, clock.tick(reaching: time) - held) } ?? 0 }
 
     private var held: Double? { reached.map { state in clock.tick(of: state.step) } }
 
     func share(at time: Double) -> Double {
-        let passed: Double = held.map { held in clock.place(of: time) - held + 1 } ?? 1
-        let share: Double = (1e6 * passed).rounded() / 1e6
-        return reached?.step.index == 0 ? 1 : min(max(0, share), 1)
+        switch reached?.step {
+        case let step? where step.index > 0 && time < step.time:
+            let start = clock.time(of: clock.tick(of: step) - 1)
+            return time <= start ? 0 : (time - start) / (step.time - start)
+        case .some, nil: return 1
+        }
     }
 
-    func isExact(at time: Double) -> Bool { reached.map { state in clock.spans(time, endingAt: state.step) && clock.tick(of: state.step) >= clock.tick(reaching: time) && isWhole(state) } ?? false }
+    func isExact(at time: Double) -> Bool { reached.map { state in state.step.time >= time && clock.spans(time, endingAt: state.step) && isWhole(state) } ?? false }
 
     func isAhead(of time: Double, by clock: SimulationClock) -> Bool { reached.map { state in !clock.spans(time, endingAt: state.step) && isWhole(state) } ?? false }
 
@@ -202,12 +208,14 @@ struct SolverCourse: Sendable {
     }
 
     mutating func way(to time: Double, needed isNeeded: Bool = false, remembering past: (@Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past)? = nil) throws(RenderingError) -> Way? {
-        forgets = past != nil
         let target = clock.tick(reaching: time)
-        switch screen {
-        case let screen?: return try sought(at: target, toward: screen, needed: isNeeded, remembering: past)
-        case nil: return try shown(at: target, remembering: past)
-        }
+        let found: Way? =
+            switch screen {
+            case let screen?: try sought(at: target, toward: screen, needed: isNeeded, remembering: past)
+            case nil: try shown(at: target, remembering: past)
+            }
+        forgets = past != nil
+        return found
     }
 
     private mutating func sought(
@@ -227,7 +235,7 @@ struct SolverCourse: Sendable {
         search.isTurn = search.isTurn || isDue || isNeeded && isNear
         let next = way.flatMap { way in search.isTurn && way.next <= target ? way : nil }
         self.search = search
-        return next ?? (reached == nil ? Way(begins: true, counts: false, next: target) : nil)
+        return next ?? (reached == nil ? Way(begins: true, action: .start, next: target) : nil)
     }
 
     private func shown(at target: Double, remembering past: (@Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past)?) throws(RenderingError) -> Way {
@@ -258,7 +266,7 @@ struct SolverCourse: Sendable {
     }
 
     func steps(along way: Way, until time: Double, needed isNeeded: Bool? = nil) -> some RandomAccessCollection<SimulationStep> {
-        let last: State? = way.slot.flatMap { slot in kept[slot] } ?? reached
+        let last = way.slot.flatMap { slot in kept.first { entry in entry.slot == slot }?.state } ?? reached
         let index = way.begins ? 0 : last.map { state in state.step.index + 1 } ?? 0
         let owed: Double = clock.tick(reaching: time) - way.next + 1
         let limit: Double =
@@ -281,7 +289,7 @@ struct SolverCourse: Sendable {
         seen.begin(at: time, aiming: time, by: clock, on: stage, toward: screen, backTo: time < aim ? time : nil)
         let way = seen.resumed(to: goal, from: search.first ?? 0, in: search)
         let isKnown = search.first != nil || !forgets || way?.begins != true
-        let round: Double = seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0
+        let round = seconds.map { seconds in EffectClock.periods(through: stage.shown(at: screen), every: seconds) } ?? 0
         let isShown = stage.turn.map { turn in Double(turn) >= round } ?? true
         let next = way.map { way in stage.screen(reaching: clock.time(of: way.next), until: screen) }
         search.asked = isKnown ? way?.next ?? goal + 1 : nil
@@ -294,8 +302,8 @@ struct SolverCourse: Sendable {
     }
 
     private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past) throws(RenderingError) -> Double {
-        let ticks = chain([reached], kept).lazy.compacted().filter { state in state.serves(from: 0) }.map { state in clock.tick(of: state.step) }
-        let whole = ticks.filter { tick in tick <= goal }.max() ?? 0
+        let from = reached.flatMap { state in state.serves(from: 0) && state.step.time <= clock.time(of: goal) ? clock.tick(of: state.step) : nil }
+        let whole = newest(after: from, until: goal) { state in state.serves(from: 0) }?.tick ?? from ?? 0
         let found = try clock.first(for: goal, after: whole, remembering: past)
         return found > whole ? found : 0
     }
@@ -304,9 +312,17 @@ struct SolverCourse: Sendable {
 
     mutating func leave() { reached = nil }
 
-    mutating func restore(_ slot: Int) { reached = kept[slot] }
+    mutating func restore(_ slot: Int) { reached = kept.first { entry in entry.slot == slot }?.state }
 
-    mutating func keep(in slot: Int) { kept[slot] = reached }
+    mutating func keep(in slot: Int) {
+        switch reached {
+        case nil: break
+        case let state?:
+            kept.removeAll { entry in entry.slot == slot }
+            let position = kept.partitioningIndex { entry in entry.state.step.time >= state.step.time }
+            kept.insert((slot, state), at: position)
+        }
+    }
 
     mutating func take(_ step: SimulationStep, along way: Way? = nil, isExact: Bool) {
         let earlier = reached.flatMap { state in step == state.step || step.follows(state.step) ? state : nil }
@@ -318,34 +334,33 @@ struct SolverCourse: Sendable {
     func moved(from memory: SolverMemory, over extent: [Int], keeping room: Int) -> Self {
         var course = self
         course.origin = reached.flatMap { _ in origin ?? (memory: memory, extent: extent) }
-        (course.reached, course.kept) = (reached.map { state in restarted(at: state.step) }, Array(repeating: nil, count: room))
+        (course.reached, course.kept, course.room) = (reached.map { state in restarted(at: state.step) }, [], room)
         return course
     }
 
-    private func newest(after held: Double?, until target: Double, where fits: @escaping (State) -> Bool) -> (index: Int, tick: Double)? {
-        let slots = kept.indexed().lazy.compactMap { index, state in state.flatMap { state in fits(state) ? (index: index, tick: clock.tick(of: state.step)) : nil } }
-        return slots.filter { slot in slot.tick > held ?? -1 && slot.tick <= target }.max { one, other in one.tick < other.tick }
+    private func newest(after held: Double?, until target: Double, where fits: (State) -> Bool) -> (index: Int, tick: Double)? {
+        kept.reversed().firstNonNil { slot, state in
+            let tick = clock.tick(of: state.step)
+            return tick > (held ?? -1) && tick <= target && fits(state) ? (slot, tick) : nil
+        }
     }
 
     func slot(for step: SimulationStep) -> Int? {
-        switch (step.index, kept.firstIndex(where: { state in state == nil })) {
-        case (0, _): return nil
-        case (_, let slot?): return slot
-        case (_, nil) where kept.isEmpty: return nil
-        case (_, nil):
-            let slots: [(slot: Int, time: Double)] = kept.indexed().compactMap { slot, state in state.map { state in (slot, state.step.time) } }
-            let held = slots.sorted { earlier, later in earlier.time < later.time }
-            let gaps = held.indices.lazy.map { (index: Int) -> (slot: Int, gap: Double) in
-                let entry = held[index]
-                let isPast = entry.time <= step.time
-                let previous: Double = index == held.startIndex ? 0 : held[index - 1].time
-                let next: Double? = index + 1 < held.endIndex ? held[index + 1].time : nil
-                let before = isPast ? previous : max(previous, step.time)
-                let after: Double = isPast ? min(next ?? step.time, step.time) : next ?? entry.time
-                let distance: Double = isPast ? step.time - before : after - step.time
-                return (entry.slot, (after - before) / max(distance, .leastNormalMagnitude))
-            }
-            return gaps.min { one, other in one.gap < other.gap }?.slot
+        let time = step.time
+        let place = kept.partitioningIndex { entry in entry.state.step.time >= time }
+        func moment(_ index: Int) -> Double { kept[index].state.step.time }
+        func gap(_ index: Int) -> Double {
+            let previous = index == 0 ? 0 : moment(index - 1)
+            let next = index + 1 < kept.count ? moment(index + 1) : moment(index)
+            let before = index == place ? time : previous
+            let after = index + 1 == place ? time : next
+            return (after - before) / (index < place ? time - before : after - time)
+        }
+        return switch (step.index, room) {
+        case (0, _), (_, 0): nil
+        case _ where place < kept.count && moment(place) == time: nil
+        case _ where kept.count < room: kept.count
+        default: kept.indices.lazy.map { index in (slot: kept[index].slot, gap: gap(index)) }.min { first, next in first.gap < next.gap }?.slot
         }
     }
 }

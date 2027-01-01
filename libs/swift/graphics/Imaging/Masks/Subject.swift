@@ -3,13 +3,14 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
+public import CoreVideo
 internal import Encoding
-internal import Foundation
+public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-internal import Vision
+public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,37 +19,157 @@ public enum PictureSubject: Sendable {
     case people
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public struct IterativeSegmentation: ~Copyable, Sendable {
+    public enum Seed: Sendable {
+        case point(CGPoint)
+        case box(CGRect)
+        case scribble(CVReadOnlyPixelBuffer)
+    }
 
-extension RasterRevision {
-    @concurrent public func matte(
-        of subject: PictureSubject = .foreground, at topLeftPlace: CGPoint? = nil, longestSide: Int = 4_096, within memory: PixelBudget = .memory
-    ) async throws(RenderingError) -> RasterRevision? {
-        let refusal: (NSError) -> RenderingError = { error in Task.isCancelled ? .cancelled : .renderFailed(error) }
-        let (input, width, height) = try image().fitted(longestSide: longestSide)
-        let grant = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel))
-        defer { extendLifetime(grant) }
-        let handler = ImageRequestHandler(input)
-        let seen = try await RenderingError.bridging(as: refusal) {
-            switch subject {
-            case .foreground: try await handler.perform(GenerateForegroundInstanceMaskRequest())
-            case .people: try await handler.perform(GeneratePersonInstanceMaskRequest())
+    public enum Refinement: Sendable {
+        case include
+        case exclude
+    }
+
+    private let request: GenerateIterativeSegmentationRequest
+    private let input: SegmentationImage
+
+    public init?(
+        of picture: RasterRevision, from topLeftSeed: Seed, revision: GenerateIterativeSegmentationRequest.Revision? = nil, longestSide: Int = PictureWindows.side, within memory: PixelBudget = .memory
+    ) throws(RenderingError) {
+        try RenderingError.checkCancellation()
+        let size = picture.bounds.size
+        let seed: GenerateIterativeSegmentationRequest? =
+            switch topLeftSeed {
+            case .point(let place): size.selection(at: place).map { .init(seedPoint: $0, revision) }
+            case .box(let box): size.selection(in: box).map { .init(seedBox: $0, revision) }
+            case .scribble(let buffer): .init(seedScribbleBuffer: buffer, revision)
             }
-        }
-        let isInside = topLeftPlace.map { place in CGRect(origin: .zero, size: bounds.size).contains(place) } ?? true
-        let point = topLeftPlace.map { place in NormalizedPoint(imagePoint: place, in: bounds.size).verticallyFlipped() }
-        let found = isInside ? seen.map { seen in (seen: seen, parts: point.map(seen.instanceAtPoint)?.intersection(seen.allInstances) ?? seen.allInstances) } : nil
-        return try found.flatMap { found throws(RenderingError) in
-            let mask = try found.parts.isEmpty ? nil : RenderingError.bridging(as: refusal) { try found.seen.generateScaledMask(for: found.parts, scaledToImageFrom: handler) }
-            return try mask.map { mask throws(RenderingError) in try coverage(of: CIImage(cvPixelBuffer: mask, options: [.colorSpace: NSNull()])) }
+        switch seed {
+        case let seed?:
+            let image = try SegmentationImage(picture, longestSide: longestSide, within: memory)
+            (request, input) = (seed, image)
+        case nil: return nil
         }
     }
 
-    private func coverage(of mask: CIImage) throws(RenderingError) -> RasterRevision {
-        let (gray, red) = (CIFilter.colorMatrix(), CIVector(x: 1, y: 0, z: 0, w: 0))
-        (gray.inputImage, gray.rVector, gray.gVector, gray.bVector) = (mask, red, red, red)
+    public var qualityLevel: GenerateIterativeSegmentationRequest.QualityLevel {
+        get { request.qualityLevel }
+        set { request.qualityLevel = newValue }
+    }
+
+    public var assetStatus: DownloadableAssetsRequestStatus { get async { await request.assetStatus } }
+
+    public mutating func downloadAssets(progress: consuming Subprogress? = nil) async throws(RenderingError) {
+        try RenderingError.checkCancellation()
+        do {
+            switch consume progress {
+            case let progress?: try await request.downloadAssets(progress: progress)
+            case nil: try await request.downloadAssets()
+            }
+        } catch { throw .segmentation(error) }
+        try RenderingError.checkCancellation()
+    }
+
+    public mutating func refine(_ refinement: Refinement, at topLeftPlace: CGPoint) throws(RenderingError) {
+        try RenderingError.checkCancellation()
+        let point = try RenderingError.require(input.bounds.size.selection(at: topLeftPlace), or: .unmet(.region))
+        do {
+            switch refinement {
+            case .include: try request.addIncludedPoint(point)
+            case .exclude: try request.addExcludedPoint(point)
+            }
+        } catch { throw .segmentation(error) }
+    }
+
+    @concurrent public mutating func mask() async throws(RenderingError) -> CVReadOnlyPixelBuffer? {
+        try RenderingError.checkCancellation()
+        let status = await assetStatus
+        try RenderingError.checkCancellation()
+        switch status {
+        case .ready: return try await input.mask { [request] handler in try await handler.perform(request)?.pixelBuffer }
+        case .error(let error): throw .segmentation(error)
+        case .notReady, .downloading: throw .unmet(.requiredInput)
+        @unknown default: throw .unmet(.requiredInput)
+        }
+    }
+
+    @concurrent public mutating func matte() async throws(RenderingError) -> RasterRevision? { try await mask()?.matte(in: input.bounds) }
+}
+
+private struct SegmentationImage: Sendable {
+    let bounds: CGRect
+    private let handler: ImageRequestHandler
+    private let memory: PixelBudget
+    private let share: Int
+
+    init(_ picture: RasterRevision, longestSide: Int, within memory: PixelBudget) throws(RenderingError) {
+        let (image, width, height) = try picture.image().fitted(longestSide: longestSide)
+        share = try memory.admit(width: width, height: height, bytesPerPixel: picture.layout.bytesPerPixel + MemoryLayout<Float>.stride)
+        (bounds, handler, self.memory) = (picture.bounds, ImageRequestHandler(image), memory)
+    }
+
+    func mask(_ perform: (ImageRequestHandler) async throws(any Error) -> CVReadOnlyPixelBuffer?) async throws(RenderingError) -> CVReadOnlyPixelBuffer? {
+        try await memory.holding(share) { () async throws(RenderingError) in
+            let result = try await Result { try await perform(handler) }.mapError(RenderingError.segmentation).get()
+            try RenderingError.checkCancellation()
+            return result
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CVReadOnlyPixelBuffer {
+    fileprivate func matte(in bounds: CGRect) throws(RenderingError) -> RasterRevision {
+        let gray = CIFilter.colorMatrix()
+        gray.inputImage = withUnsafeBuffer { CIImage(cvPixelBuffer: $0, options: [.colorSpace: NSNull()]) }
+        let red = CIVector(x: 1, y: 0, z: 0, w: 0)
+        (gray.rVector, gray.gVector, gray.bVector) = (red, red, red)
         let image = try RenderingError.require(gray.outputImage, or: .renderFailed(nil)).placed(in: bounds, fit: .stretched)
         return try RasterRevision(image, layout: BitmapLayout(.byte, isGray: true), colorSpace: CGColorSpace(name: CGColorSpace.linearGray))
+    }
+}
+
+extension RasterRevision {
+    @concurrent public func matte(
+        of subject: PictureSubject = .foreground, at topLeftPlace: CGPoint? = nil, longestSide: Int = PictureWindows.side, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> RasterRevision? {
+        try RenderingError.checkCancellation()
+        let point = topLeftPlace.flatMap { place in bounds.size.selection(at: place) }
+        let input = try topLeftPlace == nil || point != nil ? SegmentationImage(self, longestSide: longestSide, within: memory) : nil
+        let buffer = try await input?.mask { handler in
+            let seen =
+                switch subject {
+                case .foreground: try await handler.perform(GenerateForegroundInstanceMaskRequest())
+                case .people: try await handler.perform(GeneratePersonInstanceMaskRequest())
+                }
+            try RenderingError.checkCancellation()
+            return try seen.flatMap { observation in
+                let parts = point.map(observation.instanceAtPoint)?.intersection(observation.allInstances) ?? observation.allInstances
+                return try parts.isEmpty ? nil : CVReadOnlyPixelBuffer(unsafeBuffer: observation.generateScaledMask(for: parts, scaledToImageFrom: handler))
+            }
+        }
+        return try buffer?.matte(in: bounds)
+    }
+}
+
+extension CGSize {
+    fileprivate func selection(at place: CGPoint) -> NormalizedPoint? { CGRect(origin: .zero, size: self).contains(place) ? NormalizedPoint(imagePoint: place, in: self).verticallyFlipped() : nil }
+
+    fileprivate func selection(in box: CGRect) -> NormalizedRect? {
+        let region = box.hasFinitePixels ? box.intersection(CGRect(origin: .zero, size: self)) : .null
+        return region.hasFinitePixels ? NormalizedRect(imageRect: region, in: self).verticallyFlipped() : nil
+    }
+}
+
+extension RenderingError {
+    fileprivate static func segmentation(_ error: any Error) -> Self {
+        switch error {
+        case is CancellationError, VisionError.requestCancelled: .cancelled
+        case let failure as Self: failure
+        default: Task.isCancelled ? .cancelled : .renderFailed(error as NSError)
+        }
     }
 }
 
@@ -57,19 +178,21 @@ extension Renderer {
         of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair, longestSide: Int = PictureWindows.side / 2,
         within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> RasterRevision {
+        try RenderingError.checkCancellation()
+        try RenderingError.require(longestSide > 0, .parameters)
         let queue = try imageContext(color: PixelContract(keeping: picture.layout))
         let (_, width, height) = try picture.bounds.finitePixelExtent()
         let size = SIMD2(width, height)
         let working = queue.colorContract.workingLayout.bytesPerPixel
         let output = try memory.admit(width: width, height: height, bytesPerPixel: working)
         let limit = device.maximumTexture2DExtent
-        try RenderingError.require(longestSide > 0, .parameters)
         let halvings = PictureWindows.halvings(of: size, fitting: min(longestSide, limit))
         let maskBytes = queue.colorContract.pixelFormat(for: .mask).layout.block.bytes
         let reading = working + maskBytes
-        let drawing = reading + working * (scene == nil ? 1 : 2)
+        let inputsPerPixel = reading + (scene == nil ? 0 : working)
         let room = memory.bytes - output
-        let tiled = size.max() > limit || width * height > min(PictureWindows.atOnce, room / drawing)
+        let tiled = size.max() > limit || width * height > min(PictureWindows.atOnce, room / inputsPerPixel)
+        let drawing = inputsPerPixel + (tiled ? working : 0)
         let coarse = PictureWindows.halved(size, by: halvings)
         let standing = try tiled ? memory.admit(width: coarse.x, height: coarse.y, bytesPerPixel: ForegroundWindows.bytesPerPixel) : 0
         func windows(gathering: Bool) throws(RenderingError) -> [PictureWindows.Window] {
@@ -90,54 +213,61 @@ extension Renderer {
                 try queue.makeTexture(width: extent.x, height: extent.y, pixelFormat: format)
             }
         let whole = try size.max() <= limit ? queue.makeTexture(width: size.x, height: size.y) : nil
-        let mask = matte.image().placed(in: picture.bounds, fit: .stretched)
-        let backdrop = scene?.image().placed(in: picture.bounds, fit: .covering)
-        func area(_ region: MTLRegion) -> CGRect {
-            CGRect(
-                x: picture.bounds.minX + CGFloat(region.origin.x), y: picture.bounds.maxY - CGFloat(region.origin.y + region.size.height), width: CGFloat(region.size.width),
-                height: CGFloat(region.size.height))
-        }
-        func read(_ image: CIImage, in window: PictureWindows.Window, role: ColorRole = .working) async throws(RenderingError) -> any MTLTexture {
-            let texture = try queue.makeTexture(width: window.size.x, height: window.size.y, role: role)
-            try await queue.render(image, to: texture, bounds: area(window.drawn), role: role)
+        let mask = matte.bounds == picture.bounds ? nil : matte.image().placed(in: picture.bounds, fit: .stretched)
+        let backdrop = scene.flatMap { scene in scene.bounds == picture.bounds ? nil : scene.image().placed(in: picture.bounds, fit: .covering) }
+        @Sendable func area(_ region: MTLRegion) -> CGRect { picture.bounds.selecting(CGRect(x: region.origin.x, y: region.origin.y, width: region.size.width, height: region.size.height)) }
+        @Sendable func read(_ picture: RasterRevision, aligned: CIImage? = nil, in extent: CGRect, role: ColorRole = .working) async throws(RenderingError) -> any MTLTexture {
+            let texture = try queue.makeTexture(width: Int(extent.width), height: Int(extent.height), role: role)
+            try await queue.render(aligned ?? picture.rendered(in: extent), to: texture, bounds: extent, holding: grant) { destination throws(RenderingError) in
+                try queue.colorContract.configureDestination(destination, for: role)
+            }
             return texture
         }
-        func inputs(_ window: PictureWindows.Window) async throws(RenderingError) -> (any MTLTexture, any MTLTexture) {
-            (try await read(picture.rendered(in: area(window.drawn)), in: window), try await read(mask, in: window, role: .mask))
+        @Sendable func inputs(in extent: CGRect) async throws(RenderingError) -> (any MTLTexture, any MTLTexture) {
+            try RenderingError.checkCancellation()
+            return (try await read(picture, in: extent), try await read(matte, aligned: mask, in: extent, role: .mask))
         }
         try await gathers.async.forEach { window async throws(RenderingError) in
-            let (source, coverage) = try await inputs(window)
-            _ = try await queue.ring.submit { graph throws(RenderingError) in try parts?.gather(foreground, of: source, matte: coverage, over: window, into: &graph) }.completion()
+            let (source, coverage) = try await inputs(in: area(window.drawn))
+            try RenderingError.checkCancellation()
+            _ = try await queue.ring.submit { graph throws(RenderingError) in
+                graph.retain(object: grant)
+                try parts?.gather(foreground, of: source, matte: coverage, over: window, into: &graph)
+            }.completion()
         }
-        func readback(_ output: any MTLTexture, in window: PictureWindows.Window) async throws(RenderingError) -> CIImage {
+        @Sendable func draw(_ window: PictureWindows.Window) async throws(RenderingError) -> CIImage? {
             let drawn = area(window.drawn)
-            let shown = area(MTLRegion(origin: window.place, size: window.shown.size))
-            let image = try queue.picture(rendered: output).image().transformed(by: CGAffineTransform(translationX: drawn.minX, y: drawn.minY))
-            let held = try await queue.createCGImage(from: image, bounds: shown, within: memory, holding: grant)
-            return CIImage(cgImage: held).transformed(by: CGAffineTransform(translationX: shown.minX, y: shown.minY))
-        }
-        var regions: [CIImage] = []
-        try await draws.async.forEach { window async throws(RenderingError) in
-            let (source, coverage) = try await inputs(window)
+            let (source, coverage) = try await inputs(in: drawn)
             let behind: (any MTLTexture)? =
-                switch backdrop {
-                case let backdrop?: try await read(backdrop, in: window)
+                switch scene {
+                case let scene?: try await read(scene, aligned: backdrop, in: drawn)
                 case nil: nil
                 }
-            let output = try queue.makeTexture(width: window.size.x, height: window.size.y)
+            try RenderingError.checkCancellation()
+            let output = try tiled ? queue.makeTexture(width: window.size.x, height: window.size.y) : RenderingError.require(whole, or: .unmet(.requiredInput))
             _ = try await queue.ring.submit { graph throws(RenderingError) in
+                graph.retain(object: grant)
                 switch parts {
-                case let parts?: try parts.draw(foreground, of: source, matte: coverage, before: behind, from: window.origin, to: output, into: &graph)
+                case let parts?:
+                    try parts.draw(foreground, of: source, matte: coverage, before: behind, from: window.origin, to: output, into: &graph)
+                    try graph.encode(whole.map { whole in [Pass.copy(from: output, region: window.shown, to: whole, at: window.place)] } ?? [])
                 case nil: try graph.encode(foreground.plan(of: source, matte: coverage, before: behind, into: [behind == nil ? .cutout : .composed: output]))
                 }
-                try graph.encode(whole.map { whole in [Pass.copy(from: output, region: window.shown, to: whole, at: window.place)] } ?? [])
             }.completion()
-            let tile = whole == nil ? try await readback(output, in: window) : nil
-            tile.map { tile in regions.append(tile) }
+            switch whole {
+            case .some: return nil
+            case nil:
+                let shown = area(MTLRegion(origin: window.place, size: window.shown.size))
+                let image = try queue.picture(rendered: output).image().transformed(by: CGAffineTransform(translationX: drawn.minX, y: drawn.minY))
+                let held = try await queue.createCGImage(from: image, bounds: shown, within: memory, holding: grant)
+                return CIImage(cgImage: held).transformed(by: CGAffineTransform(translationX: shown.minX, y: shown.minY))
+            }
         }
-        let result = try whole.map { whole throws(RenderingError) in
-            try queue.picture(rendered: whole).image().transformed(by: CGAffineTransform(translationX: picture.bounds.minX, y: picture.bounds.minY))
+        let regions = try await RenderingError.bridging(as: RenderingError.renderFailed) { try await Array(draws.async.compactMap(draw)) }
+        try RenderingError.checkCancellation()
+        let result = try whole.map { texture throws(RenderingError) in
+            try queue.picture(rendered: texture).image().transformed(by: CGAffineTransform(translationX: picture.bounds.minX, y: picture.bounds.minY))
         }
-        return try picture.edited { _ in result ?? CIImage.composite(regions[...]) }
+        return try picture.replacing(with: result ?? CIImage.composite(regions[...]))
     }
 }

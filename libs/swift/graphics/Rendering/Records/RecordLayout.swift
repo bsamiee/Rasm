@@ -39,7 +39,7 @@ public struct RecordLayout: Equatable, Sendable {
         let place: Range<Int>
         let values: ClosedRange<Int128>
 
-        fileprivate func holds(in record: RawSpan) -> Bool { values.contains(Field.whole(in: record, at: place, isSigned: values.lowerBound < 0)) }
+        fileprivate func holds(in record: RawSpan, selecting word: Int128? = nil) -> Bool { values.contains(word ?? Field.whole(in: record, at: place, isSigned: values.lowerBound < 0)) }
     }
 
     struct Group: Hashable, Sendable {
@@ -118,9 +118,10 @@ public struct RecordLayout: Equatable, Sendable {
 
         func holds(_ other: Self, at place: Int) -> Bool {
             switch (scalar, other.scalar) {
-            case (.real, .real), (.integer, .integer): (offset, length) == (place, other.length)
-            case (_, .sampler), (_, .allocation), (_, .address): (offset, length) == (place, MemoryLayout<UInt64>.size) && scalar != .real && scalar != .opaque && scalar != .unreflected
-            case (_, .opaque), (_, .unreflected): true
+            case (.real, .real), (.integer, .integer), (.opaque, .opaque), (.integer, .opaque), (.integer, .sampler), (.integer, .allocation), (.integer, .address), (.allocation, .sampler),
+                (.allocation, .allocation), (.sampler, .sampler), (.address, .address), (.address, .allocation):
+                (offset, length) == (place, other.length)
+            case (_, .unreflected): offset == place
             default: false
             }
         }
@@ -137,54 +138,77 @@ public struct RecordLayout: Equatable, Sendable {
         }
 
         fileprivate static func whole(in record: RawSpan, at place: Range<Int>, isSigned: Bool) -> Int128 {
-            let offset = place.lowerBound
-            return switch (isSigned, place.count) {
-            case (true, 1): Int128(record.load(fromByteOffset: offset, as: Int8.self))
-            case (true, 2): Int128(record.load(fromByteOffset: offset, as: Int16.self))
-            case (true, 4): Int128(record.load(fromByteOffset: offset, as: Int32.self))
-            case (true, _): Int128(record.load(fromByteOffset: offset, as: Int64.self))
-            case (false, 1): Int128(record.load(fromByteOffset: offset, as: UInt8.self))
-            case (false, 2): Int128(record.load(fromByteOffset: offset, as: UInt16.self))
-            case (false, 4): Int128(record.load(fromByteOffset: offset, as: UInt32.self))
-            case (false, _): Int128(record.load(fromByteOffset: offset, as: UInt64.self))
+            func load<Word: FixedWidthInteger & SignedInteger & ConvertibleFromBytes>(_: Word.Type) -> Int128 where Word.Magnitude: ConvertibleFromBytes {
+                isSigned ? Int128(record.load(fromByteOffset: place.lowerBound, as: Word.self)) : Int128(record.load(fromByteOffset: place.lowerBound, as: Word.Magnitude.self))
+            }
+            return switch place.count {
+            case 1: load(Int8.self)
+            case 2: load(Int16.self)
+            case 4: load(Int32.self)
+            default: load(Int64.self)
             }
         }
 
-        func store(_ value: JSONValue, in record: inout MutableRawSpan) {
-            switch (scalar, length) {
-            case (.real, 2): record.storeBytes(of: Float16(value.double ?? 0), toByteOffset: offset, as: Float16.self)
-            case (.real, 4): record.storeBytes(of: Float(value.double ?? 0), toByteOffset: offset, as: Float.self)
-            case (.real, _): record.storeBytes(of: value.double ?? 0, toByteOffset: offset, as: Double.self)
-            case (_, 1): record.storeBytes(of: UInt8(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt8.self)
-            case (_, 2): record.storeBytes(of: UInt16(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt16.self)
-            case (_, 4): record.storeBytes(of: UInt32(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt32.self)
-            case (_, _): record.storeBytes(of: UInt64(truncatingIfNeeded: value.whole ?? 0), toByteOffset: offset, as: UInt64.self)
+        func store(_ value: JSONValue, in record: inout MutableRawSpan, at place: @autoclosure () -> String? = nil, row: Int? = nil) -> RenderingError.Refusal? {
+            func write<Number: BitwiseCopyable & ConvertibleToBytes>(_ number: Number?) -> Bool {
+                switch number {
+                case let number? where offset >= 0 && offset <= record.byteCount - MemoryLayout<Number>.size:
+                    record.storeBytes(of: number, toByteOffset: offset, as: Number.self)
+                    return true
+                default: return false
+                }
             }
+            func real<Number: BinaryFloatingPoint & BitwiseCopyable & ConvertibleToBytes>(_: Number.Type) -> Bool {
+                let source: Double? =
+                    switch value {
+                    case .number(let number): number
+                    default: Double(exactly: value)
+                    }
+                return write(
+                    source.flatMap { input in
+                        let number = Number(input)
+                        return input.isFinite == number.isFinite ? number : nil
+                    })
+            }
+            func whole<Word: FixedWidthInteger & SignedInteger & FullyInhabited>(_: Word.Type, within limits: ClosedRange<Int128>) -> Bool where Word.Magnitude: FullyInhabited {
+                func converted<Number: FixedWidthInteger>(_ type: Number.Type) -> Number? { value.whole(as: type).flatMap { limits.contains(Int128($0)) ? $0 : nil } }
+                return limits.lowerBound < 0 ? write(converted(Word.self)) : write(converted(Word.Magnitude.self))
+            }
+            let written =
+                switch (scalar, length) {
+                case (.real, 2): real(Float16.self)
+                case (.real, 4): real(Float.self)
+                case (.real, 8): real(Double.self)
+                case (.integer(let limits), 1): whole(Int8.self, within: limits)
+                case (.integer(let limits), 2): whole(Int16.self, within: limits)
+                case (.integer(let limits), 4): whole(Int32.self, within: limits)
+                case (.integer(let limits), 8): whole(Int64.self, within: limits)
+                default: false
+                }
+            func refusal(at path: String) -> RenderingError.Refusal { .init(.unfit, at: path, row: row, stating: "\(path) cannot represent \(value.text)") }
+            return written ? nil : refusal(at: place() ?? name)
         }
 
         func stated(in record: RawSpan, from start: Int = 0) -> JSONValue {
-            let value = value(in: record, from: start)
-            return switch (scalar, length, value.double) {
-            case (.real, 2, let number?): .stated(Double(Float16(number).description) ?? number)
-            case (.real, 4, let number?): .stated(Float(number))
-            case (.real, _, let number?): .stated(number)
-            default: cases.stated(value.whole ?? 0, isCombined: parameter?.isCombined == true)
+            switch value(in: record, from: start) {
+            case .number(let number): .stated(number)
+            case .integer(let word): cases.stated(word, isCombined: parameter?.isCombined == true)
+            default: .null
             }
         }
 
-        func value(of stated: JSONValue, at place: String) throws(RenderingError) -> JSONValue {
+        func value(of source: JSONValue, at place: String) throws(RenderingError) -> JSONValue {
+            let combined = parameter?.isCombined == true
             let value: JSONValue? =
                 switch scalar {
-                case .real: stated.stated.flatMap { number in !number.isNaN && stored(number).isFinite == number.isFinite ? .number(number) : nil }
-                case .integer(let bounds) where cases.isEmpty && parameter?.mask == nil: stated.whole.flatMap { number in bounds.contains(number) ? .integer(number) : nil }
-                case .integer(let bounds): .integer(try cases.number(stated, isCombined: parameter?.isCombined == true, at: place, fitting: bounds.contains))
+                case .real: source.stated.flatMap { number in stored(number).isFinite == number.isFinite ? .number(number) : nil }
+                case .integer(let bounds) where cases.isEmpty && !combined: source.listedInteger.flatMap { number in bounds.contains(number) ? .integer(number) : nil }
+                case .integer(let bounds): .integer(try cases.number(source, isCombined: combined, at: place, fitting: bounds.contains))
                 default: nil
                 }
-            let parsed = try RenderingError.require(value, or: .refused(.init(.unfit, at: place, stating: "\(place) cannot represent \(stated.text)")))
-            switch parameter {
-            case let parameter? where parameter.isCombined: try parameter.refusal(of: parsed, at: place).map(RenderingError.refused)?.raise()
-            default: break
-            }
+            let parsed = try RenderingError.require(value, or: .refused(.init(.unfit, at: place, stating: "\(place) cannot represent \(source.text)")))
+            let refusal = combined ? parameter?.refusal(of: parsed, at: place) : nil
+            try refusal.map(RenderingError.refused)?.raise()
             return parsed
         }
 
@@ -209,11 +233,11 @@ public struct RecordLayout: Equatable, Sendable {
             }
             return correction.flatMap { held in
                 var bytes = unsafe record.mutableBytes
-                store(held, in: &bytes)
-                let place = "\(name()).\(self.name)"
-                return switch (scalar, parameter) {
-                case (.integer, let parameter?): parameter.refusal(of: value, at: place, row: row)
-                case _ where value.double?.isNaN == true: .init(.invalid, at: place, row: row, stating: "\(place) is not a number")
+                let place = RecordLayout.joined(name(), self.name)
+                return switch (store(held, in: &bytes, at: place, row: row), value, parameter) {
+                case (let failure?, _, _): failure
+                case (nil, .integer, let parameter?): parameter.refusal(of: value, at: place, row: row)
+                case (nil, .number(let number), _) where number.isNaN: .init(.invalid, at: place, row: row, stating: "\(place) is not a number")
                 default: .init(value, outside: limits, at: place, titled: parameter?.title ?? self.name, row: row)
                 }
             }
@@ -289,7 +313,7 @@ extension RecordLayout {
     }
 
     init(checking members: [Member], size: Int, stride: Int, alignment: Int) throws(RenderingError) {
-        try RenderingError.require(none: members.compactMap { member in member.layout.refusal?.under(member.name) })
+        try members.firstNonNil { member in member.layout.refusal?.under(member.name) }.map(RenderingError.refused)?.raise()
         try RenderingError.require(Set(members.map(\.name)).count == members.count, .repeated, stating: "A record names each member once")
         let isInside = members.allSatisfy { member in !member.name.isEmpty && member.offset >= 0 && member.layout.size > 0 && member.offset <= size - member.layout.size }
         try RenderingError.require(!members.isEmpty && isInside && size <= stride, .unfit, stating: "The members must fit inside the \(size) bytes of their record")
@@ -297,7 +321,10 @@ extension RecordLayout {
         let isApart = ordered.indices.allSatisfy { index in
             let member = ordered[index]
             return ordered[(index + 1)...].prefix { other in other.offset < member.offset + member.layout.size }.allSatisfy { other in
-                member.condition != nil && member.condition?.place == other.condition?.place && member.condition?.values != other.condition?.values
+                switch (member.condition, other.condition) {
+                case (let first?, let second?): first.name == second.name && first.place == second.place && !first.values.overlaps(second.values)
+                default: false
+                }
             }
         }
         try RenderingError.require(isApart, .unfit, stating: "Only mutually exclusive alternatives can share a record member's storage")
@@ -325,12 +352,12 @@ extension RecordLayout {
     }
 
     func field(at offset: Int) -> Field? {
-        let found = lanes(in: offset..<(offset + 1))
+        let found = fields[fields.partitioningIndex { $0.offset >= offset }..<fields.partitioningIndex { $0.offset > offset }]
         return found.count == 1 ? found.first : nil
     }
 
-    func active(in record: RawSpan, among fields: KeyPath<Self, [Field]> = \.fields) -> [Field] {
-        self[keyPath: fields].filter { field in field.conditions.allSatisfy { condition in condition.holds(in: record) } }
+    func active(in record: RawSpan, among fields: KeyPath<Self, [Field]> = \.fields, selecting choices: [String: Int128]? = nil) -> [Field] {
+        self[keyPath: fields].filter { field in field.conditions.allSatisfy { condition in condition.holds(in: record, selecting: choices?[condition.name]) } }
     }
 
     func unused(in record: RawSpan) -> Set<Group> {

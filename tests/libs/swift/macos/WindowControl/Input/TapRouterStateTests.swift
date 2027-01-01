@@ -100,8 +100,7 @@ struct TapRouterStateTests {
     }
 
     private static func dock(_ phase: GesturePhase, at stamp: Int, decided: Int, from sender: UInt64 = sender.id, in state: inout TapRouterState) -> TapRouting {
-        let sample = TapEventSample(
-            kind: DockSwipe.eventType ?? .null, timestamp: .milliseconds(stamp), data: Data([UInt8(stamp)]), dockSwipe: DockSwipe(senderID: sender, motion: .horizontal, phase: phase))
+        let sample = TapEventSample(kind: DockSwipe.eventType, timestamp: .milliseconds(stamp), data: Data([UInt8(stamp)]), dockSwipe: DockSwipe(senderID: sender, motion: .horizontal, phase: phase))
         return state.step(sample, at: .milliseconds(decided), claim: { _ in GestureClaim(tracking: primaryDisplay.uuid, terminal: nil) }).routing
     }
 

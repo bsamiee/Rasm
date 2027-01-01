@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Darwin
 internal import Encoding
 internal import Files
@@ -36,30 +37,29 @@ extension ProcessInstance {
     static func parseInvocation(from area: [UInt8]) throws(Errno) -> Invocation {
         let header = MemoryLayout<Int32>.size
         let alignment = MemoryLayout<user_addr_t>.size
-        let argumentCount = area.count >= header ? Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self)) : -1
+        try Errno.require(area.count > header && area.last == 0, .invalidArgument)
+        let argumentCount = Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self))
         let payload = area.dropFirst(header)
-        switch (argumentCount, payload.firstIndex(of: 0)) {
-        case (1, let end?) where end > payload.startIndex && payload[end...].elementsEqual([0, 0] + payload[..<end] + [0]):
-            return Invocation(arguments: [String(decoding: payload[..<end], as: UTF8.self)], environment: nil)
-        case (let count, let end?) where count >= 0 && end > payload.startIndex && area.last == 0:
-            let pathLength = end - payload.startIndex
-            let start = payload.startIndex + (pathLength / alignment + 1) * alignment
-            let strings = payload.dropFirst(start - payload.startIndex).split(separator: 0, omittingEmptySubsequences: false).dropLast()
-            let alignedZeroes = start <= payload.endIndex && payload[end..<start].allSatisfy { $0 == 0 }
-            switch strings.count {
-            case count... where alignedZeroes:
-                let variables = strings.dropFirst(count)
-                let apple = variables.indices.first { index in
-                    let field = variables[index]
-                    let aligned = (field.startIndex - payload.startIndex).isMultiple(of: alignment)
-                    return aligned && field.starts(with: "pfz=0x".utf8) && variables[index...].dropFirst().prefix(2).contains { $0.starts(with: "stack_guard=".utf8) }
-                }
-                let padding = variables.lastIndex { !$0.isEmpty }.map(variables.index(after:)) ?? variables.startIndex
-                let environment = (apple ?? (padding < variables.endIndex ? padding : nil)).map { end in Environment.variables(variables[..<end]) }
-                return Invocation(arguments: strings.prefix(count).map { argument in String(decoding: argument, as: UTF8.self) }, environment: environment)
-            default: throw .invalidArgument
+        let end = try Errno.require(payload.firstIndex(of: 0), or: .invalidArgument)
+        let path = payload[..<end]
+        try Errno.require(argumentCount >= 0 && !path.isEmpty, .invalidArgument)
+        switch argumentCount {
+        case 1 where payload[end...].dropLast().elementsEqual(chain([0, 0], path)): return Invocation(arguments: [String(decoding: path, as: UTF8.self)], environment: nil)
+        default:
+            let start = end + alignment - path.count % alignment
+            try Errno.require(start <= payload.endIndex && payload[end..<start].allSatisfy { $0 == 0 }, .invalidArgument)
+            let fields = payload[start...].split(separator: 0, maxSplits: argumentCount, omittingEmptySubsequences: false)
+            try Errno.require(fields.count == argumentCount + 1, .invalidArgument)
+            let tail = fields[argumentCount]
+            let records: SplitCollection<ArraySlice<UInt8>> = tail.lazy.split(separator: 0, omittingEmptySubsequences: false)
+            let boundary = records.indices.first { index in
+                let field = records[index]
+                return field.isEmpty
+                    || ((field.startIndex - start).isMultiple(of: alignment) && field.starts(with: "pfz=0x".utf8)
+                        && records[index...].dropFirst().prefix(2).contains { $0.starts(with: "stack_guard=".utf8) })
             }
-        default: throw .invalidArgument
+            return Invocation(
+                arguments: fields.dropLast().map { String(decoding: $0, as: UTF8.self) }, environment: tail.isEmpty ? nil : Environment.variables(records[..<(boundary ?? records.endIndex)]))
         }
     }
 }

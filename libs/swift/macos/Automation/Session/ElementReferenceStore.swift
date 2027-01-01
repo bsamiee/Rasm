@@ -100,20 +100,48 @@ extension ApplicationSession {
         mutating func retire(_ elements: some Collection<AXUIElement>) -> (ids: [ElementID], refs: Set<Int>, owners: Set<Int>) {
             retiredAt = client.currentInstant()
             let ids = discard(elements)
-            let removed = Set(located.filter { handles[$0.value] == nil }.keys)
+            let dead = Set(located.filter { handles[$0.value] == nil }.keys)
+            let removed = dependents(of: dead.union(dead.compactMap { optionOwners[$0]?.control }))
             let owners = Set(removed.map { ref in controls[ref]?.container ?? optionOwners[ref]?.container ?? ref })
             release(removed)
-            removed.forEach { located[$0] = nil }
+            dead.forEach { located[$0] = nil }
             return (ids, removed, owners)
+        }
+
+        private func dependents(of detached: Set<Int>) -> Set<Int> {
+            let parents = controls.compactMapValues(\.control.collection.parent)
+            return detached.union(parents.keys.filter { ref in Swift.sequence(first: ref) { parents[$0] }.prefix(parents.count + 1).contains(where: detached.contains) })
+        }
+
+        mutating func reconcile(_ rows: [Control], in collection: Int, range: Range<Int>, total: Int?) -> (removed: Set<Int>, moved: [Int: Control]) {
+            let received = rows.filter { $0.kind == .row && $0.parent == collection }.keyed(by: \.ref)
+            let positions = Set(received.values.compactMap(\.collection.index))
+            let displaced = controls.values.compactMap { held -> Int? in
+                let row = held.control
+                return switch row.index {
+                case let index?
+                where row.kind == .row && row.parent == collection && range.contains(index) && received[row.ref] == nil && (positions.contains(index) || total.map { index >= $0 } == true): row.ref
+                default: nil
+                }
+            }
+            let moved = received.filter { ref, row in row.index != nil && controls[ref].map { $0.control.index != row.index } == true }
+            moved.forEach { ref, row in controls[ref]?.control = row }
+            switch displaced.nonEmpty {
+            case nil: return ([], moved)
+            case let rows?:
+                let removed = dependents(of: Set(rows))
+                release(removed)
+                return (removed, moved)
+            }
         }
 
         mutating func release(_ closed: Set<Int>) {
             scopes.subtract(closed)
             let refs = closed.union(controls.filter { closed.contains($0.value.container) }.keys)
             let menus = refs.compactMap { controls[$0]?.control.interaction.opens }
-            let options = optionOwners.filter { refs.contains($0.value.control) }.keys
+            let options = optionOwners.filter { refs.contains($0.value.control) || refs.contains($0.value.container) }.keys
             refs.forEach { controls[$0] = nil }
-            optionOwners = optionOwners.filter { !refs.contains($0.key) && !refs.contains($0.value.control) }
+            refs.union(options).forEach { optionOwners[$0] = nil }
             let remaining = scopes.union(controls.keys).union(optionOwners.keys).union(controls.values.compactMap(\.control.interaction.opens))
             refs.union(menus).union(options).subtracting(remaining).forEach { ref in (located[ref], drawn[ref]) = (nil, nil) }
         }
@@ -127,21 +155,32 @@ extension ApplicationSession {
             }
         }
 
-        func matches(_ control: Control, in tree: InterfaceTree, admittingNew: Bool = false) -> Bool {
+        func matches(_ control: Control, in tree: InterfaceTree, container: Int, admittingNew: Bool = false) -> Bool {
             func accepts(_ ref: Int) -> Bool { matches(ref, in: tree, admittingNew: admittingNew) }
             let compatible = controls[control.ref].map { held in
-                held.control.collection.parent == control.collection.parent && control.interaction.opens.map { held.control.interaction.opens == $0 } != false
+                held.container == container && held.control.collection.parent == control.collection.parent && control.interaction.opens.map { held.control.interaction.opens == $0 } != false
             }
-            return compatible != false && accepts(control.ref) && control.collection.parent.map(accepts) != false && control.interaction.opens.map(accepts) != false
-                && (control.interaction.options ?? []).allSatisfy { option in accepts(option.ref) && optionOwners[option.ref].map { $0.control == control.ref } != false }
+            let parent = control.collection.parent.map { ref in accepts(ref) && controls[ref].map { $0.container == container } != false }
+            return (compatible ?? admittingNew) && accepts(control.ref) && parent != false && control.interaction.opens.map(accepts) != false
+                && (control.interaction.options ?? []).allSatisfy { option in accepts(option.ref) && (optionOwners[option.ref].map { $0 == (control.ref, container) } ?? admittingNew) }
         }
 
         mutating func place(_ tree: InterfaceTree, replacing accepted: Set<Int>?) {
-            release(accepted?.intersection(scopes) ?? [])
-            let selected = tree.containers.filter { accepted?.contains($0.ref) ?? matches($0.ref, in: tree) }
+            let selected = tree.containers.filter { container in
+                switch accepted {
+                case let accepted?: accepted.contains(container.ref) && (!container.truncated || !scopes.contains(container.ref))
+                case nil: scopes.contains(container.ref) && matches(container.ref, in: tree)
+                }
+            }
             let placed = Set(selected.map(\.ref))
+            switch accepted {
+            case .some where !placed.isDisjoint(with: scopes): release(placed.intersection(scopes))
+            default: break
+            }
             scopes.formUnion(placed)
-            let incoming = selected.flatMap { container in container.controls.filter { accepted != nil || matches($0, in: tree, admittingNew: true) }.map { (control: $0, container: container.ref) } }
+            let incoming = selected.flatMap { container in
+                container.controls.filter { accepted != nil || matches($0, in: tree, container: container.ref, admittingNew: true) }.map { (control: $0, container: container.ref) }
+            }
             controls.merge(incoming.map { ($0.control.ref, $0) }) { held, _ in held }
             let options = incoming.flatMap { held in (held.control.interaction.options ?? []).map { ($0.ref, (control: held.control.ref, container: held.container)) } }
             optionOwners.merge(options) { held, _ in held }
@@ -163,6 +202,18 @@ extension ApplicationSession {
             switch ref {
             case table.locators.indices: table.locators[ref]
             default: nil
+            }
+        }
+
+        func liveReference(for locator: Locator) -> Int? {
+            let exact = locators.firstIndex(of: locator)
+            switch exact {
+            case let ref? where located[ref] != nil || drawn[ref] != nil: return ref
+            case _ where locator.steps.contains(where: \.hasDocument) && locator == locator.stored:
+                let table = locators
+                let matches = Array(chain(located.keys, drawn.keys).lazy.filter { table[$0].stored == locator }.prefix(2))
+                return matches.count == 1 ? matches.first : nil
+            default: return nil
             }
         }
 
@@ -282,7 +333,7 @@ struct LocatorTable: ~Copyable {
         var kept: (locators: OrderedSet<Locator>, count: Int, bytes: Int64) = ([], 0, 0)
         file = Result { () throws(AutomationError) -> OwnedFileDescriptor in
             let owned = try AutomationError.catching { () throws(any Error) -> OwnedFileDescriptor in
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try url.deletingLastPathComponent().createDirectory()
                 return OwnedFileDescriptor(try FileDescriptor.open(url.localPath, .readWrite, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
             }
             kept = try owned.descriptor.withLock(.shared) { () throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) in
@@ -339,8 +390,8 @@ struct LocatorTable: ~Copyable {
     private static func adopting(_ suffix: Data, into known: OrderedSet<Locator>, from start: Int) throws(AutomationError) -> (locators: OrderedSet<Locator>, count: Int, bytes: Int64) {
         let decoder = JSONDecoder()
         let lines = suffix.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).dropLast()
-        let decoded = lines.lazy.map { line in try? Locator(steps: decoder.decode([Locator.Step].self, from: line)) }
-        let records: [Locator] = Array(decoded.prefix { $0 != nil }.compactMap(\.self))
+        let decoded = lines.lazy.map { line in Result { try Locator(steps: decoder.decode([Locator.Step].self, from: line)) } }
+        let records = try AutomationError.catching { try decoded.prefix { !($0.failure is DecodingError) }.map { try $0.get() } }
         let merged = known.union(records)
         try AutomationError.require(merged[start...].starts(with: records), .system(.resourceBusy))
         let consumed = lines.prefix(records.count).last.map { line in line.endIndex + 1 - suffix.startIndex } ?? 0
@@ -376,14 +427,5 @@ struct ReferenceSlots<Handle: Hashable & Sendable, Peer: Equatable & Sendable>: 
         case let slot?: references[slot] = nil
         case nil: ()
         }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension FileDescriptor {
-    func withLock<Value>(_ kind: LockKind, _ body: () throws(AutomationError) -> Value) throws(AutomationError) -> Value {
-        try AutomationError.require(AutomationError.catching(tryLock(kind), as: AutomationError.system), .system(.wouldBlock))
-        return try AutomationError.withCleanup(body) { () throws(AutomationError) in try AutomationError.catching(unlock(), as: AutomationError.system) }
     }
 }

@@ -26,44 +26,43 @@ extension Collection<Display> {
     public subscript(id id: Display.ID) -> Display? { first { display in display.id == id } }
     public subscript(uuid uuid: UUID) -> Display? { first { display in display.uuid == uuid } }
 
-    // --- [HOLDING]
+    // --- [HOLDING] ---------------------------------------------------------------------
 
     public func display(chosen id: Display.ID?, during session: LoginSession) -> Display? { session.locked ? first(where: \.isMain) : id.flatMap { id in self[id: id] } }
 
     public func display(at point: CGPoint, leaving previous: Display.ID? = nil, moving velocity: CGVector = .zero) -> Display? {
         let velocity = velocity.finiteOrZero
-        func ranked(_ display: Display) -> (display: Display, rank: (Int, Int, CGFloat, Int, Int, CGDirectDisplayID)) {
+        func ranked(_ display: Display) -> (display: Display, rank: (Int, Int, CGFloat, Int, Int, Display.ID)) {
             let bounds = display.bounds
-            let x: CGFloat = point.x == bounds.minX ? -1 : point.x == bounds.maxX ? 1 : 0
-            let y: CGFloat = point.y == bounds.minY ? -1 : point.y == bounds.maxY ? 1 : 0
-            let departure = velocity.dx * x + velocity.dy * y
-            let interior = x == 0 && y == 0 ? 1 : 0
-            let continuity = display.id == previous ? 1 : 0
-            return (display, (interior, continuity, departure, bounds.contains(point) ? 1 : 0, display.isMain ? 1 : 0, ~display.id.rawValue))
+            let x: CGFloat = point.x == bounds.minX ? 1 : point.x == bounds.maxX ? -1 : 0
+            let y: CGFloat = point.y == bounds.minY ? 1 : point.y == bounds.maxY ? -1 : 0
+            let arrival = velocity.dx * x + velocity.dy * y
+            let boundary = x == 0 && y == 0 ? 0 : 1
+            let changed = display.id == previous ? 0 : 1
+            return (display, (boundary, changed, arrival, bounds.contains(point) ? 0 : 1, display.isMain ? 0 : 1, display.id))
         }
         let candidates = usable.filter { point.clamped(to: $0.bounds) == point }
-        let scored = candidates.map(ranked)
-        return scored.max { lhs, rhs in lhs.rank < rhs.rank }?.display
+        return candidates.map(ranked).min { lhs, rhs in lhs.rank < rhs.rank }?.display
     }
 
-    public func display(holding frame: CGRect, preferring preferred: Display.ID? = nil) -> Display? { holder(of: frame, preferring: preferred)?.display }
+    public func display(holding frame: CGRect, preferring preferred: Display.ID? = nil) -> Display? { frame.isFiniteNonEmpty ? holder(of: frame, preferring: preferred, minimumShare: 0) : nil }
 
     public func home(of frame: CGRect, minimumShare: Double = 0.5) -> Display? {
-        frame.isFiniteNonEmpty
-            ? holder(of: frame).flatMap { holder in holder.rank.area > frame.width * frame.height * minimumShare ? holder.display : nil } ?? usable.first(where: \.isMain)
-                ?? usable.arranged(.rows, by: \.bounds).first : nil
+        frame.isFiniteNonEmpty ? holder(of: frame, preferring: nil, minimumShare: minimumShare) ?? usable.first(where: \.isMain) ?? usable.arranged(.rows, by: \.bounds).first : nil
     }
 
-    private func holder(of frame: CGRect, preferring preferred: Display.ID? = nil) -> (display: Display, rank: (area: Double, Int, Int, CGDirectDisplayID))? {
-        frame.isFiniteNonEmpty
-            ? usable.compactMap { display in
-                frame.overlapArea(with: display.bounds).flatMap { area in
-                    area > 0 ? (display: display, rank: (area: area, display.id == preferred ? 1 : 0, display.isMain ? 1 : 0, ~display.id.rawValue)) : nil
-                }
-            }.max { lhs, rhs in lhs.rank < rhs.rank } : nil
+    private func holder(of frame: CGRect, preferring preferred: Display.ID?, minimumShare: Double) -> Display? {
+        usable.compactMap { display -> (display: Display, rank: (Int, CGFloat, Int, Int, Display.ID))? in
+            let overlap = frame.intersection(display.bounds)
+            let area = overlap.areaMagnitude
+            let qualifies = minimumShare <= 0 || (overlap.width / frame.width) * (overlap.height / frame.height) > minimumShare
+            let changed = display.id == preferred ? 0 : 1
+            let secondary = display.isMain ? 0 : 1
+            return area.significand > 0 && qualifies ? (display, (-area.exponent, -area.significand, changed, secondary, display.id)) : nil
+        }.min { lhs, rhs in lhs.rank < rhs.rank }?.display
     }
 
-    // --- [STEPPING]
+    // --- [STEPPING] --------------------------------------------------------------------
 
     public func display(_ selector: DisplaySelector, from origin: Display.ID, order: DisplaySelector.Order = .clockwise, wraps: Bool = true, minimumAlignment: Double? = nil) -> Display? {
         switch selector {
@@ -71,8 +70,7 @@ extension Collection<Display> {
         case .index(let slot) where slot > 0: return usable.arranged(.rows, by: \.bounds).element(at: slot - 1)
         case .index: return nil
         case .next, .previous:
-            let usable = Array(self.usable)
-            let ring = usable.arranged(usable.count > 2 ? order : .rows, by: \.bounds)
+            let ring = usable.arranged(order == .clockwise && !usable.dropFirst(2).isEmpty ? .clockwise : .rows, by: \.bounds)
             let forward = selector == .next
             return ring.firstIndex { $0.id == origin }.flatMap { index in ring.element(at: index + (forward ? 1 : -1)) ?? (wraps ? (forward ? ring.first : ring.last) : nil) }
         }

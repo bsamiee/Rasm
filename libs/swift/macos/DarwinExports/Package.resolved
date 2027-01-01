@@ -1,5 +1,5 @@
 {
-  "originHash" : "54e7c118bcdb2cad78abdf3cdf7fb82d8047ffb0e13d9d38b9c627a8f23c31a9",
+  "originHash" : "3403634e9f347e92b84d44711fb53c68cc6a7d3093b36df16e9f9474e6d8a372",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",
       "state" : {
-        "revision" : "7653e0fd5fedeac1951de8059ca891396f8b808c",
-        "version" : "2.11.1"
+        "revision" : "436ee087635f9632a2337e3f8ad0d91a6daeff65",
+        "version" : "2.11.2"
       }
     },
     {
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "87e50f483c54e6efd60e885f7f5aa946cee68023",
         "version" : "1.2.1"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     },
     {

@@ -47,7 +47,9 @@ public import SwiftUI
             hasher.combine(dash)
         }
 
-        fileprivate func stroke(on direction: Axis.Set, hairline: CGFloat) -> StrokeStyle? { axes.contains(direction) ? StrokeStyle(lineWidth: hairline * widthMultiplier, dash: dash) : nil }
+        func stroke(on direction: Axis.Set, hairline: CGFloat) -> StrokeStyle? {
+            axes.contains(direction) ? StrokeStyle(lineWidth: hairline * widthMultiplier, dash: dash.filter { $0.isFinite && $0 > 0 }) : nil
+        }
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Labels: Hashable, Sendable {
@@ -84,11 +86,12 @@ public import SwiftUI
         public var height: CGFloat = 540
         public var scale: CGFloat = 2
         public var dynamicRange: Image.DynamicRange? = .standard
+        public var colorMode: ColorRenderingMode? = nil
+        public var isOpaque: Bool = false
+        public var maximumBitmapBytes: Int? = nil
         public var showsMenu: Bool = true
 
-        var isRenderable: Bool {
-            [width, height, scale].allSatisfy { $0.isFinite && $0 > 0 } && (width * scale).rounded(.up) * (height * scale).rounded(.up) < CGFloat(Int.max / MemoryLayout<SIMD4<Float>>.stride)
-        }
+        var isRenderable: Bool { [width, height, scale].allSatisfy { $0.isFinite && $0 > 0 } && (width * scale).isFinite && (height * scale).isFinite }
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Inspection: Hashable, Sendable {
@@ -102,6 +105,7 @@ public import SwiftUI
         public var ringColor: AdaptiveColor?
         public var handleDrag: Drag.Configuration = Drag.Configuration()
         public var handleColor: AdaptiveColor?
+        public var handleFill: AdaptiveColor?
         public var handleCornerRadius: CGFloat?
         public var handlePadding: CGFloat?
         public var lineWidth: CGFloat?
@@ -170,23 +174,37 @@ public import SwiftUI
 }
 
 struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewModifier {
+    enum Ticks {
+        case numbers([Double])
+        case dates([Date])
+        case categories([String])
+        case bands([ChartBand])
+    }
+
     @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.hairlineWidth) private var hairline
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiates
+    @Environment(\.locale) private var locale
+    @Environment(\.displayedCalendar) private var calendar
 
     let series: [Series]
     let category: (Series) -> Category
     var overrides: [Series: Color] = [:]
     var labels: OrderedDictionary<Series, String>?
-    var symbols: [Series: ChartSeriesStyle.Symbol] = [:]
+    var symbols: ((Bool) -> [Series: ChartSeriesStyle.Symbol])?
     var xLabel: ((AxisValue) -> String?)?
     var yLabel: ((AxisValue) -> String?)?
+    var formats: ((Locale, Calendar) -> (((AxisValue) -> String?)?, ((AxisValue) -> String?)?))?
+    var xTicks: Ticks?
+    var yTicks: Ticks?
 
     func body(content: Content) -> some View {
         let styles = palette.chartColors(for: series, overrides: overrides)
         let chart = colored(content, styles: styles).foregroundStyle(styles[0])
-        return yAxis(xAxis(legend(chart, styles: styles))).background(chartStyle.background ?? theme.colors.canvas)
+        let (x, y) = formats?(locale, calendar) ?? (xLabel, yLabel)
+        return yAxis(xAxis(legend(chart, styles: styles), label: x), label: y).background(chartStyle.background ?? theme.colors.canvas)
     }
 
     @ContentBuilder private func colored(_ content: Content, styles: [AdaptiveColor]) -> some View {
@@ -201,26 +219,26 @@ struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewMo
 
     // --- [AXES]
 
-    @ContentBuilder private func xAxis(_ content: some View) -> some View {
+    @ContentBuilder private func xAxis(_ content: some View, label: ((AxisValue) -> String?)?) -> some View {
         switch chartStyle.xAxis {
-        case .automatic where xLabel == nil: content
-        case .automatic, .visible: content.chartXAxis { axis(.horizontal, label: xLabel) }
+        case .automatic where label == nil && xTicks == nil: content
+        case .automatic, .visible: content.chartXAxis { axis(.horizontal, values: xTicks, label: label) }
         case .hidden: content.chartXAxis(.hidden)
         }
     }
 
-    @ContentBuilder private func yAxis(_ content: some View) -> some View {
+    @ContentBuilder private func yAxis(_ content: some View, label: ((AxisValue) -> String?)?) -> some View {
         switch chartStyle.yAxis {
-        case .automatic where yLabel == nil: content
-        case .automatic, .visible: content.chartYAxis { axis(.vertical, label: yLabel) }
+        case .automatic where label == nil && yTicks == nil: content
+        case .automatic, .visible: content.chartYAxis { axis(.vertical, values: yTicks, label: label) }
         case .hidden: content.chartYAxis(.hidden)
         }
     }
 
-    private func axis(_ direction: Axis.Set, label: ((AxisValue) -> String?)?) -> some AxisContent {
+    private func axis(_ direction: Axis.Set, values: Ticks?, label: ((AxisValue) -> String?)?) -> some AxisContent {
         let grid = chartStyle.grid.stroke(on: direction, hairline: hairline)
         let ticks = chartStyle.ticks.stroke(on: direction, hairline: hairline)
-        return AxisMarks { tick in
+        @AxisMarkBuilder func mark(_ tick: AxisValue) -> some AxisMark {
             grid.map { stroke in AxisGridLine(stroke: stroke).foregroundStyle(chartStyle.grid.color ?? theme.colors.borderSubtle) }
             ticks.map { stroke in AxisTick(stroke: stroke).foregroundStyle(chartStyle.ticks.color ?? theme.colors.border) }
             switch (label, label?(tick)) {
@@ -229,13 +247,20 @@ struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewMo
             case (nil, nil): AxisValueLabel().font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
             }
         }
+        return switch values {
+        case .numbers(let places): AxisMarks(values: places, content: mark)
+        case .dates(let dates): AxisMarks(values: dates, content: mark)
+        case .categories(let names): AxisMarks(values: names, content: mark)
+        case .bands(let bands): AxisMarks(values: bands, content: mark)
+        case nil: AxisMarks(content: mark)
+        }
     }
 
     // --- [LEGEND]
 
     @ContentBuilder private func legend(_ content: some View, styles: [AdaptiveColor]) -> some View {
         switch labels {
-        case let labels? where !labels.isEmpty:
+        case let labels? where chartStyle.legend == .visible && !labels.isEmpty || chartStyle.legend == .automatic && labels.count > 1:
             content.chartLegend(position: chartStyle.legendPosition, alignment: chartStyle.alignment(default: .leading)) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: theme.spacing.sm) { entries(labels, styles: styles) }
@@ -249,6 +274,7 @@ struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewMo
 
     private func entries(_ labels: OrderedDictionary<Series, String>, styles: [AdaptiveColor]) -> some View {
         let size = chartStyle.legendIndicatorSize ?? theme.spacing.xs
+        let symbols = symbols?(differentiates) ?? [:]
         return ForEach(zip(series, styles).filter { id, _ in labels[id] != nil }, id: \.0) { id, style in
             HStack(spacing: theme.spacing.xxs) {
                 (symbols[id]?.shape ?? .circle).fill(style).frame(width: size, height: size).accessibilityHidden(true)
@@ -258,42 +284,36 @@ struct ChartAppearance<Series: Hashable, Category: Plottable & Hashable>: ViewMo
     }
 }
 
-private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiatesWithoutColor
-    @Environment(\.chartStyle.legend) private var legend
-    @Environment(\.locale) private var locale
-    @Environment(\.displayedCalendar) private var calendar
-
-    let data: ChartData<Position>
-    let positions: ChartDimension<Position>?
-    let values: ChartDimension<Double>?
-    let positionAxis: Axis
-
-    private var positionLabel: ((AxisValue) -> String?)? {
-        let title = LocalizedStringResource("Value", bundle: .module)
-        let text = SeriesText<Position>(positions: positions ?? .init(title), values: values ?? .init(title), domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
-        func placed(_ place: Double) -> String? { data.position(at: place).flatMap { key in key is any BinaryInteger && place != place.rounded() ? nil : text.position(key) } }
-        return switch (positionAxis, ChartData<Position>.isCategorical, ChartData<Position>.isNumeric) {
-        case (.vertical, false, _): { (tick: AxisValue) in tick.as(ChartBand.self).flatMap(data.position(in:)).map(text.position) }
-        case (.horizontal, _, true): { (tick: AxisValue) in tick.as(Double.self).flatMap(placed) }
-        default: positions?.text == nil ? nil : { (tick: AxisValue) in tick.as(Position.PrimitivePlottable.self).map(text.position) }
-        }
-    }
-
-    func body(content: Content) -> some View {
-        let names = data.names
-        let valueLabel = values?.axisLabel(in: locale)
-        let showsLegend =
-            switch legend {
-            case .automatic: names.count > 1
-            case .visible: true
-            case .hidden: false
+extension ChartAppearance where Series == Int, Category == ChartBand {
+    init<Position: Plottable & Sendable>(
+        for data: ChartData<Position>, positions: ChartDimension<Position>?, values: ChartDimension<Double>?, positionAxis: Axis, positionTicks: [Double]? = nil, valueTicks: [Double]? = nil
+    ) where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+        let vertical = positionAxis == .vertical
+        let places = positionTicks.map { places -> Ticks in
+            switch positionAxis {
+            case _ where ChartData<Position>.isCategorical: .categories(places.compactMap { data.position(at: $0) as? String })
+            case .vertical: .bands(places.compactMap { Int(exactly: $0).map(ChartBand.init) })
+            case .horizontal where ChartData<Position>.isDated: .dates(places.map(Date.init(timeIntervalSinceReferenceDate:)))
+            case .horizontal: .numbers(places)
             }
-        return content.modifier(
-            ChartAppearance(
-                series: data.series.map(\.id), category: ChartBand.init, overrides: data.statedColors, labels: showsLegend ? names : [:],
-                symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor), xLabel: positionAxis == .vertical ? valueLabel : positionLabel,
-                yLabel: positionAxis == .vertical ? positionLabel : valueLabel))
+        }
+        let levels = valueTicks.map(Ticks.numbers)
+        self.init(
+            series: data.series.map(\.id), category: ChartBand.init, overrides: data.statedColors, labels: data.names, symbols: data.symbols(differentiatesWithoutColor:),
+            formats: { locale, calendar in
+                let title = LocalizedStringResource("Value", bundle: .module)
+                let text = SeriesText<Position>(
+                    positions: positions ?? .init(title), values: values ?? .init(title), domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
+                func placed(_ place: Double) -> String? { data.position(at: place).flatMap { key in key is any BinaryInteger && place != place.rounded() ? nil : text.position(key) } }
+                let label: ((AxisValue) -> String?)? =
+                    switch positionAxis {
+                    case .vertical where !ChartData<Position>.isCategorical: { tick in tick.as(ChartBand.self).flatMap(data.position(in:)).map(text.position) }
+                    case .horizontal where ChartData<Position>.isNumeric: { tick in tick.as(Double.self).flatMap(placed) }
+                    default: positions?.text == nil ? nil : { tick in tick.as(Position.PrimitivePlottable.self).map(text.position) }
+                    }
+                let value = values?.axisLabel(in: locale)
+                return vertical ? (value, label) : (label, value)
+            }, xTicks: vertical ? levels : places, yTicks: vertical ? places : levels)
     }
 }
 
@@ -317,7 +337,5 @@ extension View {
 
     public func chartAppearance<Position: Plottable & Sendable>(
         for data: ChartData<Position>, positions: ChartDimension<Position>? = nil, values: ChartDimension<Double>? = nil, style: SeriesPlotStyle = .line()
-    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-        modifier(SeriesAppearance(data: data, positions: positions, values: values, positionAxis: style.positionAxis))
-    }
+    ) -> some View where Position.PrimitivePlottable: Comparable & Hashable & Sendable { modifier(ChartAppearance(for: data, positions: positions, values: values, positionAxis: style.positionAxis)) }
 }

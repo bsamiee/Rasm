@@ -33,9 +33,13 @@ extension Effect {
     func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
     func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool {
-        let parts = (self as? any EffectGroup)?.parts ?? []
-        let isShown = parts.isEmpty ? !(context.reduceTransparency && degradesOnReduceTransparency) : parts.contains { part in part.isEnabled(context: context, budget: budget) }
-        return isShown && budget.permitsShaders && !(self is UnreadEffect)
+        if !budget.permitsShaders || self is UnreadEffect {
+            false
+        } else if let parts = (self as? any EffectGroup)?.parts, !parts.isEmpty {
+            parts.contains { $0.isEnabled(context: context, budget: budget) }
+        } else {
+            !context.reduceTransparency || !degradesOnReduceTransparency
+        }
     }
 }
 
@@ -76,7 +80,7 @@ protocol LayerEffect: ComputeEffect {}
 public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
 
 extension EffectGroup {
-    public var drivers: EffectDriver { EffectDriver(parts.map { part in part.drivers }) }
+    public var drivers: EffectDriver { EffectDriver(parts.lazy.map { $0.drivers }) }
     public var authoredColors: [EffectColor] { parts.flatMap { part in part.authoredColors } }
     public var degradesOnReduceTransparency: Bool { parts.contains { part in part.degradesOnReduceTransparency } }
 
@@ -143,8 +147,8 @@ public enum InlinePass: Sendable {
             } ?? reach
         let offset = samples.capped(to: canvas)
         return switch self {
-        case _ where !reach.isFinite || !paint.isFinite || !offset.isFinite: .unsupported(.samplingExtent)
-        case _ where min(reach.width, reach.height, paint.width, paint.height) < 0: .unsupported(.unmet(.parameters))
+        case _ where !reach.isFinite || !paint.isFinite || !samples.isFinite || !offset.isFinite: .unsupported(.samplingExtent)
+        case _ where min(reach.width, reach.height, paint.width, paint.height, fieldReach ?? 0) < 0: .unsupported(.unmet(.parameters))
         case .distortion(let shader, _, _): .distortion(shader, maxSampleOffset: offset, spread: paint.capped(to: canvas))
         case .layer(let shader, _, _): .layer(shader, maxSampleOffset: offset, spread: paint.capped(to: canvas))
         case .color, .gaussianBlur, .disabled, .awaitingField, .unsupported: self
@@ -175,12 +179,7 @@ public enum EffectPass: Sendable {
 }
 
 extension EffectPass {
-    var isInline: Bool {
-        switch self {
-        case .inline, .draws: true
-        case .surface: false
-        }
-    }
+    var isInline: Bool { placement == nil }
 
     var placement: Placement? {
         switch self {
@@ -203,19 +202,26 @@ extension EffectPass {
 
     func lowered(in frame: EffectFrame) -> (steps: [InlinePass], canvas: CGRect) {
         let whole = frame.canvas ?? frame.bounds
-        let steps: [(EffectFrame) -> InlinePass] =
-            switch self {
-            case .inline(let draw): [{ frame in draw(frame).checked(within: frame.readable) }]
-            case .draws(let draws): draws.steps
-            case .surface: []
-            }
-        let placed = steps.reductions((step: InlinePass.disabled, canvas: whole)) { last, step in
-            let step = frame.isMeasured ? step(frame.over(last.canvas)) : .disabled
-            let (dx, dy) = (-step.spread.width, -step.spread.height)
-            return (step, last.canvas.union(last.canvas.insetBy(dx: dx, dy: dy).intersection(frame.bounds.insetBy(dx: dx, dy: dy))))
+        func covered(_ canvas: CGRect, by pass: InlinePass) -> CGRect {
+            let spread = pass.spread
+            let (dx, dy) = (-spread.width, -spread.height)
+            return spread == .zero ? canvas : canvas.union(canvas.insetBy(dx: dx, dy: dy).intersection(frame.bounds.insetBy(dx: dx, dy: dy)))
         }
-        let shown = placed.dropFirst().map(\.step)
-        return shown.allSatisfy(\.isSettled) ? (shown, placed.last?.canvas ?? whole) : (shown.map { step in step.isSettled ? .disabled : step }, whole)
+        switch self {
+        case .surface: return ([], whole)
+        case .inline(let draw):
+            let step = frame.isMeasured ? draw(frame.over(whole)).checked(within: frame.readable) : .disabled
+            return ([step], covered(whole, by: step))
+        case .draws(let draws):
+            let measured = frame.isMeasured
+            let placed = draws.steps.reductions((step: InlinePass.disabled, canvas: whole)) { last, draw in
+                let step = measured ? draw(frame.over(last.canvas)) : .disabled
+                return (step, covered(last.canvas, by: step))
+            }
+            let settled = placed.allSatisfy(\.step.isSettled)
+            let shown = placed.dropFirst().map { settled || !$0.step.isSettled ? $0.step : .disabled }
+            return (shown, settled ? placed.last?.canvas ?? whole : whole)
+        }
     }
 }
 

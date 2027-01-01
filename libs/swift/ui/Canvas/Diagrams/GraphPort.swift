@@ -69,12 +69,21 @@ public struct GraphPort<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Equ
         self.title = title
     }
 
-    public func connection(to other: Self) -> (source: ID, destination: ID)? {
-        switch (id != other.id, direction.oriented(with: other.direction)) {
-        case (true, true?): (id, other.id)
-        case (true, false?): (other.id, id)
-        default: nil
+    public func connection(to other: Self) -> (source: ID, destination: ID)? { id == other.id ? nil : direction.oriented(with: other.direction).map { $0 ? (id, other.id) : (other.id, id) } }
+
+    static func spaced(_ ports: some Sequence<Self>) -> [(port: Self, fraction: CGFloat)] {
+        Dictionary(grouping: ports, by: \.edge).values.flatMap { group in group.enumerated().map { index, port in (port, port.offsetFraction ?? CGFloat(index + 1) / CGFloat(group.count + 1)) } }
+    }
+
+    func geometry(in bounds: CGRect, layoutDirection: LayoutDirection, fraction: CGFloat? = nil, measurement: GraphPortGeometry? = nil) -> GraphPortGeometry {
+        let side = measurement?.edge ?? edge.physical(in: layoutDirection)
+        var position: CGPoint {
+            let anchor = side.unitPoint
+            let along = fraction ?? offsetFraction ?? (side.isHorizontal ? anchor.y : anchor.x)
+            let (x, y) = side.isHorizontal ? (anchor.x, along) : (along, anchor.y)
+            return CGPoint(x: bounds.minX + bounds.width * x, y: bounds.minY + bounds.height * y)
         }
+        return GraphPortGeometry(center: measurement?.center ?? position, edge: side, unit: tangent ?? measurement?.tangent ?? side.outwardNormal)
     }
 }
 
@@ -83,10 +92,12 @@ public struct GraphPortGeometry: Hashable, Sendable {
     public let edge: Edge
     public let tangent: CGVector
 
-    public init(center: CGPoint, edge: Edge, tangent: CGVector? = nil) {
+    public init(center: CGPoint, edge: Edge, tangent: CGVector? = nil) { self.init(center: center, edge: edge, unit: tangent?.unit ?? edge.outwardNormal) }
+
+    fileprivate init(center: CGPoint, edge: Edge, unit: CGVector) {
         self.center = center
         self.edge = edge
-        self.tangent = tangent?.unit ?? edge.outwardNormal
+        tangent = unit
     }
 
     func matches(_ other: Self, within tolerance: CGFloat) -> Bool {
@@ -95,27 +106,15 @@ public struct GraphPortGeometry: Hashable, Sendable {
 
     func lead(_ distance: CGFloat) -> CGPoint { CGPoint(x: center.x + tangent.dx * distance, y: center.y + tangent.dy * distance) }
 
-    func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge, tangent: tangent) }
-    func carried(from old: CGRect, to new: CGRect) -> Self { offset(by: CGVector(dx: new.minX - old.minX, dy: new.minY - old.minY)) }
-}
+    func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge, unit: tangent) }
 
-extension GraphPortGeometry {
+    func carried(from old: CGRect, to new: CGRect) -> Self { old.origin == new.origin ? self : offset(by: CGVector(dx: new.minX - old.minX, dy: new.minY - old.minY)) }
+
     public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
         ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, measurement: (ID) -> Self? = { _ in nil }
     ) -> [ID: Self] {
-        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
-        let entries: [(ID, Self)] = byEdge.flatMap { physicalEdge, group in
-            let anchor = physicalEdge.unitPoint
-            return group.enumerated().map { index, port in
-                switch measurement(port.id) {
-                case let held?: return (port.id, port.tangent.map { Self(center: held.center, edge: held.edge, tangent: $0) } ?? held)
-                case nil:
-                    let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(group.count + 1))
-                    let (x, y) = physicalEdge.isHorizontal ? (anchor.x, fraction) : (fraction, anchor.y)
-                    let center = CGPoint(x: nodeBounds.minX + nodeBounds.width * x, y: nodeBounds.minY + nodeBounds.height * y)
-                    return (port.id, Self(center: center, edge: physicalEdge, tangent: port.tangent))
-                }
-            }
+        let entries = GraphPort<ID, Kind>.spaced(ports.uniqued(on: \.id)).map { port, fraction in
+            (port.id, port.geometry(in: nodeBounds, layoutDirection: layoutDirection, fraction: fraction, measurement: measurement(port.id)))
         }
         return Dictionary(uniqueKeysWithValues: entries)
     }
@@ -198,9 +197,11 @@ public enum GraphPortActivation<ID: Hashable & Sendable, Kind: Hashable & Sendab
         case (.connection(let pending, _)?, nil): pending.wrappedValue = port
         case (.connection(let pending, _)?, let first?) where first.id == port.id: pending.wrappedValue = nil
         case (.connection(let pending, let connect)?, let first?):
-            first.connection(to: port).map { source, destination in
+            switch first.connection(to: port) {
+            case let pair?:
                 pending.wrappedValue = nil
-                connect(source, destination)
+                connect(pair.source, pair.destination)
+            case nil: ()
             }
         case (nil, _): ()
         }

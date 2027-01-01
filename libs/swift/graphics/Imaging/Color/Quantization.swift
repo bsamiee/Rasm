@@ -14,10 +14,12 @@ extension imaging_error_diffusion {
     public init(_ rows: [[Float]], offset: UInt32, jitter: Float = 0, clustering: Float = 0, seed: UInt32 = 0) throws(RenderingError) {
         let columns = rows.first?.count ?? 0
         self.init()
-        let most = MemoryLayout.size(ofValue: weights) / MemoryLayout<Float>.stride
-        try RenderingError.require(columns <= 16 && offset < 16 && rows.allSatisfy { row in row.count == columns } && rows.count <= most / max(columns, 1), .parameters)
+        let most = Int(imaging_dither_palette_limit.weights.rawValue)
+        try RenderingError.require(
+            Self.refusals(of: Double(columns), at: \.columns).isEmpty && Self.refusals(of: Double(offset), at: \.offset).isEmpty && rows.count <= most / max(columns, 1)
+                && rows.allSatisfy { row in row.count == columns }, .parameters)
         let shares = rows.flatMap(\.self)
-        withUnsafeMutableBytes(of: &weights) { held in shares.withUnsafeBytes { bytes in unsafe held.copyMemory(from: bytes) } }
+        _ = try unsafe RecordLayout.copying(shares.span, into: &weights)
         (self.columns, self.offset, self.jitter, self.clustering, self.seed) = (UInt32(columns), offset, jitter, clustering, seed)
     }
 }

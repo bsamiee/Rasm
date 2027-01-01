@@ -1,27 +1,38 @@
+public import Foundation
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct JSONDocument<Known: Codable>: Codable {
+private struct DocumentField: Decodable {
+    var queried = false
+
+    init(from _: any Decoder) {}
+}
+
+@propertyWrapper public struct JSONDocument<Known> {
     public var known: Known
     public let unknown: [String: JSONValue]
 
     public init(_ known: Known, keeping previous: Self? = nil) { (self.known, unknown) = (known, previous?.unknown ?? [:]) }
+    public init(wrappedValue: Known) { self.init(wrappedValue) }
 
-    public init(from decoder: any Decoder) throws(any Error) {
-        var queried: Set<String> = []
-        known = try decoder.decodePayload { key in queried.insert(key) }
-        let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        let keys = fields.allKeys
-        unknown =
-            switch try decoder.objectKeys().subtracting(keys.lazy.map(\.stringValue)).min() {
-            case nil: try Dictionary(uniqueKeysWithValues: keys.lazy.filter { !queried.contains($0.stringValue) }.map { ($0.stringValue, try fields.decode(JSONValue.self, forKey: $0)) })
-            case let renamed?:
-                throw DecodingError.dataCorrupted(
-                    .init(codingPath: decoder.codingPath, debugDescription: "A document keeps each field under its written name, and the decoder's key strategy renames '\(renamed)'"))
-            }
+    private init(from decoder: any Decoder, reading read: (PayloadDecoder) throws(any Error) -> Known) throws(any Error) {
+        let (original, values) = try decoder.documentFields()
+        var fields = consume original
+        known = try read(PayloadDecoder(base: decoder, reserved: []) { fields[$0]?.queried = true })
+        unknown = try fields.compactMapKeyedValues { name, field in field.queried ? nil : try values.decode(JSONValue.self, forKey: StringCodingKey(stringValue: name)) }
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        let written = try encoder.encodePayload(known)
+    public var wrappedValue: Known {
+        borrow { known }
+        mutate { &known }
+    }
+
+    public var projectedValue: Self {
+        borrow { self }
+        mutate { &self }
+    }
+
+    private func encodeUnknown(to encoder: any Encoder, excluding written: Set<String>) throws(any Error) {
         var fields = encoder.container(keyedBy: StringCodingKey.self)
         try unknown.lazy.filter { !written.contains($0.key) }.forEach { try fields.encode($0.value, forKey: StringCodingKey(stringValue: $0.key)) }
     }
@@ -29,3 +40,50 @@ public struct JSONDocument<Known: Codable>: Codable {
 
 extension JSONDocument: Sendable where Known: Sendable {}
 extension JSONDocument: Equatable where Known: Equatable {}
+extension JSONDocument: Hashable where Known: Hashable {}
+extension JSONDocument: Identifiable where Known: Identifiable { public var id: Known.ID { known.id } }
+
+// --- [CODING] --------------------------------------------------------------------------
+
+extension JSONDocument: Decodable where Known: Decodable { public init(from decoder: any Decoder) throws(any Error) { try self.init(from: decoder) { try $0.decode(Known.self) } } }
+
+extension JSONDocument: Encodable where Known: Encodable { public func encode(to encoder: any Encoder) throws(any Error) { try encodeUnknown(to: encoder, excluding: encoder.encodePayload(known)) } }
+
+extension JSONDocument: DecodableWithConfiguration where Known: DecodableWithConfiguration {
+    public init(from decoder: any Decoder, configuration: Known.DecodingConfiguration) throws(any Error) { try self.init(from: decoder) { try Known(from: $0, configuration: configuration) } }
+}
+
+extension JSONDocument: EncodableWithConfiguration where Known: EncodableWithConfiguration {
+    public func encode(to encoder: any Encoder, configuration: Known.EncodingConfiguration) throws(any Error) {
+        try encodeUnknown(to: encoder, excluding: encoder.encodePayload { try known.encode(to: $0, configuration: configuration) })
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension BidirectionalCollection {
+    public func replacingKnownValues<Value: Identifiable>(with values: some Sequence<Value>) -> [Element] where Element == JSONDocument<Value> {
+        var previous = Dictionary(grouping: reversed(), by: \.id)
+        return values.map { Element($0, keeping: previous[$0.id]?.popLast()) }
+    }
+}
+
+extension Decoder {
+    fileprivate func documentFields(excluding reserved: Set<String> = []) throws(any Error) -> ([String: DocumentField], KeyedDecodingContainer<StringCodingKey>) {
+        switch self {
+        case let payload as PayloadDecoder:
+            let (names, fields) = try payload.base.documentFields(excluding: reserved.union(payload.reserved))
+            return (names, payload.observing(fields))
+        default:
+            let values = try container(keyedBy: StringCodingKey.self)
+            var names = try singleValueContainer().decode([String: DocumentField].self)
+            reserved.forEach { names[$0] = nil }
+            let renamed = names.keys.lazy.filter { !values.contains(StringCodingKey(stringValue: $0)) }.min()
+            try renamed.map { name in
+                DecodingError.dataCorruptedError(
+                    forKey: StringCodingKey(stringValue: name), in: values, debugDescription: "The decoder's key strategy renames '\(name)'. A document requires the original field names.")
+            }?.raise()
+            return (names, values)
+        }
+    }
+}

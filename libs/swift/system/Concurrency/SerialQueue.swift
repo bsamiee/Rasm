@@ -2,32 +2,65 @@ private import DequeModule
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package struct SerialQueue<Work: Sendable>: Sendable {
-    private var pending: Deque<Work?> = []
+public struct SerialQueue<Work: Sendable>: Sendable {
+    private enum Slot: Sendable {
+        case reserved
+        case ready(Work)
+        case skipped
+    }
+
+    private var pending: Deque<Slot> = []
     private var head = 0
     private var isDraining: Bool
 
-    package init(suspended: Bool = false) { isDraining = suspended }
+    public init(suspended: Bool = false) { isDraining = suspended }
 
-    package var isIdle: Bool { pending.isEmpty && !isDraining }
+    public var isIdle: Bool { pending.isEmpty && !isDraining }
 
-    package mutating func append(_ work: Work) { pending.append(work) }
+    public mutating func append(_ work: Work) { pending.append(.ready(work)) }
 
-    package mutating func reserve() -> Int {
-        defer { pending.append(nil) }
+    mutating func begin(_ work: Work) -> Work? {
+        switch pending.first {
+        case nil where !isDraining:
+            isDraining = true
+            head &+= 1
+            return .some(work)
+        default:
+            append(work)
+            var owns = false
+            return isDraining ? nil : next(&owns)
+        }
+    }
+
+    public mutating func reserve() -> Int {
+        defer { pending.append(.reserved) }
         return head &+ pending.count
     }
 
-    package mutating func next(_ owns: inout Bool, completing arrival: (Int, Work)? = nil) -> Work? {
+    public mutating func next(_ owns: inout Bool, skipping position: Int) -> Work? { next(&owns, resolving: (position, .skipped)) }
+
+    public mutating func next(_ owns: inout Bool, completing arrival: (Int, Work)? = nil) -> Work? { next(&owns, resolving: arrival.map { position, work in (position, .ready(work)) }) }
+
+    private mutating func next(_ owns: inout Bool, resolving arrival: (Int, Slot)?) -> Work? {
         switch arrival {
-        case (let position, let work)?: pending[position &- head] = work
+        case (let position, let slot)?:
+            let index = position &- head
+            switch pending.indices.contains(index) ? pending[index] : nil {
+            case .reserved?: pending[index] = slot
+            default: break
+            }
         case nil: break
         }
-        switch pending.first {
-        case .some(.some) where owns || !isDraining:
-            (owns, isDraining) = (true, true)
+        while case .skipped? = pending.first {
+            pending.removeFirst()
             head &+= 1
-            return pending.removeFirst()
+        }
+        switch pending.first {
+        case .ready(let work)? where owns || !isDraining:
+            pending.removeFirst()
+            head &+= 1
+            (owns, isDraining) = (true, true)
+            return .some(work)
         default:
             (owns, isDraining) = (false, isDraining && !owns)
             return nil

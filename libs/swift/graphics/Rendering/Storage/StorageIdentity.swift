@@ -1,6 +1,7 @@
 internal import IOSurface
 @unsafe @preconcurrency public import Metal
 internal import SchedulingLayout
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,7 +62,8 @@ package enum StorageIdentity: Hashable, Sendable {
         }
 
         func subtracting(_ written: Self) -> [Self] {
-            let isPlaced = automaticBacking == written.automaticBacking && (written.bytes == nil || bytes != nil)
+            let coversBytes = written.bytes == nil ? origin == written.origin || written.storage == .heap(written.origin) : bytes != nil
+            let isPlaced = automaticBacking == written.automaticBacking && coversBytes
             let isAlike = written.subresources.map { part in part.texture == subresources?.texture && (part.depthPlanes == nil || subresources?.depthPlanes != nil) } ?? true
             return isPlaced && isAlike && overlaps(written) ? remainder(outside: written) : [self]
         }
@@ -90,21 +92,32 @@ package enum StorageIdentity: Hashable, Sendable {
     }
 
     static func regions(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> [Region] {
-        [region(of: allocation, subresources: subresources, bytes: bytes)] + allocation.auxiliaryBuffers.map { region(of: $0) }
+        let main = region(of: allocation, subresources: subresources, bytes: bytes)
+        let auxiliary = (allocation as? any MTLTensor)?.auxiliaryPlanes.compactMap { plane in
+            plane.buffer.map { buffer in
+                let bytes = (0...buffer.length).contains(plane.bufferOffset) ? plane.bufferOffset..<buffer.length : nil
+                return region(of: buffer, bytes: bytes, origin: main.origin)
+            }
+        }
+        return [main] + (auxiliary ?? [])
     }
 
-    static func region(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> Region {
+    static func region(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil, origin: ObjectIdentifier? = nil) -> Region {
         let root = allocation.storageRoot
         let resource = root as? any MTLResource
         let texture = subresources ?? (allocation as? any MTLTexture).map(Subresources.init)
-        let origin = texture?.texture ?? ObjectIdentifier(allocation)
+        let origin = origin ?? texture?.texture ?? ObjectIdentifier(allocation)
+        let bytes = bytes ?? (root as? any MTLBuffer).map { buffer in allocation.storageBytes(in: buffer) }
         switch (root as? any MTLHeap ?? resource?.heap, resource) {
         case (let heap?, let resource?) where resource.storageMode != .memoryless:
             let storage = Self.heap(ObjectIdentifier(heap))
             switch heap.type {
             case .placement:
                 let start = resource.heapOffset
-                let placed = bytes.map { (start + $0.lowerBound)..<(start + $0.upperBound) } ?? (start..<(start + resource.allocatedSize))
+                let interval = bytes ?? (resource.allocatedSize > 0 ? 0..<resource.allocatedSize : nil)
+                let placed: Range<Int>? = interval.flatMap { range in
+                    (0...heap.size).contains(start) && range.lowerBound >= 0 && range.upperBound <= heap.size - start ? (start + range.lowerBound)..<(start + range.upperBound) : nil
+                }
                 return Region(storage: storage, origin: origin, bytes: placed, subresources: texture)
             case .automatic: return Region(storage: storage, origin: origin, bytes: bytes, subresources: texture, automaticBacking: AutomaticAllocation(resource))
             default: return Region(storage: .allocation(ObjectIdentifier(root)), origin: origin, bytes: bytes, subresources: texture)
@@ -132,9 +145,30 @@ extension MTLAllocation {
 
     var storageRoot: any MTLAllocation {
         switch self {
-        case let texture as any MTLTexture: texture.parent?.storageRoot ?? texture.buffer ?? texture
-        case let tensor as any MTLTensor: tensor.buffer ?? tensor
-        default: self
+        case let texture as any MTLTexture:
+            let base = texture.baseTexture
+            return base.buffer ?? base
+        case let tensor as any MTLTensor: return tensor.buffer ?? tensor
+        default: return self
+        }
+    }
+
+    fileprivate func storageBytes(in buffer: any MTLBuffer) -> Range<Int> {
+        switch self {
+        case let texture as any MTLTexture:
+            let base = texture.baseTexture
+            let offset = base.bufferOffset
+            let pitch = base.height == 1 ? 0 : base.bufferBytesPerRow
+            let transfer = imaging_pixel_transfer(block: base.pixelFormat.layout.block, extent: base.wholeSize, rowStride: pitch, imageStride: .init(packing: .tight, bytes: 0))
+            return switch offset {
+            case 0...buffer.length where transfer.required_bytes > 0 && transfer.required_bytes <= buffer.length - offset: offset..<(offset + transfer.required_bytes)
+            case 0...buffer.length: offset..<buffer.length
+            default: 0..<buffer.length
+            }
+        case let tensor as any MTLTensor:
+            let extent = tensor.dimensions.extents
+            return tensor.storageBytes(origin: Array(repeating: 0, count: extent.count), extent: extent) ?? 0..<buffer.length
+        default: return 0..<buffer.length
         }
     }
 
@@ -143,7 +177,9 @@ extension MTLAllocation {
         case let texture as any MTLTexture where texture.storageMode == .memoryless: return []
         case let pipeline as any MTLComputePipelineState where !pipeline.supportIndirectCommandBuffers: return []
         case let pipeline as any MTLRenderPipelineState where !pipeline.supportIndirectCommandBuffers: return []
-        case let tensor as any MTLTensor: return [tensor, tensor.storageRoot] + tensor.auxiliaryBuffers
+        case let tensor as any MTLTensor:
+            let planes = [tensor.buffer] + tensor.auxiliaryPlanes.map(\.buffer)
+            return [tensor] + planes.compactMap(\.self).flatMap(\.residentAllocations)
         default:
             let root = storageRoot
             return switch (root as? any MTLTexture)?.placementHeap {
@@ -163,12 +199,12 @@ extension MTLAllocation {
         default: nil
         }
     }
-
-    fileprivate var auxiliaryBuffers: [any MTLBuffer] { (self as? any MTLTensor)?.auxiliaryPlanes.compactMap(\.buffer) ?? [] }
 }
 
 extension MTLTexture {
-    package var residentByteCount: Int { max(allocatedSize, storageRoot.allocationBytes, placementHeap?.allocatedSize ?? 0) }
+    fileprivate var baseTexture: any MTLTexture { parent?.baseTexture ?? self }
+
+    package var residentByteCount: Int { max(allocatedSize, storageRoot.allocationBytes, baseTexture.placementHeap?.allocatedSize ?? 0) }
 
     package var sliceCount: Int { arrayLength * ([.typeCube, .typeCubeArray].contains(textureType) ? 6 : 1) }
 

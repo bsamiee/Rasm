@@ -48,7 +48,7 @@ internal import SwiftUI
     private let frame: NotificationCenter.ObservationToken
     private let scrolls: [NotificationCenter.ObservationToken]
 
-    init(_ anchor: NSView, retaining previous: Self?, moved: @escaping @MainActor () -> Void) {
+    init(_ anchor: NSView, retaining previous: Self?, moved: @escaping @MainActor () -> Void, closed: @escaping @MainActor () -> Void) {
         let window = unsafe anchor.window
         let enclosing = anchor.ancestry.compactMap { $0 as? NSClipView }
         let clips = enclosing.map(ObjectIdentifier.init)
@@ -59,8 +59,10 @@ internal import SwiftUI
         default: (view, self.clips) = (anchor, clips)
         }
         observation = window.map { window in
-            WindowObservation(for: window) { event, _ in
+            WindowObservation(for: window) { [weak anchor, weak window] event, _ in
                 switch event {
+                case .willClose where (unsafe anchor?.window) === window: closed()
+                case .willClose: moved()
                 case .moved, .resized, .changedScreen, .changedBackingProperties, .screenParametersChanged: moved()
                 default: ()
                 }
@@ -75,16 +77,26 @@ internal import SwiftUI
 }
 
 @MainActor final class PanelInput {
-    private let monitors: [EventMonitor]
-    private let focusLoss: NotificationCenter.ObservationToken
+    private var mask: NSEvent.EventTypeMask = []
+    private var monitors: [EventMonitor] = []
+    private var focusLoss: NotificationCenter.ObservationToken?
     private var check: Task<Void, any Error>?
 
-    init(_ monitors: [EventMonitor], resigned: @escaping @MainActor (NSWindow) -> Void) {
-        self.monitors = monitors
-        focusLoss = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { message in resigned(message.window) }
-    }
-
     isolated deinit { check?.cancel() }
+
+    func follow(_ mask: NSEvent.EventTypeMask, followsFocus: Bool, tracking track: @escaping @MainActor (NSEvent) -> Void, resigned: @escaping @MainActor (NSWindow) -> Void) {
+        switch mask {
+        case self.mask: ()
+        default: (self.mask, monitors) = (mask, EventMonitor.everywhere(matching: mask, track))
+        }
+        switch focusLoss {
+        case nil where followsFocus: focusLoss = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) { message in resigned(message.window) }
+        case .some where !followsFocus:
+            focusLoss = nil
+            keepFocus()
+        case .some, nil: ()
+        }
+    }
 
     func checkFocus(_ perform: @escaping @MainActor () -> Void) {
         check?.cancel()

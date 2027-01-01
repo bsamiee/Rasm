@@ -5,10 +5,18 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor final class StatusItemLabelRenderer<Content: View> {
+@MainActor protocol StatusItemRendering {
+    func changes() -> AsyncStream<Void>
+    func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scales: [CGFloat]) -> NSImage?
+    func suspend()
+    func stop()
+}
+
+@MainActor final class StatusItemLabelRenderer<Content: View>: StatusItemRendering {
     private struct Configuration: Equatable {
         let isTemplate: Bool
         let scales: [CGFloat]
+        let height: CGFloat?
         let contrast: ColorSchemeContrast
         let locale: Locale
         let direction: LayoutDirection
@@ -25,6 +33,8 @@ internal import SwiftUI
 
     isolated deinit { stop() }
 
+    func suspend() { observation = nil }
+
     func stop() {
         changed.take()?.finish()
         (observation, configuration, variants) = (nil, nil, [])
@@ -39,39 +49,38 @@ internal import SwiftUI
 
     private func observe() { observation = changed.map { continuation in Publishers.MergeMany(variants.map(\.renderer.objectWillChange)).sink { @Sendable in continuation.yield() } } }
 
-    func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scale: CGFloat? = nil) -> NSImage? {
+    func image(height: CGFloat?, renderingMode: SwiftUI.Image.TemplateRenderingMode, scales: [CGFloat] = [1]) -> NSImage? {
         let isTemplate = renderingMode == .template
-        let scales: [CGFloat] =
-            switch scale?.positiveFinite {
-            case let scale? where scale != 1 && scale != 2: [1, 2, scale].sorted()
-            case .some, nil: [1, 2]
-            }
         let next = Configuration(
-            isTemplate: isTemplate, scales: scales, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard, locale: .current,
+            isTemplate: isTemplate, scales: scales, height: height, contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .increased : .standard, locale: .current,
             direction: NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
         switch configuration {
-        case next?: ()
+        case next? where observation != nil: ()
+        case next?: observe()
         default:
-            configuration = next
+            observation = nil
             let appearances: [(NSAppearance.Name, ColorScheme)] = isTemplate ? [(.aqua, .light)] : [(.aqua, .light), (.darkAqua, .dark)]
             variants = appearances.flatMap { appearance, scheme in
                 scales.map { scale in
                     let label = StatusItemLabel(content: content, scope: scope, colorScheme: scheme, scale: scale, contrast: next.contrast, locale: next.locale, direction: next.direction)
-                    let renderer = ImageRenderer(content: label)
-                    renderer.scale = scale
-                    renderer.isObservationEnabled = true
+                    let renderer: ImageRenderer<StatusItemLabel<Content>>
+                    switch variants.first(where: { $0.appearance == appearance && $0.renderer.scale == scale }) {
+                    case let existing?:
+                        renderer = existing.renderer
+                        renderer.content = label
+                    case nil:
+                        renderer = ImageRenderer(content: label)
+                        renderer.scale = scale
+                        renderer.isObservationEnabled = true
+                    }
+                    renderer.proposedSize = ProposedViewSize(width: nil, height: height)
                     return (appearance, renderer)
                 }
             }
+            configuration = next
             observe()
         }
-        let images = variants.compactMap { appearance, renderer -> StatusItemRaster? in
-            switch renderer.proposedSize.height {
-            case height: ()
-            default: renderer.proposedSize = ProposedViewSize(width: nil, height: height)
-            }
-            return renderer.cgImage.map { StatusItemRaster(image: $0, scale: renderer.scale, appearance: appearance) }
-        }
+        let images = variants.compactMap { appearance, renderer -> StatusItemRaster? in renderer.cgImage.map { StatusItemRaster(image: $0, scale: renderer.scale, appearance: appearance) } }
         let size = images.lazy.map(\.size).reduce(CGSize.zero) { current, next in CGSize(width: max(current.width, next.width), height: max(current.height, next.height)) }
         let artwork = StatusItemArtwork(rasters: images, size: size)
         return size.isPositiveFinite ? (isTemplate ? artwork.template() : artwork.following()) : nil
@@ -90,7 +99,8 @@ private struct StatusItemArtwork: Sendable {
     }
 
     nonisolated func following() -> NSImage {
-        let drawing: @Sendable (NSRect) -> Bool = { frame in draw(in: frame) }
+        let appearances = rasters.map(\.appearance)
+        let drawing: @Sendable (NSRect) -> Bool = { frame in draw(in: frame, appearances: appearances) }
         let image = NSImage(size: size, flipped: false, drawingHandler: drawing)
         image.cacheMode = .never
         return image
@@ -113,9 +123,9 @@ private struct StatusItemArtwork: Sendable {
         }
     }
 
-    private nonisolated func draw(in frame: CGRect) -> Bool {
+    private nonisolated func draw(in frame: CGRect, appearances: [NSAppearance.Name]) -> Bool {
         let context = NSGraphicsContext.current?.cgContext
-        let name = NSAppearance.currentDrawing().bestMatch(from: rasters.map(\.appearance)) ?? rasters.first?.appearance
+        let name = NSAppearance.currentDrawing().bestMatch(from: appearances) ?? appearances.first
         let matching = rasters.lazy.filter { $0.appearance == name }
         let deviceScale = context.map { abs($0.convertToDeviceSpace(CGSize(width: 1, height: 1)).width) } ?? 1
         switch (context, matching.first { $0.scale >= deviceScale } ?? matching.last) {

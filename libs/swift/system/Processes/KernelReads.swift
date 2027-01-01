@@ -13,6 +13,13 @@ package func readKernel<Value: BitwiseCopyable, Failure: Error>(_ query: (Unsafe
     }
 }
 
+func kernelName<Field: BitwiseCopyable>(_ field: borrowing Field) -> String? {
+    withUnsafeBytes(of: field) { bytes in
+        let name = unsafe bytes.prefix { $0 != 0 }
+        return unsafe name.isEmpty ? nil : String(decoding: name, as: UTF8.self)
+    }
+}
+
 func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _: Info.Type = Info.self, argument: UInt64 = 0) throws(Errno) -> Info {
     try Errno.require(process > 0, .noSuchProcess)
     return try unsafe readKernel { buffer throws(Errno) in
@@ -39,7 +46,7 @@ func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (Unsafe
         count = written < size ? written / stride : 0
     }
     switch written {
-    case ..<size: return listed
+    case 0, ..<size: return listed
     default:
         try Errno.require(capacity < limit && written / stride < limit, .overflow)
         return try unsafe listKernel(of: Element.self, capacity: min(limit, max(written / stride + 1, capacity * 2)), query)

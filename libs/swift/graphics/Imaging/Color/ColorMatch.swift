@@ -46,12 +46,11 @@ public import Rendering
     public static func table(of region: Int, in results: Pass.Plan.Results) -> (any MTLTexture)? { table(region).flatMap { role in results[role] }?.texture }
 
     package func requireRegions() throws(RenderingError) {
-        let references = regions.flatMap(\.references).count
-        let anchors = regions.map { region in region.anchors.count }.max() ?? 0
         let (most, mostReferences, mostAnchors) = (Int(imaging_match_regions), Int(imaging_match_references), Int(imaging_color_moves_limit.rows.rawValue))
         try RenderingError.require((1...most).contains(regions.count), .capacity(regions.count, limit: most))
-        try RenderingError.require(references <= mostReferences, .capacity(references, limit: mostReferences))
-        try RenderingError.require(anchors <= mostAnchors, .capacity(anchors, limit: mostAnchors))
+        let counts = regions.reduce((references: 0, anchors: 0)) { counts, region in (counts.references + region.references.count, max(counts.anchors, region.anchors.count)) }
+        try RenderingError.require(counts.references <= mostReferences, .capacity(counts.references, limit: mostReferences))
+        try RenderingError.require(counts.anchors <= mostAnchors, .capacity(counts.anchors, limit: mostAnchors))
         try RenderingError.require(regions.allSatisfy { region in region.table != nil || !region.references.isEmpty }, .requiredInput)
     }
 

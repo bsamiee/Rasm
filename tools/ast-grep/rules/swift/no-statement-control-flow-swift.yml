@@ -60,7 +60,7 @@ rule:
                   - matches: view-composition
         - kind: guard_statement
           not:
-              has: { field: condition, matches: lock-read }
+              has: { matches: lock-read }
               precedes: { kind: call_expression, has: { nthChild: 1, kind: simple_identifier, regex: '^defer$' } }
         - { kind: repeat_while_statement, not: { matches: interrupted-call } }
         - kind: for_statement

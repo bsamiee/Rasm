@@ -2,6 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
 internal import Dispatch
+internal import Encoding
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -18,17 +19,18 @@ private final class PressureSource: Sendable {
     let installed = Deferred<Void, Never>()
 
     var levels: some AsyncSequence<MemoryPressure, Never> & Sendable {
-        MemoryPressure.levels(
+        MemoryPressure.observations(
             observing: { [self] report in
                 reports.append(report)
                 installed.resolve()
                 return Registration { [self] in _ = ended.add(1, ordering: .relaxed) }
             },
-            { [weak self] in
+            { [weak self] () throws(HostError) in
                 let sample = self?.level.withLock(\.self)
                 self?.readings.append(sample)
-                return sample
-            })
+                return try HostError.require(sample, or: .absent(.systemLoad))
+            }
+        ).compactMap(\.success)
     }
 }
 

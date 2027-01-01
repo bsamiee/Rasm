@@ -7,19 +7,22 @@ internal import SwiftSyntaxMacros
 
 struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
     let attribute: AttributeSyntax
-    let name: String
+    let type: TypeSyntax
     let access: String
     let availability: AttributeListSyntax
     let target: Target
+    let parameters: [TokenSyntax]
     let members: [DeclSyntax]
-    let stated: Set<Witness>
+    let stated: Set<CodingDirection>
     let context: any MacroExpansionContext
+
+    var name: String { Syntax(type).nominalName }
 
     init(_ declaration: some DeclGroupSyntax, named type: some TypeSyntaxProtocol, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
         let scopes: [any DeclGroupSyntax] = [declaration] + owners
         let hidden = scopes.dropLast().lazy.compactMap { scope -> TokenSyntax? in scope.modifiers.visibility }.first { $0.tokenKind == .keyword(.private) }
-        let macro = "@\(attribute.attributeName.trimmedDescription)"
+        var macro: String { "@\(attribute.attributeName.trimmedDescription)" }
         let kind = Target.self == StructDeclSyntax.self ? "a struct" : "an enum"
         target =
             switch (declaration.as(Target.self), hidden) {
@@ -35,11 +38,17 @@ struct AnnotatedDeclaration<Target: DeclGroupSyntax> {
             case .keyword(.package)?: "package "
             default: ""
             }
-        let attributes: [AttributeSyntax] = try context.active(declaration.attributes).compactMap { $0.as(AttributeSyntax.self) }
-        availability = AttributeListSyntax(attributes.filter { $0.attributeName.source == "available" }.map { .attribute($0.trimmed) })
+        parameters = scopes.reversed().flatMap { scope -> [TokenSyntax] in
+            let clause = scope.asProtocol((any WithGenericParametersSyntax).self)?.genericParameterClause
+            return clause?.parameters.compactMap { $0.specifier == nil ? $0.name.trimmed : nil } ?? []
+        }
+        availability = AttributeListSyntax(
+            try context.active(declaration.attributes).compactMap { element in
+                element.as(AttributeSyntax.self).flatMap { $0.arguments?.is(AvailabilityArgumentListSyntax.self) == true ? .attribute($0.trimmed) : nil }
+            })
         members = try context.active(declaration.memberBlock.members).map(\.decl)
-        stated = Set(members.flatMap(\.witnesses))
-        (self.attribute, name, self.context) = (attribute, Syntax(type).nominalName, context)
+        stated = Set(members.lazy.compactMap(\.codingWitness))
+        (self.attribute, self.type, self.context) = (attribute, TypeSyntax(type), context)
     }
 }
 
@@ -55,7 +64,7 @@ struct CodingDiagnostic: DiagnosticMessage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DIAGNOSTICS]
+// --- [DIAGNOSTICS] ---------------------------------------------------------------------
 
 extension Diagnostic {
     init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String, notes: [Note] = []) { self.init(node: node, message: CodingDiagnostic(id: id, message: message), notes: notes) }
@@ -63,7 +72,7 @@ extension Diagnostic {
 
 extension DiagnosticsError { init(_ id: CodingDiagnostic.ID, at node: some SyntaxProtocol, _ message: String) { self.init(diagnostics: [Diagnostic(id, at: node, message)]) } }
 
-// --- [CONDITIONS]
+// --- [CONDITIONS] ----------------------------------------------------------------------
 
 extension MacroExpansionContext {
     func report(_ diagnostics: [Diagnostic]) throws(DiagnosticsError) {
@@ -76,16 +85,20 @@ extension MacroExpansionContext {
     func active<List: SyntaxCollection>(_ nodes: List) throws(DiagnosticsError) -> [List.Element] {
         let selections = try nodes.map { node throws(DiagnosticsError) -> [List.Element] in
             let directive = node.as(MemberBlockItemSyntax.self)?.decl.as(IfConfigDeclSyntax.self) ?? node.as(IfConfigDeclSyntax.self)
-            return switch (directive, buildConfiguration) {
-            case (nil, _): [node]
-            case (let directive?, nil): throw DiagnosticsError(.missingConfiguration, at: directive.keyword, "Conditional declarations require a build configuration")
-            case (let directive?, let configuration?): try active(selected(List.self, of: directive, in: configuration))
+            return switch directive {
+            case nil: [node]
+            case let directive?: try active(selected(List.self, of: directive))
             }
         }
         return selections.flatMap(\.self)
     }
 
-    private func selected<List: SyntaxCollection>(_: List.Type, of directive: IfConfigDeclSyntax, in configuration: some BuildConfiguration) throws(DiagnosticsError) -> List {
+    private func selected<List: SyntaxCollection>(_: List.Type, of directive: IfConfigDeclSyntax) throws(DiagnosticsError) -> List {
+        let configuration =
+            switch buildConfiguration {
+            case let configuration?: configuration
+            case nil: throw DiagnosticsError(.missingConfiguration, at: directive.keyword, "Conditional declarations require a build configuration")
+            }
         let (clause, diagnostics) = directive.activeClause(in: configuration)
         try report(diagnostics.map { location(of: $0.node) == nil ? directive.anchoring($0) : $0 })
         return clause?.elements.flatMap { List($0) } ?? []
@@ -107,7 +120,7 @@ extension IfConfigDeclSyntax {
     }
 }
 
-// --- [NAMES]
+// --- [NAMES] ---------------------------------------------------------------------------
 
 extension TokenSyntax { var unescaped: String { identifier?.name ?? text } }
 
@@ -122,15 +135,20 @@ extension Syntax {
 }
 
 extension SyntaxProtocol {
-    var source: String { tokens(viewMode: .sourceAccurate).map(\.unescaped).joined() }
-
-    func names(_ name: String, in module: String) -> Bool {
-        let base = source.prefix { $0 != "<" }
-        return base == name || base == "\(module).\(name)" || base == "\(module)::\(name)"
+    func name(in module: String) -> String? {
+        switch Syntax(self).as(SyntaxEnum.self) {
+        case .identifierType(let type) where (type.moduleSelector?.moduleName.unescaped ?? module) == module: type.name.unescaped
+        case .memberType(let type) where type.moduleSelector == nil:
+            type.baseType.as(IdentifierTypeSyntax.self).flatMap { $0.moduleSelector == nil && $0.genericArgumentClause == nil && $0.name.unescaped == module ? type.name.unescaped : nil }
+        case .declReferenceExpr(let reference) where reference.argumentNames == nil && (reference.moduleSelector?.moduleName.unescaped ?? module) == module: reference.baseName.unescaped
+        case .memberAccessExpr(let member) where member.declName.argumentNames == nil && member.declName.moduleSelector == nil:
+            member.base?.as(DeclReferenceExprSyntax.self).flatMap { $0.moduleSelector == nil && $0.argumentNames == nil && $0.baseName.unescaped == module ? member.declName.baseName.unescaped : nil }
+        default: nil
+        }
     }
 }
 
-// --- [MODIFIERS]
+// --- [MODIFIERS] -----------------------------------------------------------------------
 
 extension DeclModifierListSyntax {
     fileprivate var visibility: TokenSyntax? {

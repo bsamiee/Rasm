@@ -30,12 +30,12 @@ public struct EffectBudget: Hashable, Sendable {
 
         let windows: Mutex<BoundedCache<Warp.Lens.Fit, (center: SIMD2<Float>, scale: SIMD2<Float>)>>
         let patterns: Mutex<BoundedCache<Ornament.Pattern, Data>>
-        let sheets: Mutex<BoundedCache<GlyphMosaic.Sheet, GlyphMosaic.Sheet.Drawn?>>
+        let sheets: Mutex<BoundedCache<GlyphMosaic.Sheet, GlyphMosaic.Sheet.Drawn>>
 
         public init(lensFits: Int = 64, ornamentPatterns: Int = 64, ornamentBytes: Int = 16 << 20, glyphSheets: Int = 16, glyphBytes: Int = 128 << 20) {
             windows = Mutex(BoundedCache(capacity: lensFits))
             patterns = Mutex(BoundedCache(capacity: ornamentPatterns, costLimit: ornamentBytes) { _, rows in (rows.count, false) })
-            sheets = Mutex(BoundedCache(capacity: glyphSheets, costLimit: glyphBytes) { _, drawn in (drawn?.image.byteCount ?? 0, false) })
+            sheets = Mutex(BoundedCache(capacity: glyphSheets, costLimit: glyphBytes) { _, drawn in (drawn.image.byteCount + drawn.reading.bytes.count, false) })
         }
 
         public static func == (lhs: Caches, rhs: Caches) -> Bool { lhs === rhs }
@@ -89,6 +89,7 @@ public struct EffectBudget: Hashable, Sendable {
     public let pictureTexels: Int
     public let warpTexels: Int
     public let gridRetention: Int
+    public let liveEvents: Int
     public let sampleScale: Double
     public private(set) var transitionDuration: TimeInterval
     public private(set) var prefersTransitionCrossfade: Bool
@@ -97,7 +98,7 @@ public struct EffectBudget: Hashable, Sendable {
     public init(
         activity: RenderActivity = .active, permitsShaders: Bool = true, readsPerFrame: Int = 62_000_000, readsPerPixel: ClosedRange<Int> = EffectBudget.readsPerPixel, silhouetteSamples: Int = 4_096,
         pictureTexels: Int = 1 << 18, warpTexels: Int = 1 << 14, gridRetention: Int = 8, sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28, prefersTransitionCrossfade: Bool = false,
-        caches: Caches = .shared
+        caches: Caches = .shared, liveEvents: Int = 64
     ) {
         self.activity = activity
         self.permitsShaders = permitsShaders
@@ -108,7 +109,8 @@ public struct EffectBudget: Hashable, Sendable {
         self.pictureTexels = pictureTexels[within: texels]
         self.warpTexels = warpTexels[within: texels]
         self.gridRetention = max(2, gridRetention)
-        self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
+        self.liveEvents = max(0, liveEvents)
+        self.sampleScale = sampleScale.isFinite ? sampleScale[within: 0...1] : 0
         self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
         self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
         self.caches = caches
@@ -150,7 +152,7 @@ public struct EffectBudget: Hashable, Sendable {
             ? configuration.limited(configuration.minimal, to: effectiveActivity, by: demand.motionPolicy)
             : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
         let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.maximumFramesPerSecond : nil
-        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().filter { hz in hz > 0 }.min()
+        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].lazy.compacted().filter { $0 > 0 }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved
     }
 }
@@ -161,10 +163,12 @@ struct EffectPolicy: DynamicProperty {
     @Environment(\.effectBudgets) private var budgets
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.scenePhase) var scenePhase
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.allowedDynamicRange) private var dynamicRange
     @Environment(\.effectTime) var heldTime
 
     @MainActor var isWindowVisible: Bool { windowVisibility?.isEffectivelyVisible ?? true }
-    @MainActor var headroom: Float { Float(windowObserver?.screenHeadroom ?? 1) }
+    @MainActor var headroom: Float { dynamicRange == .standard ? 1 : Float(windowObserver?.screenHeadroom ?? 1) }
     @MainActor var budget: EffectBudget { resolved().budget }
 
     @MainActor private var windowVisibility: WindowVisibility? { windowObserver?.visibility }
@@ -176,13 +180,14 @@ struct EffectPolicy: DynamicProperty {
 
     @MainActor func resolution(isVisible: Bool) -> (activity: RenderActivity, budget: (SurfaceCapabilities?) -> EffectBudget) {
         let (load, effectiveActivity) = renderLoad.resolved
-        let demand = EffectFrameDemand(renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, motionPolicy: motion, load: load)
+        let phase = scenePhase == .active && !appearsActive ? ScenePhase.inactive : scenePhase
         return (
             effectiveActivity,
-            { [budgets, heldTime] display in
-                var request = demand
-                (request.capabilities, request.requiresInteractiveMetal) = (display, display != nil)
-                let resolved = EffectBudget.resolve(demand: request, configuration: budgets)
+            { [budgets, heldTime, motion, windowVisibility] display in
+                let demand = EffectFrameDemand(
+                    renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: phase, motionPolicy: motion, load: load, capabilities: display,
+                    requiresInteractiveMetal: display != nil)
+                let resolved = EffectBudget.resolve(demand: demand, configuration: budgets)
                 return heldTime == nil ? resolved : resolved.with(activity: .paused)
             }
         )

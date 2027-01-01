@@ -1,13 +1,11 @@
 internal import AppKit
-internal import CasePaths
 internal import Concurrency
-internal import ConcurrencyExtras
 internal import Containers
 internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable enum DropAnswer: Equatable, Sendable {
+enum DropAnswer: Equatable, Sendable {
     case silent
     case open
     case refusing
@@ -25,14 +23,16 @@ internal import Encoding
 
     func deciding(_ confirmed: Result<ActionStep.StepOutcome, AutomationError>) -> Result<ActionStep.StepOutcome, AutomationError> {
         switch (self, confirmed) {
-        case (_, .failure), (.silent, _), (.open, _): confirmed
-        case (.refusing, .success), (.settled(accepted: false), .success): .failure(.dropRefused)
+        case (_, .failure(let failure)) where failure.endsBatch: confirmed
+        case (.silent, _), (.open, _), (.refusing, .failure): confirmed
+        case (.refusing, .success), (.settled(accepted: false), _): .failure(.dropRefused)
+        case (.settled(accepted: true), .failure(let failure)): .success(.init(proof: .accepted, observationFailure: failure.afterDrop))
         case (.settled(accepted: true), .success(let outcome)) where [.unanswered, .posted, .delivered].contains(outcome.proof):
             .success(
                 outcome.with { accepted in
                     accepted.proof = .accepted
                     accepted.tried.removeAll { $0.failure == .noChangeSeen }
-                    accepted.observationFailure = AutomationError(accepted.observationFailure?.errors.filter { $0 != .noChangeSeen } ?? [])
+                    accepted.observationFailure = accepted.observationFailure?.afterDrop
                 })
         case (.settled(accepted: true), .success): confirmed
         }
@@ -55,21 +55,42 @@ enum DragNotice: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AutomationError { fileprivate var afterDrop: Self? { Self(errors.filter { $0 != .noChangeSeen }) } }
+
 extension ActionStep.Delivery {
-    func answered(by notices: AsyncStream<DragNotice>?, _ confirm: () async throws(AutomationError) -> ActionStep.StepOutcome) async throws(AutomationError) -> ActionStep.StepOutcome {
+    func answered(
+        by notices: AsyncStream<DragNotice>?, through route: InputRoute.Kind, _ confirm: () async throws(AutomationError) -> ActionStep.StepOutcome
+    ) async -> Result<ActionStep.StepOutcome, AutomationError> {
         switch notices {
-        case nil: return try await confirm()
+        case nil: return await Result(catching: confirm)
         case let notices?:
-            let listening = Task.immediate {
-                var events = notices.makeAsyncIterator()
-                var answer = DropAnswer.silent
-                while !answer.is(\.settled), let notice = await events.next() { answer = answer.hearing(notice) }
-                return answer
+            return await withTaskGroup(of: DropAnswer.self) { group in
+                let ended = Deferred<Void, Never>()
+                group.addImmediateTask {
+                    defer { ended.resolve() }
+                    var events = notices.makeAsyncIterator()
+                    var answer = DropAnswer.silent
+                    while !Task.isCancelled, let notice = await events.next() {
+                        answer = answer.hearing(notice)
+                        switch answer {
+                        case .settled: return answer
+                        case .silent, .open, .refusing: continue
+                        }
+                    }
+                    return answer
+                }
+                let confirmed = await Result(catching: confirm)
+                let remaining = ended.isResolved || Task.isCancelled || confirmed.failure?.endsBatch == true ? .zero : environment.policy.inputTiming.settle
+                _ = await Task.withDeadline(in: remaining, clock: environment.clock) { await ended.outcome() }
+                group.cancelAll()
+                let result = await (group.next() ?? .silent).deciding(confirmed)
+                return switch result {
+                case .failure(.dropRefused):
+                    .success(
+                        .init(proof: .unanswered, tried: [.init(route: route, failure: .dropRefused)], observationFailure: (confirmed.failure ?? confirmed.success?.observationFailure)?.afterDrop))
+                default: result
+                }
             }
-            let confirmed = await Result(catching: confirm)
-            _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) { await listening.cancellableValue }
-            listening.cancel()
-            return try await listening.value.deciding(confirmed).get()
         }
     }
 }

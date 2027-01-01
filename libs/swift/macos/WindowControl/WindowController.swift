@@ -23,6 +23,11 @@ public import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public actor WindowController: Service {
+    enum Shutdown: Sendable {
+        case closed
+        case ended
+    }
+
     @MemberwiseInit(.public) public struct ServerPolicy: Equatable, Sendable {
         public var accessibility: AccessibilityClient.Policy = .init()
         public var controlRoles: Set<NSAccessibility.Role> = [.button, .radioButton, .checkBox, .popUpButton, .menuButton, .comboBox, .textArea, .textField, .slider, .link]
@@ -50,6 +55,8 @@ public actor WindowController: Service {
     let layoutPersistence: LayoutPersistence?
     let requesting: Set<Permission>
     private let server: ServerPolicy
+    let inputFilters: [InputFilter]
+    let observeContacts: (@Sendable (ContactObservation) -> Void)?
     let effects: (@Sendable (DesktopEffect) async -> Void)?
     let supplied: Operations?
     let clock: AnyClock<Duration>
@@ -57,7 +64,7 @@ public actor WindowController: Service {
     let hud: HUDPresenter
     let feedback: Broadcast<DesktopEvent>
     let placements = Broadcast<WorkspacePlacementProgress>()
-    let stop = Deferred<Void, Never>()
+    let stop = Deferred<Shutdown, Never>()
     let lock = AsyncLock()
     let timers = DesktopTimers()
     private let completion = Deferred<Void, WindowControlError>()
@@ -72,21 +79,23 @@ public actor WindowController: Service {
     public init(
         directory: URL = defaultDirectory, scheme: String? = nil, recovery: (executable: URL, arguments: [String])? = nil, defaults: WindowSettings = .default,
         requesting permissions: Set<Permission> = [.accessibility, .listenEvent, .screenCapture], appearance: OverlayAppearance = .standard, server: ServerPolicy = .init(),
+        inputFilters: [WindowController.InputFilter] = [], observeContacts: (@Sendable (WindowController.ContactObservation) -> Void)? = nil,
         logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
         self.init(
             stateDirectory: FilePath(directory), scheme: scheme, recovery: recovery.flatMap { command in FilePath(command.executable).map { executable in (executable, command.arguments) } },
-            initialState: DesktopState(settings: defaults), requesting: permissions, appearance: appearance, server: server, logger: logger)
+            initialState: DesktopState(settings: defaults), requesting: permissions, appearance: appearance, server: server, inputFilters: inputFilters, observeContacts: observeContacts,
+            logger: logger)
     }
 
     init(
         stateDirectory: FilePath? = nil, scheme: String? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, initialState: DesktopState = DesktopState(),
         layoutPersistence: LayoutPersistence? = nil, requesting permissions: Set<Permission> = [.accessibility, .listenEvent, .screenCapture], appearance: OverlayAppearance = .standard,
-        server: ServerPolicy = .init(), effects: (@Sendable (DesktopEffect) async -> Void)? = nil, operations: Operations? = nil, clock: any Clock<Duration> = ContinuousClock(),
-        logger: Logging.Logger = Logging.Logger(label: "WindowControl")
+        server: ServerPolicy = .init(), inputFilters: [InputFilter] = [], observeContacts: (@Sendable (ContactObservation) -> Void)? = nil, effects: (@Sendable (DesktopEffect) async -> Void)? = nil,
+        operations: Operations? = nil, clock: any Clock<Duration> = ContinuousClock(), logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
         state = initialState
-        self.server = server
+        (self.server, self.inputFilters, self.observeContacts) = (server, inputFilters, observeContacts)
         (self.stateDirectory, self.recovery, self.scheme, self.effects, self.logger) = (stateDirectory, recovery, scheme, effects, logger)
         (requesting, supplied, self.clock, feedback) = (permissions, operations, AnyClock(clock), Broadcast<DesktopEvent>())
         settingsFile = stateDirectory.map { directory in WindowSettingsFile(path: directory.appending("window-settings.json"), defaults: initialState.settings) }
@@ -103,7 +112,7 @@ public actor WindowController: Service {
     public func snapshots() -> AsyncStream<DesktopSnapshot> { publication.stream(of: state) }
     public func workspacePlacements() -> AsyncStream<WorkspacePlacementProgress> { placements.stream(initial: [state.pendingWorkspacePlacement?.progress].compactMap(\.self)) }
 
-    // --- [LIFECYCLE]
+    // --- [LIFECYCLE] -------------------------------------------------------------------
 
     public func run() async throws(WindowControlError) {
         try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
@@ -128,18 +137,23 @@ public actor WindowController: Service {
     }
 
     public func close() async throws(WindowControlError) {
-        switch (stop.resolve(), ready) {
-        case (true, nil): try await finish()
-        default:
-            ready?.resolve(with: .failure(.windowServer(.notOpen)))
-            try await completion.wait().get()
+        switch (stop.resolve(.closed), ready) {
+        case (true, nil):
+            try await finish()
+            return
+        case (true, let opening?):
+            opening.resolve(with: .failure(.windowServer(.notOpen)))
+            stopInputs()
+        case (false, _): ()
         }
+        try await completion.wait().get()
     }
 
     private func finish(after failure: WindowControlError? = nil) async throws(WindowControlError) {
+        stop.resolve(.ended)
         let ending: WindowControlError? =
-            switch (stop.resolve(), failure) {
-            case (false, .cancelled?), (false, .windowServer(.cancelled)?), (false, .windowServer(.notOpen)?): nil
+            switch (stop.result, failure) {
+            case (.success(.closed)?, .cancelled?), (.success(.closed)?, .windowServer(.cancelled)?), (.success(.closed)?, .windowServer(.notOpen)?): nil
             default: failure
             }
         ready?.resolve(with: .failure(ending ?? .windowServer(.notOpen)))
@@ -154,18 +168,19 @@ public actor WindowController: Service {
 
     private func restoreDesktop() async throws(WindowControlError) {
         let pending = try await lock.withLock { () async throws(WindowControlError) in
-            inputs.stop()
             observer.focus = nil
             return timers.cancel() + observer.retired()
         }
         await pending.async.forEach { task in await task.value }
         try await lock.withLock { () async throws(WindowControlError) in
-            let shortcuts = await inputs.registrar.take()?.restore()
+            let registrar = inputs.registrar.take()
+            let shortcuts = await registrar?.restore()
             (state.bindings, inputs.registrations) = (BindingStore(), [:])
             let desktop = await WindowControlError.failure { () async throws(WindowControlError) in try await apply(.shutdown) }
             await hud.shutdown()
             shown = DesktopOverlays()
-            let parked = await live.take()?.session.close()
+            let session = live.take()?.session
+            let parked = await session?.close()
             state.forgetParking(state.parkedWindows)
             try WindowControlError([shortcuts, desktop, parked.map(WindowControlError.windowServer)])?.raise()
         }
@@ -180,10 +195,14 @@ public actor WindowController: Service {
 
     func withDesktop<Value>(_ operation: () async throws(WindowControlError) -> Value) async throws(WindowControlError) -> Value {
         try await lock.withLock { () async throws(WindowControlError) in
-            try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
-            try WindowControlError.checkCancellation()
+            try requireOpen()
             return try await operation()
         }
+    }
+
+    func requireOpen() throws(WindowControlError) {
+        try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
+        try WindowControlError.checkCancellation()
     }
 
     var session: WindowServerSession? { live?.session }
@@ -202,21 +221,27 @@ public actor WindowController: Service {
         switch live {
         case let open?: return open
         case nil:
-            try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
+            try requireOpen()
             try loadSettings()
             try await loadLayouts()
-            try WindowControlError.checkCancellation()
+            try requireOpen()
             let session = try await WindowControlError.catching {
                 try await WindowServerSession(
                     stateDirectory: stateDirectory, hud: hud, settings: state.settings, server: server, requestingScreenCapture: requesting.contains(.screenCapture), clock: clock)
             }
-            let open = (session, session.operations)
-            live = open
-            return open
+            do throws(WindowControlError) { try requireOpen() } catch {
+                throw await withTaskCancellationShield {
+                    await hud.shutdown()
+                    return await error.adding([session.close().map(WindowControlError.windowServer)])
+                }
+            }
+            let opened = (session, session.operations)
+            live = opened
+            return opened
         }
     }
 
-    // --- [SETTINGS]
+    // --- [SETTINGS] --------------------------------------------------------------------
 
     var temporaryDisplays: Set<UUID> { Set(state.displays.lazy.filter { display in display.configuration.registeredUUID == nil }.map(\.uuid)) }
 
@@ -228,50 +253,52 @@ public actor WindowController: Service {
     }
 
     public func update(_ edit: @Sendable (inout WindowSettings) -> Void) async throws(WindowControlError) {
-        try await withDesktop { () async throws(WindowControlError) in
+        let (reopen, errors) = try await withDesktop { () async throws(WindowControlError) -> (Bool, [WindowControlError?]) in
             try loadSettings()
             let previous = state.settings
             let requested = previous.with(edit)
+            let filtering = previous.input.windows != requested.input.windows
             let revision = try settingsFile?.save(requested, excludingDisplays: temporaryDisplays)
-            do throws(WindowControlError) { try await stage(requested, over: previous) } catch {
-                throw error.adding([revision?.diagnostic, WindowControlError.failure { () throws(WindowControlError) in try revision?.rollback() }])
+            let adoption = await Result { () async throws(WindowControlError) in try await adopt(requested, over: previous, filtering: filtering) }
+            let diagnostic = try adoption.mapError { failure in
+                let restoration = withTaskCancellationShield { WindowControlError.failure { () throws(WindowControlError) in try revision?.rollback() } }
+                observer.reread(when: filtering && !stop.isResolved)
+                return failure.adding([revision?.diagnostic, restoration])
+            }.get()
+            let settings = state.settings
+            let input = settings.input
+            let unsaved =
+                requested.input.windows == input.windows
+                ? nil : WindowControlError.failure { () throws(WindowControlError) in try settingsFile?.save(settings, excludingDisplays: temporaryDisplays).diagnostic?.raise() }
+            switch session {
+            case let session? where (previous.policy.frameWrite, previous.policy.spaceSwitchTimeout) != (settings.policy.frameWrite, settings.policy.spaceSwitchTimeout):
+                await session.parkRegistry.configure(framePolicy: settings.policy.frameWrite, settlingWithin: settings.policy.spaceSwitchTimeout)
+            default: ()
             }
-            let filtered = previous.input.windows == requested.input.windows ? nil : session
-            let exclusions =
-                switch filtered {
-                case let session?: await removeExcludedWindows(from: session, matching: requested.input.windows)
-                case nil: [WindowControlError]()
-                }
-            let next = exclusions.isEmpty ? requested : requested.with { $0.input.windows = previous.input.windows }
-            let parking = (previous.policy.frameWrite, previous.policy.spaceSwitchTimeout) == (next.policy.frameWrite, next.policy.spaceSwitchTimeout) ? nil : session?.parkRegistry
-            await parking?.configure(framePolicy: next.policy.frameWrite, settlingWithin: next.policy.spaceSwitchTimeout)
-            let unsaved = WindowControlError.failure { () throws(WindowControlError) in
-                let file = exclusions.isEmpty ? nil : settingsFile
-                try file?.save(next, excludingDisplays: temporaryDisplays).diagnostic?.raise()
-            }
-            let unconfigured = await WindowControlError.failure { () async throws(WindowControlError) in try await apply(.settingsChanged(next)) }
-            let tap = previous.input.eventTap == next.input.eventTap ? nil : await configureEventTap(next.input.eventTap)
-            let devices =
-                previous.input.multitouch == next.input.multitouch ? nil : WindowControlError.failure { () throws(WindowControlError) in try inputs.refreshDevices(policy: next.input.multitouch) }
-            switch inputs.registrar {
-            case .some where (previous.socket, previous.input.eventBufferCapacity) != (next.socket, next.input.eventBufferCapacity):
+            let devices = previous.input.multitouch == input.multitouch ? nil : inputs.refreshDevices(input.multitouch)
+            switch inputs.tap {
+            case .some where (previous.socket, previous.input.eventBufferCapacity) != (settings.socket, input.eventBufferCapacity):
                 logger.notice("Socket and event buffer settings take effect at the next controller start")
-            case .some, nil: ()
+            default: ()
             }
             let readmission =
-                switch filtered {
-                case let session?: await apply(observations: windowObservations(in: session))
-                case nil: [WindowControlError]()
+                switch session {
+                case let session? where filtering && !stop.isResolved: await apply(observations: windowObservations(in: session))
+                default: [WindowControlError]()
                 }
-            let needsTargets = filtered != nil || previous.input.eventTap.drag != next.input.eventTap.drag
-            let targets = needsTargets ? WindowControlError.failure(of: refreshDragTargets) : nil
-            try WindowControlError([revision?.diagnostic, unsaved, unconfigured, tap, devices, targets] + (exclusions + readmission).map(Optional.some))?.raise()
+            let targets = filtering || previous.input.eventTap.drag != input.eventTap.drag ? WindowControlError.failure(of: refreshDragTargets) : nil
+            return (previous.input.eventTap != input.eventTap, [revision?.diagnostic, diagnostic, unsaved, devices, targets] + readmission.map(Optional.some))
         }
+        let tap = reopen ? await configureEventTap() : nil
+        try WindowControlError(errors + [tap])?.raise()
     }
 
     private func loadLayouts() async throws(WindowControlError) {
         switch layoutPersistence {
-        case let store?: state.workspaceLayouts = try await store.loadAll().keyed(by: \.id)
+        case let store?:
+            let layouts = try await store.loadAll()
+            try requireOpen()
+            state.workspaceLayouts = layouts.keyed(by: \.id)
         case nil: return
         }
     }
@@ -288,24 +315,49 @@ public actor WindowController: Service {
         }
     }
 
-    private func stage(_ next: WindowSettings, over previous: WindowSettings) async throws(WindowControlError) {
+    private func adopt(_ next: WindowSettings, over previous: WindowSettings, filtering: Bool) async throws(WindowControlError) -> WindowControlError? {
+        try requireOpen()
         let isRebinding = (previous.bindings, previous.input.hyperKey, previous.input.reservedShortcutCacheTTL) != (next.bindings, next.input.hyperKey, next.input.reservedShortcutCacheTTL)
         let bindings = isRebinding ? try await configureHotKeys(next) : nil
-        let presenter = previous.overlays == next.overlays && previous.policy.spaceSwitchTimeout == next.policy.spaceSwitchTimeout ? nil : hud
-        do throws(WindowServerError) { try await presenter?.configure(next.overlays, settlingWithin: next.policy.spaceSwitchTimeout) } catch {
-            let restoration = await withTaskCancellationShield {
-                await WindowControlError.failure { () async throws(WindowControlError) in
-                    state.bindings = bindings == nil ? state.bindings : try await configureHotKeys(previous, compensating: true) ?? state.bindings
-                }
+        let presentation = await Result { () async throws(WindowControlError) -> HUDPresenter? in
+            try requireOpen()
+            switch (next.overlays, next.policy.spaceSwitchTimeout) {
+            case (previous.overlays, previous.policy.spaceSwitchTimeout): return nil
+            default:
+                try await WindowControlError.catching { try await hud.configure(next.overlays, settlingWithin: next.policy.spaceSwitchTimeout) }
+                return hud
             }
-            throw WindowControlError.windowServer(error).adding([restoration])
         }
-        switch bindings {
-        case let bindings?:
-            inputs.tap?.cancelSwitcher()
-            state.bindings = bindings
-        case nil: return
-        }
+        do throws(WindowControlError) {
+            try presentation.failure?.raise()
+            try requireOpen()
+            let exclusions =
+                switch session {
+                case let session? where filtering: await removeExcludedWindows(from: session, matching: next.input.windows)
+                default: [WindowControlError]()
+                }
+            let accepted = exclusions.isEmpty ? next : next.with { $0.input.windows = previous.input.windows }
+            try requireOpen()
+            let delivery = await WindowControlError.failure { () async throws(WindowControlError) in try await apply(.settingsChanged(accepted)) }
+            let diagnostic = WindowControlError(exclusions.map(Optional.some) + [delivery])
+            switch bindings {
+            case _ where state.settings != accepted: throw diagnostic ?? .cancelled
+            case let bindings? where !stop.isResolved:
+                inputs.tap?.cancelSwitcher()
+                state.bindings = bindings
+            default: ()
+            }
+            return diagnostic
+        } catch where !stop.isResolved {
+            throw await withTaskCancellationShield {
+                let presenter = presentation.success.flatMap(\.self)
+                let overlays = await WindowServerError.failure { () async throws(WindowServerError) in
+                    try await presenter?.configure(previous.overlays, settlingWithin: previous.policy.spaceSwitchTimeout)
+                }
+                let keys = bindings == nil ? nil : await WindowControlError.failure { () async throws(WindowControlError) in _ = try await configureHotKeys(previous, compensating: true) }
+                return error.adding([overlays.map(WindowControlError.windowServer), keys])
+            }
+        } catch { throw error }
     }
 
     private func removeExcludedWindows(from session: WindowServerSession, matching filter: WindowFilterPolicy) async -> [WindowControlError] {
@@ -343,7 +395,7 @@ public actor WindowController: Service {
         _ = try await write([restoration].compactMap(\.self), motion: .instant, policy: state.policy.frameWrite, from: state, into: &next)
     }
 
-    // --- [EVENTS]
+    // --- [EVENTS] ----------------------------------------------------------------------
 
     func dispatch(_ event: DesktopEvent) async { await observe { () async throws(WindowControlError) in try await apply(event) } }
 

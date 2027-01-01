@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Carbon.HIToolbox
 internal import Concurrency
-internal import Containers
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 public import Foundation
@@ -34,17 +33,18 @@ public struct KeyboardLayout: Equatable, Sendable {
         public let languages: [String]
 
         @MainActor public static var current: Self? { unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue().identity }
-        @MainActor public static var selectable: [Self] { enabled.compactMap(\.identity) }
+        @MainActor public static var selectable: [Self] { enabled().compactMap { $0.identity } }
 
-        @MainActor private static var enabled: [TISInputSource] {
-            let filter: [String: Any] = [kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String, kTISPropertyInputSourceIsSelectCapable as String: true]
+        @MainActor private static func enabled(id: String? = nil) -> [TISInputSource] {
+            var filter: [String: Any] = [kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String, kTISPropertyInputSourceIsSelectCapable as String: true]
+            filter[kTISPropertyInputSourceID as String] = id
             return unsafe TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
         }
 
         public static func changes() -> some AsyncSequence<Self?, Never> & Sendable { KeyboardLayout.inputSourceNotifications.readings { @MainActor in current } }
 
         @MainActor public func select() throws(KeyboardError) {
-            let enabled = Self.enabled.first { input in input.identity.map { other in other.id == id && other.modeID == modeID } == true }
+            let enabled = Self.enabled(id: id).first { input in input[property: kTISPropertyInputModeID] as? String == modeID }
             switch enabled.map({ input in TISSelectInputSource(input) }) ?? OSStatus(paramErr) {
             case noErr: ()
             case let status: throw .inputSource(id: id, status)
@@ -69,26 +69,41 @@ public struct KeyboardLayout: Equatable, Sendable {
     fileprivate struct Map: Hashable, Sendable {
         static let adbKeys: Range<CGKeyCode> = 0..<128
 
-        let words: [UInt32]
-        let byteCount: Int
+        private let storage: [UCKeyboardLayout]
+        private let byteCount: Int
         let keyboardType: CGEventSourceKeyboardType
 
         init(data: Data, keyboardType: CGEventSourceKeyboardType) {
             byteCount = data.count
             self.keyboardType = keyboardType
-            let stride = MemoryLayout<UInt32>.stride
-            var storage = [UInt32](repeating: 0, count: (data.count + stride - 1) / stride)
-            _ = storage.withUnsafeMutableBytes { buffer in unsafe data.copyBytes(to: buffer) }
-            words = storage
+            let stride = MemoryLayout<UCKeyboardLayout>.stride
+            var blocks = Array(repeating: UCKeyboardLayout(), count: (data.count + stride - 1) / stride)
+            _ = blocks.withUnsafeMutableBytes { buffer in unsafe data.copyBytes(to: buffer) }
+            storage = blocks
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.keyboardType == rhs.keyboardType && lhs.byteCount == rhs.byteCount
+                && (lhs.storage.isTriviallyIdentical(to: rhs.storage)
+                    || lhs.storage.withUnsafeBytes { left in rhs.storage.withUnsafeBytes { right in unsafe left.prefix(lhs.byteCount).elementsEqual(right.prefix(rhs.byteCount)) } })
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(keyboardType)
+            hasher.combine(byteCount)
+            storage.withUnsafeBytes { bytes in unsafe hasher.combine(bytes: UnsafeRawBufferPointer(rebasing: bytes.prefix(byteCount))) }
+        }
+
+        func matches(_ data: Data, keyboardType: CGEventSourceKeyboardType) -> Bool {
+            self.keyboardType == keyboardType && byteCount == data.count
+                && storage.withUnsafeBytes { buffer in unsafe data.withUnsafeBytes { bytes in unsafe buffer.prefix(byteCount).elementsEqual(bytes) } }
         }
 
         func read(_ key: CGKeyCode, _ state: UInt32, after pending: UInt32 = 0, action: Int = kUCKeyActionDown, options: Int = 0) -> Translation? {
             withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
                 var (next, length) = (pending, 0)
-                let status = words.withUnsafeBytes { bytes in
-                    unsafe UCKeyTranslate(
-                        bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(action), state, keyboardType, OptionBits(options), &next, units.count, &length, units.baseAddress
-                    )
+                let status = storage.withUnsafeBufferPointer { layout in
+                    unsafe UCKeyTranslate(layout.baseAddress, key, UInt16(action), state, keyboardType, OptionBits(options), &next, units.count, &length, units.baseAddress)
                 }
                 switch status {
                 case noErr:
@@ -101,29 +116,42 @@ public struct KeyboardLayout: Equatable, Sendable {
 
         func legend(for key: CGKeyCode, _ state: UInt32) -> String? { read(key, state, action: kUCKeyActionDisplay, options: kUCKeyTranslateNoDeadKeysMask)?.text }
 
-        func legends(_ state: UInt32) -> [CGKeyCode: String] { Dictionary(uniqueKeysWithValues: Self.adbKeys.compactMap { key in legend(for: key, state).map { text in (key, text) } }) }
+        func commandMoves() -> [CGKeyCode: CGKeyCode] {
+            let plain = Dictionary(grouping: Self.adbKeys) { legend(for: $0, 0) }
+            let moved = Self.adbKeys.lazy.compactMap { code -> (CGKeyCode, CGKeyCode)? in
+                switch legend(for: code, KeyboardLayout.command).flatMap({ plain[$0] }) {
+                case let keys? where keys.count == 1 && keys[0] != code: (code, keys[0])
+                default: nil
+                }
+            }
+            return Dictionary(uniqueKeysWithValues: moved)
+        }
     }
 
     private final class Index: Sendable {
-        let moves = Mutex(BoundedCache<UInt32, [CGKeyCode: CGKeyCode]>())
-        let direct = Mutex(BoundedCache<UInt32, OrderedDictionary<Translation, [Stroke]>>())
-        let composed = Mutex(BoundedCache<UInt32, OrderedDictionary<Translation, [Stroke]>>())
+        let map: Map
+        let moves = Mutex<[UInt32: [CGKeyCode: CGKeyCode]]>([:])
+        let typing = Mutex(Paths())
+        let shortcuts = Mutex(Paths())
+
+        init(data: Data, keyboardType: CGEventSourceKeyboardType) { map = Map(data: data, keyboardType: keyboardType) }
     }
 
-    @MainActor private static var lastCandidates: [Self] = []
+    @MainActor private static let compiled = NSCache<NSString, Index>()
 
-    private static let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in CGEventFlags(held.map(\.key.flag)) }
+    private static let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in
+        let flags = CGEventFlags(held.map(\.key.flag))
+        return (flags: flags, state: flags.layoutState)
+    }
     private static let command = CGEventFlags.maskCommand.layoutState
 
-    private let map: Map
-    private let index = Index()
+    private let index: Index
+    private var map: Map { index.map }
 
     public internal(set) var source: InputSource?
     public internal(set) var selectedSource: InputSource?
 
-    @unsafe public init(data: Data, keyboardType: CGEventSourceKeyboardType) { self.init(Map(data: data, keyboardType: keyboardType)) }
-
-    private init(_ map: Map) { self.map = map }
+    @unsafe public init(data: Data, keyboardType: CGEventSourceKeyboardType) { index = Index(data: data, keyboardType: keyboardType) }
 
     package static var layoutChanges: some AsyncSequence<[Self], Never> & Sendable { inputSourceNotifications.readings { @MainActor in layouts() } }
 
@@ -142,95 +170,115 @@ public struct KeyboardLayout: Equatable, Sendable {
     // --- [TRANSLATION]
 
     public func translate(_ keyCode: CGKeyCode, flags: CGEventFlags = [], after deadKey: DeadKey? = nil) -> Translation? {
-        let (key, state) = input(for: keyCode, flags.layoutState)
+        let (key, state) = column(flags.layoutState)(keyCode)
         return map.read(key, state, after: deadKey.flatMap { pending in pending.map == map ? pending.state : nil } ?? 0)
     }
 
     public func legend(for keyCode: CGKeyCode, flags: CGEventFlags = []) -> String? {
-        let (key, state) = input(for: keyCode, flags.layoutState)
+        let (key, state) = column(flags.layoutState)(keyCode)
         return map.legend(for: key, state)
     }
 
-    private func input(for key: CGKeyCode, _ state: UInt32) -> (key: CGKeyCode, state: UInt32) {
-        let moved = state & Self.command != 0 && state != Self.command ? index.moves.value(forKey: state) { moves(in: state) }[key] : nil
-        return moved.map { moved in (moved, state & ~Self.command) } ?? (key, state)
-    }
-
-    private func moves(in state: UInt32) -> [CGKeyCode: CGKeyCode] {
-        let (plain, commanded) = (map.legends(0), map.legends(Self.command))
-        let typing = Dictionary(grouping: plain, by: \.value)
-        return commanded.compactMapKeyedValues { key, text -> CGKeyCode? in
-            switch (typing[text], map.read(key, Self.command)) {
-            case (let keys?, let typed?) where keys.count == 1 && text != plain[key] && typed == map.read(key, state): keys.first?.key
-            default: nil
+    private func column(_ state: UInt32) -> (CGKeyCode) -> (CGKeyCode, UInt32) {
+        switch state & Self.command {
+        case 0, state: return { key in (key, state) }
+        default:
+            let moves = index.moves.withLock { layers -> [CGKeyCode: CGKeyCode] in
+                switch layers[state] {
+                case let cached?: return cached
+                case nil:
+                    let candidates = layers[Self.command] ?? map.commandMoves()
+                    layers[Self.command] = candidates
+                    let moved = candidates.filter { key, _ in map.read(key, Self.command).map { $0 == map.read(key, state) } == true }
+                    layers[state] = moved
+                    return moved
+                }
             }
+            return { key in moves[key].map { moved in (moved, state & ~Self.command) } ?? (key, state) }
         }
     }
 
     // --- [LOOKUP]
 
-    public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {
-        let held = CGEventFlags(modifiers.map(\.key.flag))
-        return strokes(for: character, holding: modifiers, composing: modifiers.isDisjoint(with: [.command, .control]))?.reductions((deadKey: DeadKey?.none, stroke: Stroke?.none)) {
-            previous, stroke in
-            let flags = stroke.flags.union(held)
-            let typed = translate(stroke.code, flags: flags, after: previous.deadKey)
-            return (typed?.deadKey, Stroke(code: stroke.code, flags: flags, text: typed?.stroke))
-        }.compactMap(\.stroke)
+    private struct Paths: Sendable {
+        private var entries: OrderedDictionary<Translation, (parent: Int?, stroke: Stroke)> = [:]
+        private var cursor: Int?
+
+        mutating func direct(_ character: Character, in layout: KeyboardLayout, layer: UInt32, foldingCase: Bool) -> Stroke? {
+            switch cursor {
+            case nil: expand(nil, in: layout, layer: layer)
+            case .some: break
+            }
+            func stroke(_ text: String) -> Stroke? { entries[Translation(text: text, deadKey: nil)].flatMap { entry in entry.parent == nil ? entry.stroke : nil } }
+            let text = String(character)
+            let lower = foldingCase ? character.lowercased() : text
+            return lower == text ? stroke(text) : stroke(lower) ?? stroke(text)
+        }
+
+        mutating func typing(_ character: Character, in layout: KeyboardLayout) -> [Stroke]? {
+            switch direct(character, in: layout, layer: 0, foldingCase: false) {
+            case let stroke?: return [stroke]
+            case nil: break
+            }
+            let target = Translation(text: String(character), deadKey: nil)
+            while entries[target] == nil, let start = cursor, start < entries.count {
+                switch entries.keys[start...].firstIndex(where: { $0.deadKey != nil }) {
+                case let next?: expand(next, in: layout, layer: 0)
+                case nil: cursor = entries.count
+                }
+            }
+            return entries.index(forKey: target).map { last in
+                let steps = entries.values
+                return sequence(first: last, next: { steps[$0].parent }).lazy.map { steps[$0].stroke }.reversed()
+            }
+        }
+
+        private mutating func expand(_ parent: Int?, in layout: KeyboardLayout, layer: UInt32) {
+            let pending = parent.flatMap { entries.keys[$0].deadKey?.state } ?? 0
+            let columns = KeyboardLayout.columns.map { flags, state in (flags: flags, input: layout.column(layer | state)) }
+            let hits = product(columns, Map.adbKeys).lazy.compactMap { column, code -> (Translation, (parent: Int?, stroke: Stroke))? in
+                let (key, state) = column.input(code)
+                return layout.map.read(key, state, after: pending).flatMap { typed in
+                    let usable = typed.deadKey == nil ? typed.text.count == 1 : typed.text.isEmpty
+                    return usable ? (typed, (parent, Stroke(code: code, flags: column.flags, text: typed.stroke))) : nil
+                }
+            }
+            entries.merge(hits, uniquingKeysWith: { first, _ in first })
+            cursor = parent.map { $0 + 1 } ?? 0
+        }
     }
 
-    package static func strokes(for character: Character, holding modifiers: Set<Modifier>, on maps: (primary: Self?, layouts: [Self])) -> [Stroke]? {
+    public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {
+        let strokes = modifiers.isDisjoint(with: [.command, .control]) ? index.typing.withLock { $0.typing(character, in: self) } : stroke(forShortcut: character, holding: modifiers).map { [$0] }
+        let held = CGEventFlags(modifiers.lazy.map(\.key.flag))
+        return held.isEmpty
+            ? strokes
+            : strokes?.lazy.reductions((deadKey: DeadKey?.none, stroke: Stroke?.none)) { previous, stroke in
+                let flags = stroke.flags.union(held)
+                let typed = translate(stroke.code, flags: flags, after: previous.deadKey)
+                return (typed?.deadKey, Stroke(code: stroke.code, flags: flags, text: typed?.stroke))
+            }.compactMap(\.stroke)
+    }
+
+    package static func strokes<Layouts: Sequence<Self>>(for character: Character, holding modifiers: Set<Modifier>, on maps: (primary: Self?, layouts: Layouts)) -> [Stroke]? {
         modifiers.isDisjoint(with: [.command, .control])
             ? maps.primary?.strokes(typing: character, holding: modifiers) : maps.layouts.firstNonNil { layout in layout.stroke(forShortcut: character, holding: modifiers) }.map { [$0] }
     }
 
-    package func stroke(forShortcut character: Character, holding modifiers: Set<Modifier>) -> Stroke? { strokes(for: character, holding: modifiers, composing: false)?.first }
-
-    private func strokes(for character: Character, holding modifiers: Set<Modifier>, composing: Bool) -> [Stroke]? {
-        let layer = modifiers.contains(.command) ? CGEventFlags.maskCommand.layoutState : 0
-        let direct = index.direct.value(forKey: layer) { paths(through: inputs(in: layer), after: [(0, [])]) }
-        func lookup(_ key: Character) -> [Stroke]? {
-            let typed = Translation(text: String(key), deadKey: nil)
-            return direct[typed] ?? (composing ? index.composed.value(forKey: layer) { composed(in: layer, after: direct) }[typed] : nil)
-        }
-        let lower = modifiers.isDisjoint(with: [.command, .control]) ? nil : character.lowercased()
-        return switch lower {
-        case let lower? where lower.count == 1 && lower.first != character: lower.first.flatMap(lookup) ?? lookup(character)
-        default: lookup(character)
-        }
-    }
-
-    private func inputs(in layer: UInt32) -> [(code: CGKeyCode, flags: CGEventFlags, key: CGKeyCode, state: UInt32)] {
-        product(Self.columns, Map.adbKeys).map { flags, code in
-            let (key, state) = input(for: code, layer | flags.layoutState)
-            return (code, flags, key, state)
-        }
-    }
-
-    private func paths(
-        through inputs: [(code: CGKeyCode, flags: CGEventFlags, key: CGKeyCode, state: UInt32)], after prefixes: [(state: UInt32, strokes: [Stroke])],
-        excluding reached: OrderedDictionary<Translation, [Stroke]> = [:]
-    ) -> OrderedDictionary<Translation, [Stroke]> {
-        let hits = product(prefixes, inputs).lazy.compactMap { prefix, input -> (typed: Translation, prefix: [Stroke], stroke: Stroke)? in
-            let typed = map.read(input.key, input.state, after: prefix.state)
-            return typed.flatMap { typed in reached[typed] == nil ? (typed, prefix.strokes, Stroke(code: input.code, flags: input.flags, text: typed.stroke)) : nil }
-        }
-        return OrderedDictionary(uniqueKeysWithValues: hits.uniqued(on: \.typed).map { typed, prefix, stroke in (typed, prefix + [stroke]) })
-    }
-
-    private func composed(in layer: UInt32, after direct: OrderedDictionary<Translation, [Stroke]>) -> OrderedDictionary<Translation, [Stroke]> {
-        let every = inputs(in: layer)
-        let walk = sequence(first: (direct, direct)) { found, reached in
-            let pending = found.compactMap { typed, strokes in typed.text.isEmpty ? typed.deadKey.map { deadKey in (state: deadKey.state, strokes: strokes) } : nil }
-            let next = paths(through: every, after: pending, excluding: reached)
-            return next.isEmpty ? nil : (next, reached.merging(next) { first, _ in first })
-        }
-        return walk.reduce(direct) { _, step in step.1 }
+    package func stroke(forShortcut character: Character, holding modifiers: Set<Modifier>) -> Stroke? {
+        modifiers.contains(.command)
+            ? index.shortcuts.withLock { $0.direct(character, in: self, layer: Self.command, foldingCase: true) }
+            : index.typing.withLock { $0.direct(character, in: self, layer: 0, foldingCase: modifiers.contains(.control)) }
     }
 
     // --- [INPUT_SOURCES]
 
-    @MainActor public static func current(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> Self? { layouts(from: source, keyboardType: keyboardType).first }
+    @MainActor public static func current(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> Self? {
+        let type = keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())
+        let selected = InputSource.current
+        @MainActor func first(_ source: Source) -> Self? { source.inputs.firstNonNil { Self($0, selected: selected, keyboardType: type) } }
+        return first(source) ?? (source == .selectedOrASCII ? first(.asciiCapable) : nil)
+    }
 
     @MainActor public static func layouts(from source: Source = .selectedOrASCII, keyboardType: CGEventSourceKeyboardType? = nil) -> [Self] {
         candidates(from: source, keyboardType: keyboardType).layouts
@@ -238,19 +286,28 @@ public struct KeyboardLayout: Equatable, Sendable {
 
     @MainActor public static func candidates(from source: Source, keyboardType: CGEventSourceKeyboardType? = nil) -> (primary: Self?, layouts: [Self]) {
         let type = keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())
-        let (selected, previous) = (InputSource.current, lastCandidates)
-        func resolve(_ input: TISInputSource) -> Self? {
-            (input[property: kTISPropertyUnicodeKeyLayoutData] as? Data).map { data in
-                let map = Map(data: data, keyboardType: type)
-                var layout = previous.first { $0.map == map } ?? Self(map)
-                (layout.source, layout.selectedSource) = (input.identity, selected)
-                return layout
-            }
-        }
+        let selected = InputSource.current
+        @MainActor func resolve(_ input: TISInputSource) -> Self? { Self(input, selected: selected, keyboardType: type) }
         let primary = source.inputs.compactMap(resolve)
         let fallback = source == .selectedOrASCII ? Source.asciiCapable.inputs.compactMap(resolve) : []
-        lastCandidates = Array(chain(primary, fallback).uniqued(on: \.map))
-        return (primary.first, lastCandidates)
+        return (primary.first, fallback.isEmpty && primary.count <= 1 ? primary : chain(primary, fallback).uniqued(on: \.map))
+    }
+
+    @MainActor private init?(_ input: TISInputSource, selected: InputSource?, keyboardType: CGEventSourceKeyboardType) {
+        switch input[property: kTISPropertyUnicodeKeyLayoutData] as? Data {
+        case nil: return nil
+        case let data?:
+            source = input.identity
+            selectedSource = selected
+            let key = source?.id as NSString?
+            switch (key, key.flatMap { Self.compiled.object(forKey: $0) }) {
+            case (_, let cached?) where cached.map.matches(data, keyboardType: keyboardType): index = cached
+            case (let id?, _):
+                index = Index(data: data, keyboardType: keyboardType)
+                Self.compiled.setObject(index, forKey: id, cost: data.count)
+            case (nil, _): index = Index(data: data, keyboardType: keyboardType)
+            }
+        }
     }
 
     public static func inputSourceChanges(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> some AsyncSequence<Self?, Never> & Sendable {
@@ -260,7 +317,7 @@ public struct KeyboardLayout: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension TISInputSource {
+@MainActor extension TISInputSource {
     fileprivate var identity: KeyboardLayout.InputSource? {
         (self[property: kTISPropertyInputSourceID] as? String).map { id in
             KeyboardLayout.InputSource(

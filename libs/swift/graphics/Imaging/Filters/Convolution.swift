@@ -1,3 +1,4 @@
+public import Color
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -38,10 +39,16 @@ public import ShadingLayout
 
 extension ImageCorrelation {
     public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
-        let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
-        return unsafe Pass.Plan(imaging_correlation_plan, sampling: [imaging_correlation_role.picture: picture], writing: [.answer: answer]) { [joining, gain, across, down] arena in
-            unsafe imaging_correlation(
-                filters: arena.copy(records), filter_count: records.count, weights: arena.copy(weights), weight_count: weights.count, joining: joining, gain: gain, across: across, down: down)
+        let records = filters.map(\.record)
+        let weights = filters.count == 1 ? filters[0].weights : filters.flatMap(\.weights)
+        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
+            [joining, gain, across, down] request, storage, size, refusal in
+            @unsafe func apply(_ filters: UnsafePointer<imaging_correlation_filter>, _ values: UnsafePointer<Float>) -> Int {
+                var correlation = unsafe imaging_correlation(
+                    filters: filters, filter_count: records.count, weights: values, weight_count: weights.count, joining: joining, gain: gain, across: across, down: down)
+                return unsafe imaging_correlation_plan(&correlation, request, storage, size, refusal)
+            }
+            return unsafe apply(records, weights)
         }
     }
 }
@@ -57,7 +64,7 @@ extension imaging_detail {
 }
 
 extension imaging_adaptive_sharpen {
-    public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
+    public init(luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
         self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
     }
 

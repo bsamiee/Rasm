@@ -100,7 +100,7 @@ private let refusedScopes: [(change: HIDPP.Reporting.Change, script: [Exchange],
 ]
 
 private let releases: [(before: String, script: [Exchange], error: DeviceError?)] = [
-    ("01", [reading("01")], nil), ("00", installation + restoration, nil), ("00", installation + [reading("01 00 52"), setting("02"), reading("00 00 52")], nil),
+    ("01", [reading("01")], .busy), ("00", installation + restoration, nil), ("00", installation + [reading("01 00 52"), setting("02"), reading("00 00 52")], nil),
     ("00", installation + [reading("00 00 52")], .conflict), ("00", installation + [reading("01"), setting("02"), reading("01")], .conflict),
     ("00", installation + [reading("01"), refusedSetting], settingRefusal)
 ]

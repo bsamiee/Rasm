@@ -49,6 +49,7 @@ public enum HIDPP: Sendable {
             case link(position: UInt8, state: Slot.Link, productID: UInt16?)
             case wireless(status: UInt8, request: UInt8, reason: UInt8)
             case battery(Battery.Status)
+            case hapticStatus(HIDPP.Haptics.Status)
             case hostRequest(from: UInt8, to: UInt8)
             case wheel(Wheel.Movement)
             case wheelSwitch(UInt8)
@@ -96,7 +97,8 @@ public enum HIDPP: Sendable {
         var length: Int { Self.headerLength + capacity }
     }
 
-    public static let collections: [HIDDiscovery.ReportCollection] = usages.map { .init(vendorID: 0x046D, usage: $0) }
+    static let vendorID: UInt32 = 0x046D
+    public static let collections: [HIDDiscovery.ReportCollection] = usages.map { .init(vendorID: vendorID, usage: $0) }
     private static let usages: [HIDUsage] = [HIDUsage(page: 0xFF00, usage: 1), HIDUsage(page: 0xFF00, usage: 2)] + [0x0202, 0x0602, 0x1A02].map { HIDUsage(page: 0xFF43, usage: $0) }
 
     static func isMessage(_ report: HIDReport) -> Bool { report.id.flatMap { Frame(rawValue: $0.rawValue) }?.length == report.wireBytes.count }

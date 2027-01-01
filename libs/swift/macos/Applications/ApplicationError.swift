@@ -4,6 +4,7 @@ public import Encoding
 public import Files
 public import Foundation
 public import LightweightCodeRequirements
+internal import LocalAuthentication
 internal import Privacy
 public import Processes
 public import Search
@@ -12,7 +13,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError, Equatable {
+@CasePathable @DomainError @dynamicMemberLookup public enum ApplicationError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case absent
     case alreadyRunning
     case multipleInstancesProhibited(running: ProcessInstance)
@@ -49,23 +50,32 @@ public import System
     case foundation(NSError)
     case aggregate([Self])
 
-    public init(classifying error: any Error) {
-        let native = error as NSError
-        self =
-            switch (error, native.domain, Int32(exactly: native.code)) {
-            case (is CancellationError, _, _): .cancelled
-            case (let value as SearchError, _, _): .unmatched(value)
-            case (let value as FileError, _, _): .file(value)
-            case (let value as ProcessError, _, _): .process(value)
-            case (let value as ConstraintError, _, _): .constraint(value)
-            case (_, NSPOSIXErrorDomain, let code?): .system(Errno(rawValue: code))
-            default: .foundation(native)
-            }
-    }
+    public init(classifying error: any Error) { self.init(error) { _, cause in .foundation(cause) } }
 
     init(_ error: any Error, status classify: (OSStatus, NSError) -> Self) {
-        let native = error as NSError
-        self = native.domain == NSOSStatusErrorDomain ? Int32(exactly: native.code).map { classify($0, native) } ?? Self(error) : Self(error)
+        func native(_ cause: NSError) -> Self {
+            switch (cause.domain, OSStatus(exactly: cause.code)) {
+            case (NSPOSIXErrorDomain, let code?): .system(Errno(rawValue: code))
+            case (NSOSStatusErrorDomain, let code?): classify(code, cause)
+            default: .foundation(cause)
+            }
+        }
+        self =
+            switch error {
+            case let value as Self: value
+            case is CancellationError: .cancelled
+            case let value as Errno: .system(value)
+            case let value as SearchError: .unmatched(value)
+            case let value as FileError: .file(value)
+            case let value as ProcessError: .process(value)
+            case let value as ConstraintError: .constraint(value)
+            case let status as AppleEventStatus: .init(appleEvent: status)
+            case let status as SecurityStatus: .init(security: status.code)
+            case LAError.authenticationFailed: .authenticationFailed
+            case LAError.userCancel: .userCanceled
+            case LAError.notInteractive: .interactionNotAllowed
+            default: native(error as NSError)
+            }
     }
 
     init(security error: any Error) { self.init(error) { status, cause in Self(security: status, error: cause) } }
@@ -84,7 +94,7 @@ public import System
 
     public var recoverySuggestion: String? {
         switch self {
-        case .notPermitted: "Let this app control the target application in System Settings, under \(String(localized: Permission.appleEvents.title))."
+        case .notPermitted(let status): status.automationRefusal.flatMap(Permission.appleEvents.missing(when:))?.recoverySuggestion
         default: underlyingRecoverySuggestion
         }
     }

@@ -42,9 +42,13 @@ struct PreparedPass: Sendable {
             self.init(request?.function ?? pipeline.label ?? "Compiled compute", command, weight: pass.weight, cut: isWhole ? [] : pass.cut)
         case .render(let render, let commands):
             let descriptor = try render.snapshot()
-            let attachments = try RenderAttachments(descriptor, device: device, stages: commands.map(\.invocation).attachmentStages)
-            let area = Double(attachments.extent.x) * Double(attachments.extent.y) * Double(max(1, descriptor.renderTargetArrayLength))
-            let prepared = try commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, renderer: renderer, library: library) } }.settled()
+            descriptor.supportColorAttachmentMapping = descriptor.supportColorAttachmentMapping || commands.contains(where: \.mapsAttachments)
+            let attachments = try RenderAttachments(descriptor, device: device, stages: commands.lazy.map(\.invocation).attachmentStages)
+            let area = Double(attachments.extent.x) * Double(attachments.extent.y) * Double(attachments.layers)
+            var tracker = BarrierTracker()
+            let prepared = try commands.map { command in
+                Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, renderer: renderer, library: library, after: &tracker) }
+            }.settled()
             let segments = try RenderCommand.segments(prepared, of: descriptor, label: render.label, outputs: attachments, device: device)
             self.init(render.label, amount: pass.weight * max(area, prepared.reduce(0) { total, command in total + command.amount })) { graph throws(RenderingError) in
                 try segments.forEach { segment throws(RenderingError) in try segment.encode(into: &graph) }
@@ -76,9 +80,17 @@ struct PreparedPass: Sendable {
         }
     }
 
+    private func batches(separatingBlits: Bool) -> Bool {
+        switch body {
+        case .encoded: false
+        case .command(.dispatch): true
+        case .command(.transfer(_, let usages)): !separatingBlits || usages.first?.access.stages != .blit
+        }
+    }
+
     func split(where fits: (CommandCosts.Work) -> Bool) -> [Self] {
-        switch (command, fits(work)) {
-        case (.dispatch(let pipeline, let arguments, let launch)?, false):
+        switch body {
+        case .command(.dispatch(let pipeline, let arguments, let launch)) where !fits(work):
             let parts = arguments.gridOrigin.flatMap { index, origin in
                 launch.longestAxis(among: cut).map { axis, count, width in
                     let end = (1..<count).partitioningIndex { length in !fits(.init(work.kind, weight * launch.part(0..<length, along: axis).amount)) }
@@ -91,13 +103,17 @@ struct PreparedPass: Sendable {
                 }
             }
             return parts ?? [self]
-        case (_, true), (.transfer?, _), (nil, _): return [self]
+        default: return [self]
         }
     }
 
     static func encode(_ passes: [Self], into graph: inout PassGraph, label: String?, measuring heap: (any MTL4CounterHeap)? = nil) throws(RenderingError) {
-        heap.map { heap in graph.writeTimestamp(counterHeap: heap, index: 0) }
-        try passes.indices.chunked { first, second in passes[first].command != nil && passes[second].command != nil }.forEach { group throws(RenderingError) in
+        let boundary = heap.map { heap in { (graph: inout PassGraph, index: Int) in graph.writeTimestamp(counterHeap: heap, index: index) } }
+        let separate = heap != nil && passes.allSatisfy { $0.command != nil }
+        let groups = passes.indices.chunked { first, second in passes[first].batches(separatingBlits: separate) && passes[second].batches(separatingBlits: separate) }
+        let admitted = separate && groups.count > graph.remainingPasses ? [passes.indices] : groups
+        boundary?(&graph, 0)
+        try admitted.forEach { group throws(RenderingError) in
             switch passes[group.startIndex].body {
             case .encoded(let encode): try encode(&graph)
             case .command:
@@ -105,11 +121,15 @@ struct PreparedPass: Sendable {
                 try graph.computePass(label: label ?? passes[group.startIndex].label, usages: usages) { scope, frame throws(RenderingError) in
                     try group.forEach { index throws(RenderingError) in
                         try passes[index].command?.encode(into: &scope, in: &frame)
-                        (index == group.endIndex - 1 ? nil : heap).map { heap in scope.writeTimestamp(counterHeap: heap, index: index + 1) }
+                        switch heap {
+                        case let heap? where index + 1 < group.endIndex:
+                            scope.writeTimestamp(counterHeap: heap, index: index + 1, granularity: scope.encoder.stages().contains(.dispatch) ? .precise : .relaxed)
+                        default: ()
+                        }
                     }
                 }
             }
-            heap.map { heap in graph.writeTimestamp(counterHeap: heap, index: group.endIndex) }
+            boundary?(&graph, group.endIndex)
         }
     }
 }

@@ -13,7 +13,7 @@ public import ShadingLayout
     public var shadowDistance: Float = 0
     public var rim: Float = 0
 
-    package var record: imaging_relighting_lamp { .init(light.record, range: range, shadowDistance: shadowDistance, rim: rim) }
+    public var record: imaging_relighting_lamp { .init(light.record, range: range, shadowDistance: shadowDistance, rim: rim) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,10 +53,10 @@ extension imaging_relighting {
         of scene: any MTLTexture, reading measures: [imaging_relighting_role: any MTLTexture], estimating present: imaging_present_light = .init(), under lamps: [imaging_relighting_lamp] = [],
         into results: [imaging_relighting_role: any MTLTexture]
     ) throws(RenderingError) -> Pass.Plan {
-        let bare = lamps.firstIndex { lamp in lamp.light.picture.handle != 0 || lamp.light.profile.handle != 0 || lamp.light.emitter != 0 || lamp.light.masks != 0 || lamp.light.mask_count != 0 }
-        try RenderingError.require(
-            bare == nil, .unfit, at: "lamps[\(bare ?? 0)].light", stating: "A lamp whose picture, profile, spectrum or masks lie on the GPU keeps nothing resident. State it as a RelightingLamp")
-        return try plan(of: scene, reading: measures, estimating: present, lit: lamps, reaching: [], into: results)
+        try plan(of: scene, reading: measures, estimating: present, lit: lamps, into: results) { () throws(RenderingError) in
+            try lamps.enumerated().forEach { index, lamp throws(RenderingError) in try SceneLamp(lamp.light).requirePortable(at: "lamps[\(index)].light") }
+            return (lamps, [])
+        }
     }
 
     public func plan(
@@ -64,39 +64,43 @@ extension imaging_relighting {
         into results: [imaging_relighting_role: any MTLTexture],
         opening open: (FieldPicture, any MTLDevice) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> Pass.Plan {
-        let bound = try lamps.enumerated().map { index, lamp throws(RenderingError) in
-            let light = try Result { () throws(RenderingError) in try lamp.light.binding(on: scene.device, opening: open) }.mapError { error in error.inLamp(index, at: "light.") }.get()
-            var record = lamp.record
-            record.light = light.record
-            return (record: record, reaching: light.reaching)
+        try plan(of: scene, reading: measures, estimating: present, lit: lamps.lazy.map(\.record), into: results) { () throws(RenderingError) in
+            let bound = try lamps.enumerated().map { index, lamp throws(RenderingError) in
+                do throws(RenderingError) {
+                    let light = try lamp.light.binding(on: scene.device, opening: open)
+                    var record = lamp.record
+                    record.light = light.record
+                    return (record: record, reaching: light.reaching)
+                } catch .refused(let refusal) { throw .refused(refusal.inLamp(index, at: "light")) }
+            }
+            return (bound.map(\.record), bound.flatMap(\.reaching))
         }
-        return try plan(of: scene, reading: measures, estimating: present, lit: bound.map(\.record), reaching: bound.flatMap(\.reaching), into: results)
     }
 
     private func plan(
-        of scene: any MTLTexture, reading measures: [imaging_relighting_role: any MTLTexture], estimating present: imaging_present_light, lit lamps: [imaging_relighting_lamp],
-        reaching: [any MTLResource], into results: [imaging_relighting_role: any MTLTexture]
+        of scene: any MTLTexture, reading measures: [imaging_relighting_role: any MTLTexture], estimating present: imaging_present_light, lit lamps: some Collection<imaging_relighting_lamp>,
+        into results: [imaging_relighting_role: any MTLTexture], binding bind: () throws(RenderingError) -> ([imaging_relighting_lamp], [any MTLResource])
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(measures[.depth] != nil, .requiredInput)
+        try RenderingError.require(measures[.picture] == nil && !results.isEmpty && results.keys.allSatisfy { $0 == .picture || $0 == .light }, .parameters)
+        try RenderingError.require(results[.light] == nil || (measures[.light] == nil && present.taps > 0), .parameters)
+        let inputs = measures.merging([.scene: scene]) { _, scene in scene }
+        try RenderingError.requireMatchingExtent(Array(inputs.values) + results.values, scene)
+        try RenderingError.require(lamps.count <= Int(shading_most_lamps), .capacity(lamps.count, limit: Int(shading_most_lamps)))
         var record = self
-        record.lamps = try RenderingError.require(
-            UInt32(exactly: lamps.count).flatMap { count in count <= shading_most_lamps ? count : nil }, or: .unmet(.capacity(lamps.count, limit: Int(shading_most_lamps))))
-        try RenderingError.require(rays <= UInt32(imaging_relighting_most_rays), .capacity(Int(rays), limit: Int(imaging_relighting_most_rays)))
-        try RenderingError.require(none: lamps.enumerated().flatMap { index, lamp in lamp.refusals.map { refusal in refusal.inLamp(index) } })
-        return unsafe Pass.Plan(imaging_relight_plan, sampling: measures.merging([.scene: scene]) { _, scene in scene }, writing: results, reaching: reaching) { [record] arena in
-            unsafe imaging_relit_scene(relighting: record, present: present, lamps: arena.buffer(lamps))
-        }
-    }
-}
-
-extension RenderingError {
-    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self {
-        switch self {
-        case .refused(let refusal): .refused(refusal.inLamp(index, at: place))
-        default: self
+        record.lamps = UInt32(lamps.count)
+        try RenderingError.require(none: record.refusals)
+        try RenderingError.require(none: present.taps == 0 ? [] : present.refusals)
+        try lamps.enumerated().forEach { index, lamp throws(RenderingError) in try lamp.refusals.first.map { RenderingError.refused($0.inLamp(index)) }?.raise() }
+        let (bound, reaching) = try bind()
+        return unsafe Pass.Plan(imaging_relight_plan, sampling: inputs, writing: results, reaching: reaching) { [record] arena in
+            unsafe imaging_relit_scene(relighting: record, present: present, lamps: arena.buffer(bound))
         }
     }
 }
 
 extension RenderingError.Refusal {
-    fileprivate func inLamp(_ index: Int, at place: String = "") -> Self { Self(reason, at: "lamps[\(index)].\(place)\(self.place ?? "")", row: row, value: value, stating: description) }
+    fileprivate func inLamp(_ index: Int, at member: String? = nil) -> Self {
+        Self(reason, at: ["lamps[\(index)]", member, place].compactMap(\.self).joined(separator: "."), row: row, value: value, stating: description)
+    }
 }

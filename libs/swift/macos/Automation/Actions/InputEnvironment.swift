@@ -36,13 +36,15 @@ extension ActionStep {
         func contact(endedBy input: Input<PointerTarget>, on target: ElementReference?, in windows: [CGWindowID], through allowed: ArraySlice<InputRoute.Kind>) throws(AutomationError) -> HeldContact?
         {
             try held.withLock { contacts throws(AutomationError) in
-                let exact = contacts[input.contact]
-                let lifting = input.pacing.edge == .up
-                try AutomationError.require(lifting || exact == nil, .refused)
-                let seeking = lifting && exact == nil && input.contact.wheel?.unit == .pixel
-                let matches = seeking ? Array(contacts.values.lazy.filter { $0.contact.wheel?.unit == .pixel && $0.matches(windows) && allowed.contains($0.route.kind) }.prefix(2)) : []
-                try AutomationError.require(matches.count <= 1, .refused)
-                return try (exact ?? matches.first)?.lifted(by: input, on: target, in: windows, through: allowed)
+                switch (contacts[input.contact], input.pacing.edge) {
+                case (let exact?, .up): return try exact.lifted(by: input, on: target, in: windows, through: allowed)
+                case (.some, _): throw .refused
+                case (nil, .up) where input.contact.wheel?.unit == .pixel:
+                    let matches = contacts.values.lazy.filter { $0.contact.wheel?.unit == .pixel && $0.matches(windows) && allowed.contains($0.route.kind) }
+                    try AutomationError.require(matches.dropFirst().isEmpty, .refused)
+                    return matches.first
+                default: return nil
+                }
             }
         }
 
@@ -79,9 +81,9 @@ extension ActionStep {
             try AutomationError.require(CGPreflightPostEventAccess(), Permission.postEvent.missing.map(AutomationError.privacy) ?? .refused)
             let translated = inputs.lazy.filter { input in held?.stroke == nil && input.contact.key?.followsLayout == true }
             let isShortcut = translated.contains { input in !input.modifiers.isDisjoint(with: [.command, .control]) }
-            let layout: KeyboardLayout.Source? = translated.isEmpty ? nil : isShortcut ? .selectedOrASCII : .selected
-            let isPointing = inputs.contains { input in !input.isPixelLift && (!input.path.isEmpty || input.contact.wheel != nil) }
-            let host = await MainActor.run { Host(reading: layout, displays: isPointing) }
+            let layout: KeyboardLayout.Source? = isShortcut ? .selectedOrASCII : translated.isEmpty ? nil : .selected
+            let needsRefresh = inputs.contains { !$0.framed.isEmpty }
+            let host = await Host(reading: layout, displays: needsRefresh)
             var generator = SystemRandomNumberGenerator()
             return try assemble(inputs, clickState: held?.clickState ?? 1, releasing: held, on: host, using: &generator) { () throws(AutomationError) in
                 try AutomationError.require(CGEventSource(stateID: .privateState), or: .refused)
@@ -92,7 +94,15 @@ extension ActionStep {
             _ inputs: [Input<Sample>], clickState: Int64, releasing held: HeldContact?, on host: Host, using generator: inout some RandomNumberGenerator & Sendable,
             creating create: () throws(AutomationError) -> sending CGEventSource
         ) throws(AutomationError) -> sending InputTimeline {
-            let owed = try held == nil ? PendingReleases(source: create()) : AutomationError.require(held?.release.take(), or: .refused)
+            let owed: PendingReleases
+            switch (held, host.keyboard?.primary ?? host.keyboard?.layouts.first) {
+            case (let held?, _): owed = try AutomationError.require(held.release.take(), or: .refused)
+            case (nil, let layout?):
+                let source = try create()
+                source.keyboardType = layout.keyboardType
+                owed = PendingReleases(source: source)
+            case (nil, nil): owed = try PendingReleases(source: create())
+            }
             do throws(AutomationError) {
                 let plan = try schedule(inputs, clickState: clickState, releasing: held, holdingPen: held == nil ? nil : owed.holdsPen, on: host, from: owed.source, using: &generator)
                 return InputTimeline(owed: owed, events: plan.events, partials: plan.partials, dwellAfterLastEvent: plan.dwell)
@@ -108,24 +118,22 @@ extension ActionStep {
             let timing = policy.inputTiming
             let chunks = try inputs.map { input throws(AutomationError) in
                 let (events, partial) = try input.timeline(
-                    doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
+                    doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: host.frame(at:),
                     layout: { character, modifiers in host.keyboard.flatMap { maps in KeyboardLayout.strokes(for: character, holding: modifiers, on: maps) } }, clickState: clickState,
                     using: &generator, source: source, timing: timing, releasing: held?.stroke, holdingPen: input.contact.button == nil ? nil : holdingPen)
                 let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
                 return events.last.map { last in (partial: partial, events: events, dwell: dwell, end: last.offset + dwell) }
             }.compactMap(\.self)
-            let shifts = chunks.dropLast().reductions(Duration.zero) { shift, chunk in shift + chunk.end + timing.textStrokeSpacing }
             let last = try AutomationError.require(chunks.last, or: .refused)
+            let shifts = chunks.dropLast().reductions(Duration.zero) { shift, chunk in shift + chunk.end + timing.textStrokeSpacing }
             try AutomationError.require((shifts.last ?? .zero) + last.end <= timing.replyLimit, .pastReplyDeadline(timing.replyLimit))
-            let events = zip(chunks, shifts).flatMap { chunk, shift in
-                chunk.events.map { sample in InputTimeline.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
-            }
+            let events =
+                chunks.count == 1
+                ? last.events
+                : zip(chunks, shifts).flatMap { chunk, shift in
+                    chunk.events.map { sample in InputTimeline.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
+                }
             return (events, chunks.compactMap(\.partial), last.dwell)
-        }
-
-        private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {
-            let shown = displays.filter { display in display.bounds.contains(CGPoint(x: at.x, y: at.y)) }
-            return try AutomationError.require(shown.compactMap(\.refreshInterval).max(), or: shown.isEmpty ? .outsideDisplays : .absent)
         }
     }
 }
@@ -137,6 +145,12 @@ extension ActionStep.InputEnvironment.Host {
         doubleClick = .seconds(NSEvent.doubleClickInterval)
         keyRepeat = delay > .zero && interval > .zero ? (delay, interval) : nil
         keyboard = layout.map { layout in KeyboardLayout.candidates(from: layout) }
+    }
+
+    fileprivate func frame(at point: SIMD2<Double>) throws(AutomationError) -> Duration {
+        let location = CGPoint(x: point.x, y: point.y)
+        let shown = displays.lazy.filter { $0.bounds.contains(location) }
+        return try AutomationError.require(shown.compactMap(\.refreshInterval).max(), or: shown.isEmpty ? .outsideDisplays : .absent)
     }
 }
 

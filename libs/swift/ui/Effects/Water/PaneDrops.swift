@@ -73,11 +73,10 @@ internal import ShadingLayout
         let kept: Set<effect_drops_role> = stream == nil ? [] : [.drops, .film]
         return unsafe Pass.Plan(
             effect_drops_plan, size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: EffectLibrary.planLibrary
-        ) { [drops, whole] arena in
-            var scene = unsafe effect_drops_scene()
-            unsafe (scene.storm, scene.drops, scene.time, scene.elapsed) = (weather, drops, step.time, Float(step.seconds))
-            unsafe (scene.strokes, scene.stroke_count, scene.part) = (arena.buffer(moved), UInt32(moved.count), whole?.metersOfPane ?? .zero)
-            return unsafe scene
+        ) { [drops, part = whole?.metersOfPane ?? .zero] arena in
+            unsafe effect_drops_scene(
+                time: step.time, strokes: arena.buffer(moved), storm: weather, drops: drops, part: part, stroke_count: UInt32(moved.count), elapsed: Float(step.seconds),
+                encoding: shading_color_encoding())
         }
     }
 }

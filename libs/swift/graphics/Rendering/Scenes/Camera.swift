@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Containers
 internal import Darwin
 internal import MemberwiseInit
@@ -27,8 +28,8 @@ public enum DepthOrder: Equatable, Sendable {
     public var isEmpty: Bool { !all(minimum .<= maximum) }
 
     public var center: SIMD3<Double> {
-        let span = maximum - minimum
-        return span.isFinite ? minimum + span / 2 : minimum / 2 + maximum / 2
+        let sum = minimum + maximum
+        return (sum / 2).replacing(with: minimum / 2 + maximum / 2, where: simd_abs(sum) .== Double.infinity)
     }
 
     public var corners: [SIMD3<Double>] { isEmpty ? [] : (0..<8).map { corner in minimum.replacing(with: maximum, where: [corner & 1 != 0, corner & 2 != 0, corner & 4 != 0]) } }
@@ -62,7 +63,7 @@ public struct CameraLens: Equatable, Sendable {
     }
 
     public var isParallel: Bool { projection.kind == .orthographic }
-    public var isFlat: Bool { [.rectilinear, .orthographic].contains(projection.kind) && !shading_camera_bends(projection.distortion) }
+    public var isFlat: Bool { (isParallel || projection.kind == .rectilinear) && !shading_camera_bends(projection.distortion) }
     public var height: Double { Double(projection.size.y) }
 
     var center: SIMD2<Double> { SIMD2<Double>(projection.center) }
@@ -70,9 +71,9 @@ public struct CameraLens: Equatable, Sendable {
     public static func perspective(height angle: Double) -> Self { Self(.rectilinear, height: angle) }
 
     public static func parallel(height: Double) -> Self {
-        var lens = Self(.orthographic, height: 0)
-        lens.projection.size.y = Float(height)
-        return lens
+        var lens = shading_camera_lens()
+        (lens.kind, lens.size.y) = (.orthographic, Float(height))
+        return Self(lens)
     }
 
     public static func fisheye(height angle: Double, factor: Double = 0, sweep: Double = 0) -> Self {
@@ -107,14 +108,15 @@ public struct CameraPose: Editable, Equatable, Sendable {
     private var turn: simd_quatd
 
     public init?(eye: SIMD3<Double>, target: SIMD3<Double>, up: SIMD3<Double> = SIMD3(0, 0, 1), lens: CameraLens = .perspective(height: 0.6)) {
-        let distance = (eye - target).magnitude
-        let backward = distance > 0 ? (eye - target) / distance : .zero
-        let length = up.magnitude
-        let levels: [SIMD3<Double>] = [length > 0 ? up / length : .zero, SIMD3(0, 1, 0), SIMD3(1, 0, 0)]
-        switch levels.lazy.map({ level in simd_cross(level, backward) }).first(where: { axis in simd_length(axis) > 1e-3 }) {
-        case let across? where distance.isFinite && up.isFinite && lens.height.isFinite && lens.height > 0:
+        let offset = eye - target
+        let distance = offset.magnitude
+        switch offset.direction {
+        case let backward? where distance.isFinite && up.isFinite && lens.height.isFinite && lens.height > 0:
+            let across = simd_cross(up.direction ?? .zero, backward)
+            let other = backward.y * backward.y < 0.5 ? SIMD3<Double>(0, 1, 0) : SIMD3<Double>(1, 0, 0)
+            let right = simd_normalize(simd_length_squared(across) > 1e-6 ? across : simd_cross(other, backward))
             (self.target, self.lens, self.distance) = (target, lens, distance)
-            turn = Self.turn(right: simd_normalize(across), backward: backward)
+            turn = simd_quatd(simd_double3x3(right, simd_cross(backward, right), backward)).normalized
         default: return nil
         }
     }
@@ -122,29 +124,29 @@ public struct CameraPose: Editable, Equatable, Sendable {
     public var right: SIMD3<Double> { turn.act(SIMD3(1, 0, 0)) }
     public var up: SIMD3<Double> { turn.act(SIMD3(0, 1, 0)) }
     public var forward: SIMD3<Double> { turn.act(SIMD3(0, 0, -1)) }
-    public var eye: SIMD3<Double> { target - forward * distance }
+    public var eye: SIMD3<Double> { target.addingProduct(forward, -distance) }
     public var visibleHeight: Double { lens.height * (lens.isParallel ? 1 : distance) }
-
-    private static func turn(right: SIMD3<Double>, backward: SIMD3<Double>) -> simd_quatd { simd_quatd(simd_double3x3(right, simd_cross(backward, right), backward)) }
 
     // --- [MOVEMENT]
 
     public func orbited(by angles: SIMD2<Double>, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self {
-        let length = vertical.magnitude
-        return angles.isFinite && length.isFinite && length > 0
-            ? with { pose in
-                let axis = vertical / length
+        switch vertical.direction {
+        case let axis? where angles.isFinite:
+            with { pose in
                 let sense: Double = simd_dot(up, axis) < -1e-9 ? -1 : 1
                 let rotation = simd_quatd(angle: -sense * angles.x, axis: axis) * simd_quatd(angle: -angles.y, axis: right)
                 pose.turn = (rotation * turn).normalized
-            } : self
+            }
+        default: self
+        }
     }
 
     public func dollied(by factor: Double, within heights: ClosedRange<Double> = 1e-9...1e12) -> Self {
         let height = min(max(visibleHeight * factor, heights.lowerBound), heights.upperBound)
         let share = height / visibleHeight
         let next = lens.isParallel ? distance * share : height / lens.height
-        return next.isFinite && next > 0 && !factor.isNaN ? with { pose in (pose.distance, pose.lens) = (next, lens.isParallel ? lens.scaled(by: share) : lens) } : self
+        let fitted = lens.isParallel ? lens.scaled(by: share) : lens
+        return next.isFinite && next > 0 && !factor.isNaN && fitted.height.isFinite && fitted.height > 0 && fitted.center.isFinite ? with { pose in (pose.distance, pose.lens) = (next, fitted) } : self
     }
 
     // --- [FRAMING]
@@ -152,29 +154,46 @@ public struct CameraPose: Editable, Equatable, Sendable {
     public func fitted(to bounds: BoundingBox, aspect: Double, filling share: Double = 0.9, samplesPerEdge: Int = 16) -> Self {
         let window = lens.filling(aspect: aspect)
         let framed = !bounds.isEmpty && bounds.minimum.isFinite && bounds.maximum.isFinite && share > 0 && share.isFinite && shading_camera_exists(window)
-        return switch (framed, lens.isFlat) {
-        case (false, _): self
-        case (true, true): fittedFlat(to: bounds, aspect: aspect, filling: share)
-        case (true, false): fittedRound(to: bounds, through: window, filling: share, samplesPerEdge: max(samplesPerEdge, 1))
-        }
+        return !framed ? self : lens.isFlat ? fittedFlat(to: bounds, aspect: aspect, filling: share) : fittedRound(to: bounds, through: window, filling: share, samplesPerEdge: max(samplesPerEdge, 1))
     }
 
     private func fittedRound(to bounds: BoundingBox, through window: shading_camera_lens, filling share: Double, samplesPerEdge: Int) -> Self {
+        let steps = (0..<samplesPerEdge).lazy.map { step in Double(step) / Double(samplesPerEdge) - 0.5 }
+        let midpoint = samplesPerEdge.isMultiple(of: 2) ? [] : [Double.zero]
+        let border = chain(steps, midpoint).lazy.flatMap { step in [SIMD2(step, -0.5), SIMD2(0.5, step), SIMD2(-step, 0.5), SIMD2(-0.5, -step)] }
+        let box = bounds.relative(to: bounds.center)
+        let radius = pointwiseMax(-box.minimum, box.maximum).magnitude
+        switch window.kind {
+        case .orthographic:
+            let center = SIMD2<Double>(shading_camera_unprojected(window, SIMD2(repeating: 0.5)))
+            let x = box.span(along: right)
+            let y = box.span(along: up)
+            func extent(_ place: SIMD2<Double>) -> Double {
+                let point = center.addingProduct(place + 0.5, SIMD2(x.most - x.least, y.most - y.least)) + SIMD2(x.least, y.least)
+                let image = shading_camera_image_point(window, packed_float3(x: Float(point.x), y: Float(point.y), z: -1))
+                return image.isFinite ? 2 * Double(simd_norm_inf(image - 0.5)) : .infinity
+            }
+            let width = border.map(extent).max() ?? 0
+            let height = width > 0 ? Float(lens.height * width / share) : window.size.y
+            let target = bounds.center - across(center)
+            let depth = radius > 0 ? 2 * radius : distance
+            return height.isFinite && height > 0 && target.isFinite && depth.isFinite ? with { pose in (pose.target, pose.lens.projection.size.y, pose.distance) = (target, height, depth) } : self
+        default: break
+        }
         func direction(_ place: SIMD2<Double>) -> SIMD3<Double>? {
             let seen = shading_camera_direction(window, SIMD2<Float>(0.5 + place * share))
-            let ray = SIMD3<Double>(SIMD3<Float>(seen))
-            return ray.isFinite && simd_length_squared(ray) > 0 ? simd_normalize(ray) : nil
+            return SIMD3<Double>(SIMD3<Float>(seen)).direction
         }
         return direction(.zero).flatMap { axis in
-            let steps = (0..<samplesPerEdge).lazy.map { step in Double(step) / Double(samplesPerEdge) - 0.5 }
-            let border = steps.flatMap { step in [SIMD2(step, -0.5), SIMD2(0.5, step), SIMD2(-step, 0.5), SIMD2(-0.5, -step)] }
             let edges = border.compactMap(direction).filter { simd_dot($0, axis) > 0 }
-            let sine = edges.map { simd_length(simd_cross($0, axis)) }.min() ?? 1
-            let radius = (bounds.maximum - bounds.minimum).magnitude / 2
-            let reach = radius > 0 && sine > 0 ? radius / sine : distance
+            let half = Double(window.sweep) / 2
+            let limit = half > 0 && half < .pi ? sin(min(.pi / 2, max(0, half - atan2(hypot(axis.x, axis.y), -axis.z)))) : 1
+            let sine = min(limit, edges.map { simd_length(simd_cross($0, axis)) }.min() ?? 1)
+            let ahead = window.kind == .rectilinear ? -axis.z : 1
+            let reach = radius > 0 ? radius / min(sine, ahead - Camera.nearFraction) : distance
             let middle = across(SIMD2(axis.x, axis.y)) - forward * axis.z
             let target = bounds.center.addingProduct(forward - middle, reach)
-            return target.isFinite && reach.isFinite ? with { pose in (pose.target, pose.distance) = (target, reach) } : nil
+            return target.isFinite && reach.isFinite && reach > 0 ? with { pose in (pose.target, pose.distance) = (target, reach) } : nil
         } ?? self
     }
 
@@ -262,10 +281,9 @@ public struct Camera: Codable, Equatable, Sendable {
         let place = SIMD3((-x.w).addingProduct(-along, right.shift) / right.scale, (-y.w).addingProduct(-along, top.shift) / top.scale, along)
         let coding = divides ? SIMD2(1, -line) / start : SIMD2(1, -near) / (line * sign)
         let finite = origin.isFinite && scale.isFinite && x.isFinite && y.isFinite && z.isFinite && w.isFinite && start.isFinite && place.isFinite && coding.isFinite && slant.isFinite
-        let skew = SIMD3(simd_dot(right.axis, top.axis), simd_dot(right.axis, direction), simd_dot(top.axis, direction))
-        let isSquare = skew.isFinite && simd_reduce_max(simd_abs(skew)) < Self.skew && stored.addingProduct(direction, -line).magnitude <= Self.skew * stored.magnitude
+        let isSquare = simd_almost_equal_elements(basis * basis.transpose, matrix_identity_double3x3, Self.skew) && stored.addingProduct(direction, -line).magnitude <= Self.skew * stored.magnitude
         switch basis {
-        case let basis where finite && isSquare && abs(basis.determinant) > Self.skew && (divides || simd_reduce_max(simd_abs(slant)) < Self.skew):
+        case let basis where finite && isSquare && (divides || simd_norm_inf(slant) < Self.skew):
             var lens = shading_camera_lens()
             (lens.kind, lens.width, lens.height) = (divides ? .rectilinear : .orthographic, 1, 1)
             lens.size = SIMD2<Float>(SIMD2(2 / right.scale, 2 / top.scale))
@@ -295,15 +313,18 @@ public struct Camera: Codable, Equatable, Sendable {
     }
 
     public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
-    package var matrix: simd_float4x4 { get throws(RenderingError) { try shading_camera_view(camera: placement, depth: depth, jitter: .zero).clipFromScene } }
+    package var matrix: simd_float4x4 { get throws(RenderingError) { try view(width: 1, height: 1).clipFromScene } }
     public var clipFromScene: simd_float4x4? { try? matrix }
 
     private var isDrawable: Bool {
         let (right, up, backward, eye) = placement.view_to_world.rows
+        let axes = simd_float3x3(simd_make_float3(right), simd_make_float3(up), simd_make_float3(backward))
         let bend = placement.lens.distortion
         let radial = SIMD4(bend.k1, bend.k2, bend.k3, bend.k4)
-        return origin.isFinite && visibleHeight?.isFinite != false && right.isFinite && up.isFinite && backward.isFinite && eye.isFinite && shading_camera_codes_depth(depth) && depth.empty.isFinite
-            && shading_camera_exists(placement.lens) && radial.isFinite && bend.p1.isFinite && bend.p2.isFinite && bend.fold.isFinite
+        let visible = visibleHeight.map { $0.isFinite && $0 > 0 } ?? true
+        return origin.isFinite && visible && eye.isFinite && eye.w == 1 && right.w == 0 && up.w == 0 && backward.w == 0
+            && simd_almost_equal_elements(axes.transpose * axes, matrix_identity_float3x3, Float(Self.skew)) && shading_camera_codes_depth(depth) && depth.empty.isFinite
+            && shading_camera_exists(placement.lens) && radial.isFinite && bend.p1.isFinite && bend.p2.isFinite && bend.fold.isFinite && bend.fold >= 0
     }
 
     public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> shading_camera_view {
@@ -319,8 +340,9 @@ public struct Camera: Codable, Equatable, Sendable {
     package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
 
     package func flatView(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view {
-        _ = try matrix
-        return try view(of: target)
+        let seen = try view(of: target)
+        _ = try seen.clipFromScene
+        return seen
     }
 
     public func scene(_ place: SIMD3<Double>) -> SIMD3<Float> { SIMD3<Float>(place - origin) }
@@ -338,13 +360,15 @@ public struct Camera: Codable, Equatable, Sendable {
             let half = Double(size) / 2
             return span.least <= Double(center) + half && span.most >= Double(center) - half
         }
-        let depths = boxes.compactMap { bounds -> (least: Double, most: Double)? in
+        let (right, up, forward) = (pose.right, pose.up, pose.forward)
+        let distorted = shading_camera_bends(lens.distortion)
+        let depths = boxes.lazy.compactMap { bounds -> (least: Double, most: Double)? in
             let box = bounds.relative(to: pose.target)
-            let inside = meets(box, pose.right, center: lens.center.x, size: lens.size.x) && meets(box, pose.up, center: lens.center.y, size: lens.size.y)
-            return inside ? box.span(along: pose.forward) : nil
-        }
-        let nearest = (depths.lazy.map(\.least).min() ?? 0) - pose.lens.height
-        let farthest = (depths.lazy.map(\.most).max() ?? 0) + pose.lens.height
+            let inside = distorted || meets(box, right, center: lens.center.x, size: lens.size.x) && meets(box, up, center: lens.center.y, size: lens.size.y)
+            return inside ? box.span(along: forward) : nil
+        }.reduce((least: Double.infinity, most: -Double.infinity)) { span, next in (min(span.least, next.least), max(span.most, next.most)) }
+        let nearest = (depths.least <= depths.most ? depths.least : 0) - pose.lens.height
+        let farthest = (depths.least <= depths.most ? depths.most : 0) + pose.lens.height
         return (nearest, shading_camera_depth(scale: Float(farthest - nearest), offset: 0, empty: 1, reciprocal: 0))
     }
 }
@@ -358,13 +382,22 @@ extension shading_camera_view {
             try RenderingError.require(matrices.exact != 0, .unsupported, at: "lens", stating: "This pass draws straight lines, and the lens bends them")
             let (x, y, z, w) = (simd_float4x4(columns: matrices.view_to_clip.rows) * simd_float4x4(columns: matrices.world_to_view.rows)).columns
             let shift = SIMD4(2 * jitter.x / Float(camera.lens.width), -2 * jitter.y / Float(camera.lens.height), 0, 0)
-            let columns = [x, y, z, w].map { column in column + shift * column.w }
-            try RenderingError.require(matrices.stores_depth != 0 && columns.allSatisfy(\.isFinite), .parameters)
-            return simd_float4x4(columns)
+            func moved(_ column: SIMD4<Float>) -> SIMD4<Float> { column.addingProduct(shift, column.w) }
+            let result = simd_float4x4(moved(x), moved(y), moved(z), moved(w))
+            let columns = result.columns
+            try RenderingError.require(matrices.stores_depth != 0 && columns.0.isFinite && columns.1.isFinite && columns.2.isFinite && columns.3.isFinite, .parameters)
+            return result
         }
     }
 }
 
 extension SIMD where Scalar: FloatingPoint { package var isFinite: Bool { indices.allSatisfy { self[$0].isFinite } } }
 
-extension SIMD3 where Scalar == Double { fileprivate var magnitude: Double { hypot(x, hypot(y, z)) } }
+extension SIMD3 where Scalar == Double {
+    fileprivate var magnitude: Double { hypot(x, hypot(y, z)) }
+
+    fileprivate var direction: Self? {
+        let scale = simd_norm_inf(self)
+        return scale > 0 && isFinite ? simd_normalize(self / scale) : nil
+    }
+}

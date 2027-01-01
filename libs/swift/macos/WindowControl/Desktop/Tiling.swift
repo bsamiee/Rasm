@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 internal import Containers
 internal import CoreGraphics
@@ -25,41 +26,36 @@ struct TileDropPlan: Equatable, Sendable {
 }
 
 struct SplitResizePlan: Equatable, Sendable {
-    enum Position: Equatable, Sendable {
-        case pointer(CGPoint)
-        case native(CGRect)
-    }
-
     let workspace: LogicalWorkspaceKey
-    let window: WindowSnapshot
+    let windowID: WindowSnapshot.ID
     let participants: [WindowSnapshot.ID: WindowSnapshot]
     let original: TilingWorkspace<WindowSnapshot.ID>
     let dividers: [TilingNode<WindowSnapshot.ID>.Divider]
-    let origin: Position
+    let origin: DragSession.Position
     let projectedAnchor: CGRect
 
     var nativeAnchor: WindowSnapshot.ID? {
         switch origin {
         case .pointer: nil
-        case .native: window.id
+        case .native: windowID
         }
     }
 
-    func resizing(_ tiling: TilingWorkspace<WindowSnapshot.ID>, to position: Position) -> TilingWorkspace<WindowSnapshot.ID> {
+    func resizing(_ tiling: TilingWorkspace<WindowSnapshot.ID>, to position: DragSession.Position) -> TilingWorkspace<WindowSnapshot.ID> {
         dividers.reduce(tiling) { current, divider in
+            let axis = divider.axis
+            let coordinate: KeyPath<CGPoint, CGFloat> = axis == .horizontal ? \.x : \.y
             switch (origin, position) {
-            case (.pointer(let start), .pointer(let end)): current.resizing(divider, to: end, from: start)
-            case (.native(let start), .native(let end)) where start.isFiniteNonEmpty && end.isFiniteNonEmpty:
-                divider.edge(for: window.id).map { edge in
-                    let axis = divider.axis
-                    let boundary = { (frame: CGRect) in frame.divided(atDistance: 0, from: edge.rectEdge).slice }
+            case (.pointer(let start), .pointer(let end)):
+                return start[keyPath: coordinate] == end[keyPath: coordinate] ? current.restoring(divider, from: original) : current.resizing(divider, to: end, from: start)
+            case (.native(let start), .native(let end)) where end.isFiniteNonEmpty:
+                return divider.edge(for: windowID).map { edge in
+                    func boundary(_ frame: CGRect) -> CGPoint { frame.divided(atDistance: 0, from: edge.rectEdge).slice.origin }
                     let after = boundary(end)
-                    return switch (start.size[keyPath: axis.length], boundary(start)[keyPath: axis.center]) {
-                    case (end.size[keyPath: axis.length], _), (_, after[keyPath: axis.center]): current.restoring(divider, from: original)
-                    default: current.resizing(divider, to: after.origin, from: boundary(projectedAnchor).origin)
-                    }
+                    let moved = start.size[keyPath: axis.length] != end.size[keyPath: axis.length] && boundary(start)[keyPath: coordinate] != after[keyPath: coordinate]
+                    return moved ? current.resizing(divider, to: after, from: boundary(projectedAnchor)) : current.restoring(divider, from: original)
                 } ?? current
-            case (.native, .native), (.pointer, .native), (.native, .pointer): current
+            case (.native, .native), (.pointer, .native), (.native, .pointer): return current
             }
         }
     }
@@ -86,11 +82,6 @@ struct StripMotion: Equatable, Sendable {
 }
 
 struct StripSwipeState: Editable, Equatable, Sendable {
-    struct Launch: Equatable, Sendable {
-        let velocity: Double
-        let at: Duration
-    }
-
     let workspace: LogicalWorkspaceKey
     let display: Display
     let initial: StripWorkspace<WindowSnapshot.ID>
@@ -98,14 +89,18 @@ struct StripSwipeState: Editable, Equatable, Sendable {
     let originCentroid: CGPoint
     var geometry: StripWorkspace<WindowSnapshot.ID>.Geometry
     var tracker: VelocityEstimator
-    var opening: Launch?
+    var opening: TouchRecognizer.Velocity?
 
-    func owns(_ strip: StripWorkspace<WindowSnapshot.ID>) -> Bool { strip.viewport == viewport && strip.columns == initial.columns }
+    func owns(_ strip: StripWorkspace<WindowSnapshot.ID>) -> Bool { strip == initial.scrolling(to: viewport) }
 
     func velocity(releasedAt travel: Double, time: Duration, within span: Duration) -> Double {
-        tracker.velocity(releasedAt: CGPoint(x: travel, y: 0), time: time).map { released in Double(released.dx) } ?? opening.flatMap { opening in
-            opening.at <= time && time <= opening.at + span ? opening.velocity : nil
-        } ?? 0
+        switch (tracker.velocity(releasedAt: CGPoint(x: travel, y: 0), time: time), opening) {
+        case (let released?, _): return Double(released.dx)
+        case (nil, let launch?) where travel.isFinite && time >= launch.measuredAt:
+            let (age, overflow) = time.attoseconds.subtractingReportingOverflow(launch.measuredAt.attoseconds)
+            return !overflow && age <= max(.zero, span).attoseconds ? initial.project(launch.vector) : 0
+        default: return 0
+        }
     }
 }
 
@@ -222,13 +217,14 @@ extension DesktopState {
     // --- [TILE_DROPS]
 
     func tileDrop(_ target: DragDropTarget, dragging windowID: WindowSnapshot.ID) -> TileDropPlan? {
-        let source = windows[windowID].flatMap { window in isDroppable(window) ? window : nil }
-        let guide = windows[target.id].flatMap { window in window.id != windowID && isDroppable(window) && window.matches(target.window) && target.target.map(window.matches) != false ? window : nil }
-        return source.flatMap { source in shownWorkspace(for: workspaceKey(for: source)).map { held in (source, held) } }.flatMap { source, held in
-            guide.flatMap { guide in
-                isProjectedVisible(source, in: held.key, using: held.shown) && held.shown.frames[guide.id] != nil
-                    ? tileDrop(target.zone, dragging: source, onto: guide, on: held.shown, in: held.key, from: held.workspace) : nil
+        switch (windows[windowID], windows[target.id]) {
+        case (let source?, let guide?) where guide.id != windowID && isDroppable(source) && isDroppable(guide) && guide.matches(target.window) && target.target.map(guide.matches) != false:
+            shownWorkspace(for: workspaceKey(for: source)).flatMap { key, workspace, shown in
+                shown.frames[guide.id].flatMap { frame in
+                    isProjectedVisible(source, in: key, using: shown) ? tileDrop(target.zone, dragging: source, onto: guide, at: frame, on: shown, in: key, from: workspace) : nil
+                }
             }
+        default: nil
         }
     }
 
@@ -256,75 +252,75 @@ extension DesktopState {
     private func isDroppable(_ window: WindowSnapshot) -> Bool { !window.isFullscreen && window.nativeMembershipConfirmed && !isSetAside(window.id) }
 
     private func tileDrop(
-        _ zone: DropZone, dragging source: WindowSnapshot, onto guide: WindowSnapshot, on shown: WorkspaceProjection, in key: LogicalWorkspaceKey, from workspace: LogicalWorkspace
+        _ zone: DropZone, dragging source: WindowSnapshot, onto guide: WindowSnapshot, at targetFrame: CGRect, on shown: WorkspaceProjection, in key: LogicalWorkspaceKey,
+        from workspace: LogicalWorkspace
     ) -> TileDropPlan? {
         var next = workspace
         let destination: CGRect?
         switch (shown.tree, shown.strip) {
         case (let tree?, nil):
             next.tiling = workspace.tiling.dropping(zone, dragging: source.id, onto: guide.id)
-            let eligible = Set(tree.windowIDs).union([source.id])
-            let tiled = next.tiling == workspace.tiling ? nil : next.tiling.tiled(where: eligible.contains)
+            let eligible = Set(tree.windowIDs)
+            let tiled = next.tiling == workspace.tiling ? nil : next.tiling.tiled { $0 == source.id || eligible.contains($0) }
             destination = tiled?.layout(in: shown.bounds, gap: policy.padding.windowGap, minimumSize: policy.minimumWindowSize).frames[source.id]
-        case (nil, let strip?):
+        case (nil, let strip?) where zone != .centerSwap || workspace.tiling.states[source.id] != .floating:
             let original = fitted(workspace.strip, to: shown.bounds)
             let columnID = next.allocateColumnID()
-            let floated = workspace.tiling.states[source.id] == .floating
-            let edited = zone == .centerSwap && floated ? original : original.dropping(zone, dragging: source.id, onto: guide.id, newColumnID: columnID, stackLimit: policy.maximumTileStack)
-            next.tiling = floated ? workspace.tiling.togglingFloating(source.id) : workspace.tiling
-            next.strip = edited.focusingColumn()
-            let eligible = Set(strip.columns.flatMap(\.members)).union([source.id])
-            destination = edited == original ? nil : next.strip.retaining(eligible.contains).frames(from: shown.bounds.origin)[source.id]
+            switch original.dropping(zone, dragging: source.id, onto: guide.id, newColumnID: columnID, stackLimit: policy.maximumTileStack) {
+            case original: return nil
+            case let edited:
+                next.tiling = workspace.tiling.settingFloating(false, for: source.id)
+                next.strip = edited.focusingColumn()
+                let eligible = Set(strip.columns.lazy.flatMap(\.members))
+                let projected = next.strip.retaining { $0 == source.id || eligible.contains($0) }
+                destination = projected.geometry(reusing: shown.stripGeometry).frame(for: source.id, from: shown.bounds.origin, at: projected.viewport.offset)
+            }
         case (_, _): return nil
         }
-        return destination.flatMap { frame in
-            shown.frames[guide.id].map { targetFrame in
-                TileDropPlan(
-                    workspace: key, source: source, guide: guide, zone: zone, display: shown.display, targetFrame: targetFrame, previewFrame: frame, previous: workspace.layout, next: next.layout,
-                    nextStripColumn: next.nextStripColumn)
-            }
+        return destination.map { frame in
+            TileDropPlan(
+                workspace: key, source: source, guide: guide, zone: zone, display: shown.display, targetFrame: targetFrame, previewFrame: frame, previous: workspace.layout, next: next.layout,
+                nextStripColumn: next.nextStripColumn)
         }
     }
 
     // --- [SPLIT_RESIZING]
 
-    func splitResize(for window: WindowSnapshot, using grip: DragGrip, from anchor: CGRect) -> SplitResizePlan? {
-        let resize: (edges: Set<Direction>, origin: SplitResizePlan.Position, hit: CGPoint?)? =
-            switch grip.kind {
-            case .move: nil
-            case .resize(let edges) where !grip.isModifierDrag: (edges, .native(anchor), grip.origin)
-            case .resize(let edges): (edges, .pointer(grip.origin), edges.isEmpty ? grip.origin : nil)
-            }
-        return resize.flatMap { resize in shownWorkspace(for: workspaceKey(for: window)).map { held in (resize, held) } }.flatMap { resize, held in
+    func splitResize(_ grip: DragGrip, from anchor: CGRect, touching edges: Set<Direction>, in key: LogicalWorkspaceKey?, over shown: WorkspaceProjection?) -> SplitResizePlan? {
+        let id = grip.windowID
+        switch (key, shown?.solution, shown?.frames[id]) {
+        case (let key?, let solution?, let frame?) where isWorkspaceVisible(key):
             let reach = (settings.input.eventTap.drag ?? .default).resizeEdgeTolerance
-            let dividers = Direction.allCases.filter { edge in resize.edges.isEmpty || resize.edges.contains(edge) }.compactMap { edge in
-                held.shown.solution?.divider(at: resize.hit, tolerance: reach, for: window.id, touching: edge, windowFrame: anchor)
-            }
-            let members = (held.shown.tree?.windowIDs ?? []).filter { id in dividers.contains { divider in divider.edge(for: id) != nil } }
-            let participants = Dictionary(members.compactMap { id in windows[id].map { window in (id, window) } }) { first, _ in first }
+            let hit = grip.isModifierDrag && !edges.isEmpty ? nil : grip.origin
+            let dividers = solution.dividers(for: id, touching: edges, at: hit, tolerance: reach, windowFrame: anchor)
             return dividers.isEmpty
                 ? nil
-                : held.shown.frames[window.id].map { frame in
-                    SplitResizePlan(workspace: held.key, window: window, participants: participants, original: held.workspace.tiling, dividers: dividers, origin: resize.origin, projectedAnchor: frame)
+                : layoutWorkspaces[key].map { workspace in
+                    let members = dividers.lazy.flatMap { chain($0.before, $0.after) }.uniqued()
+                    let participants = members.compactMap { windows[$0] }.keyed(by: \.id)
+                    return SplitResizePlan(
+                        workspace: key, windowID: id, participants: participants, original: workspace.tiling, dividers: dividers, origin: grip.isModifierDrag ? .pointer(grip.origin) : .native(anchor),
+                        projectedAnchor: frame)
                 }
+        default: return nil
         }
     }
 
-    mutating func resizeSplit(_ plan: SplitResizePlan, to position: SplitResizePlan.Position, finishing: Bool = false) -> [DesktopEffect] {
-        switch (accepts(plan), finishing) {
-        case (true, _): editSplit(plan, recording: finishing) { tiling in plan.resizing(tiling, to: position) }
-        case (false, true): cancelSplitResize(plan)
-        case (false, false): []
-        }
+    mutating func resizeSplit(_ plan: SplitResizePlan, to position: DragSession.Position, finishing: Bool) -> [DesktopEffect] {
+        accepts(plan) ? editSplit(plan, recording: finishing) { tiling in plan.resizing(tiling, to: position) } : finishing ? cancelSplitResize(plan) : []
     }
 
     mutating func cancelSplitResize(_ plan: SplitResizePlan) -> [DesktopEffect] { editSplit(plan, plan.restoring) }
 
     private func accepts(_ plan: SplitResizePlan) -> Bool {
-        let window = current(plan.window)
-        let isTiled = [.bsp, .dwindle, .containers].contains(layoutMode(for: plan.workspace)) && layoutWorkspaces[plan.workspace]?.tiling.states[plan.window.id] != .floating
-        return isTiled && isWorkspaceVisible(plan.workspace) && plan.participants.values.allSatisfy { participant in current(participant) != nil }
-            && window.map { window in workspaceKey(for: window) == plan.workspace && window.isVisible && !window.isFullscreen && stash[id: window.id] == nil } == true
+        let states = layoutWorkspaces[plan.workspace]?.tiling.states
+        return states != nil && [.bsp, .dwindle, .containers].contains(layoutMode(for: plan.workspace)) && isWorkspaceVisible(plan.workspace)
+            && plan.participants.values.allSatisfy { participant in
+                current(participant).map { window in
+                    workspaceKey(for: window) == plan.workspace && window.isVisible && !window.isFullscreen && !window.isSticky && !isScratchpad(window.id) && stash[id: window.id] == nil
+                        && states?[window.id] == nil
+                } == true
+            }
     }
 
     private mutating func editSplit(_ plan: SplitResizePlan, recording: Bool = false, _ edit: (TilingWorkspace<WindowSnapshot.ID>) -> TilingWorkspace<WindowSnapshot.ID>) -> [DesktopEffect] {
@@ -432,9 +428,9 @@ extension DesktopState {
         let known = Set(workspace.tiling.root?.windowIDs ?? [])
         let arriving = candidates.filter { window in !known.contains(window.id) }
         let shown = arriving.isEmpty ? nil : projection(for: key)
-        let focused = workspace.focused.flatMap { id in shown?.tree?.contains(id) == true ? id : nil }
         let visible = shown?.tree?.windowIDs ?? []
-        let members = Set(visible).union(arriving.lazy.map(\.id))
+        let focused = workspace.focused.flatMap { id in visible.contains(id) ? id : nil }
+        let members = Set(chain(visible, arriving.lazy.map(\.id)))
         return arriving.reduce((workspace.tiling, visible.last)) { state, window in
             let anchor = focused ?? state.1
             let tiles = {
@@ -455,7 +451,7 @@ extension DesktopState {
     }
 
     private func columns(of workspace: LogicalWorkspace, adding candidates: [WindowSnapshot], in key: LogicalWorkspaceKey) -> LogicalWorkspace {
-        let existing = Set(workspace.strip.columns.flatMap(\.members))
+        let existing = Set(workspace.strip.columns.lazy.flatMap(\.members))
         let fresh = candidates.filter { window in !existing.contains(window.id) }
         return workspace.with { edited in
             edited.strip = display(uuid: key.surface.displayUUID).map { display in fitted(workspace.strip, to: display.paddedBounds(using: policy.padding)) } ?? workspace.strip
@@ -481,21 +477,20 @@ extension DesktopState {
         let held = shownWorkspace(for: origin.surface.map(workspaceKey(on:)))
         switch (gesture.kind, held, held?.shown.strip, held?.shown.stripGeometry) {
         case (.swipe(let direction, _), let (key, workspace, shown)?, let strip?, let geometry?)
-        where strip.activeColumn != nil && direction.axis == strip.axis && shown.display == origin.display && !shown.display.isRetired:
+        where gesture.centroid.isFinite && strip.activeColumn != nil && direction.axis == strip.axis && shown.display == origin.display && !shown.display.isRetired:
             let camera = fitted(workspace.strip, to: shown.bounds)
-            let launch = gesture.velocity.map { velocity in StripSwipeState.Launch(velocity: camera.project(velocity.vector), at: velocity.measuredAt) }
             layoutWorkspaces[key] = workspace.settled.with { workspace in workspace.strip = camera }
             interactionMode = .swiping(
                 StripSwipeState(
                     workspace: key, display: shown.display, initial: camera, viewport: camera.viewport, originCentroid: gesture.centroid, geometry: geometry,
-                    tracker: VelocityEstimator(policy.stripDynamics.velocity).recording(.zero, at: gesture.timestamp), opening: launch))
+                    tracker: VelocityEstimator(policy.stripDynamics.velocity).recording(.zero, at: gesture.timestamp), opening: gesture.velocity))
         default: break
         }
     }
 
     mutating func steerStrip(_ swipe: StripSwipeState, with gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         let retained = layoutWorkspaces[swipe.workspace]?.strip
-        let valid = retained.map(swipe.owns) == true && display(id: swipe.display.id) == swipe.display && !swipe.display.isRetired && isWorkspaceVisible(swipe.workspace)
+        let valid = gesture.centroid.isFinite && retained.map(swipe.owns) == true && display(id: swipe.display.id) == swipe.display && !swipe.display.isRetired && isWorkspaceVisible(swipe.workspace)
         let shown = valid ? projection(for: swipe.workspace) : nil
         switch (shown, shown?.strip, shown?.stripGeometry) {
         case (let shown?, let strip?, let geometry?) where strip.activeColumn != nil:
@@ -513,7 +508,8 @@ extension DesktopState {
                 let velocity = end == .lifted ? swipe.velocity(releasedAt: travel, time: gesture.timestamp, within: policy.stripDynamics.velocity.span) : 0
                 interactionMode = .idle
                 return moveStrip(
-                    in: swipe.workspace, over: shown, to: strip.scrolling(to: camera.shown).settling(velocity: velocity, dynamics: policy.stripDynamics), focusing: true, from: camera.stored)
+                    in: swipe.workspace, over: shown, to: strip.scrolling(to: camera.shown).settling(velocity: velocity, dynamics: policy.stripDynamics, reusing: geometry), focusing: true,
+                    from: camera.stored)
             case .began, .cancelled: return cancelStripSwipe()
             }
         default: return cancelStripSwipe()
@@ -547,22 +543,20 @@ extension DesktopState {
                 workspace.strip = current.strip.scrolling(to: ongoing ? motion.viewport(at: elapsed) : motion.to)
                 workspace.stripMotion?.elapsed = elapsed
             }
-            let shown = projection(for: key, using: moved)
-            let isValid =
-                shown?.display == motion.display && shown?.stripGeometry == motion.geometry && shown?.strip?.columns.index(id: motion.targetColumn) != nil
-                && moved.strip.columns.index(id: motion.targetColumn) == motion.to.activeColumnIndex
-            switch (isValid, ongoing) {
-            case (true, true):
-                layoutWorkspaces[key] = moved
-                return moved.strip.viewport == current.strip.viewport ? [] : reconcile(key, using: shown)
-            case (true, false):
-                let member = motion.focusAtEnd.flatMap(self.current)?.id
-                layoutWorkspaces[key] = moved.settled.with { workspace in
-                    workspace.focused = member ?? workspace.focused
-                    workspace.tiling = member.map(workspace.tiling.focusing) ?? workspace.tiling
-                }
-                return reconcile(key, focusing: member, using: shown)
-            case (false, _):
+            switch projection(for: key, using: moved) {
+            case let shown?
+            where shown.display == motion.display && shown.stripGeometry == motion.geometry && shown.strip?.columns.index(id: motion.targetColumn) != nil
+                && moved.strip.columns.index(id: motion.targetColumn) == motion.to.activeColumnIndex:
+                let member = ongoing ? nil : motion.focusAtEnd.flatMap(self.current)?.id
+                layoutWorkspaces[key] =
+                    ongoing
+                    ? moved
+                    : moved.settled.with { workspace in
+                        workspace.focused = member ?? workspace.focused
+                        workspace.tiling = member.map(workspace.tiling.focusing) ?? workspace.tiling
+                    }
+                return ongoing && moved.strip.viewport == current.strip.viewport ? [] : reconcile(key, focusing: member, using: shown)
+            default:
                 layoutWorkspaces[key] = current.settled
                 return []
             }

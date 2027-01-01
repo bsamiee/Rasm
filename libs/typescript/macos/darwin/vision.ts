@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { Locale } from '@rasm/intl/locale';
-import { Array, Context, type Duration, Effect, Layer, Match, PlatformError, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
+import { Array, Context, type Duration, Effect, Layer, Match, Option, PlatformError, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { RecognizedDocument } from '#/recognized-document';
 import { sdk } from '#/sdk';
@@ -24,15 +24,15 @@ const requestFields = {
 };
 
 const TextRequest = Schema.Struct({ ...requestFields, level: Schema.Literals(['Accurate', 'Fast']) });
-const DocumentRequest = Schema.Struct({ ...requestFields, ...Struct.Record(['detectsBarcodes', 'detectsData'], Schema.optionalKey(Schema.Boolean)) });
+const DocumentRequest = Schema.Struct({ ...requestFields, ...Struct.Record(['detectsBarcodes', 'coalesceCompositeSymbologies', 'detectsData'], Schema.optionalKey(Schema.Boolean)), barcodeSymbologies: Schema.optionalKey(Schema.Array(RecognizedDocument.fields.barcodes.value.fields.symbology)) });
 
 class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
     make: Effect.gen(function* () {
-        const [{ ffi, functions, symbols, checkErrno, create, readCopied, readString }, admission] = yield* Effect.all([Ffi, Semaphore.make(1)]);
+        const [{ ffi, functions, symbols, checkErrno, create, readCopied, readUtf8 }, admission] = yield* Effect.all([Ffi, Semaphore.make(1)]);
         const module: string = Vision.key;
         const describe = Ffi.describeCall(module);
         const { darwin_vision_status_ready } = sdk.enumerations.darwin_vision_status;
-        const recognize = <Options extends object, Reply>(method: string, start: typeof functions.darwin_vision_text_start, { defaults, request, reply }: { readonly defaults: NoInfer<Options>; readonly request: Schema.Codec<Options, unknown>; readonly reply: Schema.Codec<Reply, unknown> }) => {
+        const recognize = <Options extends object, Reply extends object>(method: string, start: typeof functions.darwin_vision_text_start, { defaults, request, reply }: { readonly defaults: NoInfer<Options>; readonly request: Schema.Codec<Options, unknown>; readonly reply: Schema.Codec<Reply, unknown> }) => {
             const called = describe(method, start);
             const invalid = (cause: string | Error) => Ffi.invalidError(called, cause);
             const badArgument = (reason: { readonly description?: string; readonly cause?: unknown }) => PlatformError.badArgument({ module, method, ...reason });
@@ -72,11 +72,11 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
                     );
                     yield* Stream.runDrain(bytes);
                     const result = new BigUint64Array(1);
-                    const status = functions.darwin_vision_request_copy_result(job, result);
-                    const text = readCopied(result[0] ?? 0n, readString);
-                    const json = yield* status === darwin_vision_status_ready ? Effect.fromOption(text, () => invalid('ready recognition has no readable reply')) : Effect.fail(invalid(`recognition ended with status ${status} after EOF`));
+                    const status = functions.darwin_vision_request_copy_data(job, result);
+                    const text = readCopied(result[0] ?? 0n, (replyData) => (status === darwin_vision_status_ready ? readUtf8(replyData) : Option.none()));
+                    const json = yield* Effect.fromOption(text, () => invalid(`recognition returned no readable reply after EOF (status ${status})`));
                     const response = yield* Effect.mapError(decodeReply(json), invalid);
-                    return yield* isFailure(response) ? refuse(response.$error) : Effect.succeed(response);
+                    return yield* '$error' in response ? refuse(response.$error) : Effect.succeed(response);
                 },
                 Effect.scoped,
                 (effect, ...[, options]) => Effect.timeoutOrElse(admission.withPermit(effect), { duration: options?.timeout ?? '1 minute', orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...called, description: 'recognition deadline elapsed' })) }),
@@ -92,10 +92,6 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
     static readonly layerNoDeps = Layer.effect(this, this.make);
     static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isFailure = Schema.is(Failure);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

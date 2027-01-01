@@ -14,13 +14,19 @@ struct SurfaceDemand: Sendable {
         case program
     }
 
+    private enum Answer: Equatable, Sendable {
+        case skipped
+        case submitted(ObjectIdentifier)
+        case presented
+    }
+
     var faults = FrameFaults()
     var isRecovering = false
     private(set) var cadence: EffectPass.Cadence
     private(set) var generation: UInt64 = 0
     private(set) var encoding: SurfaceAttempt?
     private var revision: UInt64 = 0
-    private var answered: (attempt: SurfaceAttempt, isShown: Bool)?
+    private var answered: Answer?
     private var lastShown: UInt64?
     private(set) var previewOverrun: Double = 1
     private var drops = 0
@@ -32,6 +38,12 @@ struct SurfaceDemand: Sendable {
 
     var awaitsFrame: Bool { !isRecovering && faults.refusal == nil && (encoding != nil || needsPicture) }
     var wantsFrame: Bool { awaitsFrame && encoding == nil }
+    var awaitsPresentation: Bool {
+        switch answered {
+        case .submitted?: true
+        default: false
+        }
+    }
     var wakesOnCompletion: Bool { isFull || cadence != .display && needsPicture }
 
     private var needsPicture: Bool {
@@ -44,13 +56,18 @@ struct SurfaceDemand: Sendable {
 
     func isCurrent(_ attempt: SurfaceAttempt) -> Bool { attempt.generation == generation }
     func isLatest(_ attempt: SurfaceAttempt) -> Bool { isCurrent(attempt) && attempt.revision == revision }
-    func allows(_ attempt: SurfaceAttempt) -> Bool { encoding === attempt && faults.refusal == nil }
+    func allows(_ attempt: SurfaceAttempt) -> Bool { encoding === attempt && !isRecovering && faults.refusal == nil }
 
     // --- [CHANGES]
 
     mutating func follow(_ cadence: EffectPass.Cadence, isShown: Bool = true) {
-        let isKept = self.cadence == cadence && (isShown || drops <= faults.limits.presentationRetries)
-        (self.cadence, answered, drops) = (cadence, isKept ? answered : nil, isKept && isShown ? drops : 0)
+        switch exchange(&self.cadence, with: cadence) {
+        case cadence where !isShown:
+            answered = drops > faults.limits.presentationRetries ? nil : answered
+            drops = 0
+        case cadence: break
+        default: replaceTarget()
+        }
     }
 
     mutating func take(_ change: Change) {
@@ -76,10 +93,12 @@ struct SurfaceDemand: Sendable {
     }
 
     private mutating func invalidate() {
-        revision &+= 1
-        switch (cadence, answered?.isShown) {
-        case (.request, true?) where drops == 0: break
-        case (.display, _), (.demand, _), (.request, _): (answered, drops) = (nil, 0)
+        switch cadence {
+        case .request where awaitsPresentation || answered == .presented: break
+        case .request where encoding != nil: replaceTarget()
+        case .display, .demand, .request:
+            revision &+= 1
+            (answered, drops) = (nil, 0)
         }
     }
 
@@ -104,9 +123,9 @@ struct SurfaceDemand: Sendable {
     }
 
     @discardableResult mutating func answer(_ attempt: SurfaceAttempt, isShown: Bool, isFinished: Bool = true) -> Bool {
-        let isAnswer = encoding === attempt && (faults.refusal == nil || !isShown)
+        let isAnswer = allows(attempt) || !isShown && encoding === attempt
         let settles = isAnswer && attempt.revision == revision && (isFinished || cadence != .demand)
-        answered = settles ? (attempt, isShown) : answered
+        answered = settles && cadence != .display ? isShown ? .submitted(ObjectIdentifier(attempt)) : .skipped : answered
         (lastShown, previewOverrun) = isAnswer && isShown ? (attempt.revision, 1) : (lastShown, previewOverrun)
         return isAnswer
     }
@@ -118,19 +137,33 @@ struct SurfaceDemand: Sendable {
         previewOverrun = active ? needsPreview ? overrun : 1 : previewOverrun
     }
 
-    mutating func end(_ attempt: SurfaceAttempt) -> Bool {
+    @discardableResult mutating func end(_ attempt: SurfaceAttempt) -> Bool {
         let ends = encoding === attempt
         encoding = ends ? nil : encoding
         return ends
     }
 
-    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        let limit = faults.limits.presentationRetries
-        let dropped = cadence != .display && answered?.attempt === attempt && drops <= limit
-        let retries = dropped && drops < limit
-        drops += dropped ? 1 : 0
-        answered = retries ? nil : answered
-        return retries
+    mutating func present(_ attempt: SurfaceAttempt) -> Bool {
+        let accepted = allows(attempt)
+        answered = !accepted && answered == .submitted(ObjectIdentifier(attempt)) ? nil : answered
+        return accepted
+    }
+
+    mutating func reject(_ attempt: SurfaceAttempt, error: RenderingError) {
+        answered = answered == .submitted(ObjectIdentifier(attempt)) ? nil : answered
+        faults.fail(error, of: attempt.content)
+        end(attempt)
+    }
+
+    @discardableResult mutating func retry(_ attempt: SurfaceAttempt, presentedAt time: TimeInterval? = nil) -> Bool {
+        switch answered {
+        case .submitted(let id)? where id == ObjectIdentifier(attempt):
+            let retry = time == nil && drops < faults.limits.presentationRetries
+            drops += time == nil ? 1 : 0
+            answered = retry ? nil : time == nil ? .skipped : .presented
+            return retry
+        default: return false
+        }
     }
 }
 

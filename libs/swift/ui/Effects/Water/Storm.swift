@@ -41,26 +41,26 @@ extension Storm {
     var drivers: EffectDriver { shelter?.depth.drivers ?? [] }
     var authoredColors: [EffectColor] { shelter?.depth.authoredColors ?? [] }
 
-    func admit() throws(RenderingError) { try RenderingError.require(none: Self.excess(of: spells.count)) }
-
     func record(raining share: Double = 1) throws(RenderingError) -> shading_weather_storm {
-        try admit()
-        let falling = spells.map { spell in
-            var falling = spell
-            falling.fall.rate *= Float(share)
-            return falling
-        }
+        try RenderingError.require(none: Self.excess(of: spells.count))
+        let falling =
+            share == 1
+            ? spells
+            : spells.map { spell in
+                var falling = spell
+                falling.fall.rate *= Float(share)
+                return falling
+            }
         var storm = shading_weather_storm()
         storm.count = try unsafe RecordLayout.copying(falling.span, into: &storm.spells)
         return storm
     }
 
     func sheltered(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
-        let depth = try graph.texture(of: shelter?.depth.holding(.data), over: textures, in: frame)
-        switch (shelter, depth) {
-        case (let shelter?, let depth?): return (depth, try shelter.camera.measured(from: .zero).view(of: depth))
-        case (nil, _), (_, nil): return (nil, shading_camera_view())
-        }
+        try shelter.map { shelter throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) in
+            let depth = try graph.opened(shelter.depth.holding(.data), over: textures, in: frame)
+            return (depth, try shelter.camera.measured(from: .zero).view(of: depth))
+        } ?? (nil, shading_camera_view())
     }
 
     private static func excess(of count: Int) -> RenderingError.Refusal? { .count(count, within: 0...Int(shading_weather_most_spells), at: "spells") }

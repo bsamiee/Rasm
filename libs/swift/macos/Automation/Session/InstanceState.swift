@@ -251,9 +251,12 @@ extension InstanceState.Window {
     }
 
     private static func projected(_ records: IdentifiedArrayOf<WindowRecord>, in connection: ServerConnection) -> [Self] {
-        let windows = records.filter { record in record.level >= 0 && !record.bounds.isEmpty }
-        let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] =
-            windows.first.map { _ in connection.managedDisplays().flatMap { display in display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) } } } ?? []
+        let normal = CGWindowLevelForKey(.normalWindow)
+        let windows = records.filter { record in record.level >= normal && !record.bounds.isEmpty }
+        let displays = windows.contains { $0.spaceIDs?.isEmpty == false } ? connection.managedDisplays() : []
+        let placements: [(SpaceRecord.ID, (record: SpaceRecord, display: UUID?))] = displays.flatMap { display in
+            display.spaces.map { record in (record.id, (record: record, display: display.displayUUID)) }
+        }
         let spaces = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
             SpaceSnapshot(placed.record, display: placed.display)
         }

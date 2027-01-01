@@ -9,6 +9,7 @@ public import Foundation
     case integer(Int128)
     case unsignedInteger(UInt128)
     case number(Double)
+    case decimal(Decimal)
     case string(String)
     case array([Self])
     case object([String: Self])
@@ -27,7 +28,25 @@ public import Foundation
         case .integer(let value): Double(value)
         case .unsignedInteger(let value): Double(value)
         case .number(let value): value
+        case .decimal(let value): (value as NSNumber).doubleValue
         case .null, .bool, .string, .array, .object: nil
+        }
+    }
+
+    public func whole<Word: FixedWidthInteger>(as _: Word.Type = Word.self) -> Word? {
+        switch self {
+        case .integer(let value): Word(exactly: value)
+        case .unsignedInteger(let value): Word(exactly: value)
+        case .number(let value): Word(exactly: value)
+        case .decimal(let value) where value.isFinite:
+            value.coefficient.scaled(by: UInt128(Decimal.radix), exponent: value.exponent).flatMap { magnitude in
+                switch value.sign {
+                case .plus: Word(exactly: magnitude)
+                case .minus where magnitude == Int128.min.magnitude: Word(exactly: Int128.min)
+                case .minus: Int128(exactly: magnitude).flatMap { Word(exactly: -$0) }
+                }
+            }
+        case .null, .bool, .decimal, .string, .array, .object: nil
         }
     }
 
@@ -50,6 +69,8 @@ public import Foundation
             case nil: try container.encode(value)
             }
         case .number(let value): try container.encode(value)
+        case .decimal(let value) where value.isFinite: try container.encode(value)
+        case .decimal: try container.encode(Double.nan)
         case .string(let value): try container.encode(value)
         case .array(let value): try container.encode(value)
         case .object(let value): try container.encode(value)
@@ -57,14 +78,62 @@ public import Foundation
     }
 
     package static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
-        func word<Word: FixedWidthInteger & Decodable>(_ type: Word.Type) -> Int128? { (try? value.decode(type)).map { word in Int128(word) } }
+        func word<Word: FixedWidthInteger & Decodable>(_ type: Word.Type) -> Int128? { (try? value.decode(type)).flatMap { Int128(exactly: $0) } }
         func integer() -> Self? { (word(Int64.self) ?? word(UInt64.self) ?? word(Int128.self)).map(Self.integer) ?? (try? value.decode(UInt128.self)).map(Self.unsignedInteger) }
-        return try value.decodeIfMatching(Double.self).map { number in (number.rounded(.towardZero) == number ? integer() : nil) ?? .number(number) }
+        return try value.decodeIfMatching(Double.self).map { number in
+            let decimal = try? value.decode(Decimal.self)
+            let integral = decimal.map { $0.exponent >= 0 } ?? (number.rounded(.towardZero) == number)
+            return switch (integral ? integer() : nil, decimal) {
+            case (let integer?, _): integer
+            case (nil, let exact?) where exact.isFinite && exact != Decimal(string: number.description): .decimal(exact)
+            default: .number(number)
+            }
+        }
     }
 
     private static func container(in value: some SingleValueDecodingContainer) throws(any Error) -> Self {
         try DecodingError.require(value.codingPath.count < maximumDepth, .dataCorrupted(.init(codingPath: value.codingPath, debugDescription: "JSON nests deeper than \(maximumDepth) levels")))
         return try value.decodeIfMatching([String: Self].self).map(Self.object) ?? .array(value.decode([Self].self))
+    }
+}
+
+// --- [NUMBERS]
+
+extension Decimal { fileprivate var coefficient: UInt128 { unsafe unsafeBitCast(_mantissa, to: UInt128.self) } }
+
+extension UInt128 {
+    fileprivate func scaled(by factor: Self, exponent: Int) -> Self? {
+        switch exponent {
+        case 0: return self
+        case ..<0:
+            let (quotient, remainder) = quotientAndRemainder(dividingBy: factor)
+            return remainder == 0 ? quotient.scaled(by: factor, exponent: exponent + 1) : nil
+        default:
+            let (product, overflow) = multipliedReportingOverflow(by: factor)
+            return overflow ? nil : product.scaled(by: factor, exponent: exponent - 1)
+        }
+    }
+}
+
+extension BinaryFloatingPoint {
+    package init?(exactly value: JSONValue) {
+        switch value {
+        case .integer(let word): self.init(exactly: word)
+        case .unsignedInteger(let word): self.init(exactly: word)
+        case .number(let real): self.init(exactly: real)
+        case .decimal(let number) where number.isZero: self.init(0)
+        case .decimal(let number) where number.isFinite:
+            let digits = number.coefficient
+            let shift = digits.trailingZeroBitCount
+            let power = Exponent(exactly: number.exponent + shift)
+            let units = (digits >> shift).scaled(by: UInt128(Decimal.radix / Self.radix), exponent: number.exponent).flatMap(Self.init(exactly:))
+            switch (power, units) {
+            case (let power?, let units?) where power >= Self.leastNonzeroMagnitude.exponent && power <= Self.greatestFiniteMagnitude.exponent - units.exponent:
+                self.init(sign: number.sign, exponent: power, significand: units)
+            default: return nil
+            }
+        case .null, .bool, .decimal, .string, .array, .object: return nil
+        }
     }
 }
 
@@ -87,6 +156,7 @@ extension JSONValue {
         self =
             switch CFGetTypeID(number) {
             case CFBooleanGetTypeID(): .bool(number.boolValue)
+            case _ where number is NSDecimalNumber: .decimal(number.decimalValue)
             case _ where CFNumberIsFloatType(number): .number(number.doubleValue)
             default: .integer(Int64(exactly: number).map { Int128($0) } ?? Int128(number.uint64Value))
             }

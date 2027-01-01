@@ -65,14 +65,11 @@ public import SwiftUI
         let head = MemoryLayout<effect_lightning_drawing>.size
         return switch block.count {
         case ..<head: EffectDraw.unchanged.refused(by: .refused(.init(.unfit, at: "way", stating: "No lightning runs along these stations. Each names a parent before it, and the way has a length")))
-        case _:
-            EffectDraw(
-                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), palette: colors,
-                refusals: refusals)
+        case _: EffectDraw(unsafe block.bytes.unsafeLoadUnaligned(as: effect_lightning_drawing.self), payload: RecordRows(bytes: block.dropFirst(head)), palette: colors, refusals: refusals)
         }
     }
 
-    private func block(in size: CGSize, at time: Double) -> (bytes: [UInt8], refusals: [RenderingError.Refusal]) {
+    private func block(in size: CGSize, at time: Double) -> (bytes: Data, refusals: [RenderingError.Refusal]) {
         let extent = SIMD2(Float(size.width), Float(size.height))
         let side = min(extent.x, extent.y)
         let rate = max(0, flashesPerSecond)
@@ -86,33 +83,27 @@ public import SwiftUI
         let way = way.isEmpty ? [station(start, parent: 0), station(end, parent: 1)] : way
         let bends = field_branch_bends(
             displacement: jitter, roughness: roughness, depth: UInt32(depth), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
-            seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))
+            seed: .init(seed: seed, draw: EffectContext.wrapped(event) ?? 0, stream: "lightning"))
         let white = packed_float3(x: 1, y: 1, z: 1)
-        var bolt = unsafe effect_lightning()
-        unsafe bolt.channel = effect_lightning_channel(
+        let channel = effect_lightning_channel(
             width: thickness * side, unevenness: unevenness, taper: taper, forks: UInt32(branches), chance: branchChance, fork_length: branchReach, spread: Float(spread.radians), speed: 0,
             bends: bends)
-        unsafe bolt.flash = effect_lightning_flash(
+        let flash = effect_lightning_flash(
             strokes: UInt32(strokes), pause: Float(pause), variety: variety, decay: Float(decay), repeat: restrike, afterglow: afterglow, cooling: Float(cooling), leader: leader, forks: branchLight)
-        unsafe bolt.gas = effect_lightning_gas(core: white, halo: white, cooling: white)
-        unsafe bolt.light = exp2(radiance)
-        unsafe bolt.glow = glowStops.map(exp2) ?? 0
-        unsafe bolt.air = glowReach * side / max(0.01, glowFalloff)
-        unsafe bolt.brightening = sceneFlash
-        unsafe bolt.seconds = rate > 0 ? Float((clock - event) / rate) : 0
-        unsafe bolt.shutter = rate > 0 ? Float(exposure) : 0
-        unsafe bolt.way_count = way.count
-        let refusals = unsafe bolt.refusals
-        unsafe bolt = bolt.held
+        let bolt = unsafe effect_lightning(
+            way: nil, way_count: way.count, channel: channel, flash: flash, gas: .init(core: white, halo: white, cooling: white), light: exp2(radiance), glow: glowStops.map(exp2) ?? 0,
+            air: glowReach * side / max(0.01, glowFalloff), brightening: sceneFlash, seconds: rate > 0 ? Float((clock - event) / rate) : 0, shutter: rate > 0 ? Float(exposure) : 0, view: .init(),
+            source: .init(), destination: .init())
         let bytes = way.withUnsafeBufferPointer { places in
-            unsafe bolt.way = places.baseAddress
-            let size = unsafe effect_lightning_write(&bolt, nil, 0)
-            return unsafe [UInt8](unsafeUninitializedCapacity: size) { bytes, count in
-                let written = unsafe effect_lightning_write(&bolt, bytes.baseAddress, size)
-                count = written == size ? size : 0
-            }
+            var drawing = unsafe bolt.held
+            unsafe drawing.way = places.baseAddress
+            let size = unsafe effect_lightning_write(&drawing, nil, 0)
+            var block = Data(count: size)
+            var output = block.mutableBytes
+            let written = unsafe effect_lightning_write(&drawing, &output)
+            return written == size ? block : Data()
         }
-        return (bytes, refusals)
+        return unsafe (bytes, bolt.refusals)
     }
 }
 

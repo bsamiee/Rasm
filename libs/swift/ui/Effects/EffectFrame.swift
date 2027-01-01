@@ -1,5 +1,6 @@
 public import Containers
 public import CoreGraphics
+internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -42,7 +43,7 @@ extension EffectFrame {
 
     public var pixelSize: CGSize {
         let (display, size) = (context.pixelLength, (canvas ?? bounds).size)
-        func pitch(_ length: CGFloat, _ count: Int) -> CGFloat { display * CGFloat(count) == length ? display : length / CGFloat(max(count, 1)) }
+        func pitch(_ length: CGFloat, _ count: Int) -> CGFloat { count > 0 ? display * CGFloat(count) == length ? display : length / CGFloat(count) : 0 }
         return raster.map { pixels in CGSize(width: pitch(size.width, pixels.x), height: pitch(size.height, pixels.y)) } ?? CGSize(width: display, height: display)
     }
 
@@ -56,7 +57,10 @@ extension EffectFrame {
         }
     }
 
-    var pixelSpan: CGFloat { max(pixelSize.width, pixelSize.height) }
+    var pixelSpan: CGFloat {
+        let pitch = pixelSize
+        return max(pitch.width, pitch.height)
+    }
     var shortSide: Double { Double(max(pixelSpan, min(bounds.width, bounds.height))) }
     var readable: CGSize? { window.flatMap { _ in canvas?.size } }
     var texel: packed_float2 { packed_float2(pixelSize) }
@@ -85,9 +89,10 @@ extension EffectFrame {
             case (_, _, _): nil
             }
         }
-        let x = texels(bounds.origin.x - whole.origin.x, bounds.size.width, whole.size.width, pitch.width, raster?.x)
-        let y = texels(bounds.origin.y - whole.origin.y, bounds.size.height, whole.size.height, pitch.height, raster?.y)
-        return x.flatMap { x in y.map { y in (x.range, y.range, SIMD2(x.count, y.count)) } }
+        return
+            if let x = texels(bounds.origin.x - whole.origin.x, bounds.size.width, whole.size.width, pitch.width, raster?.x),
+            let y = texels(bounds.origin.y - whole.origin.y, bounds.size.height, whole.size.height, pitch.height, raster?.y)
+        { (x.range, y.range, SIMD2(x.count, y.count)) } else { nil }
     }
 
     public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
@@ -100,12 +105,13 @@ extension EffectFrame {
                 let height = y.clamped(to: 0..<drawn.y).count
                 return width * height
             } ?? 0
-        let share = budget.readsPerFrame / max(1, count) / max(1, passes)
-        let range = budget.readsPerPixel
-        return min(max(share, range.lowerBound), range.upperBound)
+        return (budget.readsPerFrame / max(1, count) / max(1, passes))[within: budget.readsPerPixel]
     }
 
-    func pixels(_ length: EffectLength) -> Double { points(length) / Double(min(pixelSize.width, pixelSize.height)) }
+    func pixels(_ length: EffectLength) -> Double {
+        let pitch = pixelSize
+        return points(length) / Double(min(pitch.width, pitch.height))
+    }
     func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
     func placing(_ part: CGRect) -> Self { with { frame in frame.bounds = part.offsetBy(dx: bounds.minX, dy: bounds.minY) } }
     func over(_ canvas: CGRect) -> Self { with { frame in frame.canvas = canvas } }
@@ -128,8 +134,8 @@ extension EffectFrame {
     @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, packed_float2, packed_float2, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError?
     {
         var refusal = unsafe scheduling_refusal()
-        let fits = isMeasured && withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
-        return unsafe fits || !isMeasured ? nil : RenderingError(refusal)
+        let accepted = !isMeasured || withUnsafePointer(to: record) { record in unsafe fits(record, packed_float2(bounds.size), texel, &refusal) }
+        return unsafe accepted ? nil : RenderingError(refusal)
     }
 
     func part(_ window: PictureWindows.Window) -> Self {

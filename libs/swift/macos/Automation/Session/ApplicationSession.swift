@@ -21,15 +21,17 @@ internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+private let webNotifications: [NSAccessibility.Notification] = [
+    .activeElementChanged, .currentStateChanged, .elementBusyChanged, .expandedChanged, .invalidStatusChanged, .liveRegionChanged, .liveRegionCreated
+]
 let sessionNotifications: [NSAccessibility.Notification] =
     [
         .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
         .selectedChildrenChanged, .selectedTextChanged, .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated, .menuOpened, .menuClosed, .titleChanged,
         .layoutChanged, .layoutComplete, .loadComplete, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved,
-        .eventProcessed
-    ] + DragNotice.notifications.keys
+        .eventProcessed, .menuItemSelected
+    ] + DragNotice.notifications.keys + webNotifications
 
-let menuVisibilityNotifications: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
 let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
 let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
@@ -80,14 +82,15 @@ public actor ApplicationSession {
         case passive
         case active
 
+        private static let activeInvalidations = passiveSessionNotifications.union(webNotifications).union([
+            .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedChildrenChanged, .focusedTabChanged,
+            .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
+        ])
+
         var invalidatingNotifications: Set<NSAccessibility.Notification> {
             switch self {
             case .passive: passiveSessionNotifications
-            case .active:
-                passiveSessionNotifications.union([
-                    .uiElementDestroyed, .layoutChanged, .layoutComplete, .loadComplete, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedChildrenChanged, .focusedTabChanged,
-                    .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
-                ])
+            case .active: Self.activeInvalidations
             }
         }
     }
@@ -160,8 +163,9 @@ public actor ApplicationSession {
 
         mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil) async -> [AccessibilityError] {
             let wanted = Set(names)
-            let missing = names.filter { name in !observer.receives(name) && (retryUnsupported || !isUnsupported(name)) }
-            let retiring: [NSAccessibility.Notification] = replies.keys.filter { name in !wanted.contains(name) }
+            replies = retryUnsupported ? replies.filter { $0.value != .success(.notificationUnsupported) } : replies
+            let missing = names.filter { name in !isUnsupported(name) && !observer.receives(name) }
+            let retiring: [NSAccessibility.Notification] = replies.keys.filter { name in !wanted.contains(name) && !isUnsupported(name) }
             let answers = missing.isEmpty && retiring.isEmpty ? [:] : await observer.changeNotifications(adding: missing, removing: retiring, startingAt: start)
             let refused = chain(retiring, missing).compactMap { name -> AccessibilityError? in
                 let adding = wanted.contains(name)
@@ -205,7 +209,7 @@ public actor ApplicationSession {
     }
 
     struct ReconciliationState {
-        var deferredNotifications: [AXUIElement: NotificationSummary] = [:]
+        var deferredNotifications: OrderedDictionary<AXUIElement, NotificationSummary> = [:]
         var reordered = false
         var lowered: Set<CGWindowID> = []
         var stepWindows: Set<CGWindowID> = []

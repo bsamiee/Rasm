@@ -43,15 +43,15 @@ public struct History<Value: Equatable>: Equatable {
     @discardableResult public mutating func undo() -> Bool { Self.step(&current, from: &past, to: &future) }
     @discardableResult public mutating func redo() -> Bool { Self.step(&current, from: &future, to: &past) }
 
-    public func mapping(_ transform: (Value) -> Value) -> Self {
-        var mapped = Self(transform(current), limit: limit)
+    public func mapping<Output: Equatable, Failure: Error>(_ transform: (Value) throws(Failure) -> Output) throws(Failure) -> History<Output> {
+        var mapped = History<Output>(try transform(current), limit: limit)
         let latest = CollectionOfOne(mapped.current)
-        func steps(_ values: Deque<Value>) -> Deque<Value> {
-            let pairs = chain(values.map(transform), latest).adjacentPairs()
+        func steps(_ values: Deque<Value>) throws(Failure) -> Deque<Output> {
+            let pairs = chain(try values.map(transform), latest).adjacentPairs()
             return Deque(pairs.lazy.filter { earlier, later in earlier != later }.map(\.0))
         }
-        mapped.past = steps(past)
-        mapped.future = steps(future)
+        mapped.past = try steps(past)
+        mapped.future = try steps(future)
         return mapped
     }
 

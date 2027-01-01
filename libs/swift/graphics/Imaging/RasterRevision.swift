@@ -23,23 +23,19 @@ public struct RasterRevision: Hashable, Sendable {
     public let layout: BitmapLayout
     public let auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage]
     private let tags: Data?
-    private let renderRegion: @Sendable (CGRect) -> CIImage
+    private let source: CIImage
 
-    init(
-        id: ID = ID(), bounds: CGRect, colorSpace: CGColorSpace?, layout: BitmapLayout, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:],
-        renderRegion: @escaping @Sendable (CGRect) -> CIImage
-    ) {
-        (self.id, self.bounds, self.colorSpace, self.layout) = (id, bounds, colorSpace, layout)
-        (self.tags, self.auxiliaryImages, self.renderRegion) = (tags, auxiliaryImages, renderRegion)
+    init(source: CIImage, id: ID = ID(), bounds: CGRect, colorSpace: CGColorSpace?, layout: BitmapLayout, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]) {
+        (self.source, self.id, self.bounds, self.colorSpace, self.layout) = (source, id, bounds, colorSpace, layout)
+        (self.tags, self.auxiliaryImages) = (tags, auxiliaryImages)
     }
 
     public init(
         _ image: CIImage, metadata: CGImageMetadata? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:], layout: BitmapLayout? = nil, colorSpace: CGColorSpace? = nil
     ) throws(RenderingError) {
         try self.init(
-            bounds: image.extent.finitePixelExtent().integral, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? BitmapLayout(holding: image),
-            tags: metadata.flatMap { metadata in CGImageMetadataCreateXMPData(metadata, nil) as Data? }, auxiliaryImages: auxiliaryImages
-        ) { region in image.cropped(to: region) }
+            source: image, bounds: image.extent.finitePixelExtent().integral, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? BitmapLayout(holding: image),
+            tags: metadata.flatMap { metadata in CGImageMetadataCreateXMPData(metadata, nil) as Data? }, auxiliaryImages: auxiliaryImages)
     }
 
     public init(_ image: CGImage) { self.init(image, holds: .color) }
@@ -47,9 +43,7 @@ public struct RasterRevision: Hashable, Sendable {
     init(_ image: CGImage, holds content: field_picture_content, orientation: CGImagePropertyOrientation = .up, tags: Data? = nil, auxiliaryImages: [AuxiliaryImageKind: AuxiliaryImage] = [:]) {
         let options: [CIImageOption: Any] = content == .color ? [:] : [.colorSpace: NSNull()]
         let source = CIImage(cgImage: image, options: options).oriented(orientation)
-        self.init(bounds: source.extent, colorSpace: content == .color ? image.colorSpace : nil, layout: BitmapLayout(holding: image), tags: tags, auxiliaryImages: auxiliaryImages) { region in
-            source.cropped(to: region)
-        }
+        self.init(source: source, bounds: source.extent, colorSpace: content == .color ? image.colorSpace : nil, layout: BitmapLayout(holding: image), tags: tags, auxiliaryImages: auxiliaryImages)
     }
 
     public init(_ picture: ImageTexture, layout: BitmapLayout? = nil) throws(RenderingError) { try self.init(picture.image(), layout: layout ?? picture.layout, colorSpace: picture.colorSpace) }
@@ -65,18 +59,22 @@ public struct RasterRevision: Hashable, Sendable {
 
     func rendered(in extent: CGRect) -> CIImage {
         switch extent {
+        case source.extent: return source
         case _ where extent.hasFinitePixels:
-            let image = renderRegion(extent)
+            let image = source.cropped(to: extent)
             return image.extent == extent ? image : image.composited(over: CIImage(color: .clear).cropped(to: extent))
         default: return .empty()
         }
     }
 
     public func edited(layout: BitmapLayout? = nil, isRegistered: Bool = true, _ change: (CIImage) throws(RenderingError) -> CIImage) throws(RenderingError) -> Self {
-        let image = try change(image())
+        try replacing(with: change(image()), layout: layout, isRegistered: isRegistered)
+    }
+
+    func replacing(with image: CIImage, layout: BitmapLayout? = nil, isRegistered: Bool = true) throws(RenderingError) -> Self {
         let extent = try image.extent.finitePixelExtent().integral
         let companions = isRegistered && extent == bounds ? auxiliaryImages : [:]
-        return Self(bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: companions) { region in image.cropped(to: region) }
+        return Self(source: image, bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: companions)
     }
 
     func spread(over target: CGRect, keeping shown: CGRect) -> Self {
@@ -86,7 +84,7 @@ public struct RasterRevision: Hashable, Sendable {
         let (right, top): (CGFloat, CGFloat) = (shown.maxX < target.maxX ? 1 : 0, shown.maxY < target.maxY ? 1 : 0)
         let interior = CGRect(x: reduced.minX + left, y: reduced.minY + bottom, width: reduced.width - left - right, height: reduced.height - bottom - top)
         let image = image().cropped(to: interior).clampedToExtent().transformed(by: scale).cropped(to: target)
-        return Self(bounds: target, colorSpace: colorSpace, layout: layout, tags: tags, auxiliaryImages: auxiliaryImages) { region in image.cropped(to: region) }
+        return Self(source: image, bounds: target, colorSpace: colorSpace, layout: layout, tags: tags, auxiliaryImages: auxiliaryImages)
     }
 
     // --- [BITMAPS]
@@ -107,24 +105,28 @@ public struct RasterRevision: Hashable, Sendable {
     }
 
     func measured(_ image: CIImage, compressing: Bool, by context: CIContext) async throws(RenderingError) -> CIImage {
-        let isKnown = !layout.isFloating || image.contentHeadroom >= 1
+        let isKnown = !layout.isFloating || (1...Float.greatestFiniteMagnitude).contains(image.contentHeadroom)
         let statistics = try await isKnown ? image : ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { context.calculateHDRStats(for: image) }
         let measured = try RenderingError.require(statistics, or: .renderFailed(nil))
         return try compressing && measured.contentHeadroom > 1 ? PixelContract.sdr.mapHighlights(measured, using: .compress(sourceHeadroom: measured.contentHeadroom)) : measured
     }
 
-    func stored(as stated: BitmapLayout?, in colorSpace: CGColorSpace?, over background: CGColor? = nil) throws(RenderingError) -> (layout: BitmapLayout, space: CGColorSpace) {
-        var layout = stated ?? self.layout
-        let own: CGColorSpace? =
-            switch (self.colorSpace, layout.isFloating) {
-            case (let source?, false) where source.model == (layout.isGray ? .monochrome : .rgb): CGColorSpaceCreateCopyWithStandardRange(source)
-            case (let source?, true) where source.model == .rgb && !layout.isGray: CGColorSpaceCreateExtendedLinearized(source)
+    func stored(
+        as stated: BitmapLayout?, in colorSpace: CGColorSpace?, over background: CGColor? = nil, requiresFloat: Bool = false
+    ) throws(RenderingError) -> (layout: BitmapLayout, space: CGColorSpace) {
+        var layout = stated ?? (requiresFloat ? self.layout.floating : self.layout)
+        try RenderingError.require(!requiresFloat || layout.isFloating, .parameters)
+        let selected: CGColorSpace? =
+            switch (colorSpace, self.colorSpace?.base) {
+            case (let explicit?, _): explicit.base
+            case (nil, let source?) where source.supportsOutput && source.model == (layout.isGray ? .monochrome : .rgb):
+                layout.isFloating ? CGColorSpaceCreateExtendedLinearized(source) : CGColorSpaceCreateCopyWithStandardRange(source)
             default: nil
             }
-        let space = colorSpace ?? own ?? layout.colorSpace
+        let space = selected ?? layout.colorSpace
         let isGray = space.model == .monochrome
         let model = "A \(layout.isGray ? "gray" : "color") layout stores no pixels of this color space"
-        try RenderingError.require(isGray || space.model == .rgb, .unsupported, at: "colorSpace", stating: model)
+        try RenderingError.require(space.supportsOutput && (isGray || space.model == .rgb), .unsupported, at: "colorSpace", stating: model)
         try RenderingError.require(stated == nil || layout.isGray == isGray, .unfit, at: "colorSpace", stating: model)
         try RenderingError.require(
             !layout.isOpaque || self.layout.isOpaque || background != nil, .unfit, at: "layout", stating: "An opaque layout drops the transparency of this picture without a background under it")

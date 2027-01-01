@@ -19,9 +19,7 @@ public struct Field: Hashable, Sendable {
 
         init(_ record: AuthoredRecord, design: (any FieldDesign)? = nil) {
             var hasher = Hasher()
-            hasher.combine(record.name)
-            hasher.combine(record.bytes)
-            hasher.combine(record.reads)
+            record.hash(into: &hasher)
             self.record = record
             self.design = design
             hasher.combine(design.map { design in AnyHashable(design) })
@@ -40,20 +38,43 @@ public struct Field: Hashable, Sendable {
     public var refusals: [RenderingError.Refusal] { record.refusals }
 
     public var isMoving: Bool {
-        node.moves.withLock { known in
-            let moves = known ?? isEverMoving
-            known = moves
+        switch node.moves.withLock({ $0 }) {
+        case let known?: return known
+        case nil:
+            let moves = isEverMoving
+            node.moves.withLock { $0 = moves }
             return moves
         }
     }
 
+    var identity: ObjectIdentifier { ObjectIdentifier(node) }
     package var record: AuthoredRecord { node.record }
     var design: (any FieldDesign)? { node.design }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        struct Pair: Hashable {
+            let left: ObjectIdentifier
+            let right: ObjectIdentifier
+        }
+
+        var pending: [(Node, Node)] = []
+        var visited: Set<Pair> = []
+        func matches(_ left: Node, _ right: Node) -> Bool {
+            let pair = Pair(left: ObjectIdentifier(left), right: ObjectIdentifier(right))
+            return left === right
+                || left.digest == right.digest
+                    && (!visited.insert(pair).inserted || left.designed == right.designed && left.record.matches(right.record) { first, second in pending.append((first.node, second.node)) })
+        }
+        return lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && sequence(first: (lhs.node, rhs.node), next: { _ in pending.popLast() }).allSatisfy(matches)
+    }
+
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 
-    package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
+    package func record(over extent: SIMD2<Float>) -> AuthoredRecord {
+        var visited: Set<Field> = []
+        let chain = sequence(first: self) { field in visited.insert(field).inserted ? field.design?.field(over: extent) : nil }
+        return chain.first { $0.design == nil }?.record ?? record.adding(.init(offset: -1, .refused(.init(.circular, at: record.name, stating: "\(record.name) refers to itself"))))
+    }
 }
 
 // --- [SOURCES]

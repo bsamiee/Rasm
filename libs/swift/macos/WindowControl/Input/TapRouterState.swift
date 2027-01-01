@@ -131,7 +131,6 @@ struct TapRouterState: Sendable {
     var admitsKeys: Bool { !isCutOff && !context.secureInputActive }
     var isCovered: Bool { !admitsKeys || context.missionControlActive || context.desktop.modalLayerActive }
     private var admitsSwitcher: Bool { !isCutOff && !context.missionControlActive && (!context.desktop.modalLayerActive || context.desktop.switcher != nil) }
-    var buttons: Set<MouseButton> { capturedButtons.union(replay.buttons) }
     var tracksPointer: Bool { trigger.map { active in active.button == nil || active.isLatched } == true }
 
     var deadline: Duration? {
@@ -142,10 +141,24 @@ struct TapRouterState: Sendable {
             case .latched, nil: nil
             }
         let recovery = context.secureInputActive ? nil : holds.recovery
-        return [triggered, switcher?.releaseCheck, systemGestures.deadline, policy.drag.flatMap(dragMonitor.restDeadline), recovery, replay.deadline].lazy.compactMap(\.self).min()
+        let rest = policy.drag.flatMap(dragMonitor.restDeadline)
+        return [triggered, switcher?.releaseCheck, systemGestures.deadline, rest, recovery, replay.deadline].lazy.compactMap(\.self).min()
     }
 
-    // --- [ADMISSION]
+    // --- [ADMISSION] -------------------------------------------------------------------
+
+    func captured(_ control: TapFilters.Control) -> Bool {
+        switch control {
+        case .key(let code): capturedKey(code)
+        case .button(let button): capturedButtons.contains(button) || replay.buttons.contains(button)
+        }
+    }
+
+    func owns(_ control: TapFilters.Control, during phase: MouseButton.Phase) -> Bool { captured(control) || phase == .up && control == .button(.left) && dragMonitor.isTracking }
+
+    var ownsFlags: Bool { switcher != nil || trigger != nil && trigger?.button == nil || isBlocked }
+
+    func owns(_ swipe: DockSwipe, at now: Duration) -> Bool { systemGestures.owns(swipe, at: now) }
 
     mutating func adopt(_ next: TapContext) -> [InputEvent] {
         let previous = exchange(&context, with: next)
@@ -153,25 +166,20 @@ struct TapRouterState: Sendable {
         let isNewlyCovered = next.desktop.modalLayerActive && !previous.desktop.modalLayerActive || next.missionControlActive && !previous.missionControlActive
         pendingEnable = pendingEnable || previous.secureInputActive && !next.secureInputActive
         switcher?.adopt(next)
-        systemGestures = next.gestureSenders == previous.gestureSenders ? systemGestures : retiredGestures()
+        systemGestures.retire(previous.gestureSenders, replacedBy: next.gestureSenders, replay: &replay)
         replay.withdraw { request in next.desktop.projection.windows[request.window.id].map(request.window.matches) != true }
         let closed = trigger.map { active in
             previous.desktop.projection.radialInvocation == active.invocation
                 && (next.desktop.projection.radialInvocation != active.invocation || previous.desktop.isLatched && !next.desktop.isLatched)
         }
         return isSecured || isNewlyCovered
-            ? interrupt(releasingKeys: isSecured, keepingSwitcher: !isSecured && !next.missionControlActive && next.desktop.switcher != nil)
+            ? interrupt(releasingKeys: isSecured, returningClicks: true, keepingSwitcher: !isSecured && !next.missionControlActive && next.desktop.switcher != nil)
             : (closed == true ? cancelTrigger(at: pointer) : []) + (dragMonitor.isTracking && next.dragTargets != previous.dragTargets ? drag(.refresh(at: nil)).events : [])
-    }
-
-    private mutating func retiredGestures() -> SystemGestureHandoff {
-        systemGestures.interrupt(submitting: !context.secureInputActive, replay: &replay)
-        return SystemGestureHandoff(holding: policy.systemGestureHoldDuration)
     }
 
     mutating func replace(id: UUID, policy: EventTapPolicy, origin: InstalledTap?, preservingCaptures: Bool, modifiers: NSEvent.ModifierFlags) -> [InputEvent] {
         let isSameTrigger = (self.policy.triggerModifier, self.policy.triggerButton) == (policy.triggerModifier, policy.triggerButton)
-        let events = interrupt(releasingKeys: !preservingCaptures, keepingLatch: preservingCaptures && isSameTrigger)
+        let events = interrupt(releasingKeys: !preservingCaptures, returningClicks: preservingCaptures, keepingLatch: preservingCaptures && isSameTrigger)
         (self.id, self.policy, replay.origin, pendingEnable) = (id, policy, origin, false)
         systemGestures = SystemGestureHandoff(holding: policy.systemGestureHoldDuration)
         physical = preservingCaptures ? physical : PhysicalKeys(modifiers: modifiers)
@@ -179,17 +187,36 @@ struct TapRouterState: Sendable {
         return events
     }
 
-    private mutating func interrupt(releasingKeys: Bool, keepingSwitcher: Bool = false, keepingLatch: Bool = false) -> [InputEvent] {
+    mutating func interrupt(releasingKeys: Bool = true, returningClicks: Bool = false, keepingSwitcher: Bool = false, keepingLatch: Bool = false) -> [InputEvent] {
         physical = releasingKeys ? PhysicalKeys() : physical
         capturedKeys = releasingKeys ? [:] : capturedKeys
         capturedButtons = releasingKeys ? [] : capturedButtons
+        switch (trigger?.button, trigger?.click) {
+        case (let button?, let click?) where returningClicks:
+            capturedButtons.remove(button)
+            replay.replay(click, for: button, releasedBy: nil)
+        default: break
+        }
         let cancelled = (keepingSwitcher ? [] : cancelSwitcher()) + (keepingLatch && trigger?.isLatched == true ? [] : cancelTrigger(at: pointer))
         systemGestures.interrupt(submitting: !context.secureInputActive, replay: &replay)
         replay.interrupt()
-        return cancelled + drag(.cancel(nil)).events
+        isBlocked = !releasingKeys && isBlocked
+        releasedAt = releasingKeys ? nil : releasedAt
+        return cancelled + drag(.cancel(nil), returningClick: returningClicks).events
     }
 
-    // --- [HOLDS]
+    private mutating func cancelButtons(_ sample: TapEventSample) -> [InputEvent] {
+        capturedButtons.removeAll(keepingCapacity: true)
+        replay.cancelButtons()
+        let cancelled: [InputEvent] =
+            switch trigger?.phase {
+            case .latched(selecting: true): cancelTrigger(at: sample.location)
+            default: trigger?.button == nil ? [] : cancelTrigger(at: sample.location)
+            }
+        return cancelled + drag(.cancel(sample), returningClick: false).events
+    }
+
+    // --- [HOLDS] -----------------------------------------------------------------------
 
     mutating func recordHold(_ length: Duration, at now: Duration, penalty: Bool = false) -> [InputEvent] {
         holds.record(length, at: now, policy: policy, penalty: penalty).map { until in [.eventTapCutOff(until: until)] + interrupt(releasingKeys: true) } ?? []
@@ -208,7 +235,7 @@ struct TapRouterState: Sendable {
 
     mutating func record(_ gesture: TrackpadGestureEvent, isClaimable: Bool, at now: Duration) {
         expire(at: now)
-        let sender = gesture.session.sender.flatMap { sender in context.gestureSenders[sender.id] == sender ? sender.id : nil }
+        let sender = gesture.session.sender.flatMap { sender in sender.registrationID == gesture.session.registrationID && context.gestureSenders[sender.id] == sender ? sender.id : nil }
         let isAdmitted = gesture.phase != .began || isClaimable && !isCovered && systemGestures.interval > .zero
         switch sender {
         case let sender? where sender != 0 && isAdmitted: systemGestures.record(gesture, from: sender, at: now, replay: &replay)
@@ -216,7 +243,7 @@ struct TapRouterState: Sendable {
         }
     }
 
-    // --- [ROUTING]
+    // --- [ROUTING] ---------------------------------------------------------------------
 
     mutating func step(
         _ input: TapEventSample, at now: Duration, acceptsHeldKeys: Bool = true, claim: (GestureSender) -> GestureClaim? = { _ in nil }, copying: () -> Data? = { nil }
@@ -230,7 +257,8 @@ struct TapRouterState: Sendable {
         let suspended = acceptsHeldKeys ? [] : suspendKeyboard(in: sample)
         let result: (events: [InputEvent], routing: TapRouting)
         switch sample.kind {
-        case _ where replay.follow(sample, copying: copy): result = ([], .swallow)
+        case _ where sample.buttonChange == .cancelled: result = (cancelButtons(sample), .passThrough)
+        case _ where replay.follow(sample, copying: copy): result = (dragMonitor.isTracking ? drag(.tap(sample)).events : [], .swallow)
         case _ where isCutOff: result = ([], .passThrough)
         case _ where sample.kind.isDisableNotice:
             pendingEnable = true
@@ -342,15 +370,15 @@ struct TapRouterState: Sendable {
         }
         return switch (sample.buttonChange, sample.wheel) {
         case (.button(let button, .down)?, _) where policy.clickThrough.contains(button): request().map { request in replay.click(button, raising: request, copying: copying) } ?? .passThrough
-        case (_, let timing?) where policy.scrollToRaise: replay.scroll(timing, policy: policy.wheelRouting, admit: request, copying: copying)
+        case (_, let timing?) where policy.scrollToRaise: replay.scroll(timing, sender: sample.wheelSender, policy: policy.wheelRouting, admit: request, copying: copying)
         default: .passThrough
         }
     }
 
-    private mutating func drag(_ input: DragInput, copying: () -> Data? = { nil }) -> (events: [InputEvent], swallow: Bool) {
+    private mutating func drag(_ input: DragInput, returningClick: Bool = true, copying: () -> Data? = { nil }) -> (events: [InputEvent], swallow: Bool) {
         let wasPending = dragMonitor.pendingClick
         let result = policy.drag.map { policy in dragMonitor.advance(input, policy: policy, over: context.dragTargets, copying: copying) }
-        replay.replay(result?.returned, for: .left, releasedBy: input.sample)
+        replay.replay(returningClick ? result?.returned : nil, for: .left, releasedBy: input.sample)
         capturedButtons = wasPending && !dragMonitor.isTracking ? capturedButtons.subtracting([.left]) : capturedButtons
         return (result?.events.map(InputEvent.dragHover) ?? [], result?.swallow == true)
     }
@@ -363,9 +391,23 @@ struct TapRouterState: Sendable {
         }
     }
 
-    // --- [KEYS]
+    // --- [KEYS] ------------------------------------------------------------------------
 
     func capturedKey(_ code: CGKeyCode) -> Bool { claim(on: physical.hardwareKey(for: code)) != nil }
+
+    mutating func cancelKey(_ code: CGKeyCode) {
+        switch physical.release(code) {
+        case let key?: capturedKeys[key] = nil
+        case nil: break
+        }
+    }
+
+    mutating func releaseUnclaimed(_ code: CGKeyCode) {
+        switch physical.hardwareKey(for: code) {
+        case let hardware? where capturedKeys[hardware] == nil: physical.release(hardware)
+        default: ()
+        }
+    }
 
     private func claim(on key: CGKeyCode?) -> KeyClaim? { key.flatMap { key in capturedKeys[key] } }
 
@@ -399,7 +441,7 @@ struct TapRouterState: Sendable {
         }
     }
 
-    // --- [SWITCHER]
+    // --- [SWITCHER] --------------------------------------------------------------------
 
     mutating func cancelSwitcher() -> [InputEvent] { switcher.take()?.events(for: .cancel) ?? [] }
 
@@ -458,7 +500,7 @@ struct TapRouterState: Sendable {
         }
     }
 
-    // --- [TRIGGERS]
+    // --- [TRIGGERS] --------------------------------------------------------------------
 
     mutating func movePointer(to location: CGPoint, holding modifiers: Set<Modifier>) -> [InputEvent] {
         pointer = location
@@ -559,16 +601,17 @@ private struct HoldMeter: Sendable {
     private(set) var recovery: Duration?
 
     mutating func record(_ length: Duration, at now: Duration, policy: EventTapPolicy, penalty: Bool = false) -> Duration? {
+        let chargeable = recovery == nil && length > .zero && (penalty || length >= policy.minimumHold)
+        return chargeable ? charge(length, at: now, policy: policy) : nil
+    }
+
+    private mutating func charge(_ length: Duration, at now: Duration, policy: EventTapPolicy) -> Duration? {
         let expired = holds.prefix { held in now - held.at >= policy.holdWindow }
         total -= expired.reduce(.zero) { total, held in total + held.length }
         holds.removeFirst(expired.count)
-        switch recovery {
-        case nil where length > .zero && (penalty || length >= policy.minimumHold):
-            trips = now - calmSince >= policy.holdWindow ? 0 : trips
-            calmSince = now
-            total += length
-        default: return nil
-        }
+        trips = now - calmSince >= policy.holdWindow ? 0 : trips
+        calmSince = now
+        total += length
         switch total {
         case ..<policy.holdLimit:
             holds.append((now, length))
@@ -626,6 +669,23 @@ private struct SystemGestureHandoff: Sendable {
 
     var deadline: Duration? { chain(streams.values.lazy.compactMap(\.deadline), spent.lazy.map(\.deadline)).min() }
 
+    func owns(_ swipe: DockSwipe, at now: Duration) -> Bool {
+        switch streams[swipe.senderID] {
+        case let route? where route.motion == swipe.motion && route.deadline.map({ now < $0 }) != false:
+            switch route.stream {
+            case .awaiting: swipe.phase == .began
+            case .held, .owned: swipe.phase != .began
+            }
+        default: false
+        }
+    }
+
+    mutating func retire(_ previous: [UInt64: GestureSender], replacedBy next: [UInt64: GestureSender], replay: inout TapReplay) {
+        let retired = previous.keys.filter { previous[$0] != next[$0] }
+        retired.forEach { replay.decide(streams.removeValue(forKey: $0)?.stream.receipt) }
+        spent.removeAll { previous[$0.sender] != next[$0.sender] }
+    }
+
     mutating func interrupt(submitting submits: Bool, replay: inout TapReplay) {
         streams.values.compactMap(\.stream.receipt).forEach { id in replay.decide(id, submits: submits) }
         streams.removeAll()
@@ -644,7 +704,7 @@ private struct SystemGestureHandoff: Sendable {
     }
 
     mutating func expire(at now: Duration, replay: inout TapReplay) {
-        let due = streams.compactMap { sender, held in held.deadline.map { deadline in deadline <= now } == true ? sender : nil }
+        let due: [UInt64] = streams.compactMap { sender, held in held.deadline.map { deadline in deadline <= now } == true ? sender : nil }
         due.forEach { sender in end(sender, at: now, replay: &replay) }
         spent.removeAll { wait in wait.deadline <= now }
     }

@@ -1,6 +1,5 @@
-internal import CasePathsCore
-internal import Concurrency
 internal import Darwin
+internal import Encoding
 internal import Foundation
 public import Subprocess
 internal import System
@@ -9,23 +8,27 @@ internal import System
 
 extension Environment {
     public static func loginShell(
-        within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit
+        within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit,
+        updating updates: [Key: String?] = [:], clock: some Clock<Duration> = SuspendingClock()
     ) async throws(ProcessError) -> [Key: String] {
-        try ProcessError.checkCancellation()
-        let (user, home, login) = try account(of: getuid(), capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1024))
-        let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
-        let marker = UUID().uuidString
-        let command = Configuration(
-            executable: .path(shell),
-            arguments: Arguments(
-                executablePathOverride: shell.lastComponent.map { name in "-" + name.string }, remainingValues: ["-c", #"/usr/bin/printf '%s\000' "# + marker + "; exec /usr/bin/env -0"]),
-            environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]), workingDirectory: FilePath(home),
-            platformOptions: .session(shutDownWithin: grace))
-        let printed = try await command.output(.data(limit: max(0, outputLimit)), errorLimit: errorLimit, within: timeout)
-        let boundary = Data((marker + "\0").utf8)
-        return switch printed.range(of: boundary) {
-        case let range?: variables(printed[range.upperBound...].split(separator: 0))
-        case nil: throw .environmentMissing(shell: shell)
+        try await ProcessError.withDeadline(in: timeout, clock: clock) { () async throws(ProcessError) in
+            try ProcessError.require(
+                updates.allSatisfy { key, value in
+                    let name = key.rawValue.utf8
+                    return !name.isEmpty && !name.contains { $0 == 0 || $0 == UInt8(ascii: "=") } && value?.utf8.contains(0) != true
+                }, .system(.invalidArgument))
+            let (user, home, login) = try account(of: getuid(), capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), Int(MAXPATHLEN)))
+            let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
+            let marker = UUID().uuidString
+            let command = Configuration(
+                executable: .path(shell),
+                arguments: Arguments(
+                    executablePathOverride: shell.lastComponent.map { name in "-" + name.string }, remainingValues: ["-c", #"/usr/bin/printf '%s\000' "# + marker + "; exec /usr/bin/env -0"]),
+                environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]).updating(updates), workingDirectory: FilePath(home),
+                platformOptions: .session(shutDownWithin: grace))
+            let printed = try await command.output(.data(limit: outputLimit), errorLimit: errorLimit)
+            let start = try ProcessError.require(printed.range(of: Data((marker + "\0").utf8))?.upperBound, or: .environmentMissing(shell: shell))
+            return variables(printed[start...].split(separator: 0))
         }
     }
 
@@ -51,6 +54,6 @@ extension Environment {
                 case (let status, _): throw .system(Errno(rawValue: status))
                 }
             }
-        } catch where error[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
+        } catch .system(.outOfRange) where capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
     }
 }

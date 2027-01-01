@@ -1,4 +1,3 @@
-internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -48,17 +47,15 @@ extension ImageContours {
     public func plan(
         into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
-        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
+        let chains = try strokes.map { stroke throws(RenderingError) in try sheet.canvas.following(stroke.line, stroke.members, over: drawing, made: made) }
         let marks = try strokes.flatMap(\.marks).map { mark throws(RenderingError) in try mark.marked }
         let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: drawing)
         let reading = try imaging_contour_role.guide.resources(following: pictures, beside: [.depth: depth, .under: under])
-        let lines = zip(strokes, chains).map { stroke, chain in (line: stroke.line, marks: UInt32(stroke.marks.count), fields: chain.record.chain) }
+        let lines = zip(strokes, chains).map { stroke, chain in (line: chain.record, marks: UInt32(stroke.marks.count), fields: chain.fields) }
         let guides = marks.map(\.record)
         return unsafe Pass.Plan(imaging_contours_plan, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { [sheet] arena in
-            let rows = unsafe lines.map { stroke in
-                unsafe imaging_contour_stroke(line: stroke.line, marks: stroke.marks, fields: stroke.fields.isEmpty ? nil : UnsafeRawPointer(arena.copy(stroke.fields)))
-            }
+            let rows = unsafe lines.lazy.map { stroke in unsafe imaging_contour_stroke(line: stroke.line, marks: stroke.marks, fields: arena.chain(stroke.fields)) }
             return unsafe imaging_contours(strokes: arena.copy(rows), stroke_count: rows.count, marks: arena.copy(guides), mark_count: guides.count, sheet: sheet)
         }
     }

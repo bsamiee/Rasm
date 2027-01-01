@@ -100,7 +100,7 @@ extension InterfaceTree {
     init(
         _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
         windowFrameTolerance: CGFloat = SessionPolicy().windowFrameMatchTolerance, filePanelButtonIdentifiers: [NSAccessibility.Attribute: String] = SessionPolicy().filePanelButtonIdentifiers,
-        ref intern: (Locator) -> Int
+        retaining: (container: Int, controls: [ElementID: Control])? = nil, ref intern: (Locator) -> Int
     ) {
 
         // --- [SNAPSHOT]
@@ -149,19 +149,21 @@ extension InterfaceTree {
             state -> (id: ElementID, via: ElementID?)?? in
             state.pending.popLast().map { next in
                 let fresh = state.seen.insert(next.id).inserted
-                let children: [ElementID] = fresh ? held[next.id]?.children(paging: snapshot.page) ?? [] : []
+                let children: [ElementID] =
+                    fresh && (held[next.id]?.canDisclose == true || synthesized.contains(next.id)) ? snapshot.hosted[next.id] ?? held[next.id]?.children(paging: snapshot.page) ?? [] : []
                 state.pending.append(
                     contentsOf: children.reversed().filter { child in held[child] != nil && !state.seen.contains(child) && !roots.contains(child) }.map { child in (id: child, via: next.id) })
                 return fresh ? next : nil
             }
         }.compactMap(\.self)
         let routes = Dictionary(uniqueKeysWithValues: traversed.compactMap { entry in entry.via.map { (entry.id, $0) } })
+        let hostsByChild = Dictionary(omittingRepeatedKeysIn: snapshot.hosted.flatMap { host, children in children.map { ($0, host) } })
         let proposed: [ElementID: ElementID] = held.compactMapValues { element in
             let direct = element.values[.parent]?.element.flatMap { parent in held[parent].flatMap { parent in parent.role == .application ? nil : parent.id } }
             let host =
                 element.role == .sheet || element.role == .popover || element.role == .drawer
                 ? element.values[.window]?.element.flatMap { window in window != element.id ? held[window]?.id : nil } : nil
-            return direct ?? host
+            return hostsByChild[element.id] ?? direct ?? host
         }.merging(routes) { stated, _ in stated }
         let valid = proposed.rooted
         let parents = valid.merging(routes) { stated, _ in stated }
@@ -194,10 +196,13 @@ extension InterfaceTree {
         let (regularScopes, barScopes) = (scoped.map(\.element) + ancestorScopes).uniqued(on: \.id).partitioned { element in lineage[element.id]?.owner == nil && snapshot.bars[element.id] != nil }
         let regularFamilies = Dictionary(grouping: regularScopes) { element in lineage[element.id]?.owner }
         let families = Array(regularFamilies.values) + [barScopes].filter { !$0.isEmpty }
+        let retained = Dictionary(grouping: anchors.filter { id, _ in held[id] == nil }, by: { Array($0.value.locator.steps.dropLast()) })
         let steps: [ElementID: Locator.Step] = Dictionary(
             uniqueKeysWithValues: families.flatMap { (siblings: [ElementSnapshot<ElementID>]) -> Zip2Sequence<[ElementID], [Locator.Step]> in
                 let (unanchored, anchored) = siblings.partitioned { anchors[$0.id] != nil }
-                let reserved = Set(anchored.compactMap { anchors[$0.id]?.locator.steps.last })
+                let parent = siblings.first.flatMap { lineage[$0.id]?.owner }
+                let prior = parent.map { anchors[$0].flatMap { retained[$0.locator.steps] } } ?? retained[[]]
+                let reserved = Set(anchored.compactMap { anchors[$0.id]?.locator.steps.last }).union(prior?.compactMap { $0.value.locator.steps.last } ?? [])
                 let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = unanchored.map { (element: ElementSnapshot<ElementID>) in
                     element.identify(by: named(element), reached: snapshot.bars[element.id], withholding: names)
                 }
@@ -235,7 +240,7 @@ extension InterfaceTree {
             CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
         }
         let sections: [ElementID: (name: String, source: ElementID)] = Dictionary(
-            samples.filter(\.canDisclose).flatMap { sample in
+            samples.filter { read[$0.id]?.canDisclose == true }.flatMap { sample in
                 sample.sections.compactMap { section in section.object.flatMap { object in section.description?.nonEmpty.map { (object, (name: $0, source: sample.id)) } } }
             }
         ) { first, _ in first }
@@ -309,13 +314,27 @@ extension InterfaceTree {
                 entry.label.flatMap { label, _ in Locator.Step.Key.label(folding: label.text) }.map { key in Locator.Step(role: .element(entry.element.role ?? .unknown), key: key) }
             }
             let counts = Dictionary(keyed.compactMap { step in step.map { step in (step, 1) } }, uniquingKeysWith: +)
-            let distinct = Locator.Step.distinguish(
-                zip(group, keyed).map { entry, step in
-                    let section = step.flatMap { step in counts[step, default: 0] > 1 ? sections[entry.element.id] : nil }
-                    return entry.element.identify(
-                        by: section.flatMap { section in entry.label.map { label, _ in Control.Label(text: "\(section.name) \(label.text)", source: label.source) } } ?? entry.label?.label,
-                        withholding: names)
-                })
+            let prior = retaining.flatMap { $0.container == scopes[owner]?.ref ? $0.controls : nil }
+            let reserved = Set(prior?.values.compactMap { $0.locator.steps.last } ?? [])
+            let pinned: [Int: Locator.Step] =
+                prior.map { known in
+                    Dictionary(
+                        uniqueKeysWithValues: group.enumerated().compactMap { index, entry -> (Int, Locator.Step)? in
+                            switch known[entry.element.id] {
+                            case let held? where held.kind == entry.kind && held.role == entry.element.role && (held.label == entry.label?.label || held.locator.positional):
+                                held.locator.steps.last.map { (index, $0) }
+                            default: nil
+                            }
+                        })
+                } ?? [:]
+            let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = zip(group, keyed).map { entry, step in
+                let section = step.flatMap { step in counts[step, default: 0] > 1 ? sections[entry.element.id] : nil }
+                let label = section.flatMap { section in entry.label.map { label, _ in Control.Label(text: "\(section.name) \(label.text)", source: label.source) } } ?? entry.label?.label
+                let identity = entry.element.identify(by: label, withholding: names)
+                let position = prior != nil && entry.kind == .row ? entry.element.rowIndex(in: indexed) : nil
+                return position.map { (identity.role, identity.keys + [.offset(from: nil, by: $0 + 1)]) } ?? identity
+            }
+            let distinct = Locator.Step.distinguish(identities, reserved: reserved, retaining: pinned)
             return zip(members, distinct).map { member, step in
                 let locator = member.container.appending(step)
                 return (owner: owner, entry: member.entry, locator: locator, ref: intern(locator))
@@ -431,8 +450,8 @@ extension InterfaceTree {
                 return title?.cellLabel(in: held)?.label.text ?? cell.text(.header)
             }
             let collection = Control.Collection(
-                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { $0.values[.index]?.index ?? $0.position ?? indexed[$0.id] }, parent: entry.parent.flatMap { refs[$0] },
-                disclosedBy: related(.disclosedByRow), total: total, sort: element.sort, column: column, scroll: scroll)
+                level: row?.values[.disclosureLevel]?.index, index: row?.rowIndex(in: indexed), parent: entry.parent.flatMap { refs[$0] }, disclosedBy: related(.disclosedByRow), total: total,
+                sort: element.sort, column: column, scroll: scroll)
             let editable: ElementSnapshot<ElementID>? =
                 switch entry.kind {
                 case .text, .measure, .date: content

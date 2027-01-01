@@ -159,17 +159,17 @@ extension ApplicationSession {
         try AutomationError.require(revision.map { $0 == sequence } != false && asked.map(hasCurrentElements(since:)) != false, .unanswered)
     }
 
-    func observe(until stop: AsyncStream<Void>, receiving windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
+    func observe(until stop: AsyncStream<Void>, receiving windows: Set<WindowServerNotification>, ready: Deferred<Void, AutomationError>) async {
         await Task.race {
-            await self.follow(windows: windows, started: started)
+            await self.follow(windows: windows, ready: ready)
         } against: {
             _ = await stop.first { _ in true }
-            return await self.stopUnlessReporting()
+            return await self.state.exited?.reportPending == true || self.instance.process.hasExited ? nil : .success(())
         }
         await withTaskCancellationShield { await close() }
     }
 
-    private func follow(windows: Set<WindowServerNotification>, started: @escaping @Sendable () async -> Void) async {
+    private func follow(windows: Set<WindowServerNotification>, ready: Deferred<Void, AutomationError>) async {
         await withDiscardingTaskGroup { group in
             let clock = SuspendingClock()
             let process = instance.process
@@ -194,37 +194,38 @@ extension ApplicationSession {
             defer {
                 observation.windows.take()?.cancel()
                 await invalidate()
-                group.cancelAll()
             }
             refresh()
-            await register()
-            channels.wake([.update])
-            let readers: [@Sendable () async -> Void] = [
-                { await self.channels.updates.stream.forEach(resting: self.policy.timing.observationRest, clock: clock, until: { await self.demands() }) { _ in _ = await self.update() } },
-                { [windowNotifications = observation.windows] in
-                    do throws(WindowServerError) { try await windowNotifications?.forEach { notice in await self.note(notice) } } catch { await self.send(.failure(AutomationError(error))) }
-                }, { await self.channels.windowUpdates.stream.forEach { _ in await self.refresh() } }, started
-            ]
-            (closed || Task.isCancelled || exit.isResolved ? [] : readers).forEach { read in group.addTask { await read() } }
-            await lifetime.prefix(while: { _ in !Task.isCancelled }).forEach { next in
-                stopObserving()
-                group.cancelAll()
-                report(next.failed)
-                publish(next)
+            group.addTask { [self] in
+                let opening = exit.isResolved ? nil : self
+                await opening?.register()
+                let admission = Task.isCancelled || exit.isResolved ? nil : ready
+                admission?.resolve()
+                channels.wake([.update])
+                await channels.updates.stream.forEach(resting: policy.timing.observationRest, clock: clock, until: { await self.demands() }) { _ in _ = await self.update() }
+            }
+            group.addTask { [windowNotifications = observation.windows] in
+                do throws(WindowServerError) { try await windowNotifications?.forEach { notice in await self.note(notice) } } catch { await self.send(.failure(AutomationError(error))) }
+            }
+            group.addTask { await self.channels.windowUpdates.stream.forEach { _ in await self.refresh() } }
+            var events = lifetime.makeAsyncIterator()
+            let ending = await events.next(isolation: self)
+            closed = true
+            group.cancelAll()
+            sampling?.task.cancel()
+            observation.subscriptions?.success?.observer.invalidate()
+            channels.finish().forEach(emit)
+            switch (Task.isCancelled, ending) {
+            case (false, let terminal?):
+                report(terminal.failed)
+                publish(terminal)
+                while state.exited?.reportPending == true, let completed = await events.next(isolation: self), !Task.isCancelled { publish(completed) }
+            case (true, _), (_, nil): break
             }
         }
     }
 
     private func demands() -> AsyncStream<Void> { channels.demanded.stream(initial: steps > 0 || quitSent ? [()] : [], bufferingPolicy: .bufferingNewest(1)) }
-
-    private func stopUnlessReporting() -> Result<Void, Never>? { state.exited?.reportPending == true ? nil : .success(stopObserving()) }
-
-    private func stopObserving() {
-        closed = true
-        sampling?.task.cancel()
-        observation.subscriptions?.success?.observer.invalidate()
-        channels.finish().forEach(emit)
-    }
 
     private func close() async {
         _ = await channels.stepped.stream(initial: [()]).first { @Sendable _ in await self.steps == 0 }
@@ -260,6 +261,7 @@ extension ApplicationSession {
                 try requireOpen()
                 let launched = !observation.registrationReady && instance.isFinishedLaunching
                 try await readCapabilities(launched: launched)
+                try requireOpen()
                 let asked = accessibility.currentInstant()
                 let previous = observation.subscriptions?.success
                 let held = previous.flatMap { $0.observer.ending == nil ? $0 : nil }
@@ -334,10 +336,13 @@ extension ApplicationSession {
         case _ where closed || instance.process.hasExited: return
         case .application(let pid, _) where pid != instance.process.pid: return
         case .window(let id, let change) where change == .created || change == .shown:
-            switch (try? connection.window(id: id, reading: []))?.ownerPID {
-            case instance.process.pid: windowChanged(id, change)
-            case nil: channels.wake([.windows])
-            case .some: ()
+            let owner = Result { () throws(WindowServerError) in try connection.window(id: id, reading: [])?.ownerPID }
+            switch owner {
+            case .success(let pid?) where pid == instance.process.pid: windowChanged(id, change)
+            case .success(nil), .failure:
+                report(owner.failure.map(AutomationError.init))
+                channels.wake([.windows])
+            case .success: break
             }
         case .application(_, let responsive):
             (responsive ? accessibility : nil)?.resetCircuit(for: instance.process)

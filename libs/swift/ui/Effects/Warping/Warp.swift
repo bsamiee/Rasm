@@ -11,7 +11,6 @@ internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,11 +96,6 @@ public struct Warp: DrawnEffect {
         }
     }
 
-    private struct Reading: Hashable {
-        let picture: FieldPicture
-        let time: Double?
-    }
-
     static let record = String(describing: effect_warp.self)
 
     public var steps: [(name: String?, step: any WarpStep)]
@@ -164,24 +158,6 @@ public struct Warp: DrawnEffect {
         return record
     }
 
-    private func reach(of stated: imaging_warp_sampling, over chains: [AuthoredRecord], extent: SIMD2<Float>) -> SIMD2<Float> {
-        let whole = imaging_warp_box(low: .zero, high: extent)
-        var (sampling, bytes) = (stated, chains[0].followed(by: chains.dropFirst()).bytes)
-        (sampling.moments, bytes.count) = (UInt32(chains.count), RecordArena.aligned(bytes.count))
-        let farthest = unsafe imaging_warp_reach(&sampling, bytes.bytes, extent, whole).farthest
-        return simd_min(farthest, extent)
-    }
-
-    private func refusal(of moments: [[Place]], isHeld: Bool) -> RenderingError? {
-        let places = moments.joined()
-        let undrawn = numbers.first { number in number.record != Self.record && !places.contains { place in place.map.record == number.record } }
-        let maps = moments.firstNonNil { places in RenderingError.Refusal.count(places.count, within: 0...Int(imaging_warp_most_maps), at: "steps", of: "maps at one moment") }
-        let rows = places.firstNonNil { place in RenderingError.Refusal.count(place.map.rows, within: 0...Int(imaging_warp_most_rows), at: "steps[\(place.index)]", of: "rows") }
-        let long: RenderingError? = rows.map { rows in isHeld ? .refused(rows) : .textureInputs }
-        let faults: [RenderingError?] = [places.firstNonNil(\.map.refusal), undrawn?.absent, maps.map(RenderingError.refused), long]
-        return faults.firstNonNil(\.self)
-    }
-
     // --- [DRAWING]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -199,40 +175,46 @@ public struct Warp: DrawnEffect {
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let sampling = sampled(in: frame)
         let moments = moments(in: frame, of: sampling)
-        let reaches: [PictureWindows.Reach] = moments.map { places in places.compactMap(\.map.measures).reduce(PictureWindows.Reach.zero) { held, next in held + next } }
-        let measured: PictureWindows.Reach = reaches.reduce(.zero) { held, next in held.covering(next) }
+        let measured = moments.reduce(PictureWindows.Reach.zero) { held, places in held.covering(places.lazy.compactMap(\.map.measures).reduce(PictureWindows.Reach.zero, +)) }
         return try reach(of: [drawn(moments, by: sampling, in: frame, isHeld: false)], in: frame) + measured
     }
 
     private func drawn(_ moments: [[Place]], by sampling: imaging_warp_sampling, in frame: EffectFrame, isHeld: Bool) -> EffectDraw {
         let (extent, places) = (frame.bounds.size.extent, moments.joined())
-        let shared = isHeld ? nil : places.map(\.map.picture).shared
-        let refusal = refusal(of: moments, isHeld: isHeld) ?? shared?.refusal
+        func farthest(_ bytes: RawSpan, by sampling: imaging_warp_sampling) -> SIMD2<Float> {
+            withUnsafePointer(to: sampling) { record in unsafe imaging_warp_reach(record, bytes, extent, .init(low: .zero, high: extent)).farthest }
+        }
         func warped() throws(RenderingError) -> EffectDraw {
-            let records = try moments.map { places throws(RenderingError) in try places.map { place throws(RenderingError) in try place.record() } }
-            let chains = try records.map { rows throws(RenderingError) in try AuthoredRecord.step(rows) }
-            let measured = try moments.indices.map { index throws(RenderingError) in
-                let places = moments[index]
-                return try places.indices.filter { last in places[last].map.measures != nil }.map { last throws(RenderingError) in
-                    reach(of: sampling, over: [try .step(records[index][...last])], extent: extent)
+            try places.firstNonNil(\.map.refusal)?.raise()
+            let missing = numbers.first { number in number.record != Self.record && !places.contains { place in place.map.record == number.record } }
+            try missing?.absent.raise()
+            let crowded = moments.firstNonNil { places in RenderingError.Refusal.count(places.count, within: 0...Int(imaging_warp_most_maps), at: "steps", of: "maps at one moment") }
+            try RenderingError.require(none: crowded)
+            let excess = places.firstNonNil { place in RenderingError.Refusal.count(place.map.rows, within: 0...Int(imaging_warp_most_rows), at: "steps[\(place.index)]", of: "rows") }
+            try excess.map { rows -> RenderingError in isHeld ? .refused(rows) : .textureInputs }?.raise()
+            let shared = isHeld ? nil : places.map(\.map.picture).shared
+            try shared?.refusal?.raise()
+            let intermediate = sampling.with { part in (part.moments, part.share) = (1, 1) }
+            let chains = try moments.map { places throws(RenderingError) in
+                let rows = try places.map { place throws(RenderingError) in try place.record() }
+                let chain = try AuthoredRecord.step(rows)
+                let last = sampling.share != 1 && places.last?.map.measures != nil ? farthest(chain.bytes.bytes, by: intermediate) : .zero
+                let measured = places.indices.dropLast().lazy.filter { index in places[index].map.measures != nil }
+                let reach = try measured.folded(from: last) { held, last throws(RenderingError) in
+                    let prefix = try AuthoredRecord.step(rows[...last])
+                    return pointwiseMax(held, farthest(prefix.bytes.bytes, by: intermediate))
                 }
+                return (record: chain, reach: reach)
             }
-            let farthest = measured.joined().reduce(reach(of: sampling, over: chains, extent: extent)) { farthest, reach in simd_max(farthest, reach) }
-            let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
+            let head = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
+            let record = head.followed(by: chains.map(\.record))
+            let full = farthest(record.bytes.bytes.extracting(droppingFirst: RecordArena.aligned(head.bytes.count)), by: sampling)
+            let reach = chains.reduce(full) { held, chain in pointwiseMax(held, chain.reach) }
             let draw = EffectDraw(
-                authored: record.followed(by: chains), picture: shared?.picture, reach: CGSize(farthest), reads: places.compactMap(\.map.held),
-                needsTextures: !isHeld && places.contains(where: \.map.needsTexture))
+                authored: record, picture: shared?.picture, reach: CGSize(reach), reads: places.compactMap(\.map.held), needsTextures: !isHeld && places.contains(where: \.map.needsTexture))
             return numbers.filter { number in number.record == Self.record }.reduce(draw) { draw, number in draw.driven(by: number) }
         }
-        return switch refusal {
-        case _ where places.isEmpty: .unchanged
-        case let refusal?: EffectDraw.unchanged.refused(by: refusal)
-        case nil:
-            switch Result(catching: warped) {
-            case .success(let draw): draw
-            case .failure(let error): EffectDraw.unchanged.refused(by: error)
-            }
-        }
+        do throws(RenderingError) { return try places.isEmpty ? .unchanged : warped() } catch { return EffectDraw.unchanged.refused(by: error) }
     }
 
     // --- [TEXTURES]
@@ -244,7 +226,7 @@ public struct Warp: DrawnEffect {
     func draft(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let source = try textures.content()
         func warped() throws(RenderingError) -> any MTLTexture {
-            let draft = try graph.effectTexture(like: source, format: source.pixelFormat.working, label: "Warp.Draft", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let draft = try graph.effectTexture(like: source, format: source.pixelFormat.working(on: source.device), label: "Warp.Draft", usage: [.shaderRead, .shaderWrite, .renderTarget])
             let still = with { warp in (warp.exposure, warp.fringe) = (.instant, .init()) }
             try still.bent(textures.with { held in held.destination = draft }, in: frame, into: &graph)
             return draft
@@ -253,26 +235,26 @@ public struct Warp: DrawnEffect {
     }
 
     private func laid(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Self {
-        var laid = with { warp in (warp.steps, warp.edges) = ([], edges ?? steps.first?.step.edges) }
-        try steps.enumerated().forEach { index, entry throws(RenderingError) in
-            let next = try entry.step.laid(after: laid, over: textures.with { held in held.session = textures.session.instance(index) }, in: frame, into: &graph)
-            laid.steps.append((name: entry.name, step: next))
+        let start = with { warp in (warp.steps, warp.edges) = ([], edges ?? steps.first?.step.edges) }
+        return try steps.folded(from: start) { earlier, entry throws(RenderingError) in
+            let stage = textures.with { held in held.session = textures.session.instance(earlier.steps.count) }
+            let next = try entry.step.laid(after: earlier, over: stage, in: frame, into: &graph)
+            return earlier.with { warp in warp.steps.append((name: entry.name, step: next)) }
         }
-        return laid
     }
 
     private func bent(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let sampling = sampled(in: frame)
-        var opened: [Reading: any MTLTexture] = [:]
+        var opened: [Double?: [FieldPicture: any MTLTexture]] = [:]
         func held(_ place: Place) throws(RenderingError) -> Place {
             var place = place
             place.map.held = try place.map.picture.map { picture throws(RenderingError) in
-                let reading = Reading(picture: picture, time: picture.drivers.contains(.clock) ? place.frame.context.time : nil)
-                switch opened[reading] {
+                let time = picture.drivers.contains(.clock) ? place.frame.context.time : nil
+                switch opened[time]?[picture] {
                 case let known?: return known
                 case nil:
                     let texture = try graph.opened(picture, over: textures, in: place.frame)
-                    opened[reading] = texture
+                    opened[time, default: [:]][picture] = texture
                     return texture
                 }
             }
@@ -338,8 +320,8 @@ extension Warp: Codable {
 
 extension PictureWindows.Reach {
     fileprivate func covering(_ other: Self) -> Self {
-        let step = (Self(margin: .zero, step: step) + Self(margin: .zero, step: other.step)).step
-        return Self(margin: margin.flatMap { margin in other.margin.map { other in pointwiseMax(margin, other) } }, step: step)
+        let covered = margin.flatMap { margin in other.margin.map { other in pointwiseMax(margin, other) } }
+        return Self(margin: covered, step: step) + Self(margin: .zero, step: other.step)
     }
 }
 

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Encoding
@@ -77,19 +78,18 @@ public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
     public static let windows: Set<Self> = [
         .windowDestroyed, .windowMoved, .windowResized, .windowReordered, .windowCreated, .windowShown, .windowHidden, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace
     ]
-}
 
-extension WindowServerNotification {
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
 
-    private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
-        let handler = unsafe handlers[context]
-        let kind = handler == nil ? nil : WindowServerNotification(rawValue: raw)
-        let event = kind.flatMap { kind in unsafe WindowServerEvent.decoded(kind, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes) }
-        switch (kind, event) {
-        case (.missionControlStateChanged?, _): handler?.missionControl()
-        case (_, let event?): handler?.event(event)
-        case (_, nil): return
+    private static let notify: sls_connection_notify_proc = { raw, data, length, context, _ in
+        switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
+        case (let handler?, .missionControlStateChanged?): handler.missionControl()
+        case (let handler?, let kind?):
+            switch unsafe WindowServerEvent.decoded(kind, UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)).bytes) {
+            case let event?: handler.event(event)
+            case nil: return
+            }
+        default: return
         }
     }
 
@@ -101,23 +101,20 @@ extension WindowServerNotification {
         let registration = handlers.register((missionControl, event))
         return try install(
             kinds, register: { kind in unsafe register(connection, notify, kind.rawValue, registration.context) },
-            remove: { kind in unsafe remove(connection, notify, kind.rawValue, registration.context) }, cancel: { registration.cancel() })
+            remove: { kind in unsafe remove(connection, notify, kind.rawValue, registration.context) }, cancel: registration.cancel)
     }
 
     static func install(
-        _ kinds: Set<Self>, register: @escaping (Self) -> CGError, remove: @escaping @Sendable (Self) -> CGError, cancel: @escaping @Sendable () -> Void
+        _ kinds: Set<Self>, register: (Self) -> CGError, remove: @escaping @Sendable (Self) -> CGError, cancel: @escaping @Sendable () -> Void
     ) throws(WindowServerError) -> @Sendable () -> WindowServerError? {
+        @Sendable func failure(_ status: CGError) -> WindowServerError? { status == .success ? nil : WindowServerError(status) }
         let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
-        let refusal = ordered.enumerated().lazy.map { index, kind in (index: index, status: register(kind)) }.first { $0.status != .success }
-        let stop: @Sendable () -> WindowServerError? = { [installed = ordered.prefix(refusal?.index ?? ordered.count)] in
+        let refusal = ordered.indexed().firstNonNil { index, kind in failure(register(kind)).map { (index: index, error: $0) } }
+        let stop: @Sendable () -> WindowServerError? = { [installed = ordered[..<(refusal?.index ?? ordered.endIndex)]] in
             cancel()
-            return WindowServerError(
-                installed.map { kind in
-                    let status = remove(kind)
-                    return status == .success ? nil : WindowServerError(status)
-                })
+            return WindowServerError(installed.map { failure(remove($0)) })
         }
-        try refusal.map { WindowServerError($0.status).adding([stop()]) }?.raise()
+        try refusal?.error.adding([stop()]).raise()
         return stop
     }
 }

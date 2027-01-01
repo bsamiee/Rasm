@@ -1,0 +1,6 @@
+id: prefer-key-path-observation
+valid:
+    - 'defaults.addObserver(observer, forKeyPath: key, options: [], context: nil)'
+    - 'let token = item.observe(\.title) { item, change in receive(item, change) }'
+invalid:
+    - 'item.addObserver(observer, forKeyPath: #keyPath(Item.title), options: [], context: nil)'

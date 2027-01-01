@@ -9,10 +9,9 @@ extension Mutex {
         switch withLock({ $0[key] }) {
         case let held?: return held
         case nil:
-            let made = try make()
-            let result = withLock { cache in cache.resolve(forKey: key) { made } }
-            extendLifetime(made)
-            extendLifetime(result.displaced)
+            let candidate = try make()
+            let result = withLock { $0.resolve(forKey: key) { candidate } }
+            extendLifetime((candidate, result.displaced))
             return result.value
         }
     }

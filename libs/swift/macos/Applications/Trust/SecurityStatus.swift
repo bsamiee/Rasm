@@ -15,6 +15,12 @@ internal import Security
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Dictionary where Key == String, Value == Any {
+    func securityAttribute<Attribute>(_ key: CFString) throws(ApplicationError) -> Attribute? {
+        try self[key as String].map { value throws(ApplicationError) in try ApplicationError.require(value as? Attribute, or: .invalidData) }
+    }
+}
+
 @safe func copied<Result, Value>(_ call: (UnsafeMutablePointer<Value?>) -> Result) -> (result: Result, value: Value?) {
     var value: Value?
     let result = unsafe call(&value)
@@ -24,6 +30,14 @@ internal import Security
 @safe func reported<Value>(_ call: (UnsafeMutablePointer<Unmanaged<CFError>?>) -> Value) -> (result: Value, error: CFError?) {
     let (value, error) = copied(call)
     return (value, unsafe error?.takeRetainedValue())
+}
+
+func codeValidity(_ validity: (result: OSStatus, error: CFError?), mismatch: OSStatus) throws(ApplicationError) -> Bool {
+    switch validity {
+    case (errSecSuccess, _): true
+    case (mismatch, _): false
+    case (let status, let error): throw .init(security: status, error: error)
+    }
 }
 
 @safe func copy<Value>(_ call: (UnsafeMutablePointer<Value?>) -> OSStatus) throws(ApplicationError) -> Value {

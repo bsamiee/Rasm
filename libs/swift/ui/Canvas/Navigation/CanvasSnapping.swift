@@ -109,23 +109,41 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
         }
     }
 
-    func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID?, where admits: @escaping (ID) -> Bool = { _ in true }) -> [ID: CGPoint].Element? {
-        let radius = viewportRadii.lowerBound
-        let search = CGRect(origin: point, size: .zero).insetBy(dx: -radius, dy: -radius).applying(transform.inverted())
-        let determinant = transform.a * transform.d - transform.b * transform.c
-        let finiteSearch = determinant.isFinite && determinant != 0 && search.origin.isFinite && search.size.isFinite && search.maxX.isFinite && search.maxY.isFinite
-        func candidate(_ id: ID, _ target: CGPoint) -> (id: ID, target: CGPoint, distance: CGFloat)? {
-            let projected = target.applying(transform)
-            let distance = hypot(projected.x - point.x, projected.y - point.y)
-            return id != movingID && distance.isFinite ? (id, target, distance) : nil
+    public func target(near point: CGPoint, in transform: CGAffineTransform, retaining lockedID: ID? = nil, where admits: (ID) -> Bool = { _ in true }) -> [ID: CGPoint].Element? {
+        func candidate(_ id: ID, at position: CGPoint) -> (id: ID, target: CGPoint, distance: CGFloat) {
+            let projected = position.applying(transform)
+            return (id, position, hypot(projected.x - point.x, projected.y - point.y))
         }
-        let retained = lockedID.flatMap { id in targets.bounds(for: id).flatMap { candidate(id, $0.origin) } }.flatMap { entry in
-            entry.distance <= viewportRadii.upperBound && admits(entry.id) ? entry : nil
+        let locked = lockedID.flatMap { id in id == movingID ? nil : targets.bounds(for: id).map { candidate(id, at: $0.origin) } }
+        let retained = locked.flatMap { entry in entry.distance <= viewportRadii.upperBound && admits(entry.id) ? entry : nil }
+        switch retained {
+        case _ where !point.isFinite: return nil
+        case let lock? where lock.distance <= switchingDistance: return (lock.id, lock.target)
+        default:
+            let entries = candidates(near: point, in: transform).lazy.filter { $0.id != movingID && $0.id != lockedID }
+            let nearest = entries.reduce(retained) { best, entry in
+                let next = candidate(entry.id, at: entry.bounds.origin)
+                let closer = best.map { (next.distance, next.id) < ($0.distance, $0.id) } ?? true
+                let switches = retained.map { next.distance + switchingDistance < $0.distance } ?? true
+                return next.distance <= viewportRadii.lowerBound && closer && switches && admits(entry.id) ? next : best
+            }
+            return nearest.map { ($0.id, $0.target) }
         }
-        let entries = finiteSearch ? targets.entries(intersecting: search) : targets.entries
-        let captured = entries.lazy.compactMap { candidate($0.id, $0.bounds.origin) }.filter { entry in
-            entry.distance <= radius && entry.id != lockedID && retained.map { entry.distance + switchingDistance < $0.distance } != false && admits(entry.id)
-        }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
-        return (captured ?? retained).map { entry in (entry.id, entry.target) }
+    }
+
+    private func candidates(near point: CGPoint, in transform: CGAffineTransform) -> [SpatialIndex<ID>.Entry] {
+        let scale = max(abs(transform.a), abs(transform.b), abs(transform.c), abs(transform.d))
+        let rounding = max(point.x.ulp, point.y.ulp, transform.tx.ulp, transform.ty.ulp)
+        let radius = ((viewportRadii.lowerBound + rounding) / scale).nextUp
+        let center = CGPoint(x: (point.x - transform.tx) / scale, y: (point.y - transform.ty) / scale)
+        switch scale {
+        case _ where !center.isFinite || !radius.isFinite || !scale.isFinite: return targets.entries
+        default:
+            let linear = CGAffineTransform(a: transform.a / scale, b: transform.b / scale, c: transform.c / scale, d: transform.d / scale, tx: 0, ty: 0)
+            let determinant = linear.a * linear.d - linear.b * linear.c
+            let box = CGRect(origin: center, size: .zero).insetBy(dx: -radius, dy: -radius)
+            let search = determinant.isNormal ? box.applying(linear.inverted()) : .null
+            return search.isFiniteNonEmpty ? targets.entries(intersecting: search) : targets.entries
+        }
     }
 }

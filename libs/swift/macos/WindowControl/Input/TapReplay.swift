@@ -8,34 +8,47 @@ internal import Pointer
 
 struct TapReplay: Sendable {
     struct Packet: Sendable {
-        let sequence: UUID
-        let origin: InstalledTap?
+        let sequence: UUID?
+        let ordered: Bool
+        let post: (@Sendable (Data) -> Bool)?
         let data: Data
+    }
+
+    struct Batch: Sendable {
+        let packets: [Packet]
+        let missing: Int
+        let raises: [EventTapRouter.Raise]
+        let withdrawn: [UUID]
     }
 
     @CasePathable fileprivate enum Decision: Sendable {
         case held
         case raising(EventTapRouter.Raise)
-        case resolved(submits: Bool)
+        case resolved(Bool)
+    }
+
+    private enum Wheel: Sendable {
+        case filter(Int)
+        case desktop(UUID)
     }
 
     var origin: InstalledTap?
-    var raises: [EventTapRouter.Raise] = []
-    var missingCopies = 0
+    private(set) var raises: [EventTapRouter.Raise] = []
+    private var withdrawn: [UUID] = []
     private var packets = Deque<Packet>()
     private var sequences: [UUID: (decision: Decision, outstanding: Int)] = [:]
     private var clicks: [MouseButton: UUID] = [:]
-    private var wheel: WheelCapture<EventTapRouter.Raise>?
+    private var wheels: [UInt64?: WheelCapture<Wheel>] = [:]
+    private var ordered = 0
+    private var missingCopies = 0
 
     var buttons: Dictionary<MouseButton, UUID>.Keys { clicks.keys }
-    var deadline: Duration? { sequences.values.lazy.compactMap { entry in entry.decision[case: \.raising]?.deadline }.min() }
+    var isOrdering: Bool { ordered != 0 }
+    var deadline: Duration? { sequences.values.lazy.compactMap { $0.decision[case: \.raising]?.deadline }.min() }
 
-    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool {
-        sequences[request.id]?.decision[case: \.raising] == request && request.deadline.map { deadline in now < deadline } != false
-    }
-    func isRaising(_ id: UUID) -> Bool { sequences[id]?.decision.is(\.raising) == true }
+    func isPending(_ request: EventTapRouter.Raise, at now: Duration) -> Bool { sequences[request.id]?.decision[case: \.raising] == request && request.deadline.map { now < $0 } != false }
 
-    // --- [RECEIPTS]
+    // --- [RECEIPTS] --------------------------------------------------------------------
 
     mutating func copy(using copying: () -> Data?) -> Data? {
         let data = copying()
@@ -51,15 +64,26 @@ struct TapReplay: Sendable {
         }
     }
 
-    private mutating func append(_ data: Data, to id: UUID, opening decision: Decision = .resolved(submits: true)) {
-        packets.append(Packet(sequence: id, origin: origin, data: data))
+    private mutating func append(_ data: Data, to id: UUID, opening decision: Decision = .resolved(true), ordered: Bool = false) {
+        packets.append(Packet(sequence: id, ordered: ordered, post: origin?.client.replay, data: data))
         sequences[id, default: (decision, 0)].outstanding += 1
+        self.ordered += ordered ? 1 : 0
     }
 
-    mutating func follow(_ id: UUID, copying: () -> Data?) -> Bool {
+    mutating func order(copying: () -> Data?) -> TapRouting {
         switch copy(using: copying) {
         case let data?:
-            append(data, to: id)
+            packets.append(Packet(sequence: nil, ordered: true, post: origin?.client.replay, data: data))
+            ordered += 1
+            return .swallow
+        case nil: return .passThrough
+        }
+    }
+
+    mutating func follow(_ id: UUID, ordered: Bool = false, copying: () -> Data?) -> Bool {
+        switch copy(using: copying) {
+        case let data?:
+            append(data, to: id, ordered: ordered)
             return true
         case nil:
             decide(id)
@@ -68,44 +92,66 @@ struct TapReplay: Sendable {
     }
 
     mutating func decide(_ id: UUID?, submits: Bool = true) {
-        switch id {
-        case let id?: sequences[id] = sequences[id].flatMap { decision, outstanding in outstanding == 0 ? nil : (decision.is(\.resolved) ? decision : .resolved(submits: submits), outstanding) }
-        case nil: ()
+        switch (id, id.flatMap { sequences[$0] }) {
+        case (let id?, let entry?) where !submits || !entry.decision.is(\.resolved):
+            switch entry.decision {
+            case .raising: withdrawn.append(id)
+            case .held, .resolved: break
+            }
+            sequences[id] = entry.outstanding == 0 ? nil : (.resolved(submits), entry.outstanding)
+        default: break
         }
     }
 
-    mutating func expire(at now: Duration) { withdraw { request in request.deadline.map { deadline in deadline <= now } == true } }
+    mutating func expire(at now: Duration) { withdraw { $0.deadline.map { $0 <= now } == true } }
 
     mutating func interrupt() {
-        wheel = nil
+        wheels.removeAll(keepingCapacity: true)
+        clicks = clicks.filter { _, id in sequences[id] != nil }
         withdraw { _ in true }
     }
 
     mutating func withdraw(where isStale: (EventTapRouter.Raise) -> Bool) {
-        let stale = sequences.values.compactMap { entry in entry.decision[case: \.raising].flatMap { request in isStale(request) ? request.id : nil } }
-        stale.forEach { id in decide(id) }
+        let stale = sequences.values.lazy.compactMap { $0.decision[case: \.raising] }.filter(isStale)
+        stale.forEach { decide($0.id) }
+    }
+
+    mutating func takeBatch() -> Batch? {
+        let ready = packets.isEmpty ? [] : takeReady()
+        let idle = ready.isEmpty && missingCopies == 0 && raises.isEmpty && withdrawn.isEmpty
+        return idle ? nil : Batch(packets: ready, missing: exchange(&missingCopies, with: 0), raises: exchange(&raises, with: []), withdrawn: exchange(&withdrawn, with: []))
     }
 
     mutating func takeReady() -> [Packet] {
-        let (ready, discarded) = packets.prefix { packet in sequences[packet.sequence]?.decision.is(\.resolved) == true }.partitioned { packet in
-            sequences[packet.sequence]?.decision[case: \.resolved] == false
+        func submission(_ packet: Packet) -> Bool? {
+            switch packet.sequence {
+            case let id?: sequences[id]?.decision[case: \.resolved]
+            case nil: true
+            }
         }
+        let (ready, discarded) = packets.prefix { submission($0) != nil }.partitioned { submission($0) == false }
         packets.removeFirst(ready.count + discarded.count)
-        discarded.forEach { packet in completed(packet.sequence) }
+        completed(discarded)
         return ready
     }
 
-    mutating func completed(_ id: UUID) {
-        sequences[id]?.outstanding -= 1
-        switch sequences[id]?.outstanding {
-        case 0?:
-            sequences[id] = nil
-            clicks = clicks.filter { _, held in held != id }
-        default: ()
+    mutating func completed(_ batch: [Packet]) {
+        batch.forEach { packet in
+            ordered -= packet.ordered ? 1 : 0
+            switch packet.sequence {
+            case let id? where sequences[id]?.outstanding == 1: sequences[id] = nil
+            case let id?: sequences[id]?.outstanding -= 1
+            case nil: break
+            }
         }
     }
 
-    // --- [CLICKS]
+    // --- [CLICKS] ----------------------------------------------------------------------
+
+    mutating func cancelButtons() {
+        let pending = exchange(&clicks, with: [:])
+        pending.values.forEach { decide($0, submits: false) }
+    }
 
     mutating func replay(_ press: Data?, for button: MouseButton, releasedBy sample: TapEventSample?) {
         let isRelease = sample?.buttonChange == .button(button, .up)
@@ -129,16 +175,13 @@ struct TapReplay: Sendable {
             decide(clicks.removeValue(forKey: button))
             return false
         case .button(let button, let phase):
-            return clicks[button].map { id in
-                let copied = follow(id, copying: copying)
-                clicks[button] = phase == .up || !copied ? nil : id
-                return copied
-            } ?? false
+            let id = phase == .up ? clicks.removeValue(forKey: button) : clicks[button]
+            return id.map { id in sequences[id] != nil && follow(id, ordered: isOrdering, copying: copying) } ?? false
         default: return false
         }
     }
 
-    // --- [RAISES]
+    // --- [RAISES] ----------------------------------------------------------------------
 
     mutating func click(_ button: MouseButton, raising request: EventTapRouter.Raise, copying: () -> Data?) -> TapRouting {
         let isHeld = open(request, copying: copying)
@@ -146,20 +189,49 @@ struct TapReplay: Sendable {
         return isHeld ? .swallow : .passThrough
     }
 
-    mutating func scroll(_ timing: WheelEvent.Timing, policy: WheelRoutingPolicy, admit: () -> EventTapRouter.Raise?, copying: () -> Data?) -> TapRouting {
-        let result = timing.route(wheel, policy: policy) { previous in
-            decide(previous?.id)
-            return admit()
+    func owner(of timing: WheelEvent.Timing, sender: UInt64?, policy: WheelRoutingPolicy) -> TapFilters.Owner? {
+        switch wheels[sender].flatMap({ timing.route($0, policy: policy) { _ in nil }.owner }) {
+        case .filter(let index): .filter(index)
+        case .desktop: .desktop
+        case nil: nil
         }
-        wheel = result.capture
-        let receives = result.owner.map { owner in result.startsSequence ? open(owner, copying: copying) : owner.deadline != nil && sequences[owner.id] != nil && follow(owner.id, copying: copying) }
-        return receives == true ? .swallow : .passThrough
+    }
+
+    mutating func filtered(_ timing: WheelEvent.Timing, sender: UInt64?, by index: Int?, policy: WheelRoutingPolicy) {
+        switch (index, wheels[sender]?.owner) {
+        case (nil, .desktop), (nil, nil): break
+        default:
+            wheels[sender] =
+                timing.route(wheels[sender], policy: policy) { previous in
+                    replace(previous)
+                    return index.map(Wheel.filter)
+                }.capture
+        }
+    }
+
+    mutating func scroll(_ timing: WheelEvent.Timing, sender: UInt64?, policy: WheelRoutingPolicy, admit: () -> EventTapRouter.Raise?, copying: () -> Data?) -> TapRouting {
+        let result = timing.route(wheels[sender], policy: policy) { previous in
+            replace(previous)
+            return admit().flatMap { request in open(request, copying: copying) || request.deadline == nil ? .desktop(request.id) : nil }
+        }
+        wheels[sender] = result.capture
+        switch result.owner {
+        case .desktop(let id) where (sequences[id]?.outstanding ?? 0) > 0: return result.startsSequence || follow(id, ordered: true, copying: copying) ? .swallow : .passThrough
+        default: return .passThrough
+        }
+    }
+
+    private mutating func replace(_ previous: Wheel?) {
+        switch previous {
+        case .desktop(let id): decide(id)
+        case .filter, nil: break
+        }
     }
 
     private mutating func open(_ request: EventTapRouter.Raise, copying: () -> Data?) -> Bool {
         let data = request.deadline.flatMap { _ in copy(using: copying) }
         switch data {
-        case let data?: append(data, to: request.id, opening: .raising(request))
+        case let data?: append(data, to: request.id, opening: .raising(request), ordered: true)
         case nil where request.deadline == nil: sequences[request.id] = (.raising(request), 0)
         case nil: return false
         }

@@ -36,10 +36,10 @@ internal import VectorLayout
     private func plan(making roles: Set<effect_population_role>, capacity: UInt32, starts: Pass.Plan.Resource? = nil) -> Pass.Plan {
         var reading: [effect_population_role: Pass.Plan.Resource?] = .pictures([.density: density, .directions: directions, .outline: outline, .lines: lines])
         reading[.starts] = starts
-        return Pass.Plan(size: SIMD2(repeating: Int(emission.tiles)), reading: reading, making: roles, library: .bundle(EffectLibrary.bundle)) { [emission, marks] request, storage, size, refusal in
-            var population = unsafe effect_population(emission: emission, fields: nil, marks: marks)
-            unsafe population.emission.capacity = capacity
-            return unsafe effect_population_plan(&population, request, storage, size, refusal)
+        var request = emission
+        request.capacity = capacity
+        return unsafe Pass.Plan(effect_population_plan, size: SIMD2(repeating: Int(request.tiles)), reading: reading, making: roles, library: EffectLibrary.planLibrary) { [request, marks] _ in
+            unsafe effect_population(emission: request, fields: nil, marks: marks)
         }
     }
 }

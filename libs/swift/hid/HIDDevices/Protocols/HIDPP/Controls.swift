@@ -6,6 +6,9 @@ private import MemberwiseInit
 
 extension HIDPP {
     public struct Control: Sendable {
+        static let featureID: UInt16 = 0x1B04
+        static let resetFunction: UInt8 = 5
+
         public struct Analytics: Sendable {
             public let id: UInt16
             public let code: UInt8
@@ -23,28 +26,34 @@ extension HIDPP {
         public var mask: UInt8? { reading.feature.revision >= 1 ? reading[7] : nil }
         public var isVirtual: Bool { flags & 0x80 != 0 }
 
-        private var capabilities: UInt16 {
-            let extended: UInt8 = additionalFlags ?? 0
-            return UInt16(extended) << 8 | UInt16(flags)
-        }
-
         fileprivate var supportsRemap: Bool { reading.feature.revision >= 1 && flags & 0x10 != 0 }
 
-        fileprivate func supports(_ setting: Reporting.Setting) -> Bool { capabilities & setting.layout.capability != 0 }
+        public func supports(_ setting: Reporting.Setting) -> Bool {
+            let capabilities = UInt16(additionalFlags ?? 0) << UInt8.bitWidth | UInt16(flags)
+            return capabilities & setting.layout.capability != 0
+        }
 
-        static func pressed(in report: HIDReport) -> [UInt16] { [4, 6, 8, 10].map { offset in report.word(at: offset) }.filter { id in id != 0 } }
-        static func analytics(in report: HIDReport) -> [Analytics] { stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) } }
+        static func pressed(in report: HIDReport) -> [UInt16] { (0..<4).map { report.word(at: Frame.headerLength + $0 * MemoryLayout<UInt16>.size) }.filter { $0 != 0 } }
+
+        static func analytics(in report: HIDReport) -> [Analytics] {
+            let width = MemoryLayout<UInt16>.size + MemoryLayout<UInt8>.size
+            return stride(from: Frame.headerLength, through: report.wireBytes.count - width, by: width).map { Analytics(id: report.word(at: $0), code: report[$0 + width - 1]) }
+        }
 
         fileprivate func matches(_ other: Self) -> Bool {
-            reading.feature == other.reading.feature && index == other.index && reading.bytes(0..<8) == other.reading.bytes(0..<8) && additionalFlags == other.additionalFlags
+            let payload = reading.report.wireBytes.dropFirst(Frame.headerLength).prefix(8)
+            return reading.feature == other.reading.feature && index == other.index && additionalFlags == other.additionalFlags
+                && payload.elementsEqual(other.reading.report.wireBytes.dropFirst(Frame.headerLength).prefix(8))
         }
 
         fileprivate func destination(_ remap: Reporting.Remap) throws(DeviceError) -> UInt16 {
             switch remap {
             case .original: return 0
             case .control(let target):
-                let bit = target.group.flatMap { (1...8).contains($0) ? UInt8(1) << ($0 - 1) : nil }
-                try DeviceError.require(target.reading.feature == reading.feature && (mask ?? 0) & (bit ?? 0) != 0, .unsupportedReport)
+                try DeviceError.require(target.reading.feature == reading.feature, .staleTarget)
+                let group = target.group.map(Int.init) ?? 0
+                let allowed = (1...UInt8.bitWidth).contains(group) && (mask ?? 0) & (UInt8(1) << (group - 1)) != 0
+                try DeviceError.require(target.id == id || allowed, .unsupportedReport)
                 return target.id == id ? 0 : target.id
             }
         }
@@ -59,14 +68,14 @@ extension HIDPP {
             case analytics
             case rawWheel
 
-            fileprivate var layout: (offset: Int, shift: Int, capability: UInt16) {
+            fileprivate var layout: (offset: Int, shift: Int, capability: UInt16, choice: KeyPath<Change, Bool?>) {
                 switch self {
-                case .diverted: (2, 0, 0x20)
-                case .persistent: (2, 2, 0x40)
-                case .rawXY: (2, 4, 0x100)
-                case .forcedXY: (2, 6, 0x200)
-                case .analytics: (5, 0, 0x400)
-                case .rawWheel: (5, 2, 0x800)
+                case .diverted: (2, 0, 0x20, \.diverted)
+                case .persistent: (2, 2, 0x40, \.persistent)
+                case .rawXY: (2, 4, 0x100, \.rawXY)
+                case .forcedXY: (2, 6, 0x200, \.forcedXY)
+                case .analytics: (5, 0, 0x400, \.analytics)
+                case .rawWheel: (5, 2, 0x800, \.rawWheel)
                 }
             }
         }
@@ -86,10 +95,7 @@ extension HIDPP {
             public let remap: Remap?
 
             func fields(of control: Control) -> [FieldChange] {
-                FieldChange.requested([
-                    .control(control.id, .diverted): diverted, .control(control.id, .persistent): persistent, .control(control.id, .rawXY): rawXY, .control(control.id, .forcedXY): forcedXY,
-                    .control(control.id, .analytics): analytics, .control(control.id, .rawWheel): rawWheel
-                ])
+                Setting.allCases.compactMap { setting in self[keyPath: setting.layout.choice].map { .init(field: .control(control.id, setting), isOn: $0) } }
             }
         }
 
@@ -105,16 +111,26 @@ extension HIDPP {
 
         public var remappedTo: UInt16? { destination.flatMap { $0 == 0 ? nil : $0 } }
 
-        fileprivate var destination: UInt16? { control.supportsRemap && reading.width == Frame.long.length ? reading.word(3) : nil }
+        fileprivate var destination: UInt16? { control.supportsRemap ? Self.destination(in: reading.report) : nil }
+
+        static func destination(in report: HIDReport) -> UInt16? { report.wireBytes.count == Frame.long.length ? report.word(at: Frame.headerLength + 3) : nil }
 
         var reads: [Command] { [Command(feature: reading.feature, function: 2, arguments: control.id.bytesBE)] }
         var setter: Command { Command(feature: reading.feature, function: 3, arguments: control.id.bytesBE) }
 
-        func value(_ field: Field) -> Bool? { if case .control(let id, let setting) = field, id == control.id { value(setting) } else { nil } }
+        func value(_ field: Field) -> Bool? { if case .control(control.id, let setting) = field { value(setting) } else { nil } }
 
         private func value(_ setting: Setting) -> Bool? {
-            let (offset, shift, _) = setting.layout
+            let (offset, shift, _, _) = setting.layout
             return control.supports(setting) ? reading[ifPresent: offset].map { $0 >> shift & 1 != 0 } : nil
+        }
+
+        func preserves(_ change: FieldChange, in request: HIDReport) -> Bool {
+            func omitted(_ setting: Setting) -> Bool { request[ifPresent: Frame.headerLength + setting.layout.offset].map { $0 & (2 << setting.layout.shift) == 0 } == true }
+            return switch change.field {
+            case .control(control.id, let setting) where Self.destination(in: request) == 0: omitted(setting) && omitted(.persistent)
+            default: false
+            }
         }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.reporting(control) }
@@ -131,7 +147,7 @@ extension HIDPP {
             let fields = changes.map(\.field) + (remap == nil ? [] : [.remap(control.id)])
             return setter.feature.write(setter.function, arguments.padded(to: Frame.long.capacity), fields: fields, storage: claim.map { _ in .temporary }, claim: claim) { reply throws(DeviceError) in
                 let echoed = pairs.allSatisfy { pair in reply[ifPresent: Frame.headerLength + pair.offset].map { $0 >> pair.shift & 3 } == pair.bits }
-                let mapped = remapped.map { reply.wireBytes.count == Frame.long.length && reply.word(at: Frame.headerLength + 3) == $0 }
+                let mapped = remapped.map { Self.destination(in: reply) == $0 }
                 try DeviceError.require(echoed && mapped != false, .unexpectedReply(reply))
             }
         }
@@ -157,11 +173,14 @@ extension HIDPP.Device {
     public func setReporting(
         _ change: HIDPP.Reporting.Change, expecting state: HIDPP.Reporting, until deadline: ContinuousClock.Instant
     ) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Reporting, HIDPP.Reporting.Change> {
-        try await connection.edit(change, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
+        try await connection.edit(change, of: target, expecting: state, until: deadline) { live, turn throws(DeviceError) in
             let changes = try live.changes(change.fields(of: state.control), expecting: state)
             let requested = try change.remap.map { remap throws(DeviceError) in try live.control.destination(remap) }
             try DeviceError.require(requested == nil || live.destination != nil, .unsupportedReport)
             let remap = try live.difference(requested, expecting: state) { $0.destination }
+            let displaced = remap.flatMap { _ in live.remappedTo }
+            let busy = try displaced.map { id throws(DeviceError) in try turn.with { $0.claims.hasClaims(on: target, control: id) } }
+            try DeviceError.require(busy != true, .busy)
             return changes.isEmpty && remap == nil ? [] : [live.write(changes, remap: remap)]
         }
     }
@@ -176,26 +195,25 @@ extension HIDPP.Device {
             known.map(\.control), of: target, until: deadline,
             reading: { turn async throws(DeviceError) in await turn.rows(count: count) { index async throws(DeviceError) in try await turn.reporting(known[Int(index)].control) } },
             planning: { live, turn async throws(DeviceError) in
-                let feature = try await turn.require(0x1B04)
+                let feature = try await turn.require(HIDPP.Control.featureID)
                 let hasReset = feature.revision >= 6 ? try await turn.query(feature, 4)[0] & 1 != 0 : false
                 try DeviceError.require(hasReset, .unsupportedReport)
                 let controls = try await turn.controls().map { row throws(DeviceError) in try row.get() }
                 let current = try live.map { row throws(DeviceError) in try row.get() }
                 let isComplete = controls.count == known.count && Set(controls.map(\.id)) == Set(known.map(\.control.id))
                 try DeviceError.require(isComplete && zip(current, known).allSatisfy { live, prior in live.matches(prior) }, .conflict)
-                try DeviceError.require(try turn.with { !$0.claims.hasClaims(on: target) }, .busy)
                 let fields = controls.flatMap { control in
                     let settings = HIDPP.Reporting.Setting.allCases.filter(control.supports).map { HIDPP.Field.control(control.id, $0) }
                     return control.supportsRemap ? settings + [.remap(control.id)] : settings
                 }
-                return [feature.write(5, [0, 0, 0], fields: fields)]
+                return [feature.write(HIDPP.Control.resetFunction, fields: fields)]
             })
     }
 }
 
 extension HIDConnection.Turn {
     fileprivate func controls() async throws(DeviceError) -> [Result<HIDPP.Control, DeviceError>] {
-        let feature = try await require(0x1B04)
+        let feature = try await require(HIDPP.Control.featureID)
         return try await rows(count: query(feature, 0)[0]) { index async throws(DeviceError) in
             let control = HIDPP.Control(reading: try await self.query(feature, 1, [index].padded(to: HIDPP.Frame.long.capacity), minimum: .long), index: index)
             try self.directory(self.target) { table throws(DeviceError) in

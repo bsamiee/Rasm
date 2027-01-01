@@ -1,4 +1,6 @@
+internal import Algorithms
 internal import Darwin
+internal import Encoding
 public import Subprocess
 public import System
 
@@ -19,21 +21,27 @@ extension PlatformOptions {
         return options
     }
 
-    public func spawning(startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = []) -> Self {
-        let suspension = startSuspended ? Int16(POSIX_SPAWN_START_SUSPENDED) : nil
+    public func spawning(startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = [], disclaimResponsibility: Bool = false) -> Self {
         var options = self
         let configured = unsafe preSpawnProcessConfigurator
         unsafe options.preSpawnProcessConfigurator = { attributes, actions in
             try unsafe configured?(&attributes, &actions)
-            switch suspension {
-            case let flag?:
-                var flags: Int16 = 0
-                try checkPOSIX(unsafe posix_spawnattr_getflags(&attributes, &flags))
-                try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags | flag))
-            case nil: break
-            }
-            try descriptors.forEach { descriptor in try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
+            try unsafe Self.configureSpawn(&attributes, &actions, startSuspended: startSuspended, inheriting: descriptors, disclaimResponsibility: disclaimResponsibility)
         }
-        return startSuspended || !descriptors.isEmpty ? options : self
+        return startSuspended || !descriptors.isEmpty || disclaimResponsibility ? options : self
+    }
+
+    static func configureSpawn(
+        _ attributes: inout posix_spawnattr_t?, _ actions: inout posix_spawn_file_actions_t?, startSuspended: Bool, inheriting descriptors: [FileDescriptor], disclaimResponsibility: Bool
+    ) throws(Errno) {
+        try unsafe (startSuspended ? suspend : nil)?(&attributes)
+        try unsafe (disclaimResponsibility ? ProcessInstance.disclaimResponsibility(in:) : nil)?(&attributes)
+        try descriptors.lazy.uniqued().forEach { descriptor throws(Errno) in try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
+    }
+
+    private static func suspend(_ attributes: inout posix_spawnattr_t?) throws(Errno) {
+        var flags: Int16 = 0
+        try checkPOSIX(unsafe posix_spawnattr_getflags(&attributes, &flags))
+        try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags | Int16(POSIX_SPAWN_START_SUSPENDED)))
     }
 }

@@ -43,6 +43,41 @@ public struct Pasteboard: Encodable, Sendable {
         let name: NSPasteboard.Name
         let count: Int
         let access: NSPasteboard.AccessBehavior
+
+        init(_ board: NSPasteboard) { (name, count, access) = (board.name, board.changeCount, board.accessBehavior) }
+    }
+
+    private final class Provider<Value: Sendable>: Sendable {
+        private let pending = Mutex<[Change: Deferred<Value, AutomationError>]>([:])
+
+        func read(
+            _ change: Change, until deadline: SuspendingClock.Instant, unavailable: Value, _ load: @escaping @Sendable (sending NSPasteboard) async throws(any Error) -> Value
+        ) async throws(AutomationError) -> Value {
+            try await Task.withDeadline(at: deadline, clock: SuspendingClock()) { [self] () async throws(AutomationError) in
+                try AutomationError.checkCancellation()
+                let (job, start) = pending.withLock { jobs -> (Deferred<Value, AutomationError>, (@Sendable () -> Void)?) in
+                    switch jobs[change] {
+                    case let existing?: return (existing, nil)
+                    case nil:
+                        let job = Deferred<Value, AutomationError>()
+                        jobs[change] = job
+                        return (job, { self.start(job, for: change, unavailable: unavailable, load) })
+                    }
+                }
+                start?()
+                return try await job.value()
+            } ?? unavailable
+        }
+
+        private func start(_ job: Deferred<Value, AutomationError>, for change: Change, unavailable: Value, _ load: @escaping @Sendable (sending NSPasteboard) async throws(any Error) -> Value) {
+            Task(executorPreference: Pasteboard.calls) {
+                defer { self.pending.withLock { $0[change] = nil } }
+                let board = NSPasteboard(name: change.name)
+                do { job.resolve(Change(board) == change ? try await load(board) : unavailable) } catch let error as CocoaError where error.code.rawValue == NSPasteboardContentsNotAvailableError {
+                    job.resolve(unavailable)
+                } catch { job.resolve(with: .failure(AutomationError(error))) }
+            }
+        }
     }
 
     private enum CodingKeys: CodingKey {
@@ -54,13 +89,20 @@ public struct Pasteboard: Encodable, Sendable {
         case content
     }
 
-    private static let outstanding = Mutex<[Change: Deferred<Content?, Never>]>([:])
+    private static let calls = DispatchConcurrentQueue(label: String(reflecting: Pasteboard.self))
+    private static let detectionNames: [any PartialKeyPath<NSPasteboard.DetectedValues> & Sendable: __NSPasteboardDetectionPattern] = [
+        \.probableWebURL: .__probableWebURL, \.probableWebSearch: .__probableWebSearch, \.number: .__number, \.links: .__link, \.phoneNumbers: .__phoneNumber, \.emailAddresses: .__emailAddress,
+        \.postalAddresses: .__postalAddress, \.calendarEvents: .__calendarEvent, \.shipmentTrackingNumbers: .__shipmentTrackingNumber, \.flightNumbers: .__flightNumber, \.moneyAmounts: .__moneyAmount
+    ]
+    private static let patterns = Provider<Set<any PartialKeyPath<NSPasteboard.DetectedValues> & Sendable>>()
+    private static let contentTypes = Provider<UTType?>()
+    private static let contents = Provider<Content?>()
 
     public let name: NSPasteboard.Name
     public let changeCount: Int
     public let types: [NSPasteboard.PasteboardType]
     public let accessBehavior: NSPasteboard.AccessBehavior
-    let detectedPatterns: Set<String>
+    public let detectedPatterns: Set<any PartialKeyPath<NSPasteboard.DetectedValues> & Sendable>
     public let contentType: UTType?
     public let content: Content?
 
@@ -77,7 +119,8 @@ public struct Pasteboard: Encodable, Sendable {
         case .alwaysDeny: try fields.encode("alwaysDeny", forKey: .accessBehavior)
         @unknown default: try fields.encode(accessBehavior.rawValue, forKey: .accessBehavior)
         }
-        try fields.encodeIfPresent(detectedPatterns.isEmpty ? nil : detectedPatterns.sorted(), forKey: .detectedPatterns)
+        let names = detectedPatterns.compactMap { Self.detectionNames[$0]?.rawValue }
+        try fields.encodeIfPresent(names.isEmpty ? nil : names.sorted(), forKey: .detectedPatterns)
         try fields.encodeIfPresent(contentType?.identifier, forKey: .contentType)
         try fields.encodeIfPresent(content, forKey: .content)
     }
@@ -93,82 +136,45 @@ extension Pasteboard {
     ) async throws(AutomationError) -> Self {
         try AutomationError.checkCancellation()
         let board = NSPasteboard(name: name)
-        let (changeCount, accessBehavior, types) = (board.changeCount, board.accessBehavior, board.types ?? [])
-        @Sendable func detected<Value: Sendable>(_ detect: @escaping @Sendable () async throws(any Error) -> Value?) async throws(AutomationError) -> Value? {
-            try await Task.withDeadline(at: deadline, clock: SuspendingClock()) { () async throws(AutomationError) -> Value? in
-                try await AutomationError.catching {
-                    do { return try await detect() } catch let error as NSError where (error.domain, error.code) == (NSCocoaErrorDomain, NSPasteboardContentsNotAvailableError) { return nil }
-                }
-            }.flatMap(\.self)
-        }
-        @Sendable func inspect() async throws(AutomationError) -> (Content?, Set<String>, UTType?) {
+        let change = Change(board)
+        let types = board.types ?? []
+        func inspect() async throws(AutomationError) -> (Content?, Set<any PartialKeyPath<NSPasteboard.DetectedValues> & Sendable>, UTType?) {
             try await AutomationError.catching {
-                async let patterns = detected { () async throws(any Error) -> Set<String>? in
-                    let names: [PartialKeyPath<NSPasteboard.DetectedValues>: __NSPasteboardDetectionPattern] = [
-                        \.probableWebURL: .__probableWebURL, \.probableWebSearch: .__probableWebSearch, \.number: .__number, \.links: .__link, \.phoneNumbers: .__phoneNumber,
-                        \.emailAddresses: .__emailAddress, \.postalAddresses: .__postalAddress, \.calendarEvents: .__calendarEvent, \.shipmentTrackingNumbers: .__shipmentTrackingNumber,
-                        \.flightNumbers: .__flightNumber, \.moneyAmounts: .__moneyAmount
-                    ]
-                    let matched = try await NSPasteboard(name: name).detectedPatterns(for: Set(names.keys))
-                    return Set(matched.compactMap { names[$0]?.rawValue })
+                async let patterns = Self.patterns.read(change, until: deadline, unavailable: []) { board in
+                    let requested = Set(detectionNames.keys)
+                    let matched = try await board.detectedPatterns(for: requested)
+                    return requested.filter { matched.contains($0) }
                 }
-                async let file = detected { () async throws(any Error) -> UTType? in
-                    try await types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
-                }
+                async let file: UTType? =
+                    types.contains(.fileURL) ? contentTypes.read(change, until: deadline, unavailable: nil) { board in try await board.detectedMetadata(for: [\.contentType]).contentType } : nil
                 let content: Content? =
-                    switch (reading, accessBehavior) {
-                    case (false, _): nil
-                    case (true, .ask), (true, .alwaysDeny): .withheld
-                    case (true, .default) where name == .general: .withheld
-                    case (true, .default), (true, .alwaysAllow):
-                        try await Task.withDeadline(at: deadline, clock: SuspendingClock()) { () async throws(AutomationError) in
-                            try await Self.content(of: Change(name: name, count: changeCount, access: accessBehavior))
-                        } ?? .withheld
+                    switch reading ? change.access : nil {
+                    case nil: nil
+                    case .ask, .alwaysDeny: .withheld
+                    case .default where name == .general: .withheld
+                    case .alwaysAllow, .default:
+                        try await contents.read(change, until: deadline, unavailable: .withheld) { board in
+                            switch board.content {
+                            case .image(let data)?: try await .image(data: image(data).png)
+                            case let payload: payload
+                            }
+                        }
                     @unknown default: .withheld
                     }
-                return try await (content, patterns ?? [], file)
+                return try await (content, patterns, file)
             }
         }
-        let isConcealed = !concealing.isDisjoint(with: types)
-        let snapshot: Result<(Content?, Set<String>, UTType?), AutomationError> = isConcealed ? .success((.concealed, [], nil)) : await Result(catching: inspect)
+        let snapshot = concealing.isDisjoint(with: types) ? await Result(catching: inspect) : .success((.concealed, [], nil))
         try AutomationError.checkCancellation()
-        let (current, access) = (board.changeCount, board.accessBehavior)
-        switch (current, access) {
-        case (changeCount, accessBehavior): break
-        case _ where attempts > 1 && SuspendingClock.now < deadline: return try await read(name, reading: reading, concealing: concealing, until: deadline, attempts: attempts - 1)
-        case (changeCount, _): break
-        default: throw .readBack(.number(Double(current)))
-        }
-        let (payload, patterns, contentType) = try snapshot.get()
-        let isWithdrawn = reading && access != accessBehavior && payload != .concealed
-        return Self(name: name, changeCount: current, types: types, accessBehavior: access, detectedPatterns: patterns, contentType: contentType, content: isWithdrawn ? .withheld : payload)
-    }
-
-    private static func content(of change: Change) async throws(AutomationError) -> Content? {
-        let (read, work) = outstanding.withLock { pending -> (Deferred<Content?, Never>, (@Sendable () -> Void)?) in
-            switch pending[change] {
-            case let shared?: return (shared, nil)
-            case nil:
-                let job = Deferred<Content?, Never>()
-                pending[change] = job
-                return (
-                    job,
-                    {
-                        let board = NSPasteboard(name: change.name)
-                        job.resolve(Change(name: change.name, count: board.changeCount, access: board.accessBehavior) == change ? board.content : .withheld)
-                        outstanding.withLock { pending in pending[change] = pending[change] === job ? nil : pending[change] }
-                    }
-                )
-            }
-        }
-        switch work {
-        case let work?: DispatchQueue.global(qos: .userInitiated).async(execute: work)
-        case nil: break
-        }
-        return switch await read.outcome() {
-        case .success(.image(let data)?)?: try await .image(data: image(data).png)
-        case .success(let content)?: content
-        case nil: .withheld
+        let current = Change(board)
+        switch current.count {
+        case _ where current != change && attempts > 1 && SuspendingClock.now < deadline: return try await read(name, reading: reading, concealing: concealing, until: deadline, attempts: attempts - 1)
+        case change.count:
+            let (payload, patterns, contentType) = try snapshot.get()
+            let withdrawn = reading && current.access != change.access && payload != .concealed
+            return Self(
+                name: name, changeCount: current.count, types: types, accessBehavior: current.access, detectedPatterns: patterns, contentType: contentType, content: withdrawn ? .withheld : payload)
+        default: throw .readBack(.number(Double(current.count)))
         }
     }
 
@@ -196,14 +202,12 @@ extension Pasteboard {
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 
     private static func image(_ data: Data) async throws(AutomationError) -> (png: Data, original: NSPasteboard.PasteboardType?) {
-        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).map { type in NSPasteboard.PasteboardType(type as String) }
-        return switch type {
-        case .png?: (data, nil)
-        case .some, nil:
-            try await AutomationError.catching {
-                let image = ImageSource.data(data)
-                let size = try image.properties()
-                return try await (image.decode(longestSide: max(size.pixelWidth, size.pixelHeight)).encoded(), type)
+        try await AutomationError.catching {
+            let image = ImageSource.data(data)
+            let size = try image.properties()
+            return switch size.type {
+            case .png?: (data, nil)
+            default: try await (image.decode(longestSide: max(size.pixelWidth, size.pixelHeight)).encoded(), size.type.map { NSPasteboard.PasteboardType($0.identifier) })
             }
         }
     }
@@ -239,11 +243,11 @@ extension NSPasteboard {
             }.map { data in String(decoding: data, as: UTF8.self) }
     }
 
-    private var picture: Data? {
-        let readable = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
-        return data(forType: .png)
-            ?? types?.lazy.filter { type in readable.contains(type.rawValue) && UTType(type.rawValue)?.conforms(to: .image) == true }.firstNonNil { type in self.data(forType: type) }
-    }
+    private static let pictures = Set(
+        (CGImageSourceCopyTypeIdentifiers() as? [String] ?? []).compactMap { identifier in UTType(identifier)?.conforms(to: .image) == true ? PasteboardType(identifier) : nil }
+    ).subtracting([.png])
+
+    private var picture: Data? { data(forType: .png) ?? types?.lazy.filter(Self.pictures.contains).firstNonNil { type in self.data(forType: type) } }
 
     func replaceContents(
         with objects: [any NSPasteboardWriting], preparing prepare: (NSPasteboard) -> Int = { board in board.prepareForNewContents(with: .currentHostOnly) },

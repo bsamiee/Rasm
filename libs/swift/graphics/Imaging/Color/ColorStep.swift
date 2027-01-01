@@ -19,8 +19,9 @@ public struct ColorTable: Equatable, Sendable {
 
     private let samples: FieldPicture.Samples
 
-    public init(_ rows: [[SIMD4<Float>]]) {
-        let width = rows.lazy.map(\.count).max() ?? 0
+    public init(_ rows: [[SIMD4<Float>]]) { self.init(rows, width: rows.lazy.map(\.count).max() ?? 0) }
+
+    private init(_ rows: [[SIMD4<Float>]], width: Int) {
         let texels =
             rows.count == 1
             ? rows[0]
@@ -33,7 +34,12 @@ public struct ColorTable: Equatable, Sendable {
         self.init(width: width, texels: texels)
     }
 
-    public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
+    public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, texels: table.samples) }
+
+    public init(width: Int, samples: Span<SIMD4<Float>>) throws(RenderingError) {
+        try RenderingError.require(Self.fits(width: width, count: samples.count), .parameters)
+        self.init(width: width, texels: samples.indices.map { samples[$0] })
+    }
 
     public init?(_ picture: FieldPicture) throws(RenderingError) {
         switch try picture.numbers() {
@@ -44,6 +50,10 @@ public struct ColorTable: Equatable, Sendable {
 
     init(width: Int, texels: [SIMD4<Float>]) { samples = .init(texels: texels, width: width) }
 
+    public var width: Int { samples.width }
+    public var height: Int { samples.height }
+    public var texels: Span<SIMD4<Float>> { samples.texels.span }
+
     fileprivate init(knots curves: [([SIMD3<Float>], Float?)]) {
         self.init(
             curves.map { points, period -> [SIMD4<Float>] in
@@ -53,26 +63,23 @@ public struct ColorTable: Equatable, Sendable {
             })
     }
 
-    private init(width: Int, bytes: Data) {
-        let stride = MemoryLayout<SIMD4<Float>>.stride
-        let span = bytes.bytes
-        self.init(width: width, texels: (0..<(span.byteCount / stride)).map { index in span.load(fromByteOffset: index * stride, as: SIMD4<Float>.self) })
-    }
-
     private var stride: Int { MemoryLayout<imaging_step_table>.stride + samples.byteCount }
 
     package static func bytes(of tables: some Collection<Self>) -> Data {
         var bytes = Data(capacity: tables.reduce(0) { size, table in size + table.stride })
         tables.forEach { table in
-            let samples = table.samples
-            let head = imaging_step_table(stride: UInt32(clamping: table.stride), width: UInt32(clamping: samples.width), height: UInt32(clamping: samples.height), reserved: 0)
+            let head = imaging_step_table(stride: UInt32(clamping: table.stride), width: UInt32(clamping: table.width), height: UInt32(clamping: table.height), reserved: 0)
             withUnsafeBytes(of: head) { header in unsafe bytes.append(contentsOf: header) }
-            samples.texels.withUnsafeBytes { texels in unsafe bytes.append(contentsOf: texels) }
+            table.texels.withUnsafeBytes { texels in unsafe bytes.append(contentsOf: texels) }
         }
         return bytes
     }
 
-    fileprivate var isWhole: Bool { UInt32(exactly: stride) != nil && UInt32(exactly: samples.width) != nil && samples.width * samples.height == samples.texels.count }
+    static let capacity = (Int(UInt32.max) - MemoryLayout<imaging_step_table>.stride) / MemoryLayout<SIMD4<Float>>.stride
+
+    private static func fits(width: Int, count: Int) -> Bool { count <= capacity && (count == 0 ? width == 0 : width > 0 && count.isMultiple(of: width)) }
+
+    fileprivate var isWhole: Bool { Self.fits(width: width, count: samples.texels.count) }
 }
 
 extension ColorTable: Codable {
@@ -80,21 +87,29 @@ extension ColorTable: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         switch try decoder.singleValueContainer().decodeIfMatching([[SIMD4<Float>]].self) {
-        case let rows?: self.init(rows)
+        case let rows?:
+            let width = rows.lazy.map(\.count).max() ?? 0
+            try RenderingError.require(width <= Self.capacity / max(rows.count, 1), .malformed, at: "texels", stating: "The rows exceed the color table capacity")
+            self.init(rows, width: width)
         case nil:
             let stated = try decoder.container(keyedBy: CodingKeys.self)
             let (width, bytes) = (try stated.decode(Int.self, forKey: .width), try stated.decode(Data.self, forKey: .texels))
-            self.init(width: width, bytes: bytes)
+            let size = MemoryLayout<SIMD4<Float>>.stride
             try RenderingError.require(
-                bytes.count.isMultiple(of: MemoryLayout<SIMD4<Float>>.stride) && isWhole, .malformed, at: "texels", stating: "A table holds 4 numbers a texel, in rows of its width")
+                bytes.count.isMultiple(of: size) && Self.fits(width: width, count: bytes.count / size), .malformed, at: "texels", stating: "A table holds 4 numbers a texel, in rows of its width")
+            let span = bytes.bytes
+            self.init(width: width, texels: (0..<(span.byteCount / size)).map { index in span.load(fromByteOffset: index * size, as: SIMD4<Float>.self) })
         }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         switch samples.texels.count {
         case ...1_024:
-            var stated = encoder.singleValueContainer()
-            try stated.encode(samples.texels.chunks(ofCount: max(samples.width, 1)).map { row in Array(row) })
+            var stated = encoder.unkeyedContainer()
+            try samples.texels.chunks(ofCount: max(width, 1)).forEach { row in
+                var values = stated.nestedUnkeyedContainer()
+                try values.encode(contentsOf: row)
+            }
         case _:
             var stated = encoder.container(keyedBy: CodingKeys.self)
             try stated.encode(samples.width, forKey: .width)
@@ -132,7 +147,7 @@ public struct ColorStep: Equatable, Sendable {
     }
 
     package var authored: AuthoredRecord {
-        let base = self.body.followed(by: RecordRows(bytes: ColorTable.bytes(of: tables)))
+        let base = tables.isEmpty ? self.body : self.body.followed(by: RecordRows(bytes: ColorTable.bytes(of: tables)))
         let body = moves.isEmpty ? base : base.followed(by: RecordRows(moves))
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
         let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
@@ -194,7 +209,8 @@ extension ColorStep {
         let width = Int(imaging_tone_table_width)
         var texels = [SIMD4<Float>](repeating: .zero, count: width * Int(imaging_tone_table_rows))
         let count = texels.withUnsafeMutableBufferPointer { texels in unsafe imaging_tone_zones_table(zones, style.style, texels.baseAddress.unsafelyUnwrapped) }
-        return Self(imaging_tone(zones: .init(), style: style, zone_count: count), tables: [ColorTable(width: width, texels: Array(texels.prefix(4 * width * Int(count))))])
+        texels.removeLast(texels.count - SIMD4<Float>.scalarCount * width * Int(count))
+        return Self(imaging_tone(zones: .init(), style: style, zone_count: count), tables: [ColorTable(width: texels.isEmpty ? 0 : width, texels: texels)])
     }
 
     public static func vignette(_ look: imaging_vignette, color: PerceptualColor = .black, _ members: FieldMember<imaging_vignette>...) -> Self {
@@ -242,10 +258,14 @@ extension ColorStep {
     }
 
     public static func channelCurve(_ samples: [SIMD3<Float>], over domain: ClosedRange<Float> = 0...1, hueAdjusted: Bool = false) -> Self {
+        channelCurve(samples, minimum: SIMD3(repeating: domain.lowerBound), maximum: SIMD3(repeating: domain.upperBound), hueAdjusted: hueAdjusted)
+    }
+
+    public static func channelCurve(_ samples: [SIMD3<Float>], minimum: SIMD3<Float>, maximum: SIMD3<Float>, hueAdjusted: Bool = false) -> Self {
         let table = ColorTable(width: samples.count, texels: samples.map { sample in SIMD4(sample, 1) })
         let record = imaging_channel_curve(
-            table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
-            length: samples.count < 2 ? 0 : UInt32(samples.count), flags: [], hue_adjust: hueAdjusted ? 1 : 0)
+            table: .init(), domain_minimum: .init(minimum), domain_maximum: .init(maximum), red: .init(), green: .init(), blue: .init(),
+            length: samples.count < 2 ? 0 : UInt32(clamping: samples.count), flags: [], hue_adjust: hueAdjusted ? 1 : 0)
         return Self(record, tables: [table])
     }
 
@@ -257,8 +277,7 @@ extension ColorStep {
     }
 
     public static func gradient(_ gradient: ColorGradient, lightness: ClosedRange<Float> = 0...1, offset: Float = 0, samples: Int = 256, _ members: FieldMember<imaging_ramp>...) -> Self {
-        let count = max(samples, 2)
-        let sampled = (0..<count).compactMap { index in gradient.color(at: Double(index) / Double(count - 1))?.linearRGBA(.sRGB) }
+        let sampled = gradient.mapSamples(count: max(samples, 2)) { color in color.linearRGBA(.sRGB) }
         let colors = sampled.isEmpty ? [.zero] : sampled
         let record = imaging_ramp(
             luminance: .luminance, offset: offset, darkest: lightness.lowerBound, lightest: max(lightness.upperBound, lightness.lowerBound.nextUp), colors: .init(), opacity: .init())
@@ -392,12 +411,9 @@ extension ColorStep {
         _ backings: PerceptualColor..., balance: Float = 0.5, subject: Float = 0.1, backing: Float = 0.9, spill: Float = 0.5, light: PerceptualColor = .black,
         members: [FieldMember<imaging_screen_key>] = []
     ) throws(RenderingError) -> Self {
-        let most = Int(imaging_screen_key_limit.backings.rawValue)
-        try RenderingError.require(backings.count <= most, .capacity(backings.count, limit: most))
         var record = imaging_screen_key()
         let lights = backings.map { color in packed_float3(SIMD3<Float>(color.linear(.sRGB))) }
-        withUnsafeMutableBytes(of: &record.backings) { held in lights.withUnsafeBytes { bytes in unsafe held.copyMemory(from: bytes) } }
-        record.count = UInt32(backings.count)
+        record.count = try unsafe RecordLayout.copying(lights.span, into: &record.backings)
         (record.balance, record.subject, record.backing, record.spill, record.light) = (balance, subject, backing, spill, .init(SIMD3<Float>(light.linear(.sRGB))))
         return Self(record, members)
     }

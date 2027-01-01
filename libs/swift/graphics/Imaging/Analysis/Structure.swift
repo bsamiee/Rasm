@@ -1,7 +1,7 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,9 +14,10 @@ extension imaging_structure {
 }
 
 extension imaging_course {
-    public static func form(hand: Float = 0, following: Float = 1, smoothing: Float = 0.006, contrast: Float = 0) -> Self {
-        Self(hand: hand, following: following, bordering: 0, smoothing: smoothing, faint: imaging_structure_faint, contrast: contrast, slack: 0.5, interval: 0, motion: shading_motion_field())
-    }
+    public static func form(
+        hand: Float = 0, following: Float = 1, smoothing: Float = 0.006, contrast: Float = 0, bordering: Float = 0, faint: Float = imaging_structure_faint, slack: Float = 0.5, interval: Float = 0,
+        motion: shading_motion_field = .init()
+    ) -> Self { Self(hand: hand, following: following, bordering: bordering, smoothing: smoothing, faint: faint, contrast: contrast, slack: slack, interval: interval, motion: motion) }
 }
 
 extension imaging_guide: @retroactive CodingKeyRepresentable {}

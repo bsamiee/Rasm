@@ -26,17 +26,37 @@ internal import Keyboard
         event.isUnmodifiedEscape && event.timestamp >= timestamp && (event.window ?? NSApp.keyWindow) === window && !window.isBlockedByModalInput
     }
 
-    static func escape(in window: NSWindow, since timestamp: TimeInterval, for owner: SurfacePanelWindow.EscapeOwner? = nil, cancel: @escaping @MainActor (NSEvent) -> Bool) -> EventMonitor {
+    static func local(
+        in window: NSWindow?, since timestamp: TimeInterval, matching mask: NSEvent.EventTypeMask, escape owner: SurfacePanelWindow.EscapeOwner? = nil,
+        consuming consume: @escaping @MainActor (NSEvent) -> Bool
+    ) -> EventMonitor? {
+        let events = owner == nil ? mask : mask.union(.keyDown)
+        let global = window == nil
         weak var claim: EventMonitor?
         weak let panel = window as? SurfacePanelWindow
-        let isOffered = { @MainActor [weak window] (event: NSEvent) in window.map { isEscape(event, in: $0, since: timestamp) } == true }
-        let monitor = local(matching: .keyDown) { event in isOffered(event) && (owner == nil || claim.flatMap { panel?.acceptsEscape(event, for: $0) } != false) && cancel(event) ? nil : event }
+        let accepts = { @MainActor [weak window] (event: NSEvent) in window.map { isEscape(event, in: $0, since: timestamp) } ?? (global && event.isUnmodifiedEscape && event.timestamp >= timestamp) }
+        let monitor =
+            events.isEmpty
+            ? nil
+            : local(matching: events) { event in
+                let offered =
+                    event.isUnmodifiedEscape ? accepts(event) && (owner == nil || claim.flatMap { panel?.acceptsEscape(event, for: $0) } != false) : event.type != .keyDown || mask.contains(.keyDown)
+                return offered && consume(event) ? nil : event
+            }
         claim = monitor
-        owner.map { panel?.registerEscapeMonitor(monitor, for: $0, accepting: isOffered) }
+        switch (monitor, owner) {
+        case (let monitor?, let owner?): panel?.registerEscapeMonitor(monitor, for: owner, accepting: accepts)
+        default: ()
+        }
         return monitor
     }
 
-    func cancel() { token.take().map(NSEvent.removeMonitor) }
+    func cancel() {
+        switch token.take() {
+        case let installed?: NSEvent.removeMonitor(installed)
+        case nil: ()
+        }
+    }
 }
 
 @MainActor struct SharedInstance<Value: AnyObject> {
@@ -52,7 +72,7 @@ internal import Keyboard
 @MainActor final class ViewReference {
     weak var view: NSView?
 
-    func follow(_ view: NSView, in window: NSWindow?) { self.view = window == nil ? nil : view }
+    func follow(_ view: NSView, in window: NSWindow?) { self.view = window != nil ? view : self.view === view ? nil : self.view }
 }
 
 @MainActor struct WindowRegistry<Value: AnyObject> {

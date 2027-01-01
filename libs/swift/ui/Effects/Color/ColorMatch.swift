@@ -5,11 +5,13 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ColorMatch: ComputeEffect {
-    public var drivers: EffectDriver {
-        let shares: [FieldPicture?] = regions.flatMap { region in [region.matte, region.table] }
-        let references: [FieldPicture?] = regions.flatMap(\.references).flatMap { reference in [reference.picture, reference.matte] }
-        return [shares, references, [kept]].joined().compactMap(\.self).drivers
+    private var inputs: [FieldPicture] {
+        let pictures: [FieldPicture?] = regions.flatMap { region in [region.matte, region.table] + region.references.flatMap { reference in [reference.picture, reference.matte] } }
+        return (pictures + [kept]).compactMap(\.self)
     }
+
+    public var drivers: EffectDriver { inputs.drivers }
+    public var authoredColors: [EffectColor] { inputs.authoredColors }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let rows = regions.enumerated().flatMap { index, region in
@@ -31,7 +33,7 @@ extension ColorMatch: ComputeEffect {
                 var region = region
                 (region.change, region.matte, region.table) = (region.change.held, try laid(region.matte), try held(region.table?.holding(.data)))
                 region.references = try region.references.map { reference throws(RenderingError) in
-                    Reference(picture: try held(reference.picture) ?? reference.picture, matte: try held(reference.matte?.holding(.data)))
+                    Reference(picture: .texture(try graph.opened(reference.picture, over: textures, in: frame)), matte: try held(reference.matte?.holding(.data)))
                 }
                 return region
             }

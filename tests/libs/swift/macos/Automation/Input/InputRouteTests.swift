@@ -59,7 +59,6 @@ private final class Desktop: Sendable {
                         state.withLock { $0.posted.append(Post(type: event.type, pid: pid, window: window, version: version)) }
                     }, hardwareButtonHeld: { [self] button in state.withLock { $0.held == button } }, windows: { [self] _, _, _, _ in [window] })))
         host.front = { nil }
-        host.owner = { _ in nil }
         host.hasExited = { _ in false }
         host.activate = { _, _ in }
         host.requireAwake = {}

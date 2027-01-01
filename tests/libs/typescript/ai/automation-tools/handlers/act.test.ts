@@ -212,16 +212,19 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
 );
 
 it.effect.each([
-    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] } },
-    { steps: [{ at: bound }], source: { _tag: 'element', ref: bound } },
-    { steps: [{ at: 59 }], source: { _tag: 'windows', numbers: [window.number] } },
-] as const)('records $steps using $source._tag', ({ steps, source }) =>
+    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] }, options: { showsCursor: false, showMouseClicks: true } },
+    { steps: [{ at: bound }], source: { _tag: 'element', ref: bound }, options: { showMouseClicks: false } },
+    { steps: [{ at: 59 }], source: { _tag: 'windows', numbers: [window.number] }, options: undefined },
+] as const)('records $steps using $source._tag', ({ steps, source, options }) =>
     Effect.gen(function* () {
-        const requested = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ client: { act: (request) => Ref.update(requested, Array.append(request.record?.source)).pipe(Effect.as(proved(request.steps, { proof: 'delivered' }))) } });
+        const requested = yield* Ref.make<readonly Action['record'][]>([]);
+        const { call } = yield* open({ client: { act: (request) => Ref.update(requested, Array.append(request.record)).pipe(Effect.as(proved(request.steps, { proof: 'delivered' }))) } });
         yield* call('applications', opening);
-        yield* call('act', { steps, record: true });
-        assert.deepStrictEqual(yield* Ref.get(requested), [source]);
+        yield* call('act', { steps, record: options ?? true });
+        assert.deepStrictEqual(
+            (yield* Ref.get(requested)).map((record) => record && Struct.omit(record, ['longestSide', 'keyFrameLimit'])),
+            [{ source, ...options }],
+        );
     }),
 );
 

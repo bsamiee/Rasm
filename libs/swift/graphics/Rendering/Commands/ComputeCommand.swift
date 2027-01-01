@@ -44,6 +44,13 @@ enum ComputeCommand: Sendable {
             }
         }
 
+        func accesses(including usages: [PassResourceUsage]) -> [PassResourceUsage] {
+            switch self {
+            case .indirect(_, let arguments, _, _): usages + [arguments]
+            case .threads, .threadgroups: usages
+            }
+        }
+
         func encode(in encoder: any MTL4ComputeCommandEncoder) {
             switch self {
             case .threads(let size, let group): encoder.dispatchThreads(threadsPerGrid: size, threadsPerThreadgroup: group)
@@ -74,15 +81,14 @@ enum ComputeCommand: Sendable {
     }
 
     init(_ transfer: Transfer, device: any MTLDevice) throws(RenderingError) {
-        let usages = try transfer.usages()
+        let (transfer, usages) = try transfer.prepared()
         try RenderingError.require(usages.allSatisfy { usage in usage.resource.owningDevice === device }, .sameDevice)
         self = .transfer(transfer, usages)
     }
 
     var usages: [PassResourceUsage] {
         switch self {
-        case .dispatch(_, let bindings, .indirect(_, let arguments, _, _)): bindings.usages + [arguments]
-        case .dispatch(_, let bindings, _): bindings.usages
+        case .dispatch(_, let bindings, let launch): launch.accesses(including: bindings.usages)
         case .transfer(_, let usages): usages
         }
     }
@@ -123,33 +129,39 @@ extension ReflectedArguments {
 extension Pass.Grid {
     package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState, from origin: SIMD3<UInt32> = .zero) throws(RenderingError) -> MTLSize {
         let (most, limit) = (pipeline.maxTotalThreadsPerThreadgroup, pipeline.device.maxThreadsPerThreadgroup)
-        let width = min(pipeline.threadExecutionWidth, most, limit.width)
+        let (lanes, capacity) = (pipeline.threadExecutionWidth, min(most, limit.width))
+        try RenderingError.require(lanes > 0 && capacity > 0 && limit.nonempty != nil, .parameters)
+        let width = min(lanes, capacity)
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
-        let row = MTLSize(width: min(most, limit.width) / width * width, height: 1, depth: 1)
-        let (stated, isCountable): (MTLSize?, (MTLSize) -> Bool) =
-            switch self {
-            case .threads(let threads, let stated):
-                (
-                    stated ?? required ?? MTLSize(width: width, height: min(max(threads.height, 1), most / width, limit.height), depth: 1),
-                    { _ in threads.isCountable(from: origin) && required.map(threads.isDivisible(by:)) ?? true }
-                )
-            case .threadgroups(let groups, let stated): (stated ?? required ?? row, { groups.isCountable(by: $0, from: origin) })
-            case .cooperative(let groups, let simdgroups):
-                ((1...(row.width / width)).contains(simdgroups) ? MTLSize(width: simdgroups * pipeline.threadExecutionWidth, height: 1, depth: 1) : nil, { groups.isCountable(by: $0, from: origin) })
-            case .indirectThreadgroups(_, _, let stated): (stated ?? required ?? row, { _ in true })
-            case .indirect: (nil, { _ in false })
-            }
-        let group = try RenderingError.require(stated, or: .unmet(.parameters))
-        try RenderingError.require(isCountable(group) && group.fits(most, within: limit) && required.map { size in size.sides == group.sides } ?? true, .parameters)
+        let row = MTLSize(width: capacity / width * width, height: 1, depth: 1)
+        let group: MTLSize
+        switch self {
+        case .threads(let threads, let stated):
+            try RenderingError.require(threads.isCountable(from: origin) && (required.map(threads.isDivisible(by:)) ?? true), .parameters)
+            let height = min(threads.height, most / width, limit.height)
+            group = stated ?? required ?? MTLSize(width: width, height: height, depth: min(threads.depth, most / width / height, limit.depth))
+        case .threadgroups(let groups, let stated):
+            group = stated ?? required ?? row
+            try RenderingError.require(groups.isCountable(by: group, from: origin), .parameters)
+        case .cooperative(let groups, let simdgroups):
+            try RenderingError.require(simdgroups > 0 && simdgroups <= capacity / lanes, .parameters)
+            group = MTLSize(width: simdgroups * lanes, height: 1, depth: 1)
+            try RenderingError.require(groups.isCountable(by: group, from: origin), .parameters)
+        case .indirectThreadgroups(_, _, let stated): group = stated ?? required ?? row
+        case .indirect: throw .unmet(.parameters)
+        }
+        try RenderingError.require(group.fits(most, within: limit) && (required.map { size in size.sides == group.sides } ?? true), .parameters)
         return group
     }
 
     fileprivate static func persistent(on pipeline: any MTLComputePipelineState) throws(RenderingError) -> Self {
         let group = try Self.threadgroups(.one).threadsPerThreadgroup(of: pipeline)
-        return .threadgroups(MTLSize(width: pipeline.recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup: group), height: 1, depth: 1), threadsPerThreadgroup: group)
+        let count = pipeline.recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup: group)
+        try RenderingError.require(count > 0, .parameters)
+        return .threadgroups(MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: group)
     }
 
-    fileprivate func launch(on pipeline: any MTLComputePipelineState, from origin: SIMD3<UInt32>, upperBound: MTLSize?, isMultiple: Bool) throws(RenderingError) -> ComputeCommand.Launch {
+    func launch(on pipeline: any MTLComputePipelineState, from origin: SIMD3<UInt32>, upperBound: MTLSize?, isMultiple: Bool) throws(RenderingError) -> ComputeCommand.Launch {
         func indirect<Arguments: BitwiseCopyable>(_ type: Arguments.Type, _ buffer: any MTLBuffer, _ offset: Int, group: MTLSize?) throws(RenderingError) -> ComputeCommand.Launch {
             try RenderingError.require(buffer.device === pipeline.device, .sameDevice)
             try RenderingError.require(upperBound?.isCountable(by: group ?? .one, from: origin) ?? true, .parameters)

@@ -12,33 +12,39 @@ internal import Synchronization
 
 public final class VirtualKeyboard: Sendable {
     protocol Device: Actor {
+        nonisolated var deviceID: UInt64 { get }
         nonisolated func exclude() -> @Sendable () -> Void
         func activate(delegate: any HIDVirtualDeviceDelegate)
         func dispatchInputReport(data: Data, timestamp: SuspendingClock.Instant) async throws(any Error)
     }
 
     actor Delegate: HIDVirtualDeviceDelegate {
-        private let ledID: HIDReportID
-        private nonisolated let inputs: Mutex<OrderedDictionary<HIDReportID?, (report: HIDReport, isAccepted: Bool)>>
+        fileprivate let layout: VirtualKeyboardLayout
+        private nonisolated let inputs: Mutex<OrderedDictionary<HIDReportID?, (neutral: HIDReport, accepted: HIDReport?)>>
         private let changes = Broadcast<Bool>()
         private var leds: UInt8?
         private var isFinished = false
 
         init(_ layout: VirtualKeyboardLayout) {
-            ledID = layout.ledID
-            inputs = Mutex(OrderedDictionary(uniqueKeysWithValues: layout.neutral.map { report in (report.id, (report: report, isAccepted: true)) }))
+            self.layout = layout
+            inputs = Mutex(OrderedDictionary(uniqueKeysWithValues: layout.neutral.lazy.map { report in (report.id, (neutral: report, accepted: Optional(report))) }))
         }
 
-        nonisolated var unsettled: [HIDReport] {
-            inputs.withLock(\.values).reversed().compactMap { report, isAccepted in
-                isAccepted && report.payload.allSatisfy { $0 == 0 } ? nil : HIDReport(type: report.type, id: report.id, payload: Data(count: report.payload.count))
-            }
+        nonisolated var unsettled: [HIDReport] { inputs.withLock(\.values).reversed().compactMap { neutral, accepted in accepted == neutral ? nil : neutral } }
+
+        nonisolated func report(for change: VirtualKeyboardLayout.Change) throws(DeviceError) -> HIDReport {
+            let committed = inputs.withLock { $0[change.id]?.accepted }
+            return try change.applying(to: DeviceError.require(committed, or: .unsupportedReport))
         }
 
         nonisolated func record(_ report: HIDReport, isAccepted: Bool) {
             inputs.withLock { inputs in
-                inputs.removeValue(forKey: report.id)
-                inputs[report.id] = (report, isAccepted)
+                switch inputs.index(forKey: report.id) {
+                case let index?:
+                    inputs.values[index].accepted = isAccepted ? report : nil
+                    inputs.moveSubrange(index...index, to: inputs.count)
+                case nil: break
+                }
             }
         }
 
@@ -51,47 +57,45 @@ public final class VirtualKeyboard: Sendable {
         func set(_ type: HIDReportType, id: HIDReportID?, data: Data) throws(HIDDeviceError) {
             switch (type, id, data.last) {
             case _ where isFinished: throw .notReady
-            case (.output, ledID, let value?) where data.count == 1 || data.elementsEqual([ledID.rawValue, value]):
-                leds = value & VirtualKeyboardLayout.ledMask
+            case (.output, layout.ledID, let value?) where data.count == 1 || data.count == 2 && data.first == layout.ledID.rawValue:
+                try HIDDeviceError.require(value & ~VirtualKeyboardLayout.ledMask == 0, .badArgument)
+                leds = value
                 changes.yield(value & VirtualKeyboardLayout.capsLock != 0)
-            case (.output, ledID, _): throw .badArgument
+            case (.output, layout.ledID, _): throw .badArgument
             default: throw .unsupported
             }
         }
 
         func get(_ type: HIDReportType, id: HIDReportID?, maxSize: Int) throws(HIDDeviceError) -> Data {
-            let bytes: Data =
-                switch (type, id, type == .input && !isFinished ? inputs.withLock { $0[id] } : nil) {
-                case _ where isFinished: throw .notReady
-                case (.output, ledID, _): Data([ledID.rawValue, leds ?? 0])
-                case (.input, _, let input?) where input.isAccepted: input.report.wireBytes
-                case (.input, _, .some): throw .notReady
-                default: throw .unsupported
-                }
-            return switch maxSize {
-            case bytes.count...: bytes
-            default: throw .messageTooLarge
+            let bytes: Data
+            switch (type, id) {
+            case _ where isFinished: throw .notReady
+            case (.output, layout.ledID): bytes = Data([layout.ledID.rawValue, leds ?? 0])
+            case (.input, _):
+                let input = try HIDDeviceError.require(inputs.withLock { $0[id] }, or: .unsupported)
+                bytes = try HIDDeviceError.require(input.accepted, or: .notReady).wireBytes
+            default: throw .unsupported
             }
+            try HIDDeviceError.require(bytes.count <= maxSize, .messageTooLarge)
+            return bytes
         }
 
         func capsLockChanges() -> AsyncStream<Bool> { changes.stream(initial: leds.map { leds in [leds & VirtualKeyboardLayout.capsLock != 0] } ?? [], bufferingPolicy: .bufferingNewest(1)) }
 
         func finish() {
             (isFinished, leds) = (true, nil)
+            inputs.withLock { $0.removeAll() }
             changes.finish()
         }
     }
 
-    private struct Host: Sendable {
-        let device: any Device
-        let delegate: Delegate
-    }
-
+    public let deviceID: UInt64
     public let standardType: KeyboardReport.StandardType
     public let usages: Set<HIDUsage>
 
-    private let layout: VirtualKeyboardLayout
-    private let host: Mutex<(live: Host?, held: Set<HIDUsage>, isAccepting: Bool, closing: Task<Result<Void, DeviceError>, Never>?)>
+    private let reports: Delegate
+    private let host: Mutex<(device: any Device, isAccepting: Bool)?>
+    private let completion = Deferred<Void, DeviceError>()
     private let release: @Sendable () -> Void
     private let turns = AsyncLock<Never>()
 
@@ -100,105 +104,91 @@ public final class VirtualKeyboard: Sendable {
     }
 
     init?(vendorID: UInt32, standardType: KeyboardReport.StandardType, usages: Set<HIDUsage>, create: @Sendable (HIDVirtualDevice.Properties) -> (any Device)?) async throws(DeviceError) {
-        (self.standardType, self.usages) = (standardType, Set(usages.map(\.canonical)))
-        layout = try VirtualKeyboardLayout(self.usages)
+        (self.standardType, self.usages) = (standardType, Set(usages.lazy.map(\.canonical)))
+        let layout = try VirtualKeyboardLayout(self.usages)
         try DeviceError.checkCancellation()
+        let identifiers = standardType.identifiers
         let properties = HIDVirtualDevice.Properties(
-            descriptor: layout.descriptor, vendorID: vendorID, transport: .virtual, extraProperties: [kIOHIDStandardTypeKey: NSNumber(value: standardType.identifiers.standard)])
+            descriptor: layout.descriptor, vendorID: vendorID, transport: .virtual,
+            extraProperties: [kIOHIDStandardTypeKey: NSNumber(value: identifiers.standard), kIOHIDKeyboardLayoutValueKey: NSNumber(value: identifiers.layout)])
         switch create(properties) {
         case nil: return nil
         case let device?:
+            deviceID = device.deviceID
             release = device.exclude()
-            let live = Host(device: device, delegate: Delegate(layout))
-            host = Mutex((live, [], true, nil))
-            await device.activate(delegate: live.delegate)
+            reports = Delegate(layout)
+            host = Mutex((device: device, isAccepting: true))
+            await device.activate(delegate: reports)
         }
-        do throws(DeviceError) { try DeviceError.checkCancellation() } catch {
-            let cleanup = await Result { () async throws(DeviceError) in try await finish() }
-            throw error.adding([cleanup.failure])
-        }
+        do throws(DeviceError) { try DeviceError.checkCancellation() } catch { throw error.adding([await DeviceError.failure(of: finish)]) }
     }
 
     // --- [OUTPUT]
 
     public func send(_ changes: [KeyboardReport.Change], at time: SuspendingClock.Instant) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
         try await turns.withLock { () async throws(DeviceError) in
-            let (active, initial) = host.withLock { host in (host.isAccepting ? host.live : nil, host.held) }
-            let live = try DeviceError.require(active, or: .cancelled)
-            let steps = try changes.map { change throws(DeviceError) in
-                let (key, isDown) =
-                    switch change {
-                    case .pressed(let key): (key.canonical, true)
-                    case .released(let key): (key.canonical, false)
-                    }
-                let page = try DeviceError.require(usages.contains(key) ? layout.pages[key.page] : nil, or: .unsupportedReport)
-                return (page: page, key: key, isDown: isDown)
-            }
-            var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
-            var held = initial
-            do throws(DeviceError) {
-                try await steps.async.forEach { step async throws(DeviceError) in
-                    _ = step.isDown ? held.update(with: step.key) : held.remove(step.key)
-                    let report = step.page.report(holding: held)
-                    try DeviceError.checkCancellation()
-                    try DeviceError.require(host.withLock { $0.isAccepting }, .cancelled)
-                    let result = await live.device.submit(report, recording: live.delegate, at: time)
-                    results.append((step.page.id, result))
-                    try result.get()
-                }
-                try DeviceError.require(results.count == steps.count, .cancelled)
-                host.withLock { $0.held = held }
-            } catch {
-                host.withLock { host in host.isAccepting = host.isAccepting && results.isEmpty }
-                try DeviceError.require(!results.isEmpty, error)
-            }
-            return results
+            let device = try DeviceError.require(host.withLock { current in current?.isAccepting == true ? current?.device : nil }, or: .cancelled)
+            let steps = try changes.map(reports.layout.change)
+            return steps.isEmpty ? [] : try await send(steps, on: device, at: time)
         }
+    }
+
+    private func send(
+        _ steps: [VirtualKeyboardLayout.Change], on device: isolated any Device, at time: SuspendingClock.Instant
+    ) async throws(DeviceError) -> [(id: HIDReportID, result: Result<Void, DeviceError>)] {
+        var results: [(id: HIDReportID, result: Result<Void, DeviceError>)] = []
+        results.reserveCapacity(steps.count)
+        do throws(DeviceError) {
+            for step in steps {
+                try DeviceError.require(host.withLock { $0 != nil && !Task.isCancelled }, .cancelled)
+                try await results.append((step.id, device.submit(reports.report(for: step), recording: reports, at: time)))
+                try results.last?.result.get()
+            }
+        } catch where !results.isEmpty { host.withLock { state -> Void in state?.isAccepting = false } }
+        return results
     }
 
     // --- [LEDS]
 
-    public func capsLockChanges() async -> AsyncStream<Bool> {
-        let delegate = host.withLock { host in host.live?.delegate }
-        return await delegate?.capsLockChanges() ?? AsyncStream { continuation in continuation.finish() }
-    }
+    public func capsLockChanges() async -> AsyncStream<Bool> { await reports.capsLockChanges() }
 
     // --- [SHUTDOWN]
 
     public func finish() async throws(DeviceError) {
-        let closing = host.withLock { host in
-            host.isAccepting = false
-            host.closing = host.closing ?? close()
-            return host.closing
+        switch await withTaskCancellationShield(operation: neutralize) {
+        case nil: try await completion.wait().get()
+        case let result?:
+            release()
+            completion.resolve(with: result)
+            try result.get()
         }
-        try await closing?.value.get()
     }
 
-    private func close() -> Task<Result<Void, DeviceError>, Never> {
-        Task {
-            defer { release() }
-            return await Result { () async throws(DeviceError) in
-                let live = try await turns.withLock { () async throws(DeviceError) in try DeviceError.require(host.withLock { $0.live.take() }, or: .closed) }
-                try await neutralize(live)
+    private func neutralize() async -> Result<Void, DeviceError>? {
+        switch host.withLock({ $0.take() }) {
+        case nil: return nil
+        case let current?:
+            return await Result { () async throws(DeviceError) -> Void in
+                defer { await reports.finish() }
+                let pending = try await turns.withLock { () async throws(DeviceError) in reports.unsettled }
+                let failures = await Array(pending.async.map { [reports] report in await current.device.submit(report, recording: reports, at: .now).failure })
+                try DeviceError(failures)?.raise()
             }
         }
-    }
-
-    private func neutralize(_ live: Host) async throws(DeviceError) {
-        let results = await Array(live.delegate.unsettled.async.map { report in await live.device.submit(report, recording: live.delegate, at: .now) })
-        await live.delegate.finish()
-        _ = try results.mapCollectingErrors { result throws(DeviceError) in try result.get() }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VirtualKeyboard.Device {
-    fileprivate func submit(_ report: HIDReport, recording delegate: VirtualKeyboard.Delegate, at time: SuspendingClock.Instant) async -> Result<Void, DeviceError> {
+    fileprivate func submit(_ report: HIDReport, recording reports: VirtualKeyboard.Delegate, at time: SuspendingClock.Instant) async -> Result<Void, DeviceError> {
         let result = await Result { try await dispatchInputReport(data: report.wireBytes, timestamp: time) }.mapError(DeviceError.init(classifying:))
-        delegate.record(report, isAccepted: result.failure == nil)
+        reports.record(report, isAccepted: result.failure == nil)
         return result
     }
 }
 
-extension HIDVirtualDevice: VirtualKeyboard.Device { nonisolated func exclude() -> @Sendable () -> Void { HIDDiscovery.exclude(deviceReference).cancel } }
+extension HIDVirtualDevice: VirtualKeyboard.Device {
+    nonisolated var deviceID: UInt64 { deviceReference.deviceID }
+    nonisolated func exclude() -> @Sendable () -> Void { HIDDiscovery.exclude(deviceReference).cancel }
+}

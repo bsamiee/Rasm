@@ -6,7 +6,7 @@ public import Foundation
 
 extension HIDPP {
     public struct Onboard: FeatureReading {
-        public enum Mode: UInt8, Sendable {
+        public enum Mode: UInt8, CaseIterable, Sendable {
             case onboard = 1
             case host = 2
         }
@@ -18,6 +18,7 @@ extension HIDPP {
 
             public var enabled: Bool { status != 0 }
             public var index: UInt8? { sector & 0xFF == 0 ? nil : UInt8(truncatingIfNeeded: sector) }
+            fileprivate var selectableIndex: UInt8? { enabled && sector <= UInt8.max ? index : nil }
         }
 
         public let reading: Reading
@@ -38,6 +39,13 @@ extension HIDPP {
         public var mechanicalLayout: UInt8 { reading[9] }
         public var mode: Mode? { Mode(rawValue: modeByte) }
         public var index: UInt8? { rawSelection.first == 0 ? rawSelection.dropFirst().first.flatMap { try? selection($0).index } : nil }
+
+        public var selectableProfiles: [UInt8] {
+            switch entries {
+            case .success(let rows) where mode == .onboard && !isFactory: rows.grouped(by: \.index).values.compactMap { $0.count == 1 ? $0.first?.selectableIndex : nil }.sorted()
+            default: []
+            }
+        }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.onboard() }
 
@@ -168,12 +176,12 @@ extension HIDPP.Device {
 
     public func selectProfile(_ index: UInt8, expecting state: HIDPP.Onboard, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<HIDPP.Onboard, UInt8> {
         let entry = try state.selection(index)
-        try DeviceError.require(!state.isFactory && entry.sector == UInt16(index) && entry.enabled, .unsupportedReport)
+        try DeviceError.require(!state.isFactory && entry.selectableIndex == index, .unsupportedReport)
+        try DeviceError.require(state.mode == .onboard, .unsupportedRoute)
         return try await connection.edit(index, of: target, expecting: state, until: deadline) { live, _ throws(DeviceError) in
             let current = try live.selection(index)
-            let isSame = state.revision == live.revision && state.rawSelection == live.rawSelection && state.modeByte == live.modeByte && state.isFactory == live.isFactory
-            try DeviceError.require(isSame && current == entry, .conflict)
-            try DeviceError.require(live.mode == .onboard, .unsupportedRoute)
+            let isSame = state.revision == live.revision && state.rawSelection == live.rawSelection && state.mode == live.mode
+            try DeviceError.require(isSame && !live.isFactory && current == entry, .conflict)
             return live.index == index ? [] : [live.reading.feature.write(3, [0, index, 0], fields: [.profile])]
         }
     }

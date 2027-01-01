@@ -1,5 +1,7 @@
+internal import Concurrency
 internal import Containers
 internal import CoreGraphics
+private import Dispatch
 public import EffectsLayout
 internal import Encoding
 public import Foundation
@@ -53,7 +55,7 @@ internal import Synchronization
     }
 
     public struct Snapshot: Sendable {
-        fileprivate let record: simulation_recording
+        public let record: simulation_recording
         fileprivate let textures: [(any MTLTexture)?]
 
         public var time: Double { record.seconds }
@@ -77,6 +79,14 @@ internal import Synchronization
 
         public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) { _ = try Self.transfer(self, file: file, queue: queue, library: library) }
 
+        @concurrent public static func open(_ file: URL, using renderer: Renderer, library: URL? = nil) async throws(RenderingError) -> Self {
+            try await withTaskExecutorPreference(DispatchQueue.global()) { () throws(RenderingError) in try open(file, on: renderer.offscreenRing().commandQueue, library: library) }
+        }
+
+        @concurrent public func keep(at file: URL, using renderer: Renderer, library: URL? = nil) async throws(RenderingError) {
+            try await withTaskExecutorPreference(DispatchQueue.global()) { () throws(RenderingError) in try keep(at: file, on: renderer.offscreenRing().commandQueue, library: library) }
+        }
+
         static func textures(in slots: [AnyObject?]) throws(RenderingError) -> [(any MTLTexture)?] {
             try slots.enumerated().map { index, slot throws(RenderingError) in
                 try slot.map { object throws(RenderingError) in
@@ -86,36 +96,59 @@ internal import Synchronization
         }
 
         private static func transfer(_ held: Self?, file: URL, queue: any MTL4CommandQueue, library: URL?) throws(RenderingError) -> Self {
+            try RenderingError.checkCancellation()
+            try RenderingError.require(file.isFileURL && library?.isFileURL != false, .parameters)
+            try RenderingError.require(held?.textures.allSatisfy { texture in texture == nil || texture?.device === queue.device } != false, .sameDevice)
             let transfer = "simulation_recording_transfer"
             let verifier = "simulation_interface_verify"
             let resolved = try unsafe NativeLibrary.resolve(transfer, as: simulation_recording_transfer_function.self, in: library?.path(percentEncoded: false), for: .simulation, keepLoaded: true)
             let call = try unsafe RenderingError.require(resolved, or: .functionNotFound([transfer]))
-            defer { unsafe withExtendedLifetime((call.library, held, queue)) {} }
+            defer { unsafe extendLifetime((call.library, held, queue)) }
             let verify = try unsafe RenderingError.require(call.library.function(verifier, as: simulation_interface_verifier.self), or: .functionNotFound([verifier]))
             let status = verify(interfaceDigestForSimulationLayout)
             try RenderingError.require(status == .done, .operationFailed(status, nil))
             var record = held?.record ?? simulation_recording()
             func opaque(_ texture: (any MTLTexture)?) -> UnsafeMutableRawPointer? { unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() } }
-            let empty = unsafe [UnsafeMutableRawPointer?](repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
-            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map(opaque) ?? empty
-            try unsafe RenderingError.settling { error in file.path(percentEncoded: false).withCString { path in unsafe call.function(queue, path, &record, &slots, held == nil ? 1 : 0, error) } }
+            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map(opaque) ?? .init(repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
+            try RenderingError.checkCancellation()
+            let outcome = Result { () throws(RenderingError) in
+                try unsafe RenderingError.settling { error in
+                    unsafe file.withUnsafeFileSystemRepresentation { path in unsafe path.map { path in unsafe call.function(queue, path, &record, &slots, held == nil ? 1 : 0, error) } ?? .failed }
+                }
+            }
+            let objects = unsafe held == nil ? slots.map { slot in unsafe slot.map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() } } : []
+            try outcome.get()
             switch held {
             case let written?: return written
             case nil:
-                let objects = unsafe slots.map { slot in unsafe slot.map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() } }
-                return Self(record: record, textures: try textures(in: objects))
+                try RenderingError.checkCancellation()
+                let textures = try textures(in: objects)
+                try RenderingError.require(textures.allSatisfy { texture in texture == nil || texture?.device === queue.device }, .sameDevice)
+                return Self(record: record, textures: textures)
             }
         }
     }
 
     public final class Recording: Sendable {
-        private let result = Mutex<Snapshot?>(nil)
+        private final class Capture: Sendable {
+            let result = Deferred<Snapshot, RenderingError>()
 
-        fileprivate init(_ captured: Snapshot, in graph: inout PassGraph) { graph.onCompletion { [self] in result.withLock { $0 = captured } } }
+            deinit { result.resolve(with: .failure(.cancelled)) }
+        }
+
+        private let result: Deferred<Snapshot, RenderingError>
+
+        fileprivate init(_ captured: Snapshot, activity: FluidActivity?, in graph: inout PassGraph) {
+            let capture = Capture()
+            result = capture.result
+            graph.onCompletion { capture.result.resolve(with: activity?.blocks?.map { _ in captured } ?? .success(captured)) }
+        }
+
+        public var snapshot: Snapshot? { result.result?.success }
 
         public func snapshot(after ticket: GPUSubmission) async throws(RenderingError) -> Snapshot {
             _ = try await ticket.completion()
-            return try RenderingError.require(result.withLock(\.self), or: .cancelled)
+            return try RenderingError.require(result.result, or: .refused(.init(.missing, at: "snapshot", stating: "The recording has not finished on the supplied submission"))).get()
         }
     }
 
@@ -154,30 +187,44 @@ internal import Synchronization
         let share: Double
         let played: simulation_play_time
         let earlier: FluidDesign?
+        let activity: FluidActivity?
+
+        func blends(_ role: simulation_fluid_role) -> Bool {
+            switch role {
+            case .picture, .air, .walls: false
+            case .velocity, .motion, .vorticity: share < 1 || played.rate != 1
+            default: share < 1
+            }
+        }
+
+        func blend(
+            _ role: simulation_fluid_role, from states: (before: any MTLTexture, after: any MTLTexture), writing output: (any MTLTexture)? = nil, making results: Set<simulation_blend_role> = []
+        ) throws(RenderingError) -> Pass.Plan {
+            let velocity = try stream.textures(of: simulation_fluid_role.velocity, at: last)
+            let faces = stream.states(of: simulation_fluid_role.faces, at: last.index)
+            let earlier = self.earlier ?? design
+            let shift = unsafe earlier.volume(of: .temperature).volume.offset - design.volume(of: .temperature).volume.offset
+            let scale = unsafe design.volume(of: .pressure).volume.scale
+            let gain = unsafe scale > 0 ? earlier.volume(of: .pressure).volume.scale / scale : 0
+            let blend = simulation_fluid_blend(
+                domain: grid.domain, cells: grid.counts, refinement: UInt32(design.setup.refinement), role: role, interval: Float(last.seconds), share: Float(share), rate: Float(played.rate),
+                rebased: shift, pressure: gain)
+            let inputs: [simulation_blend_role: Pass.Plan.Resource?] = [
+                .before: .texture(states.before), .after: .texture(states.after), .forward: .texture(velocity.before), .backward: .texture(velocity.after), .earlier_faces: faces.before,
+                .later_faces: faces.current
+            ]
+            return Pass.Plan(unsafe simulation_fluid_blend_plan, blend, reading: inputs, writing: output.map { [.result: .texture($0)] } ?? [:], making: results, library: EffectLibrary.planLibrary)
+        }
 
         func texture(_ role: simulation_fluid_role, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
             let states = try stream.textures(of: role, at: last)
-            let moving = role == .velocity || role == .motion || role == .vorticity
             func blended() throws(RenderingError) -> any MTLTexture {
-                let velocity = try stream.textures(of: simulation_fluid_role.velocity, at: last)
-                let faces = stream.states(of: simulation_fluid_role.faces, at: last.index)
-                let earlier = self.earlier ?? design
-                let shift = unsafe earlier.volume(of: .temperature).volume.offset - design.volume(of: .temperature).volume.offset
-                let scale = unsafe design.volume(of: .pressure).volume.scale
-                let gain = unsafe scale > 0 ? earlier.volume(of: .pressure).volume.scale / scale : 0
-                let blend = simulation_fluid_blend(
-                    domain: grid.domain, cells: grid.counts, refinement: UInt32(design.setup.refinement), role: role, interval: Float(last.seconds), share: Float(share), rate: Float(played.rate),
-                    rebased: shift, pressure: gain)
-                let inputs: [simulation_blend_role: Pass.Plan.Resource?] = [
-                    .before: .texture(states.before), .after: .texture(states.after), .forward: .texture(velocity.before), .backward: .texture(velocity.after), .earlier_faces: faces.before,
-                    .later_faces: faces.current
-                ]
-                let cells = SIMD3(states.after.width, states.after.height, states.after.depth)
-                let target = try graph.texture(.volume(states.after.pixelFormat, of: cells))
-                try graph.encode(Pass.Plan(unsafe simulation_fluid_blend_plan, blend, reading: inputs, writing: [.result: .texture(target)], library: .bundle(EffectLibrary.bundle)))
+                let current = states.after
+                let target = try graph.texture(.volume(current.pixelFormat, of: SIMD3(current.width, current.height, current.depth)))
+                try graph.encode(blend(role, from: states, writing: target))
                 return target
             }
-            return share < 1 || (moving && played.rate != 1) ? try blended() : states.after
+            return try blends(role) ? blended() : states.after
         }
     }
 
@@ -259,22 +306,34 @@ internal import Synchronization
 
     public func snapshot(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Recording {
         let flown = try flown(from: textures, in: frame, into: &graph)
-        let step = flown.last.seconds / Double(max(1, steps))
+        let step = flown.last.seconds / Double(steps)
         let record = unsafe simulation_recording(
             domain: flown.grid.domain, seconds: flown.played.time, temperature: flown.design.volume(of: .temperature).volume.offset,
             density: step > 0 ? flown.design.volume(of: .pressure).volume.scale * Float(step) : air.density, step: step, heat: flown.design.volume(of: .heat).volume.scale)
+        let planar = flown.grid.cells.z == 1 && flown.blends(.motion)
+        let motion = try planar ? graph.encode(flown.blend(.motion, from: flown.stream.textures(of: simulation_fluid_role.motion, at: flown.last), making: [.result, .picture])) : nil
         let grids = try (0..<simulation_fluid_role.measures.rawValue).map { index throws(RenderingError) -> (any MTLTexture)? in
-            let held = simulation_fluid_role(rawValue: index).flatMap { role in flown.stream.states(of: role, at: flown.last.index).current?.texture.map { texture in (role, texture) } }
-            return try held.map { role, current throws(RenderingError) in
-                let source = try role == .air || role == .walls || role == .picture ? current : flown.texture(role, into: &graph)
-                let descriptor = MTLTextureDescriptor.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth))
-                descriptor.textureType = source.textureType
-                let target = try source.device.texture(descriptor)
-                try graph.encode(.copy(from: source, to: target))
-                return target
+            try RenderingError.checkCancellation()
+            return try simulation_fluid_role(rawValue: index).flatMap { role throws(RenderingError) in
+                let pair = flown.stream.states(of: role, at: flown.last.index)
+                return try pair.current?.texture.map { source throws(RenderingError) in
+                    switch (role, motion) {
+                    case (.motion, let motion?): return try RenderingError.require(motion[simulation_blend_role.result]?.texture, or: .unavailable(.plan))
+                    case (.picture, let motion?): return try RenderingError.require(motion[simulation_blend_role.picture]?.texture, or: .unavailable(.plan))
+                    case _ where flown.blends(role):
+                        let result = try graph.encode(flown.blend(role, from: (pair.before?.texture ?? source, source), making: [.result]))
+                        return try RenderingError.require(result[simulation_blend_role.result]?.texture, or: .unavailable(.plan))
+                    default: break
+                    }
+                    let descriptor = MTLTextureDescriptor.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth))
+                    descriptor.textureType = source.textureType
+                    let target = try source.device.texture(descriptor)
+                    try graph.encode(.copy(from: source, to: target))
+                    return target
+                }
             }
         }
-        return Recording(Snapshot(record: record, textures: grids), in: &graph)
+        return Recording(Snapshot(record: record, textures: grids), activity: flown.activity, in: &graph)
     }
 
     // --- [DRAWING]
@@ -342,22 +401,30 @@ internal import Synchronization
             into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = try sleep > 0 ? Pass.Plan.Stream() : allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }
-                return (stream: stream, designs: SubmittedValue<[Int: FluidDesign]>([:]), activity: FluidActivity())
+                return (stream: stream, designs: SubmittedValue<[Int: (design: FluidDesign, activity: FluidActivity)]>([:]))
             },
             step: { state, step, graph throws(RenderingError) in
-                let shown = frame.context.looped(step)
-                state.designs.keep(steady.at(shown), at: step.index, in: &graph)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
-                let moving = try laid.isEmpty ? steady : design(laying: laid)
-                var design = moving.at(shown)
-                design.awake = state.activity.awake(before: step)
-                let measures = try sleep > 0 && shown.seconds > 0 ? design.measure(step, into: &graph, keeping: state.activity) : nil
-                return [.plan(try design.plan(on: state.stream, showing: graph.commandQueue.device, measures: measures))]
+                switch SolverReader.current?.action {
+                case .seek?: return []
+                case .start?, .advance?, nil:
+                    let shown = frame.context.looped(step)
+                    let moving = try laid.isEmpty ? steady : design(laying: laid)
+                    var design = moving.at(shown)
+                    let prior = state.designs.value(in: graph)[step.index - 1]?.activity
+                    let activity = FluidActivity()
+                    design.awake = try prior?.awake(before: step) ?? []
+                    let measures = try shown.seconds > 0 ? design.measure(step, into: &graph, keeping: activity, after: prior) : nil
+                    state.designs.keep((steady.at(shown), activity), at: step.index, in: &graph)
+                    return [.plan(try design.plan(on: state.stream, showing: graph.commandQueue.device, measures: measures))]
+                }
             })
         let designs = run.state.designs.value(in: graph)
+        let current = designs[run.last.index]
+        try current?.activity.blocks?.failure?.raise()
         return Flown(
-            grid: grid, design: designs[run.last.index] ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream.recorded(in: graph), last: run.last, share: run.share, played: played,
-            earlier: designs[run.last.index - 1])
+            grid: grid, design: current?.design ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream.recorded(in: graph), last: run.last, share: run.share, played: played,
+            earlier: designs[run.last.index - 1]?.design, activity: current?.activity)
     }
 }
 
@@ -377,13 +444,20 @@ extension Fluid {
 }
 
 final class FluidActivity: Sendable {
-    private let held = Mutex<(step: SimulationStep, awake: [UInt32])?>(nil)
+    private let held = Mutex<(step: SimulationStep, blocks: Result<[UInt32], RenderingError>?)?>(nil)
 
-    func awake(before step: SimulationStep) -> [UInt32] { held.withLock { held in held.flatMap { held in step.follows(held.step) ? held.awake : nil } ?? [] } }
+    fileprivate var blocks: Result<[UInt32], RenderingError>? { held.withLock { $0?.blocks } }
 
-    func expect(_ step: SimulationStep) { held.withLock { held in held = (step, []) } }
+    func awake(before step: SimulationStep) throws(RenderingError) -> [UInt32] {
+        let blocks = held.withLock { reading in reading.flatMap { reading in step.follows(reading.step) ? reading.blocks : nil } }
+        return try blocks?.get() ?? []
+    }
 
-    func answer(_ step: SimulationStep, with awake: @autoclosure () -> [UInt32]) { held.withLock { held in held = held?.step == step ? (step, awake()) : held } }
+    func expect(_ step: SimulationStep) { held.withLock { $0 = (step, nil) } }
+
+    func answer(_ step: SimulationStep, with awake: [UInt32]) { answer(step, with: .success(awake)) }
+
+    func answer(_ step: SimulationStep, with blocks: Result<[UInt32], RenderingError>) { held.withLock { held in held = held?.step == step ? (step, blocks) : held } }
 }
 
 private struct FluidDesign: @unsafe RecordOverRows, Sendable {
@@ -409,14 +483,23 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
         return design
     }
 
-    func measure(_ step: SimulationStep, into graph: inout PassGraph, keeping activity: FluidActivity) throws(RenderingError) -> any MTLBuffer {
+    func measure(_ step: SimulationStep, into graph: inout PassGraph, keeping activity: FluidActivity, after prior: FluidActivity?) throws(RenderingError) -> any MTLBuffer {
         let side = Int(simulation_block_side)
         let blocks = (cells &+ (side - 1)) / side
         let readings = Int(simulation_measure_count)
-        let count = readings + blocks.x * blocks.y * blocks.z
+        let count = readings + (setup.sleep > 0 ? blocks.x * blocks.y * blocks.z : 0)
         let buffer = try graph.commandQueue.device.buffer(of: UInt32.self, count: count, options: .storageModeShared)
-        graph.onSubmission(of: activity) { activity.expect(step) }
-        graph.onCompletion { activity.answer(step, with: (try? unsafe buffer.rows(of: UInt32.self, offset: readings * MemoryLayout<UInt32>.stride, count: count - readings)) ?? []) }
+        activity.expect(step)
+        graph.onCompletion {
+            let answer = Result { () throws(RenderingError) -> [UInt32] in
+                _ = try prior?.awake(before: step)
+                return try unsafe buffer.withRows(of: UInt32.self, count: count) { words throws(RenderingError) in
+                    try RenderingError.require((0..<readings).allSatisfy { index in Float(bitPattern: words[index]).isFinite }, .operationFailed(.diverged, nil))
+                    return words.extracting(droppingFirst: readings).withUnsafeBufferPointer { buffer in unsafe Array(buffer) }
+                }
+            }
+            activity.answer(step, with: answer)
+        }
         return buffer
     }
 

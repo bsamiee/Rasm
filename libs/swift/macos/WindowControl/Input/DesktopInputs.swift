@@ -24,30 +24,74 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct DesktopInputs {
-    struct Opening: Equatable {
-        let tap: UUID
-        let revision: UInt64
+    @MainActor final class Console {
+        var awake = true
+        var active = true
+        private var suspended = false
+        private var availability: LoginSession.Availability?
+
+        nonisolated init() {}
+
+        var available: Bool { availability == .available }
+        var secured: Bool { !available || CGEventSource.isSecureInputEnabled }
+
+        func setSuspended(_ suspended: Bool, for hotkeys: HotkeyRegistrar?) -> [SystemShortcut: GlobalHotKey.Availability] {
+            self.suspended = suspended
+            hotkeys?.setSuspended(suspended || !available)
+            return hotkeys?.registrationAvailability ?? [:]
+        }
+
+        func revoke(_ router: EventTapRouter?, hotkeys: HotkeyRegistrar?) {
+            availability = nil
+            router?.setCondition(.onConsole, isMet: false)
+            hotkeys?.setSuspended(true)
+        }
+
+        func refresh(_ router: EventTapRouter, hotkeys: HotkeyRegistrar, logger: Logging.Logger, stop: Deferred<WindowController.Shutdown, Never>) -> Bool {
+            let reading = Result { () throws(DesktopError) -> LoginSession.Availability in awake && active ? try LoginSession.currentAvailability() : .notOnConsole }
+            switch reading {
+            case .failure(let error): logger.warning("Could not read the login session", error: error)
+            case .success: ()
+            }
+            let next = reading.success ?? .notOnConsole
+            switch next {
+            case _ where stop.isResolved || Task.isCancelled || availability == next: return false
+            case .available:
+                router.update { $0.secureInputActive = true }
+                router.setCondition(.onConsole, isMet: true)
+                hotkeys.setSuspended(suspended)
+            case .displayAsleep, .notOnConsole, .screenLocked: revoke(router, hotkeys: hotkeys)
+            }
+            availability = next
+            return true
+        }
     }
 
     var registrar: HotkeyRegistrar?
-    var tap: EventTapRouter?
-    var multitouch: MultitouchRecognizer?
-    var keyboards: DeviceWatch?
+    fileprivate var devices: (tap: EventTapRouter, multitouch: MultitouchRecognizer, keyboards: DeviceWatch)?
+    var tap: EventTapRouter? { devices?.tap }
+    var multitouch: MultitouchRecognizer? { devices?.multitouch }
     var layouts: [KeyboardLayout]? { didSet { shortcuts = nil } }
     private var shortcuts: (bindings: [SystemWindowCommand: KeyChord], resolved: OrderedDictionary<SystemShortcut, SystemWindowCommand>)?
     var registrations: [SystemShortcut: GlobalHotKey.Availability] = [:]
     var shortcutError: WindowControlError?
     var tapError: WindowControlError?
-    private var trackpadError: WindowControlError?
+    fileprivate var trackpadError: WindowControlError?
     var drags = DragConfirmation()
-    var isInstalled = false
-    var isOnConsole = true
-    let recovery = Broadcast<Duration>()
-    private var requested: EventTapPolicy?
-    private var revision: UInt64 = 0
+    fileprivate var isInstalled = false
+    fileprivate let console = Console()
+    fileprivate let recovery = Broadcast<Duration>()
+    fileprivate var revision: UInt64 = 0
 
-    var awaitsTap: Bool { tap?.isRunning != true || requested != nil }
-    var opening: Opening? { tap.flatMap { tap in isInstalled && tap.isAdmitted ? Opening(tap: tap.id, revision: revision) : nil } }
+    fileprivate var needsBindings: Bool { shortcutError != nil || registrations.values.contains(.cancelled) }
+    fileprivate var needsRegistration: Bool {
+        registrations.values.contains { status in
+            switch status {
+            case .unavailable, .sharingConflict, .unmapped: true
+            default: false
+            }
+        }
+    }
 
     func availability(of shortcuts: BindingStore<SystemShortcut>) -> DesktopInputAvailability {
         let permissions: [Permission] = [.accessibility, .listenEvent, .screenCapture]
@@ -57,52 +101,24 @@ struct DesktopInputs {
     }
 
     mutating func project(_ state: DesktopState) {
-        let configuration = state.settings.overlays.switcher
-        let bindings = configuration.commandShortcuts
-        let resolved = shortcuts.flatMap { cached in cached.bindings == bindings ? cached.resolved : nil } ?? configuration.switcherShortcuts(on: layouts ?? [])
-        shortcuts = (bindings, resolved)
-        tap?.project(state, shortcuts: resolved)
-    }
-
-    mutating func request(_ policy: EventTapPolicy) {
-        requested = policy
-        recovery.yield(policy.recoveryDelay)
-    }
-
-    mutating func renewOpening() { revision &+= 1 }
-
-    mutating func startTap(secureInputActive: Bool) throws(WindowControlError) {
-        let opens = awaitsTap
-        do throws(WindowControlError) {
-            try tap?.start(policy: requested, secureInputActive: secureInputActive)
-            (requested, tapError) = (nil, opens ? nil : tapError)
-            revision &+= opens ? 1 : 0
-        } catch {
-            tapError = error
-            throw error
+        switch tap {
+        case let tap?:
+            let configuration = state.settings.overlays.switcher
+            let bindings = configuration.commandShortcuts
+            let resolved = shortcuts.flatMap { cached in cached.bindings == bindings ? cached.resolved : nil } ?? configuration.switcherShortcuts(on: layouts ?? [])
+            shortcuts = (bindings, resolved)
+            tap.project(state, shortcuts: resolved)
+        case nil: ()
         }
     }
 
-    mutating func refreshDevices(policy: MultitouchPolicy? = nil) throws(WindowControlError) {
-        let devices = isInstalled ? multitouch : nil
-        do throws(WindowControlError) {
-            switch policy {
-            case let policy?: try devices?.configure(policy)
-            case nil: try devices?.start()
-            }
-            trackpadError = nil
-        } catch {
-            trackpadError = error
-            throw error
+    mutating func refreshDevices(_ policy: MultitouchPolicy) -> WindowControlError? {
+        switch multitouch {
+        case let coordinator? where isInstalled:
+            trackpadError = WindowControlError.failure { () throws(WindowControlError) in try coordinator.configure(policy) }
+            return trackpadError
+        default: return nil
         }
-    }
-
-    mutating func stop() {
-        renewOpening()
-        (isInstalled, keyboards) = (false, nil)
-        tap.take()?.stop()
-        multitouch.take()?.stop()
-        recovery.finish()
     }
 }
 
@@ -110,16 +126,15 @@ struct DesktopInputs {
 
 extension WindowController {
     func observeDesktop() async throws(WindowControlError) {
-        unsafe AppDependencyManager.shared.add { [weak self] () async throws(any Error) -> WindowController in
-            try await self?.ready?.value()
-            return try WindowControlError.require(self?.stop.isResolved == false ? self : nil, or: .windowServer(.notOpen))
+        try requireOpen()
+        unsafe AppDependencyManager.shared.add { [weak self, ready, stop] () async throws(any Error) -> WindowController in
+            try await ready?.value()
+            try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
+            return try WindowControlError.require(self, or: .windowServer(.notOpen))
         }
-        let events = Broadcast<InputEvent>()
-        let hotkeys = await HotkeyRegistrar(broadcast: events, journal: stateDirectory.map(Self.systemOverrides), recovery: recovery, clock: clock)
-        inputs.registrar = hotkeys
         let session = try await withDesktop { () async throws(WindowControlError) in try await liveSession() }
         let watch = try WindowControlError.catching { try WindowSubscription(session.connection.notifications(for: Set(WindowServerNotification.allCases))) }
-        let (activeSpaces, trigger) = AsyncStream<Void>.makeStream()
+        let (activeSpaces, trigger) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         observer.windows = watch
         defer {
             observer.end(watch)
@@ -127,51 +142,76 @@ extension WindowController {
         }
         let topology = try WindowControlError.catching { try DisplayTopology.changes(on: session.connection, including: activeSpaces) }
         let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.layoutChanges.map(DesktopEvent.keyboardLayoutChanged))
-        let console = Result(catching: { () throws(DesktopError) in try LoginSession.systemEvents() })
-        let accessibility = Result(catching: { () throws(PrivacyError) in try Permission.observe([.accessibility], requiringAll: true).changes })
         let keyboards = await UserKeyMappings.discovery()
         defer { keyboards.cancel() }
         let trackpads = await MultitouchDevice.discovery()
         defer { trackpads.cancel() }
         let (keyboardWatch, trackpadWatch) = (DeviceWatch(keyboards), DeviceWatch(trackpads))
         let refresh: @Sendable () async -> DeviceRefreshPolicy = { await self.state.settings.input.deviceRefresh }
-        let missing = await access(to: .accessibility)
-        try WindowControlError.checkCancellation()
-        inputs.isOnConsole = LoginSession.isOnConsole != false
+        try WindowControlError.require(current(watch: watch.id), .cancelled)
+        let permissions = [Permission.accessibility, .listenEvent].filter(requesting.contains)
+        let denied = permissions.isEmpty ? [] : await Permission.request(permissions)
+        denied.forEach { error in logger.warning("\(error)") }
+        try WindowControlError.require(current(watch: watch.id), .cancelled)
+        let events = Broadcast<InputEvent>()
+        let hotkeys = await HotkeyRegistrar(broadcast: events, journal: stateDirectory.map(Self.systemOverrides), recovery: recovery, clock: clock)
+        try WindowControlError.require(current(watch: watch.id), .cancelled)
+        let capacity = state.settings.input.eventBufferCapacity
         let router = EventTapRouter(
-            broadcast: events, policy: state.settings.input.eventTap, context: TapContext(missionControlActive: state.isMissionControlActive, desktop: .init(state)),
-            acceptsHeldKeys: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, clock: clock,
+            broadcast: events, policy: state.settings.input.eventTap, context: TapContext(secureInputActive: true, missionControlActive: state.isMissionControlActive, desktop: .init(state)),
+            inputFilters: inputFilters, capacity: capacity, acceptsHeldKeys: { [weak hotkeys] in GlobalHotKey.acceptsInput && hotkeys?.acceptsInput == true }, clock: clock,
             raise: { [weak self] request async throws(WindowControlError) in try await self?.raise(request) ?? false })
-        router.setCondition(.onConsole, isMet: inputs.isOnConsole)
-        router.setCondition(.accessible, isMet: missing == nil)
+        router.setCondition(.onConsole, isMet: false)
+        router.setCondition(.accessible, isMet: false)
         let coordinator = MultitouchRecognizer(
             client: .live { [weak self] origin in await self?.confirmsRegion(of: origin) == true }, watch: trackpadWatch, policy: state.settings.input.multitouch, broadcast: events,
-            projection: router.desktop.projection, sendersChanged: { [weak router] senders in router?.update { context in context.gestureSenders = senders } },
-            terminated: { [weak router] gesture in router?.recordAppGesture(gesture) })
+            projection: router.desktop.projection, observeContacts: observeContacts, capacity: capacity,
+            sendersChanged: { [weak router] senders in router?.update { context in context.gestureSenders = senders } }, terminated: { [weak router] gesture in router?.recordAppGesture(gesture) })
         router.connect(coordinator)
-        (inputs.tap, inputs.multitouch, inputs.keyboards) = (router, coordinator, keyboardWatch)
-        let capacity = state.settings.input.eventBufferCapacity
-        let missed: @Sendable (Int) -> Void = { [logger] count in
-            coordinator.interrupt()
-            logger.warning("Missed \(count) desktop events. Cancelling the interrupted interaction.")
+        inputs.devices = (router, coordinator, keyboardWatch)
+        let workspace = NSWorkspace.shared.notificationCenter
+        let (refreshes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let console = inputs.console
+        let sleep = workspace.addObserver(of: NSWorkspace.self, for: .willSleep) { [weak router, weak hotkeys] _ in
+            console.awake = false
+            console.revoke(router, hotkeys: hotkeys)
+            signal.yield()
         }
-        let controls = events.stream(bufferingNewest: capacity) { event in DesktopEvent.input(event).coalescingKey }.desktopEvents(onDrop: missed, mapping: DesktopEvent.input)
+        let wake = workspace.addObserver(of: NSWorkspace.self, for: .didWake) { _ in
+            console.awake = true
+            signal.yield()
+        }
+        let resign = workspace.addObserver(of: NSWorkspace.self, for: .sessionDidResignActive) { [weak router, weak hotkeys] _ in
+            console.active = false
+            console.revoke(router, hotkeys: hotkeys)
+            signal.yield()
+        }
+        let resume = workspace.addObserver(of: NSWorkspace.self, for: .sessionDidBecomeActive) { _ in
+            console.active = true
+            signal.yield()
+        }
+        let buffered = events.stream(bufferingNewest: capacity) { event in DesktopEvent.input(event).coalescingKey }
+        let controls = buffered.prefix { [stop] _ in !Task.isCancelled && !stop.isResolved }.desktopEvents(
+            onDrop: { [weak router, logger] count in
+                router?.interrupt()
+                logger.warning("Missed \(count) desktop events. Cancelling the interrupted interaction.")
+            }, mapping: DesktopEvent.input)
         let moves = router.pointerMoves.stream(bufferingPolicy: .bufferingNewest(1)).map(DesktopEvent.input)
         let local = merge(merge(controls, moves), feedback.stream(), host)
         let (native, notices) = AsyncStream<DesktopEvent>.makeStream()
         let socket = state.settings.socket
         let failure = await withTaskGroup(of: WindowControlError?.self) { group in
-            group.addTask {
-                await watch.retries.forEach { _ in await self.retryWindowWatch(in: session, watch: watch.id) }
+            group.addTask { [stop] in
+                await watch.retries.prefix { _ in !stop.isResolved && !Task.isCancelled }.forEach { _ in await self.retryWindowWatch(in: session, watch: watch.id) }
                 return nil
             }
-            group.addTask {
+            group.addTask { [stop] in
                 defer { notices.finish() }
                 return await WindowControlError.failure { () async throws(WindowControlError) in
                     try await WindowControlError.catching {
-                        try await watch.events.forEach { change in
+                        try await watch.events.prefix { _ in !Task.isCancelled && !stop.isResolved }.forEach { change in
                             session.wallpaper.invalidate(for: change, on: session.connection)
-                            await self.receiveInputCondition(change, watch: watch.id)
+                            await self.receiveInputCondition(change, watch: watch.id, refreshing: signal)
                             switch change {
                             case .activeSpaceChanged: trigger.yield()
                             default: notices.yield(.windowServer(change))
@@ -180,170 +220,208 @@ extension WindowController {
                     }
                 }
             }
-            group.addTask {
+            group.addTask { [stop] in
                 await WindowControlError.failure { () async throws(WindowControlError) in
-                    try await self.installInputs(observing: trackpadWatch)
+                    try await self.installInputs(hotkeys, observing: trackpadWatch, watch: watch.id)
                     let events = merge(native, topology.map(DesktopEvent.init), local).coalesced(by: \.coalescingKey, limit: capacity).cancelOnGracefulShutdown()
-                    await events.forEach { event in await self.receive(event, from: session, watch: watch.id) }
+                    await events.prefix { _ in !stop.isResolved && !Task.isCancelled }.forEach { event in await self.receive(event, from: session, watch: watch.id) }
                 }
             }
-            group.addTask {
-                await self.follow("trackpads") { () async throws(any Error) in
-                    defer { coordinator.stop() }
-                    try await trackpadWatch.follow(clock: self.clock, policy: refresh, applying: { change in coordinator.devicesChanged(change) }, refreshing: { await self.refreshTrackpads() })
+            async let _: Void = follow("trackpads") { () async throws(any Error) in
+                defer { coordinator.stop() }
+                try await trackpadWatch.follow(clock: self.clock, policy: refresh, applying: { change in coordinator.devicesChanged(change) }, refreshing: { await self.refreshTrackpads() })
+            }
+            async let _: Void = follow("keyboards") { () async throws(any Error) in
+                try await keyboardWatch.follow(
+                    clock: self.clock, policy: refresh, applying: { change in await self.keyboardChanged(change, for: hotkeys) }, refreshing: { await self.refreshKeyboards() })
+            }
+            async let _: Void = follow("the login session") { () async throws(any Error) in
+                try await LoginSession.systemEvents().prefix { _ in !Task.isCancelled && !self.stop.isResolved }.forEach { _ in signal.yield() }
+            }
+            async let _: Void = monitorInputs(refreshingOn: refreshes)
+            switch stateDirectory {
+            case let directory? where socket.enabled:
+                group.addTask { [logger] in
+                    await WindowControlError.failure { () async throws(WindowControlError) in
+                        try await self.serve(at: directory.appending("window-control.sock"), socket, onDrop: { error in logger.warning("\(error)") })
+                    }
                 }
+            default: ()
             }
-            group.addTask {
-                await self.follow("keyboards") { () async throws(any Error) in
-                    try await keyboardWatch.follow(
-                        clock: self.clock, policy: refresh, applying: { change in await self.keyboardChanged(change, for: hotkeys) },
-                        refreshing: {
-                            await self.remapHyperKey()
-                            return true
-                        })
-                }
+            let first = await withTaskCancellationHandler {
+                await group.next()
+            } onCancel: { [stop] in
+                stop.resolve(.ended)
+                router.setCondition(.onConsole, isMet: false)
             }
-            group.addTask {
-                await self.monitorEventTap()
-                return nil
-            }
-            group.addTask {
-                await self.follow("the login session") { () async throws(any Error) in
-                    let events = try console.get()
-                    await self.updateConsole()
-                    await events.forEach { _ in await self.updateConsole() }
-                }
-            }
-            group.addTask {
-                await self.follow("Accessibility") { () async throws(any Error) in
-                    try await accessibility.get().forEach { statuses in await self.admitEventTap(where: .accessible, isMet: statuses[.accessibility] == .granted) }
-                }
-            }
-            group.addTask { await self.serve(socket) }
-            let first = await group.next()
-            observer.end(watch)
+            stop.resolve(.ended)
+            stopInputs()
             group.cancelAll()
+            workspace.removeObserver(sleep)
+            workspace.removeObserver(wake)
+            workspace.removeObserver(resign)
+            workspace.removeObserver(resume)
+            signal.finish()
+            observer.end(watch)
+            await console.revoke(router, hotkeys: hotkeys)
             var failures = [first.flatMap(\.self)]
             while let failure = await group.next() { failures.append(failure == .cancelled ? nil : failure) }
             return WindowControlError(failures)
         }
+        await withTaskCancellationShield {
+            await router.finish()
+            await coordinator.finish()
+        }
         try failure?.raise()
     }
 
-    private func follow(_ subject: String, _ observation: @Sendable () async throws(any Error) -> Void) async -> WindowControlError? {
-        do { try await observation() } catch where Task.isCancelled { return nil } catch { logger.warning("Stopped observing \(subject)", error: error) }
-        do { try await Task.waitForCancellation() } catch { return nil }
+    private func follow(_ subject: String, _ observation: @Sendable () async throws(any Error) -> Void) async {
+        do { try await observation() } catch where Task.isCancelled { return } catch { logger.warning("Stopped observing \(subject)", error: error) }
     }
 
-    private func serve(_ socket: WindowSettings.Socket) async -> WindowControlError? {
-        switch (socket.enabled, stateDirectory) {
-        case (true, let directory?):
-            await WindowControlError.failure { [logger] () async throws(WindowControlError) in
-                try await serve(at: directory.appending("window-control.sock"), socket, onDrop: { error in logger.warning("\(error)") })
-            }
-        case (_, _): await follow("requests") {}
-        }
-    }
+    // --- [INSTALLATION] ----------------------------------------------------------------
 
-    // --- [INSTALLATION]
+    func stopInputs() {
+        let devices = inputs.devices.take()
+        inputs.isInstalled = false
+        devices?.tap.stop()
+        devices?.multitouch.stop()
+        inputs.recovery.finish()
+    }
 
     public func setShortcutsSuspended(_ suspended: Bool) async {
-        await observe {
-            await inputs.registrar?.setSuspended(suspended)
-            inputs.registrations = await inputs.registrar?.registrationAvailability ?? [:]
+        await observe { () async throws(WindowControlError) in
+            let registrations = await inputs.console.setSuspended(suspended, for: inputs.registrar)
+            try requireOpen()
+            inputs.registrations = registrations
             inputs.tap?.cancelSwitcher()
         }
     }
 
     func configureHotKeys(_ settings: WindowSettings, compensating: Bool = false) async throws(WindowControlError) -> BindingStore<SystemShortcut>? {
-        do throws(WindowControlError) {
-            let evidence = inputs.keyboards?.evidence()
-            let shortcuts = try await inputs.registrar?.configure(
-                bindings: settings.bindings, input: settings.input, eventTap: inputs.tap, layouts: inputs.layouts, onConsole: inputs.isOnConsole, compensating: compensating,
-                whileCurrent: { evidence?() ?? true })
-            (inputs.shortcutError, inputs.registrations) = await (nil, inputs.registrar?.registrationAvailability ?? [:])
-            return shortcuts
-        } catch {
-            inputs.shortcutError = error
-            throw error
+        switch inputs.registrar {
+        case nil: return nil
+        case let hotkeys?:
+            let evidence = inputs.devices?.keyboards.evidence()
+            let configure = { @MainActor [tap = inputs.tap, layouts = inputs.layouts, console = inputs.console, stop] () throws(WindowControlError) in
+                try WindowControlError.checkCancellation()
+                try WindowControlError.require(!stop.isResolved, .windowServer(.notOpen))
+                let bindings = try hotkeys.configure(
+                    bindings: settings.bindings, input: settings.input, eventTap: tap, layouts: layouts, onConsole: console.available, compensating: compensating,
+                    whileCurrent: { !stop.isResolved && evidence?() != false })
+                return (bindings, hotkeys.registrationAvailability)
+            }
+            do throws(WindowControlError) {
+                let (bindings, registrations) = try await configure()
+                try WindowControlError.require(!stop.isResolved && inputs.registrar === hotkeys, .windowServer(.notOpen))
+                (inputs.shortcutError, inputs.registrations) = (nil, registrations)
+                return bindings
+            } catch {
+                inputs.shortcutError = error
+                throw error
+            }
         }
     }
 
-    private func installInputs(observing trackpads: DeviceWatch) async throws(WindowControlError) {
+    private func installInputs(_ hotkeys: HotkeyRegistrar, observing trackpads: DeviceWatch, watch: UUID) async throws(WindowControlError) {
         await trackpads.caughtUp()
-        await inputs.keyboards?.caughtUp()
-        try WindowControlError.checkCancellation()
+        await inputs.devices?.keyboards.caughtUp()
+        let router = try WindowControlError.require(inputs.tap, or: .cancelled)
         let layouts = await KeyboardLayout.layouts()
+        _ = await inputs.console.refresh(router, hotkeys: hotkeys, logger: logger, stop: stop)
         try await withDesktop { () async throws(WindowControlError) in
-            inputs.layouts = layouts
-            do throws(WindowControlError) { state.bindings = try await configureHotKeys(state.settings) ?? state.bindings } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
-            inputs.project(state)
-            await access(to: .listenEvent)
-            try WindowControlError.checkCancellation()
+            try WindowControlError.require(current(watch: watch), .cancelled)
+            (inputs.registrar, inputs.layouts) = (hotkeys, layouts)
+            do throws(WindowControlError) {
+                let bindings = try await configureHotKeys(state.settings)
+                try WindowControlError.require(current(watch: watch), .cancelled)
+                state.bindings = bindings ?? state.bindings
+            } catch where !current(watch: watch) { throw .cancelled } catch {
+                logger.warning("Desktop shortcuts unavailable", error: error)
+                inputs.project(state)
+            }
             inputs.isInstalled = true
-            await configureEventTap(state.settings.input.eventTap)
-            refreshTrackpads(policy: state.settings.input.multitouch)
         }
+        await openEventTap()
+        try WindowControlError.require(current(watch: watch), .cancelled)
+        await refreshTrackpads()
     }
 
-    @discardableResult private func access(to permission: Permission) async -> PrivacyError? {
-        let missing = requesting.contains(permission) ? await Permission.request([permission]).first : permission.missing
-        do throws(PrivacyError) { try missing?.raise() } catch { logger.warning("\(error)") }
-        return missing
-    }
+    // --- [EVENT_TAP] -------------------------------------------------------------------
 
-    // --- [EVENT_TAP]
-
-    @discardableResult func configureEventTap(_ policy: EventTapPolicy) async -> WindowControlError? {
-        inputs.request(policy)
+    func configureEventTap() async -> WindowControlError? {
+        inputs.recovery.yield(state.settings.input.eventTap.recoveryDelay)
         return await openEventTap()
     }
 
     @discardableResult private func openEventTap() async -> WindowControlError? {
-        inputs.renewOpening()
-        let opening = inputs.opening
-        return openEventTap(opening, secureInputActive: await CGEventSource.isSecureInputEnabled)
-    }
-
-    private func openEventTap(_ opening: DesktopInputs.Opening?, secureInputActive isSecured: Bool) -> WindowControlError? {
-        switch opening {
-        case let opening? where opening == inputs.opening && !stop.isResolved && !Task.isCancelled:
-            do throws(WindowControlError) { try inputs.startTap(secureInputActive: isSecured) } catch {
-                logger.warning("Desktop event tap could not adopt the requested settings", error: error)
-                return error
+        switch inputs.tap {
+        case let router? where inputs.isInstalled && !stop.isResolved && !Task.isCancelled:
+            inputs.revision &+= 1
+            let opening = (router.id, inputs.revision)
+            let secured = await inputs.console.secured
+            switch inputs.tap {
+            case let tap? where opening == (tap.id, inputs.revision) && !stop.isResolved && !Task.isCancelled:
+                let previous = inputs.tapError
+                let running = tap.isRunning
+                let failure = WindowControlError.failure { () throws(WindowControlError) in try tap.start(policy: state.settings.input.eventTap, secureInputActive: secured) }
+                switch failure {
+                case let error?:
+                    inputs.tapError = error
+                    logger.warning("Desktop event tap could not adopt the requested settings", error: error)
+                case nil where tap.isRunning:
+                    switch previous {
+                    case .eventTapCutOff? where running: ()
+                    case .some, nil: inputs.tapError = nil
+                    }
+                case nil: ()
+                }
+                return failure
+            default: return nil
             }
-            return nil
-        case .some, nil: return nil
+        default: return nil
         }
     }
 
-    private func admitEventTap(where condition: TapCondition, isMet: Bool) async {
-        inputs.tap?.setCondition(condition, isMet: isMet)
-        await openEventTap()
+    private func monitorInputs(refreshingOn changes: AsyncStream<Void>) async {
+        let intervals = inputs.recovery.stream(initial: [state.settings.input.eventTap.recoveryDelay], bufferingPolicy: .bufferingNewest(1))
+        let ticks = intervals.removeDuplicates().flatMapLatest { [clock] delay in AsyncTimerSequence(interval: delay, clock: clock) }
+        let refreshes = merge(changes, ticks.map { _ in () })
+        do throws(PrivacyError) {
+            let readings = try Permission.observe([.accessibility], requiringAll: true, refreshingOn: refreshes).changes
+            await readings.prefix { [stop] _ in !stop.isResolved && !Task.isCancelled }.forEach { statuses in await refreshInputs(statuses[.accessibility]) }
+        } catch {
+            logger.warning("Stopped observing Accessibility", error: error)
+            await chain(CollectionOfOne(()).async, refreshes).prefix { [stop] _ in !stop.isResolved && !Task.isCancelled }.forEach { _ in await refreshInputs(Permission.accessibility.status()) }
+        }
     }
 
-    private func monitorEventTap() async {
-        let intervals = inputs.recovery.stream(initial: [state.settings.input.eventTap.recoveryDelay], bufferingPolicy: .bufferingNewest(1))
-        await intervals.flatMapLatest { [clock] delay in AsyncTimerSequence(interval: delay, clock: clock) }.forEach { _ in
-            await updateConsole()
-            let recovers = inputs.isInstalled && inputs.awaitsTap
-            await admitEventTap(where: .accessible, isMet: Permission.accessibility.status() == .granted)
-            switch (recovers, inputs.awaitsTap, inputs.tapError) {
-            case (true, false, nil):
-                await GlobalHotKey.retryUnavailable()
-                logger.info("Restored desktop event tap")
+    private func refreshInputs(_ accessibility: Permission.Status?) async {
+        inputs.tap?.setCondition(.accessible, isMet: accessibility == .granted)
+        switch (inputs.tap, inputs.registrar) {
+        case (let router?, let hotkeys?) where inputs.isInstalled:
+            let changed = await inputs.console.refresh(router, hotkeys: hotkeys, logger: logger, stop: stop)
+            await openEventTap()
+            switch inputs.devices {
+            case .some where changed || inputs.needsBindings: await refreshKeyboards()
+            case .some where inputs.needsRegistration && !stop.isResolved && !Task.isCancelled: await GlobalHotKey.retryUnavailable()
             default: ()
             }
+            switch inputs.trackpadError {
+            case .some: await refreshTrackpads()
+            case nil: ()
+            }
+        default: ()
         }
     }
 
-    private func receiveInputCondition(_ change: WindowServerEvent, watch: UUID) async {
+    private func receiveInputCondition(_ change: WindowServerEvent, watch: UUID, refreshing signal: AsyncStream<Void>.Continuation) async {
         let isCurrent = current(watch: watch)
         switch change {
-        case .secureInputChanged(let enabled) where isCurrent:
-            inputs.renewOpening()
-            inputs.tap?.update { context in context.secureInputActive = enabled }
-            _ = openEventTap(inputs.awaitsTap ? inputs.opening : nil, secureInputActive: enabled)
+        case .secureInputChanged(true) where isCurrent:
+            inputs.revision &+= 1
+            inputs.tap?.update { context in context.secureInputActive = true }
+        case .secureInputChanged(false) where isCurrent: signal.yield()
         case .missionControlChanged(let active) where isCurrent: inputs.tap?.update { context in context.missionControlActive = active }
         case .window(let id, .moved) where isCurrent: await hud.followBorder(of: id)
         default: ()
@@ -353,14 +431,14 @@ extension WindowController {
     private func raise(_ request: EventTapRouter.Raise) async throws(WindowControlError) -> Bool {
         try await withDesktop { () async throws(WindowControlError) -> Bool in
             let tap = inputs.tap
-            let isPending: @Sendable () -> Bool = { tap?.remaining(for: request) != nil }
+            let isPending: @Sendable () -> Bool = { [stop] in !stop.isResolved && !Task.isCancelled && tap?.remaining(for: request) != nil }
             let window = isPending() ? state.current(request.window) : nil
             let pointed = try window.flatMap { window throws(WindowControlError) -> WindowRecord? in try WindowControlError.catching { try session?.pointed(window, at: request.location) } }
             switch (window, session, pointed, tap?.remaining(for: request)) {
             case (let window?, let session?, let pointed?, let remaining?):
                 let (policy, isHandoff) = (state.policy, state.handsOffFocus(to: window))
                 try await WindowControlError.catching { try await session.focus(pointed, raises: true, isHandoff: isHandoff, under: policy, within: remaining, whileCurrent: isPending) }
-                return isPending() && !stop.isResolved && !Task.isCancelled && acceptFocus(of: window)
+                return isPending() && acceptFocus(of: window)
             default: return false
             }
         }
@@ -373,48 +451,60 @@ extension WindowController {
 
     func application(owning window: WindowSnapshot) -> RunningApplication? { window.pid == ownPID ? nil : window.process.flatMap { process in try? RunningApplication(process) } }
 
-    // --- [CONSOLE]
-
-    private func updateConsole() async {
-        switch LoginSession.isOnConsole != false {
-        case let current where current != inputs.isOnConsole && !stop.isResolved:
-            inputs.isOnConsole = current
-            await admitEventTap(where: .onConsole, isMet: current)
-            await remapHyperKey()
-        default: ()
-        }
-    }
-
-    // --- [KEYBOARDS]
+    // --- [KEYBOARDS] -------------------------------------------------------------------
 
     private func keyboardChanged(_ change: HIDDiscovery.Change, for hotkeys: HotkeyRegistrar) async {
         do throws(WindowControlError) {
             switch change {
-            case .removed: try await hotkeys.setKeyboardServicePresent(WindowControlError.catching { try UserKeyMappings.hasKeyboardService })
-            case .matched: ()
+            case .removed where !Task.isCancelled && !stop.isResolved: try await hotkeys.setKeyboardServicePresent(WindowControlError.catching { try UserKeyMappings.hasKeyboardService })
+            case .matched, .removed: ()
             }
         } catch { logger.warning("Keyboard service loss remains unresolved", error: error) }
     }
 
-    private func remapHyperKey() async {
+    @discardableResult private func refreshKeyboards() async -> Bool {
         do throws(WindowControlError) {
-            try await withDesktop { () async throws(WindowControlError) in
-                let evidence = inputs.keyboards?.evidence()
-                let isCurrent: @Sendable () -> Bool = { evidence?() ?? false }
-                let hotkeys = inputs.isInstalled && isCurrent() ? inputs.registrar : nil
-                try await hotkeys?.setKeyboardServicePresent(WindowControlError.catching { try UserKeyMappings.hasKeyboardService })
-                try await hotkeys?.remap(state.settings.input.hyperKey, onConsole: inputs.isOnConsole, whileCurrent: isCurrent)
+            return try await withDesktop { () async throws(WindowControlError) in
+                switch (inputs.devices, inputs.registrar) {
+                case (let devices?, let hotkeys?) where inputs.isInstalled:
+                    let evidence = devices.keyboards.evidence()
+                    let isCurrent: @Sendable () -> Bool = { [stop] in !stop.isResolved && !Task.isCancelled && evidence() }
+                    let bindings = inputs.needsBindings
+                    let remap = { @MainActor [console = inputs.console, policy = state.settings.input.hyperKey] () throws(WindowControlError) in
+                        try WindowControlError.require(isCurrent(), .cancelled)
+                        try hotkeys.setKeyboardServicePresent(WindowControlError.catching { try UserKeyMappings.hasKeyboardService })
+                        switch policy {
+                        case _ where bindings && console.available: ()
+                        default: try hotkeys.remap(policy, onConsole: console.available, whileCurrent: isCurrent)
+                        }
+                    }
+                    try await remap()
+                    try requireOpen()
+                    let shortcuts = bindings ? try await configureHotKeys(state.settings) : nil
+                    switch shortcuts {
+                    case let shortcuts? where isCurrent(): state.bindings = shortcuts
+                    default: ()
+                    }
+                    return isCurrent()
+                default: return false
+                }
             }
-        } catch .cancelled {} catch { logger.warning("The hyper key could not follow the keyboards or the login session", error: error) }
+        } catch where Task.isCancelled || stop.isResolved { return true } catch {
+            inputs.shortcutError = error
+            logger.warning("Desktop shortcuts could not follow the keyboards or the login session", error: error)
+            return false
+        }
     }
 
-    // --- [TRACKPADS]
+    // --- [TRACKPADS] -------------------------------------------------------------------
 
-    @discardableResult private func refreshTrackpads(policy: MultitouchPolicy? = nil) -> Bool {
+    @discardableResult private func refreshTrackpads() async -> Bool {
         do throws(WindowControlError) {
-            try inputs.refreshDevices(policy: policy)
-            return true
-        } catch {
+            return try await withDesktop { () async throws(WindowControlError) in
+                try inputs.refreshDevices(state.settings.input.multitouch)?.raise()
+                return inputs.isInstalled
+            }
+        } catch where Task.isCancelled || stop.isResolved { return true } catch {
             logger.warning("Trackpads could not be opened", error: error)
             return false
         }
@@ -423,13 +513,14 @@ extension WindowController {
     private func confirmsRegion(of origin: TrackpadGestureEvent.Origin) async -> Bool {
         do throws(WindowControlError) {
             switch origin.region {
+            case _ where !inputs.isInstalled || stop.isResolved || Task.isCancelled: return false
             case .anywhere: return true
             case .titlebar(let height):
                 let record = try WindowControlError.catching { try session?.connection.window(at: origin.location, reading: []) }
                 return record.map { record in record.acceptsPointerInput && origin.target?.matches(record) == true && (0...max(0, height)).contains(origin.location.y - record.bounds.minY) } == true
             case .titleElement:
                 let titled = try await hit(at: origin.location)?.titled
-                return titled.flatMap { window in origin.target.map(window.matches) } == true
+                return !stop.isResolved && !Task.isCancelled && titled.flatMap { window in origin.target.map(window.matches) } == true
             }
         } catch {
             logger.warning("Could not resolve the trackpad gesture region", error: error)
@@ -437,7 +528,7 @@ extension WindowController {
         }
     }
 
-    // --- [DRAG_TARGETS]
+    // --- [DRAG_TARGETS] ----------------------------------------------------------------
 
     func refreshDragTargets() throws(WindowControlError) {
         let input = state.settings.input

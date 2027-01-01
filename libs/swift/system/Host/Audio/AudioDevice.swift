@@ -5,7 +5,7 @@ internal import Encoding
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AudioDevice: Equatable, Identifiable, Sendable {
-    public enum Route: CaseIterable, Hashable, Sendable {
+    public enum Route: CaseIterable, Codable, Hashable, Sendable {
         case input
         case output
         case soundEffects
@@ -57,47 +57,63 @@ public struct AudioDevice: Equatable, Identifiable, Sendable {
     }
 
     public let objectID: UInt32
+    public internal(set) var classID: UInt32 = kAudioDeviceClassID
     public let uid: String
     public let name: String
     public let modelUID: String
     public let transportType: UInt32
     public let isAlive: Bool
     public let isHidden: Bool
-    public let controls: Result<[Control], HostError>
+    public internal(set) var controls: Result<[Control], HostError> = .success([])
 
     let channelCounts: [AudioHardwareDirection: Result<Int, HostError>]
     let eligibility: [Route: Result<Bool, HostError>]
+    var generation: UInt64 = 0
 
     public var id: String { uid }
 }
 
 extension AudioDevice {
-    init(_ objectID: AudioObjectID, controls: Result<[Control], HostError>) throws(any Error) {
+    static func channels(_ buffers: [AudioBuffer]) -> Int { unsafe buffers.reduce(0) { count, buffer in unsafe count + Int(buffer.mNumberChannels) } }
+
+    init(_ objectID: AudioObjectID) throws(any Error) {
         func attempt<Value>(_ read: () throws(any Error) -> Value) -> Result<Value, HostError> { Result { () throws(HostError) in try HostQuery.audioDevices.readAudio(read) } }
-        func channels(_ buffers: [AudioBuffer]) -> Int { unsafe buffers.reduce(0) { count, buffer in unsafe count + Int(buffer.mNumberChannels) } }
         let device = AudioHardwareDevice(id: objectID)
         try self.init(
-            objectID: objectID, uid: device.uid, name: device.name, modelUID: device.modelUID, transportType: device.transportType, isAlive: device.isAlive, isHidden: device.isHidden,
-            controls: controls, channelCounts: [.input: attempt { try unsafe channels(device.inputStreamConfiguration) }, .output: attempt { try unsafe channels(device.outputStreamConfiguration) }],
+            objectID: objectID, classID: device.classID, uid: device.uid, name: device.name, modelUID: device.modelUID, transportType: device.transportType, isAlive: device.isAlive,
+            isHidden: device.isHidden,
+            channelCounts: [.input: attempt { try unsafe Self.channels(device.inputStreamConfiguration) }, .output: attempt { try unsafe Self.channels(device.outputStreamConfiguration) }],
             eligibility: [
                 .input: attempt { try device.canBeDefaultInputDevice }, .output: attempt { try device.canBeDefaultOutputDevice }, .soundEffects: attempt { try device.canBeDefaultSoundEffectsDevice }
             ])
     }
 
-    var target: AudioSystem.Target { AudioSystem.Target(uid: uid, objectID: objectID) }
+    var target: AudioSystem.Target { AudioSystem.Target(uid: uid, objectID: objectID, generation: generation) }
+
+    public init(uid: String) throws(HostError) { self = try AudioSystem.shared.device(uid: uid) }
 
     // --- [READINGS]
 
     public static var all: [Self] { get throws(HostError) { try AudioSystem.shared.allDevices() } }
 
+    fileprivate var hasFailures: Bool {
+        channelCounts.values.contains { $0.failure != nil } || eligibility.values.contains { $0.failure != nil } || controls.failure != nil
+            || controls.success?.contains { control in
+                control.volume?.failure != nil || control.volumeDecibelRange?.failure != nil || control.isMuted?.failure != nil || control.canSetVolume?.failure != nil
+                    || control.canSetMute?.failure != nil
+            } == true
+    }
+
     public static func changes() -> some AsyncSequence<Result<[Self], HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: .devices) { system throws(HostError) in try system.allDevices() }
+        AudioSystem.shared.observations(of: .devices, failed: { $0.contains(where: \.hasFailures) }, { system throws(HostError) in try system.allDevices() })
     }
 
     public func channelCount(in direction: AudioHardwareDirection) -> Result<Int, HostError> { channelCounts[direction] ?? .failure(.unsupported(.audioDevices)) }
 
+    public func isUsable(in direction: AudioHardwareDirection) -> Result<Bool, HostError> { isAlive ? channelCount(in: direction).map { $0 > 0 } : .success(false) }
+
     public func canBeDefault(for route: Route) -> Result<Bool, HostError> {
-        channelCount(in: route.direction).flatMap { count in isAlive && !isHidden && count > 0 ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
+        isHidden ? .success(false) : isUsable(in: route.direction).flatMap { usable in usable ? eligibility[route] ?? .failure(.unsupported(.audioRoute(route))) : .success(false) }
     }
 
     // --- [REQUESTS]
@@ -112,13 +128,15 @@ extension AudioDevice {
     }
 
     public static func setInputMuted(_ muted: Bool) async throws(HostError) -> Bool { try await AudioSystem.shared.set(.muted(muted), .input, on: .route(.input)).word != 0 }
+
+    public static func toggleInputMute() async throws(HostError) -> Bool { try await AudioSystem.shared.toggleInputMute() }
 }
 
 extension AudioDevice.Route {
     public var current: AudioDevice? { get throws(HostError) { try AudioSystem.shared.current(self) } }
 
     public func changes() -> some AsyncSequence<Result<AudioDevice?, HostError>, Never> & Sendable {
-        AudioSystem.shared.observations(of: address) { system throws(HostError) in try system.current(self) }
+        AudioSystem.shared.observations(of: address, failed: { $0?.hasFailures == true }, { system throws(HostError) in try system.current(self) })
     }
 
     public func select(uid: String, until deadline: ContinuousClock.Instant) async throws(HostError) -> AudioDevice {

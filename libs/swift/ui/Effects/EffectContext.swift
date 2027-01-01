@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Color
 internal import ColorUI
 public import Containers
@@ -22,6 +23,8 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
     public let rawValue: UInt8
 
     public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    func read(_ pointer: SurfaceInteraction) -> SurfaceInteraction { contains(pointer.isPressed || pointer.press > 0 ? .drag : .hover) ? pointer : .idle }
 }
 
 public struct EffectContext: Editable, Equatable, Sendable {
@@ -35,7 +38,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
         init(sRGB: SIMD4<Float>, headroom: Float? = nil) { self.init(sRGB, in: .sRGB, headroom: headroom) }
         init(displayP3: SIMD4<Float>) { self.init(displayP3, in: .displayP3) }
-        init(_ color: Color.ResolvedHDR) { self.init(sRGB: SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity), headroom: color.headroom) }
+        init(_ color: Color.ResolvedHDR) { self.init(sRGB: color.linearRGBA, headroom: color.headroom) }
 
         init(_ color: PerceptualColor) {
             self.init(sRGB: color.linearRGBA(.sRGB), displayP3: color.linearRGBA(.displayP3), rec2020: color.linearRGBA(.rec2020), headroom: color.headroom.map(Float.init))
@@ -51,10 +54,7 @@ public struct EffectContext: Editable, Equatable, Sendable {
             self.init(sRGB: light(.sRGB), displayP3: light(.displayP3), rec2020: light(.rec2020), headroom: headroom)
         }
 
-        var color: Color {
-            let resolved = Color.Resolved(colorSpace: .sRGBLinear, red: sRGB.x, green: sRGB.y, blue: sRGB.z, opacity: sRGB.w)
-            return Color(Color.ResolvedHDR(resolved, headroom: headroom))
-        }
+        var color: Color { Color(Color.ResolvedHDR(linearRGBA: sRGB, headroom: headroom)) }
 
         var opaque: Self { withAlpha(1) }
 
@@ -96,20 +96,12 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     private final class ThemeColors: Sendable, Equatable {
         let theme: ThemeUniforms
-        private let resolved = Mutex<[SolvedColorScheme.Role: ResolvedColor]>([:])
+        private let resolved = Mutex(BoundedCache<SolvedColorScheme.Role, ResolvedColor>())
 
         init(_ theme: ThemeUniforms) { self.theme = theme }
 
         subscript(role: SolvedColorScheme.Role) -> ResolvedColor {
-            resolved.withLock { colors in
-                switch colors[role] {
-                case let color?: return color
-                case nil:
-                    let color = theme.overrides[role].map(ResolvedColor.init(displayP3:)) ?? ResolvedColor(theme.colors[role] ?? .clear)
-                    colors[role] = color
-                    return color
-                }
-            }
+            resolved.value(forKey: role) { theme.overrides[role].map(ResolvedColor.init(displayP3:)) ?? ResolvedColor(theme.colors[role] ?? .clear) }
         }
 
         static func == (lhs: ThemeColors, rhs: ThemeColors) -> Bool { lhs === rhs || lhs.theme == rhs.theme }
@@ -203,25 +195,30 @@ public struct EffectContext: Editable, Equatable, Sendable {
     func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     func read(by drivers: EffectDriver) -> Self {
-        with { read in (read.time, read.interaction, read.frameTiming) = (drivers.contains(.clock) ? time : 0, drivers.isDisjoint(with: [.hover, .drag]) ? .idle : interaction, nil) }
+        with { read in
+            read.time = drivers.contains(.clock) ? time : 0
+            read.interaction = drivers.read(interaction)
+            read.frameTiming = nil
+        }
     }
 
     // --- [TIME]
 
-    private var repeated: Double? { loop.flatMap { seconds in seconds > 0 ? seconds : nil } }
+    private var repeated: Double? { loop.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
     private var moment: Double { time - (overlap ?? 0) }
 
     public func looped(_ time: Double) -> Double {
         let shown = time - (overlap ?? 0)
-        return repeated.map { seconds in max(0, shown - seconds * (shown / seconds + 1e-6).rounded(.down)) } ?? shown
+        return repeated.map { seconds in
+            let turn = EffectClock.periods(through: shown, every: seconds)
+            let offset = abs(turn) < 2 / Double.ulpOfOne ? shown - seconds * turn : shown.truncatingRemainder(dividingBy: seconds)
+            return min(offset < 0 ? offset + seconds : offset, seconds.nextDown)
+        } ?? shown
     }
 
     public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
 
-    public func period(_ rate: Double) -> UInt32 {
-        let count = (moment * max(0, rate) + 1e-6).rounded(.down)
-        return Self.wrapped(count, every: round(of: rate)) ?? 0
-    }
+    public func period(_ rate: Double) -> UInt32 { Self.wrapped(EffectClock.periods(through: moment, at: max(0, rate)), every: round(of: rate)) ?? 0 }
 
     static func wrapped(_ count: Double, every interval: UInt32? = nil) -> UInt32? {
         let whole = interval.map(Double.init) ?? (Double(UInt32.max) + 1)
@@ -250,8 +247,17 @@ public struct EffectContext: Editable, Equatable, Sendable {
         try Self.$encodingColors.withValue(resolvedColors ?? [:]) { Result(catching: encode) }.get()
     }
 
-    func restricted(to colors: [EffectColor]) -> Self {
-        with { context in context.resolvedColors = resolvedColors.map { samples in Self.samples(in: [colors, lighting?.colors ?? []].joined()) { samples[$0] } } }
+    mutating func resolve(_ colors: @autoclosure () -> [EffectColor], in environment: EnvironmentValues?) {
+        resolvedColors =
+            environment.map { environment in Self.samples(in: colors(), startingWith: resolvedColors ?? [:]) { paint in ResolvedColor(paint.resolvedHDR(in: environment)) } } ?? resolvedColors
+    }
+
+    func restricted(to colors: @autoclosure () -> [EffectColor]) -> Self {
+        if let resolvedColors, !resolvedColors.isEmpty {
+            with { context in context.resolvedColors = Self.samples(in: [colors(), lighting?.colors ?? []].joined()) { resolvedColors[$0] } }
+        } else {
+            self
+        }
     }
 
     func resolved(_ color: Color) -> ResolvedColor {
@@ -268,19 +274,21 @@ public struct EffectContext: Editable, Equatable, Sendable {
     func luminance(of picture: any MTLTexture) -> SIMD3<Float> { working(for: picture).gamut.luminanceWeights }
     static func captured(_ color: Color) -> ResolvedColor? { encodingColors[color] ?? color.cgColor.flatMap(PerceptualColor.init(cgColor:)).map(ResolvedColor.init) }
 
-    private static func samples(in roots: some Sequence<EffectColor>, using sample: (Color) -> ResolvedColor?) -> [Color: ResolvedColor] {
-        var pending: [EffectColor] = roots.reversed()
-        var entries: [Color: ResolvedColor] = [:]
-        while let color = pending.popLast() {
-            switch color {
-            case .stated(let paint) where entries[paint] == nil: entries[paint] = sample(paint)
-            case .mixed(let first, let second, _):
-                pending.append(second)
-                pending.append(first)
-            case .faded(let base, _): pending.append(base)
-            case .stated, .light, .theme: break
+    private static func samples(in roots: some Sequence<EffectColor>, startingWith entries: [Color: ResolvedColor] = [:], using sample: (Color) -> ResolvedColor?) -> [Color: ResolvedColor] {
+        let paints = sequence(state: roots.reversed()) { pending in
+            pending.popLast().map { color -> Color? in
+                switch color {
+                case .stated(let paint): return paint
+                case .mixed(let first, let second, _):
+                    pending.append(second)
+                    pending.append(first)
+                case .faded(let base, _): pending.append(base)
+                case .light, .theme: break
+                }
+                return nil
             }
         }
-        return entries
+        let fresh: [(Color, ResolvedColor)] = paints.lazy.compacted().uniqued().compactMap { paint in entries[paint] == nil ? sample(paint).map { (paint, $0) } : nil }
+        return entries.merging(fresh) { first, _ in first }
     }
 }

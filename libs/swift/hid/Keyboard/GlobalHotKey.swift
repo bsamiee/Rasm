@@ -1,5 +1,7 @@
 internal import Algorithms
 internal import Concurrency
+private import DequeModule
+private import Encoding
 internal import MemberwiseInit
 internal import Synchronization
 
@@ -17,11 +19,11 @@ internal import Synchronization
             }
         }
 
-        fileprivate func shortcut(on layouts: [KeyboardLayout]) throws(KeyboardError) -> SystemShortcut {
+        fileprivate func shortcut(on layouts: [KeyboardLayout]) -> Result<SystemShortcut, KeyboardError> {
             switch self {
-            case .chord(let chord): try chord.shortcut(on: layouts)
-            case .shortcut(let shortcut) where shortcut.keyCode == Key.unmappedCode: throw .unmapped(shortcut.chord)
-            case .shortcut(let shortcut): shortcut
+            case .chord(let chord): Result { () throws(KeyboardError) in try chord.shortcut(on: layouts) }
+            case .shortcut(let shortcut) where shortcut.keyCode == Key.unmappedCode: .failure(.unmapped(shortcut.chord))
+            case .shortcut(let shortcut): .success(shortcut)
             }
         }
     }
@@ -73,49 +75,52 @@ internal import Synchronization
     @MainActor private final class EventQueue: AsyncSequence {
         struct Iterator: AsyncIteratorProtocol, ~Sendable {
             let queue: EventQueue
-            var batch: ArraySlice<Event> = []
 
-            mutating func next(isolation _: isolated (any Actor)?) async -> Event? {
-                batch = batch.isEmpty && !Task.isCancelled ? await queue.drain()[...] : batch
-                switch batch.popFirst() {
-                case _ where Task.isCancelled:
-                    await queue.cancel()
-                    return nil
-                case let event: return event
-                }
-            }
+            mutating func next(isolation _: isolated (any Actor)?) async -> Event? { await queue.next() }
         }
 
         var keys: [GlobalHotKey] = []
-        private var pending: [Event] = []
-        private var repeats: Set<Trigger> = []
+        private var pending = UniqueDeque<Event>()
+        private var head = 0
+        private var repeats: [Trigger: Int] = [:]
         private var waiting: Deferred<Void, Never>?
 
         isolated deinit { cancel() }
 
         nonisolated func makeAsyncIterator() -> Iterator { Iterator(queue: self) }
 
-        func cancel() { exchange(&keys, with: []).forEach { $0.cancel() } }
-
-        func append(_ event: Event) {
-            func enqueue() {
-                pending.append(event)
-                waiting.take()?.resolve()
-            }
-            switch event.phase {
-            case .repeated where !repeats.insert(event.trigger).inserted: break
-            case .released, .cancelled:
-                repeats.remove(event.trigger)
-                enqueue()
-            case .pressed, .repeated, .availability: enqueue()
-            }
+        func cancel() {
+            let released = exchange(&keys, with: [])
+            released.first?.dispatcher.cancel(released.compactMap { $0.detach() })
         }
 
-        private func drain() async -> [Event] {
+        func append(_ event: Event) {
+            switch event.phase {
+            case .repeated where repeats[event.trigger] != nil: return
+            case .repeated: repeats[event.trigger] = head &+ pending.count
+            case .released, .cancelled: repeats[event.trigger] = nil
+            case .pressed, .availability: break
+            }
+            pending.append(event)
+            waiting.take()?.resolve()
+        }
+
+        private func next() async -> Event? {
             waiting = pending.isEmpty && !keys.isEmpty ? Deferred() : nil
             _ = await waiting?.outcome()
-            repeats.removeAll(keepingCapacity: true)
-            return exchange(&pending, with: [])
+            switch pending.popFirst() {
+            case _ where Task.isCancelled:
+                cancel()
+                return nil
+            case let event?:
+                defer { head &+= 1 }
+                switch event.phase {
+                case .repeated where repeats[event.trigger] == head: repeats[event.trigger] = nil
+                default: break
+                }
+                return event
+            case nil: return nil
+            }
         }
     }
 
@@ -149,8 +154,15 @@ internal import Synchronization
 
     init(_ trigger: Trigger, options: Options = Options(), dispatcher: HotKeyDispatcher, handler: @escaping @MainActor @Sendable (Phase) -> Void) throws(KeyboardError) {
         (self.trigger, self.options, self.dispatcher, self.handler) = (trigger, options, dispatcher, handler)
-        followers = trigger.followsLayout ? dispatcher.follow(self) : nil
-        do throws(KeyboardError) { listener = try listen(to: trigger.shortcut(on: followers?.layouts ?? []), immediately: true) } catch .unmapped where followers != nil {}
+        defer { dispatcher.deliver() }
+        followers = trigger.followsLayout ? dispatcher.followLayouts() : nil
+        listener =
+            switch trigger.shortcut(on: followers?.layouts ?? []) {
+            case .success(let shortcut): try listen(to: shortcut, immediately: true)
+            case .failure(.unmapped) where followers != nil: nil
+            case .failure(let error): throw error
+            }
+        followers?.add(self)
     }
 
     isolated deinit { cancel() }
@@ -169,8 +181,14 @@ internal import Synchronization
 
     static func events(for triggers: some Sequence<Trigger>, options: Options = Options(), dispatcher: HotKeyDispatcher) throws(KeyboardError) -> some AsyncSequence<Event, Never> & Sendable {
         let queue = EventQueue()
-        queue.keys = try triggers.uniqued().map { trigger throws(KeyboardError) in
-            try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { [weak queue] phase in queue?.append(Event(trigger: trigger, phase: phase)) }
+        do throws(KeyboardError) {
+            try triggers.uniqued().forEach { trigger throws(KeyboardError) in
+                let key = try GlobalHotKey(trigger, options: options, dispatcher: dispatcher) { [weak queue] phase in queue?.append(Event(trigger: trigger, phase: phase)) }
+                queue.keys.append(key)
+            }
+        } catch {
+            queue.cancel()
+            throw error
         }
         return queue.singleReader()
     }
@@ -178,31 +196,36 @@ internal import Synchronization
     public static func retryUnavailable() { HotKeyDispatcher.shared.retryUnavailable() }
 
     public func cancel() {
-        withdraw(to: .cancelled)
-        followers = nil
+        switch detach() {
+        case let listener?: dispatcher.cancel([listener])
+        case nil: break
+        }
+    }
+
+    private func detach() -> HotKeyDispatcher.Listener? {
+        followers.take()?.remove(self)
+        absence = .cancelled
+        return listener.take()
     }
 
     private func listen(to shortcut: SystemShortcut, immediately: Bool) throws(KeyboardError) -> HotKeyDispatcher.Listener {
         try dispatcher.add(.init(shortcut: shortcut, options: options, handler: handler), immediately: immediately)
     }
 
-    private func withdraw(to next: Availability) {
-        absence = next
-        switch listener.take() {
-        case let former?: dispatcher.remove(former, retryingFollowers: next == .cancelled)
-        case nil: break
-        }
-    }
-
     // --- [LAYOUTS]
 
     static func move(_ keys: [GlobalHotKey], to layouts: [KeyboardLayout]) -> [(key: GlobalHotKey, former: Availability)] {
         let moves = keys.compactMap { key -> (key: GlobalHotKey, former: Availability, next: Result<SystemShortcut, KeyboardError>)? in
-            let next = Result { () throws(KeyboardError) in try key.trigger.shortcut(on: layouts) }
+            let next = key.trigger.shortcut(on: layouts)
             let isPlaced = key.availability == .cancelled || key.shortcut.map { shortcut in next == .success(shortcut) } == true
             return isPlaced ? nil : (key, key.availability, next)
         }
-        moves.forEach { key, _, _ in key.withdraw(to: .unmapped) }
+        moves.forEach { key, _, _ in
+            switch key.listener.take() {
+            case let listener?: key.dispatcher.remove(listener)
+            case nil: break
+            }
+        }
         return moves.map { key, former, next in
             do throws(KeyboardError) { key.listener = try key.listen(to: next.get(), immediately: false) } catch {
                 key.absence =
@@ -216,10 +239,5 @@ internal import Synchronization
         }
     }
 
-    func report(since former: Availability) {
-        switch availability {
-        case former, .cancelled: break
-        case let current: handler(.availability(current))
-        }
-    }
+    func report(_ state: Availability) { (availability == state ? handler : nil)?(.availability(state)) }
 }

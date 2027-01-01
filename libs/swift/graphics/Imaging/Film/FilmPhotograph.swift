@@ -19,7 +19,7 @@ public import ShadingLayout
             wear.hold(in: &holder)
         }
 
-        fileprivate func record(in arena: RecordArena) -> imaging_film_strip { unsafe imaging_film_strip(grain: .init(grain), reel: reel, damage: arena.list(damage), wear: wear.record(in: arena)) }
+        fileprivate func record(in arena: RecordArena) -> imaging_film_strip { unsafe imaging_film_strip(grain: .init(grain), reel: reel, damage: arena.stored(damage), wear: wear.record(in: arena)) }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Passage: RecordGroup, Sendable {
@@ -31,7 +31,7 @@ public import ShadingLayout
             wear.hold(in: &holder)
         }
 
-        fileprivate func record(in arena: RecordArena) -> imaging_film_passage { unsafe imaging_film_passage(gate: arena.list(gate), wear: wear.record(in: arena)) }
+        fileprivate func record(in arena: RecordArena) -> imaging_film_passage { unsafe imaging_film_passage(gate: arena.stored(gate), wear: wear.record(in: arena)) }
     }
 
     public var process: imaging_film_process = .tungsten
@@ -67,9 +67,10 @@ public import ShadingLayout
         holder.hold(&finish)
         camera.hold(in: &holder)
         print.hold(in: &holder)
-        var stated: imaging_film_gauge? = printGauge == imaging_film_gauge() ? nil : printGauge
-        holder.hold(&stated)
-        printGauge = stated ?? printGauge
+        switch printGauge.pitch {
+        case 0: break
+        default: holder.hold(&printGauge)
+        }
         taking.hold(in: &holder)
         showing.hold(in: &holder)
         holder.hold(&leaks)
@@ -87,16 +88,17 @@ public import ShadingLayout
 
     public func plan(
         size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [],
-        stream: Pass.Plan.Stream? = nil, after before: Double = .infinity
+        stream: Pass.Plan.Stream? = nil, after before: Double = .infinity,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: refusals(in: ()))
         let length = try RenderingError.require(UInt32(exactly: length), or: .unmet(.parameters))
-        let read = try pictures.resolved(beside: reading, writing: writing)
+        let read = try pictures.resolved(beside: reading, writing: writing, made: made)
         return unsafe Pass.Plan(imaging_film_plan, size: size, reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
             unsafe imaging_film_photograph(
                 process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling, length: length, ending: ending,
-                slowing: slowing, stop: arena.list(stop), burn: arena.list(burn), before: before, origin: origin, straight: straight ? 1 : 0, whole: shading_kernel_origin(x: frame.x, y: frame.y),
-                finish: finish, camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena), showing: showing.record(in: arena), leaks: arena.list(leaks),
+                slowing: slowing, stop: arena.stored(stop), burn: arena.stored(burn), before: before, origin: origin, straight: straight ? 1 : 0, whole: shading_kernel_origin(x: frame.x, y: frame.y),
+                finish: finish, camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena), showing: showing.record(in: arena), leaks: arena.buffer(leaks),
                 leak_count: leaks.count)
         }
     }
@@ -124,13 +126,13 @@ public import ShadingLayout
 
     public func plan(
         on frame: imaging_film_frame, size: SIMD2<Int>? = nil, reading: [imaging_film_wear_role: Pass.Plan.Resource?], writing: [imaging_film_wear_role: Pass.Plan.Resource] = [:],
-        making: Set<imaging_film_wear_role> = []
+        making: Set<imaging_film_wear_role> = [], made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: refusals)
-        let read = try pictures.resolved(beside: reading, writing: writing)
+        let read = try pictures.resolved(beside: reading, writing: writing, made: made)
         return unsafe Pass.Plan(imaging_film_wear_plan, size: size, reading: read, writing: writing, making: making, stream: nil, library: .imaging) { arena in
             unsafe imaging_film_wearing(
-                frame: frame, stock: arena.list(stock), leaks: arena.list(leaks), leak_count: leaks.count, damage: arena.list(damage), gate: arena.list(gate), wear: wear.record(in: arena))
+                frame: frame, stock: arena.value(stock), leaks: arena.buffer(leaks), leak_count: leaks.count, damage: arena.stored(damage), gate: arena.stored(gate), wear: wear.record(in: arena))
         }
     }
 }
@@ -147,7 +149,7 @@ public import ShadingLayout
     }
 
     fileprivate func record(in arena: RecordArena) -> imaging_film_wear {
-        unsafe imaging_film_wear(marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
+        unsafe imaging_film_wear(marks: arena.buffer(marks), mark_count: marks.count, events: arena.buffer(events), event_count: events.count, points: arena.buffer(points), point_count: points.count)
     }
 }
 
@@ -188,12 +190,28 @@ extension imaging_film_burning {
 }
 
 extension Dictionary where Key: RawRepresentable<UInt32>, Value == FieldPicture {
-    fileprivate func resolved(beside reading: [Key: Pass.Plan.Resource?], writing: [Key: Pass.Plan.Resource]) throws(RenderingError) -> [Key: Pass.Plan.Resource?] {
-        let absent = filter { role, _ in reading.index(forKey: role) == nil }
-        func firstDevice(in resources: [Key: Pass.Plan.Resource?]) -> (any MTLDevice)? {
-            resources.lazy.filter { _, resource in resource?.texture != nil }.min { left, right in left.key.rawValue < right.key.rawValue }?.value?.texture?.device
+    fileprivate func resolved(
+        beside reading: [Key: Pass.Plan.Resource?], writing: [Key: Pass.Plan.Resource], made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) -> [Key: Pass.Plan.Resource?] {
+        func firstDevice<Input>(in resources: some Sequence<(key: Key, value: Input)>, _ texture: @escaping (Input) -> (any MTLTexture)?) -> (any MTLDevice)? {
+            let textures = resources.lazy.filter { texture($0.value) != nil }
+            let first = textures.min { earlier, later in earlier.key.rawValue < later.key.rawValue }
+            return first.flatMap { texture($0.value)?.device }
         }
-        let device = absent.isEmpty ? nil : firstDevice(in: writing) ?? firstDevice(in: reading)
-        return try absent.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }.merging(reading) { _, given in given }
+        let absent = lazy.filter { role, _ in reading.index(forKey: role) == nil }
+        lazy var device =
+            firstDevice(in: writing, \.texture) ?? firstDevice(in: reading) { $0?.texture }
+            ?? firstDevice(in: absent) { picture in
+                switch picture.source {
+                case .texture(let texture): texture
+                case .made, .content, .image, .file: nil
+                }
+            }
+        var resolved = reading
+        try absent.forEach { role, picture throws(RenderingError) in
+            let target = try RenderingError.require(device, or: .unmet(.requiredInput))
+            resolved[role] = .texture(try picture.texture(on: target, made: made))
+        }
+        return resolved
     }
 }

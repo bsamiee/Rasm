@@ -1,6 +1,7 @@
 internal import Algorithms
 public import EffectsLayout
 internal import Encoding
+internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
@@ -11,7 +12,9 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Volumes: ComputeEffect {
-    @DefaultedCodable public struct Volume: Sendable {
+    @DefaultedCodable public struct Volume: Codable, Sendable {
+        private enum CodingKeys: CodingKey { case stated, origin, wind, turning }
+
         fileprivate let stated: AuthoredRecord
         public var origin: SIMD3<Float>? = nil
         public var wind: SIMD3<Float> = .zero
@@ -22,33 +25,25 @@ public import ShadingLayout
         }
 
         public init(from decoder: any Decoder) throws(any Error) {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let fields = try decoder.container(keyedBy: Self.CodingKeys.self)
             stated = try unsafe fields.record(.stated, as: effect_volume.self)
             origin = try fields.decode(forKey: .origin)
             wind = try fields.decode(forKey: .wind, default: wind)
             turning = try fields.decode(forKey: .turning, default: turning)
         }
 
-        fileprivate func grids() throws(RenderingError) -> [(offset: Int, picture: FieldPicture)] {
-            let slot = try RenderingError.require(
-                unsafe MemoryLayout<field_picture_slot>.offset(of: \.slot), or: .refused(.init(.missing, at: "slot", stating: "A picture of a volume holds no number")))
-            return try stated.members.map { member throws(RenderingError) in
-                switch member.content {
-                case .picture(let picture): return (member.offset + slot, picture)
-                case .refused(let refusal): throw .refused(refusal)
-                case .field, .following, .rows: throw .refused(.init(.unfit, at: stated.layout.path(of: member), stating: "A volume reads grids alone, and this member follows a field"))
-                }
-            }
+        fileprivate func grids(at index: Int) throws(RenderingError) -> AuthoredRecord {
+            let misplaced = stated.members.first { member in member.picture == nil }
+            try RenderingError.require(
+                none: misplaced.map { member in (member.refusal ?? .init(.unfit, at: stated.layout.path(of: member), stating: "A volume reads grids alone")).within("volumes[\(index)]") })
+            return stated
         }
 
-        @unsafe fileprivate func record(at time: Double, numbering first: Int, grids: [(offset: Int, picture: FieldPicture)]) -> effect_volume {
-            var record = unsafe stated.stated(as: effect_volume.self)
-            let travel = wind * Float(time)
+        @unsafe fileprivate func record(at time: Double, in fields: RawSpan, row: Int) -> effect_volume {
+            var record = unsafe fields.unsafeLoadUnaligned(fromByteOffset: row * MemoryLayout<effect_volume>.stride, as: effect_volume.self)
+            let (travel, turn) = (wind * Float(time), turning * Float(time))
             unsafe (record.place.origin, record.drift) = (origin.map { packed_float3($0) } ?? record.place.origin, packed_float3(SIMD3<Float>(record.drift) + travel))
-            unsafe (record.turnover, record.flame.climb, record.flame.churn) = (record.turnover + turning * Float(time), record.flame.climb + travel.y, record.flame.churn + turning * Float(time))
-            withUnsafeMutableBytes(of: &record) { bytes in
-                grids.enumerated().forEach { index, grid in unsafe bytes.storeBytes(of: UInt32(first + index + 1), toByteOffset: grid.offset, as: UInt32.self) }
-            }
+            unsafe (record.turnover, record.flame.climb, record.flame.churn) = (record.turnover + turn, record.flame.climb + travel.y, record.flame.churn + turn)
             return unsafe record
         }
     }
@@ -83,9 +78,10 @@ public import ShadingLayout
     public var authoredColors: [EffectColor] { standing.authoredColors + scene.authoredColors }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        let shaded = shades.flatMap { shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias) }
-        let parts: [[RenderingError.Refusal]] = [volumes.flatMap(\.stated.refusals), view.refusals, lamps.flatMap(\.record.refusals), masks.flatMap(\.record.refusals), shaded]
-        return Array(parts.joined())
+        let forms = volumes.enumerated().flatMap { index, volume in volume.stated.refusals.map { $0.within("volumes[\(index)]") } }
+        let cards = masks.enumerated().flatMap { index, mask in mask.record.refusals.map { $0.within("masks[\(index)]") } }
+        let shaded = shades.enumerated().flatMap { index, shade in effect_volume_shade.refusals(of: shade.bias, at: \.bias).map { $0.within("shades[\(index)]") } }
+        return [forms, view.refusals, lamps.refusals, cards, shaded].flatMap(\.self)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -115,56 +111,73 @@ public import ShadingLayout
         following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
-        let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
-        let fields = try volumes.map { volume throws(RenderingError) in try volume.grids() }
+        let device = writing.device(reading: given)
+        let rows = try volumes.enumerated().map { index, volume throws(RenderingError) in try volume.grids(at: index) }
+        let content = try rows.lazy.flatMap(\.pictures).first { picture in picture.source == .content }.map { picture throws(RenderingError) in
+            let opened = try open(picture, device)
+            let texture = try RenderingError.require(opened.texture, or: .unmet(.requiredInput))
+            return (picture: FieldPicture.texture(texture, holds: picture.holds), resource: opened)
+        }
+        let fields = try rows.first.map { first throws(RenderingError) in
+            try unsafe first.followed(by: rows.dropFirst(), alignment: MemoryLayout<effect_volume>.alignment).lowered(under: FieldConditions(content: content?.picture))
+        }
+        let pictures = self.pictures
         let counts: [(value: Int, most: Int, name: String)] = [
             (volumes.count, Int(effect_volume_most), "volumes"), (lamps.count, Int(effect_volume_most_lamps), "lamps"), (masks.count, Int(shading_light_most_masks), "masks"),
-            (shades.count, Int(effect_volume_most_shades), "shades"), (fields.joined().count, Int(effect_volume_most_grids), "grids"), (pictures.count, Int(effect_volume_most_pictures), "pictures"),
-            (sprites, Int(UInt32.max), "sprites")
+            (shades.count, Int(effect_volume_most_shades), "shades"), (fields?.pictures.count ?? 0, Int(effect_volume_most_grids), "grids"),
+            (pictures.count, Int(effect_volume_most_pictures), "pictures"), (sprites, Int(UInt32.max), "sprites")
         ]
         try RenderingError.require(none: counts.compactMap { count in RenderingError.Refusal.count(count.value, within: 0...count.most, at: count.name) })
-        let (masked, unlit) = (lamps.firstIndex { lamp in !lamp.masks.isEmpty }, shades.firstIndex { shade in !lamps.indices.contains(shade.lamp) })
-        try RenderingError.require(masked == nil, .unfit, at: "lamps[\(masked ?? 0)].masks", stating: "Lamps of volumes share the masks stated beside them, and hold none of their own")
-        try RenderingError.require(unlit == nil, .unfit, at: "shades[\(unlit ?? 0)].lamp", stating: "A shade names one of the \(lamps.count) lamps, counted from 0")
-        let starts = fields.map(\.count).reductions(0, +)
-        let grids = try fields.joined().map { grid throws(RenderingError) in try open(grid.picture, device) }
-        var thrown: [Pass.Plan.Resource] = []
-        func number(_ picture: FieldPicture?) throws(RenderingError) -> shading_texture_picture {
-            try picture.map { picture throws(RenderingError) in
-                thrown.append(try open(picture, device))
-                return shading_texture_picture(handle: UInt64(thrown.count))
-            } ?? .init()
-        }
-        let lights = try lamps.map { lamp throws(RenderingError) in
+        let offsets = lamps.reductions(UInt64.zero) { count, lamp in count + UInt64(lamp.pictures.count) }
+        let lights = try lamps.enumerated().map { index, lamp throws(RenderingError) in
+            try RenderingError.require(lamp.masks.isEmpty, .unfit, at: "lamps[\(index)].masks", stating: "Lamps of volumes share the masks stated beside them, and hold none of their own")
+            try lamp.requirePortable(at: "lamps[\(index)]")
             var light = lamp.record
-            (light.picture, light.profile, light.emitter) = (try number(lamp.picture), try number(lamp.profile?.holding(.data)), 0)
+            light.picture.handle = lamp.picture == nil ? 0 : offsets[index] + 1
+            light.profile.handle = lamp.profile == nil ? 0 : offsets[index + 1]
             return light.held
         }
-        let windows = try masks.map { mask throws(RenderingError) in
+        let slots = masks.reductions(offsets.last ?? 0) { count, mask in mask.picture == nil ? count : count + 1 }
+        let windows = try masks.enumerated().map { index, mask throws(RenderingError) in
+            try mask.requirePortable(at: "masks[\(index)]")
             var window = mask.record
-            window.picture = try number(mask.picture)
+            window.picture.handle = mask.picture == nil ? 0 : slots[index + 1]
             return window.held
         }
-        let depths = try shades.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
+        let grids = try (fields?.pictures ?? []).map { picture throws(RenderingError) in
+            switch content {
+            case let source? where source.picture == picture: source.resource
+            default: try open(picture, device)
+            }
+        }
+        let thrown = try pictures.map { picture throws(RenderingError) in try open(picture, device) }
+        let depths = try shades.enumerated().map { index, shade throws(RenderingError) in
+            try RenderingError.require(lamps.indices.contains(shade.lamp), .unfit, at: "shades[\(index)].lamp", stating: "A shade names one of the \(lamps.count) lamps, counted from 0")
+            return try open(shade.depth.holding(.data), device)
+        }
         let bound: [effect_volume_role: [Pass.Plan.Resource]] = [.grid: grids, .lamp: thrown, .shade: depths]
         let numbered = try bound.map { first, pictures throws(RenderingError) in
             try pictures.enumerated().map { index, picture throws(RenderingError) in (try Pass.Plan.Role(first, offset: index), Pass.Plan.Resource?.some(picture)) }
         }.joined()
         let views = try zip(shades, depths).map { shade, depth throws(RenderingError) in try shade.record(over: depth).held }
         let reading = Pass.Plan.Role.numbered(given).merging(numbered) { given, _ in given }
+        var seen = view
+        seen.camera = camera
         return unsafe Pass.Plan(
             effect_volume_plan, size: size, reading: reading, writing: Pass.Plan.Role.numbered(writing), making: Set(making.map { role in Pass.Plan.Role(role) }), stream: stream,
             library: EffectLibrary.planLibrary
-        ) { [view, volumes] arena in
-            let records = unsafe volumes.indices.lazy.map { index in unsafe volumes[index].record(at: time, numbering: starts[index], grids: fields[index]) }
-            var scene = unsafe effect_volume_scene()
-            unsafe (scene.view, scene.view.camera, scene.whole) = (view, camera, whole)
-            unsafe (scene.accumulation, scene.previous, scene.sprite_capacity) = (accumulation, previous, UInt32(sprites))
-            unsafe (scene.volumes, scene.volume_count) = (arena.buffer(records), UInt32(records.count))
-            unsafe (scene.lamps, scene.lamp_count) = (arena.buffer(lights), UInt32(lights.count))
-            unsafe (scene.masks, scene.mask_count) = (arena.buffer(windows), UInt32(windows.count))
-            unsafe (scene.shades, scene.shade_count) = (arena.buffer(views), UInt32(views.count))
-            return unsafe scene.held
+        ) { [seen, volumes] arena in
+            let records = unsafe fields.flatMap { fields in unsafe arena.buffer(volumes.enumerated().lazy.map { index, volume in unsafe volume.record(at: time, in: fields.bytes.bytes, row: index) }) }
+            return unsafe effect_volume_scene(
+                view: seen, whole: whole, volume_count: UInt32(volumes.count), volumes: records, lamps: arena.buffer(lights), masks: arena.buffer(windows), shades: arena.buffer(views),
+                lamp_count: UInt32(lights.count), mask_count: UInt32(windows.count), shade_count: UInt32(views.count), sprite_capacity: UInt32(sprites), accumulation: accumulation, previous: previous
+            ).held
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Dictionary where Value == Pass.Plan.Resource {
+    func device(reading inputs: [Key: Value?]) -> (any MTLDevice)? { chain(values, inputs.values.lazy.compactMap(\.self)).firstNonNil { $0.texture?.device ?? $0.buffer?.device } }
 }

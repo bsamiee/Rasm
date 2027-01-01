@@ -54,12 +54,14 @@ public struct MaterialDelivery: Sendable {
     let otherwise: Rule
     let rules: [material_property: [Rule]]
 
-    public var properties: [material_property] { rules.filter { _, rules in rules.contains { rule in rule.fidelity != .dropped } }.keys.sorted { one, other in one.rawValue < other.rawValue } }
+    public var properties: [material_property] {
+        rules.compactMap { property, rules in rules.contains { rule in rule.fidelity != .dropped } ? property : nil }.sorted { one, other in one.rawValue < other.rawValue }
+    }
 
     func outcomes(for found: MaterialFindings) -> [Outcome] { found.mattering.map { channel in Outcome(property: channel.property, rule: rule(for: channel.property, in: found)) } }
 
     func rule(for property: material_property, in found: MaterialFindings) -> Rule {
-        (rules[property] ?? []).first { rule in rule.when.map { condition in found.meets(condition, property) } ?? true } ?? otherwise
+        rules[property]?.first { rule in rule.when.map { condition in found.meets(condition, property) } ?? true } ?? otherwise
     }
 }
 
@@ -68,14 +70,15 @@ public struct MaterialDelivery: Sendable {
 struct MaterialFindings: Sendable {
     let library: MaterialLibrary
     let measure: material_measure
+    let cost: material_cost
     let isPartial: Bool
     var seen: Set<MaterialDelivery.Condition> = []
     var isCut = false
 
-    init(_ measure: material_measure, over domain: MaterialProgram.Domain, in library: MaterialLibrary) throws(RenderingError) {
+    init(_ measure: material_measure, over domain: MaterialProgram.Domain, in library: MaterialLibrary, cost: material_cost = .init()) throws(RenderingError) {
         try RenderingError.require(measure.most.coverage > 0, .requiredInput)
-        (self.library, self.measure, isPartial) = (library, measure, domain.isPartial)
-        try library.stored.forEach { channel throws(RenderingError) in
+        (self.library, self.measure, self.cost, isPartial) = (library, measure, cost, domain.isPartial)
+        try library.independent.forEach { channel throws(RenderingError) in
             try channel.components.enumerated().forEach { lane, component throws(RenderingError) in
                 try RenderingError.require(
                     measure.least[component] <= measure.most[component], .invalid, at: "\(channel.exchange).\(lane)", stating: "\(channel.exchange) was measured with bounds out of order")
@@ -107,10 +110,11 @@ struct MaterialFindings: Sendable {
     }
 
     func lanes(in rows: UInt64) -> [material_lane] {
-        let read = isPartial && rows != 0 ? rows | material_property.coverage.rows : rows
-        return library.independent.filter { channel in channel.property.rows & read != 0 }.flatMap { channel in
-            channel.components.enumerated().filter { _, component in constant(at: component) == nil || isPartial && channel.property == .coverage }.map { lane, _ in
-                material_lane(property: channel.property, lane: UInt32(lane), least: 0, most: 0)
+        let masked = isPartial && rows != 0
+        let varying = rows & measure.varying | (masked ? material_property.coverage.rows : 0)
+        return library.independent.lazy.filter { channel in channel.property.rows & varying != 0 }.flatMap { channel in
+            channel.components.enumerated().compactMap { lane, component in
+                constant(at: component) == nil || masked && channel.property == .coverage ? material_lane(property: channel.property, lane: UInt32(lane), least: 0, most: 0) : nil
             }
         }
     }
@@ -140,13 +144,13 @@ struct MaterialFindings: Sendable {
 }
 
 extension MaterialDelivery.Condition {
-    var sources: (reads: [material_property], weight: material_property?) {
+    var rows: UInt64 {
         switch self {
-        case .mixed: ([.base, .conductor, .conductor_weight], .conductor)
-        case .partClear: ([.transmission], .transmission)
-        case .partScattering: ([.subsurface], .subsurface)
-        case .covered: ([.height, .coat_height], nil)
-        case .varies, .colorVaries, .even, .aboveOne, .tinted, .thin, .deep: ([], nil)
+        case .mixed: material_property.base.rows | material_property.conductor.rows | material_property.conductor_weight.rows
+        case .partClear: material_property.transmission.rows
+        case .partScattering: material_property.subsurface.rows
+        case .covered: material_property.height.rows | material_property.coat_height.rows
+        case .varies, .colorVaries, .even, .aboveOne, .tinted, .thin, .deep: 0
         }
     }
 
@@ -164,13 +168,14 @@ extension MaterialDelivery.Condition {
     }
 
     func verdict(on found: MaterialFindings) -> Bool? {
-        let (reads, weight) = sources
-        let isPossible = weight.map { property in found.range(property, lane: 3).lowerBound < 1 && found.range(property, lane: 3).upperBound > 0 } ?? true
-        let isAtEnds = self != .mixed && [found.measure.least, found.measure.most].contains(where: holds)
-        return switch (isPossible && reads.contains { property in found.varies(property) }, isAtEnds) {
-        case (false, _): holds(found.measure.least)
-        case (true, true): true
-        case (true, false): nil
+        let (least, most) = (found.measure.least, found.measure.most)
+        return switch self {
+        case .mixed where least.surface.conductor.w >= 1 || most.surface.conductor.w <= 0: false
+        case .partClear where least.surface.transmission.w >= 1 || most.surface.transmission.w <= 0: false
+        case .partScattering where least.surface.subsurface.w >= 1 || most.surface.subsurface.w <= 0: false
+        case .partClear, .partScattering, .covered: holds(least) || holds(most) ? true : rows & found.measure.varying == 0 ? false : nil
+        case .mixed: rows & found.measure.varying == 0 ? holds(least) : nil
+        case .varies, .colorVaries, .even, .aboveOne, .tinted, .thin, .deep: false
         }
     }
 }
@@ -302,11 +307,12 @@ extension [Listing] {
     }
 
     private func merged<Row: Equatable>(_ section: String, ordered rows: (Interchange) -> [(key: String, value: Row)]) throws(RenderingError) -> OrderedDictionary<String, Row> {
-        let stated = flatMap { listing in rows(listing.interchange).map { name, row in (name: name, row: row, place: listing.place) } }
-        let merged = OrderedDictionary(stated.map { row in (row.name, row) }) { first, _ in first }
-        try stated.forEach { row throws(RenderingError) in
-            let first = merged[row.name] ?? row
-            try RenderingError.require(first.row == row.row, .repeated, at: "\(section).\(row.name)", stating: "\(first.place) and \(row.place) state different values")
+        var merged: OrderedDictionary<String, (row: Row, place: String)> = [:]
+        try forEach { listing throws(RenderingError) in
+            try rows(listing.interchange).forEach { name, row throws(RenderingError) in
+                let first = merged.updateValue(forKey: name, default: (row, listing.place)) { $0 }
+                try RenderingError.require(first.row == row, .repeated, at: "\(section).\(name)", stating: "\(first.place) and \(listing.place) state different values")
+            }
         }
         return merged.mapValues(\.row)
     }
@@ -343,7 +349,7 @@ extension MaterialLibrary.Channel {
             listed.lanes == Int(property.lanes) && property.lanes > 0 && listed.derived != stored, .invalid, at: place, stating: "\(listed.name) disagrees with the texel layout")
         try RenderingError.require(least <= most, .invalid, at: place, stating: "\(listed.name) lists bounds out of order")
         (self.listed, limits) = (listed, least...most)
-        unformed = SIMD4(listed.unformed.prefix(4) + repeatElement(0, count: 4 - min(4, listed.unformed.count)))
+        unformed = listed.unformed.prefix(listed.lanes).enumerated().reduce(into: .zero) { held, lane in held[lane.offset] = lane.element }
     }
 
     var isStored: Bool { !listed.derived }

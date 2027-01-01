@@ -88,7 +88,9 @@ struct FieldCaption: ViewModifier {
 
     func body(content: Content) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            content.accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource.error), validation.status == .invalid ? validation.caption : nil, importance: .high)
+            let invalid = validation.status == .invalid
+            let key = AccessibilityCustomContentKey(invalid ? LocalizedStringResource.error : .warning)
+            content.accessibilityCustomContent(key, validation.caption, importance: invalid ? .high : .default)
             validation.caption.map { $0.font(theme.typography.caption).foregroundStyle(.theme(validation.role ?? .secondary)).transition(.opacity) }
         }
     }
@@ -160,6 +162,12 @@ private struct FieldFrame: ViewModifier {
 
 extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
 
+extension FocusState.Binding {
+    @MainActor func matching<ID: Hashable>(_ id: ID) -> SwiftUI.Binding<Bool> where Value == ID? {
+        SwiftUI.Binding(get: { @MainActor in wrappedValue == id }, set: { @MainActor in wrappedValue[equals: id] = $0 })
+    }
+}
+
 extension KeyEquivalent {
     package static let backspace = Self("\u{7F}")
 
@@ -179,7 +187,7 @@ extension View {
         modifier(FieldFrame(chrome: chrome, isActive: isActive, pointerStyle: pointerStyle))
     }
 
-    package func onFieldKey(_ keys: Set<KeyEquivalent>, phases: KeyPress.Phases = [.down, .repeat], perform: @escaping (KeyPress) -> Bool) -> some View {
+    public func onFieldKey(_ keys: Set<KeyEquivalent>, phases: KeyPress.Phases = [.down, .repeat], perform: @escaping (KeyPress) -> Bool) -> some View {
         onKeyPress(keys: keys, phases: phases) { press in !NSTextInputContext.isComposing && perform(press) ? .handled : .ignored }
     }
 }

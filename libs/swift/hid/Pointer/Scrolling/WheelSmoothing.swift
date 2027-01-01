@@ -19,9 +19,13 @@ public struct WheelSmoothing: Equatable, Sendable {
 
     public func fraction(at elapsed: Duration) -> Double {
         switch elapsed {
-        case ..<Duration.zero: 0
-        case duration...: 1
-        default: -expm1(easing * log1p(-(elapsed / duration)))
+        case ..<Duration.zero: return 0
+        case duration...: return 1
+        case _ where easing == 1: return elapsed / duration
+        default:
+            let remaining = duration - elapsed
+            let logarithm = elapsed < remaining ? log1p(-(elapsed / duration)) : log(remaining / duration)
+            return -expm1(easing * logarithm)
         }
     }
 }

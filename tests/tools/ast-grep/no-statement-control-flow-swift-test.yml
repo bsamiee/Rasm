@@ -16,6 +16,7 @@ valid:
     - 'extension Sequence { func forEach<E: Error>(_ body: (Element) throws(E) -> Void) throws(E) { for element in self { try body(element) } } }'
     - 'func pump() { while !queue.withLock(\.stopped) { CFRunLoopRun() } }'
     - 'func drain() { while let batch = state.withLock({ $0.takeBatch() }) { batch.forEach(deliver) } }'
+    - 'func receive() { guard let slot = state.withLock({ $0?.reserve() }) else { return }; defer { slot.release() }; deliver(slot) }'
     - 'func walk() { while case let wave = walk.next(), !wave.isEmpty { walk.record(read(wave)) } }'
     - 'mutating func trim() { while links[0].next != 0, count > limit { let slot = links[0].next - 1; positions[values[slot].key] = nil; removed.append(take(at: slot)) } }'
     - 'var body: some View { row.accessibilityLabel { existing in badge; if hidesTitle { label } else { existing } } }'

@@ -18,60 +18,70 @@ internal import System
         public let approvedAt: Date?
     }
 
-    public struct Revision: Hashable, Sendable {
+    public final class Revision: Hashable, Sendable {
+        private let current = Atomic<Bool>(true)
         fileprivate let files: [URL: FileObservation]
+        fileprivate let isReusable: Bool
         let pictures: [MaterialPicture?]
 
         fileprivate init(_ images: [Image], observing files: [URL: FileObservation]) {
             self.files = files
             pictures = images.map { image in image.picture.map { picture in MaterialPicture(picture, layer: image.layer, observing: image.url.flatMap { url in files[url] }) } }
+            isReusable = files.values.allSatisfy { file in file.version != nil }
         }
 
-        func requireCurrent() throws(RenderingError) { try RenderingError.require(files.allSatisfy { url, file in file.isCurrent(at: url) }, .cancelled) }
+        public static func == (one: Revision, other: Revision) -> Bool { one === other }
+        public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
+        fileprivate func retire() { current.store(false, ordering: .releasing) }
+
+        func requireCurrent() throws(RenderingError) {
+            try RenderingError.checkCancellation()
+            try RenderingError.require(files.allSatisfy { url, file in file.isCurrent(at: url) } && current.load(ordering: .acquiring), .cancelled)
+        }
     }
 
     private struct Shown: Sendable { weak var design: MaterialDesign? }
 
     private struct Compilation: Sendable {
-        private var started: UInt64 = 0
         private var committed: UInt64 = 0
         private var reload: UInt64 = 0
-        private(set) var revision: Revision?
+        private var revision: Revision?
         private weak var program: MaterialProgram?
 
-        mutating func begin(reloading identity: UInt64?) -> (order: UInt64, reload: UInt64) {
-            started += 1
-            switch identity {
-            case let identity?: (reload, revision, program) = (identity, nil, nil)
-            case nil: ()
-            }
-            return (started, reload)
+        mutating func invalidate(at order: UInt64) {
+            revision?.retire()
+            (committed, reload, revision, program) = (order, order, nil, nil)
         }
 
-        mutating func commit(_ versions: [URL: Stat?], from start: (order: UInt64, reload: UInt64), of images: [Image], numbering fresh: () -> UInt64) -> Revision? {
+        mutating func commit(_ sampled: [URL: Stat?], from order: UInt64, of document: Document) -> Revision {
+            let superseded = order < committed
+            committed = max(order, committed)
             switch revision {
-            case let revision where start.reload != reload || revision != nil && start.order < committed: return revision
+            case let held? where superseded || sampled.allSatisfy({ url, version in held.files[url]?.version == version }): return held
             case let held:
+                let versions = superseded ? document.versions : sampled
                 let files = versions.mapKeyedValues { url, version in
                     switch held?.files[url] {
                     case let known? where known.version == version: known
-                    case let known: FileObservation(version: version, identity: known == nil ? reload : fresh())
+                    case let known: FileObservation(version: version, identity: known == nil ? reload : document.library.freshIdentity)
                     }
                 }
-                let next = Revision(images, observing: files)
-                (committed, program, revision) = (start.order, next == held ? program : nil, next)
+                let next = Revision(document.images, observing: files)
+                held?.retire()
+                (program, revision) = (nil, next)
                 return next
             }
         }
 
         func live(for revision: Revision) throws(RenderingError) -> MaterialProgram? {
-            try RenderingError.require(self.revision == revision, .cancelled)
+            try RenderingError.require(!Task.isCancelled && self.revision === revision, .cancelled)
             return program
         }
 
         mutating func publish(_ made: MaterialProgram, for revision: Revision) throws(RenderingError) -> MaterialProgram {
             let live = try self.live(for: revision) ?? made
-            program = revision.pictures.allSatisfy { picture in picture?.isReusable ?? true } ? live : nil
+            program = revision.isReusable ? live : nil
             return live
         }
     }
@@ -80,8 +90,14 @@ internal import System
         let handle: material_design
         let library: MaterialLibrary
         let images: [Image]
+        private let files: Set<URL>
 
-        @unsafe init(_ handle: material_design, in library: MaterialLibrary, images: [Image]) { unsafe (self.handle, self.library, self.images) = (handle, library, images) }
+        var versions: [URL: Stat?] { Dictionary(uniqueKeysWithValues: files.lazy.map { url in (url, ImageSource.file(url).fileVersion) }) }
+
+        @unsafe init(_ handle: material_design, in library: MaterialLibrary, images: [Image]) {
+            unsafe (self.handle, self.library, self.images) = (handle, library, images)
+            files = Set(images.lazy.compactMap(\.url))
+        }
 
         deinit {
             unsafe library.runtime.design_destroy(handle)
@@ -90,6 +106,7 @@ internal import System
     }
 
     private let document: Document
+    private let printed = Mutex<String?>(nil)
     private let decoded = Mutex<JSONValue?>(nil)
     private let nodes = Mutex<(steps: [Step], fields: [Step], named: [String: Step])?>(nil)
     var handle: material_design { unsafe document.handle }
@@ -126,7 +143,7 @@ internal import System
     }
 
     private convenience init(_ text: String, in library: MaterialLibrary, relativeTo directory: URL?, holding held: [String: FieldPicture]) throws(RenderingError) {
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_read(library.handle, text, text.utf8.count, design, error) }
+        let made = try unsafe library.made { design, error in unsafe library.runtime.design_read(library.handle, text, text.utf8.count, design, error) }
         unsafe self.init(made, in: library, relativeTo: directory, holding: held)
     }
 
@@ -141,7 +158,7 @@ internal import System
 
     // --- [DOCUMENTS]
 
-    public var text: String { withExtendedLifetime(self) { unsafe String(cString: library.runtime.design_text_read(handle)) } }
+    public var text: String { printed.withLock { held in held.cached { withExtendedLifetime(self) { unsafe String(cString: library.runtime.design_text_read(handle)) } } } }
 
     var content: JSONValue {
         get throws(RenderingError) {
@@ -153,7 +170,9 @@ internal import System
         }
     }
 
-    public func restated(as text: String) throws(RenderingError) -> MaterialDesign { try MaterialDesign(text, in: library, relativeTo: directory, holding: held) }
+    public func restated(as text: String) throws(RenderingError) -> MaterialDesign {
+        try self.text.utf8.elementsEqual(text.utf8) ? self : MaterialDesign(text, in: library, relativeTo: directory, holding: held)
+    }
 
     private static func blank(in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) -> MaterialDesign {
         try MaterialDesign(#"{ "formed": [] }"#, in: library, relativeTo: directory)
@@ -166,7 +185,7 @@ internal import System
             held.cached {
                 let graph = MaterialGraph.design(document)
                 let (steps, fields) = (graph.steps(areFields: false), graph.steps(areFields: true))
-                let names = (steps + fields).flatMap { step in [step.place, step.name].compactMap(\.self).map { name in (name, step) } }
+                let names = chain(steps, fields).lazy.flatMap { step in [step.place, step.name].compacted().map { name in (name, step) } }
                 return (steps, fields, Dictionary(names) { first, _ in first })
             }
         }
@@ -178,21 +197,24 @@ internal import System
     public var weathered: Range<Int> { MaterialGraph.design(document).weathered }
 
     public func control(at place: String) -> Control? {
-        step(at: place).flatMap { step, path in
-            let target = path.isEmpty ? step.place : "\(step.place).\(path)"
-            return step.controls.firstNonNil { control in control.at(target) }
-        }
+        step(at: place).flatMap { step, path in library.storage.members(along: path, of: step.stage.name).flatMap { members in step.control(along: members) } }
     }
 
     public func titles(at place: String) -> [String] {
-        step(at: place).map { step, path in
-            let members = library.storage.members(along: path, of: step.stage.name) ?? []
-            return [step.stage.title] + members.map { member in ([member.parameter.title] + member.indices.map { index in "\(index + 1)" }).joined(separator: " ") }
+        step(at: place).flatMap { step, path in
+            library.storage.members(along: path, of: step.stage.name).map { members in
+                let indexed = members.contains { member in member.parameter.kind == .rows && !member.indices.isEmpty }
+                let exists = !indexed || step.control(along: members, includingElements: true) != nil
+                return exists ? [step.stage.title] + members.map { member in ([member.parameter.title] + member.indices.map { index in "\(index + 1)" }).joined(separator: " ") } : []
+            }
         } ?? []
     }
 
     func addresses(of place: String) -> [String] {
-        step(at: place).map { step, path in [step.place, step.name].compactMap(\.self).map { prefix in path.isEmpty ? prefix : "\(prefix).\(path)" } } ?? [place]
+        step(at: place).map { step, path in
+            let alias = step.name.flatMap { name in navigation.named[name]?.place == step.place ? name : nil }
+            return [step.place, alias].compactMap(\.self).map { prefix in path.isEmpty ? prefix : "\(prefix).\(path)" }
+        } ?? [place]
     }
 
     func members(at place: String) -> [(parameter: MaterialLibrary.Parameter, indices: [Int])] {
@@ -200,16 +222,21 @@ internal import System
     }
 
     static func scope(of place: String) -> (variant: String, path: String)? {
-        let parts = place.split(separator: ".", maxSplits: 2)
-        return parts.count == 3 && parts[0] == "variants" ? (String(parts[1]), String(parts[2])) : nil
+        let parts = place.split(separator: ".", maxSplits: 2, omittingEmptySubsequences: false)
+        return parts.count == 3 && parts[0] == "variants" && !parts[1].isEmpty && !parts[2].isEmpty ? (String(parts[1]), String(parts[2])) : nil
     }
 
     private func step(at address: String) -> (step: Step, path: Substring)? {
         let place = Self.scope(of: address)?.path ?? address
         let named = navigation.named
-        return sequence(first: place[...]) { path in path.lastIndex(of: ".").map { end in path[..<end] } }.firstNonNil { prefix in
-            named[String(prefix)].map { step in (step, place[prefix.endIndex...].dropFirst()) }
-        }
+        let prefixes = sequence(first: place[...]) { path in path.lastIndex(of: ".").map { end in path[..<end] } }
+        let malformed = place.last == "." || place.contains("..")
+        return malformed
+            ? nil
+            : prefixes.firstNonNil { prefix -> (Step, Substring)? in
+                let path = place[prefix.endIndex...].dropFirst()
+                return named[String(prefix)].map { step in (step, path) }
+            }
     }
 
     // --- [EDITS]
@@ -237,23 +264,23 @@ internal import System
 
     public func lifting(_ place: String) throws(RenderingError) -> MaterialDesign {
         defer { extendLifetime(self) }
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_lift(handle, place, design, error) }
+        let made = try unsafe library.made { design, error in unsafe library.runtime.design_lift(handle, place, design, error) }
         return unsafe MaterialDesign(made, in: library, relativeTo: directory, holding: held)
     }
 
     public func weavingFile(at place: String) throws(RenderingError) -> String {
         defer { extendLifetime(self) }
-        return unsafe String(cString: try library.runtime.made { text, error in unsafe library.runtime.design_weave_read(handle, place, text, error) })
+        return unsafe String(cString: try library.made { text, error in unsafe library.runtime.design_weave_read(handle, place, text, error) })
     }
 
     public func changes(from other: MaterialDesign) throws(RenderingError) -> [String] {
         try library.require(other.library)
         defer { extendLifetime((self, other)) }
         var count = 0
-        try unsafe library.runtime.settled { error in unsafe library.runtime.design_changes_read(handle, other.handle, nil, 0, &count, error) }
+        try unsafe library.settled { error in unsafe library.runtime.design_changes_read(handle, other.handle, nil, 0, &count, error) }
         func changes() throws(RenderingError) -> [String] {
             var (named, places) = unsafe (0, [UnsafePointer<CChar>?](repeating: nil, count: count))
-            try unsafe library.runtime.settled { error in unsafe library.runtime.design_changes_read(handle, other.handle, &places, count, &named, error) }
+            try unsafe library.settled { error in unsafe library.runtime.design_changes_read(handle, other.handle, &places, count, &named, error) }
             try RenderingError.require(named == count, .malformed, stating: "The comparison names \(named) of \(count) changes")
             return try unsafe places.enumerated().map { row, place throws(RenderingError) in
                 unsafe String(cString: try RenderingError.require(place, or: .refused(.init(.malformed, row: row, stating: "Change \(row + 1) has no place"))))
@@ -270,61 +297,154 @@ internal import System
         try unsafe RecordArena.with { arena throws(RenderingError) in
             defer { extendLifetime((self, edits)) }
             let records = try unsafe edits.map { edit throws(RenderingError) in try unsafe edit.record(in: arena) }
-            return try unsafe library.runtime.made { design, error in unsafe library.runtime.design_edit(handle, arena.copy(records), records.count, design, error) }
+            return try unsafe library.made { design, error in unsafe library.runtime.design_edit(handle, records, records.count, design, error) }
         }
     }
 
     // --- [COMPILATION]
 
-    public var compilationRevision: Revision { observed() }
+    public var compilationRevision: Revision { observed(at: library.freshIdentity) }
+
+    @concurrent public func observedRevision() async -> Revision { compilationRevision }
 
     public var program: MaterialProgram {
         get async throws(RenderingError) {
             try RenderingError.checkCancellation()
-            let revision = compilationRevision
-            @Sendable func live() throws(RenderingError) -> MaterialProgram? { try compilation.withLock { held throws(RenderingError) in try held.live(for: revision) } }
-            let program =
-                switch try live() {
-                case let match?: match
-                case nil:
-                    try await compiling.value(for: revision) { () async throws(RenderingError) in
-                        switch try live() {
-                        case let match?: match
-                        case nil: try await MaterialProgram(self, showing: revision)
-                        }
-                    }
-                }
-            try revision.requireCurrent()
-            try RenderingError.checkCancellation()
-            return try compilation.withLock { held throws(RenderingError) in try held.publish(program, for: revision) }
+            return try await program(for: observedRevision())
         }
     }
 
-    @discardableResult public func reloadImages() -> Revision { observed(reloading: library.freshIdentity) }
+    @concurrent public func program(for revision: Revision) async throws(RenderingError) -> MaterialProgram {
+        @Sendable func live() throws(RenderingError) -> MaterialProgram? { try compilation.withLock { held throws(RenderingError) in try held.live(for: revision) } }
+        let program: MaterialProgram =
+            switch try live() {
+            case let match?: match
+            case nil:
+                try await compiling.value(for: revision) { [self] () async throws(RenderingError) in
+                    switch try live() {
+                    case let match?: match
+                    case nil: try await MaterialProgram(self, showing: revision)
+                    }
+                }
+            }
+        try revision.requireCurrent()
+        return try compilation.withLock { held throws(RenderingError) in try held.publish(program, for: revision) }
+    }
 
-    private func observed(reloading identity: UInt64? = nil) -> Revision {
-        let start = compilation.withLock { held in held.begin(reloading: identity) }
-        let versions = Dictionary(uniqueKeysWithValues: Set(images.compactMap(\.url)).map { url in (url, ImageSource.file(url).fileVersion) })
-        return compilation.withLock { held in held.commit(versions, from: start, of: images) { library.freshIdentity } } ?? observed()
+    @discardableResult public func reloadImages() -> Revision {
+        let order = compilation.withLock { held in
+            let order = library.freshIdentity
+            held.invalidate(at: order)
+            return order
+        }
+        return observed(at: order)
+    }
+
+    private func observed(at order: UInt64) -> Revision {
+        let versions = document.versions
+        return compilation.withLock { held in held.commit(versions, from: order, of: document) }
     }
 
     // --- [SAVING]
 
     @concurrent public func write(to url: URL, gatheringPictures gathers: Bool = false) async throws(RenderingError) {
+        try RenderingError.checkCancellation()
         let staysLinked = !gathers && held.isEmpty && url.deletingLastPathComponent() == directory
-        let moving = staysLinked ? [] : variants
-        let base: Set<Image> = moving.isEmpty ? [] : Set(images)
-        let added = try moving.map { variant throws(RenderingError) in try showing(variant: variant.name).images.compactMap { image in base.contains(image) ? nil : (Optional(variant.name), image) } }
-        let stated = images.map { image in (String?.none, image) } + added.flatMap(\.self)
-        let pictures = Dictionary(stated.compactMap { _, image in image.picture.map { picture in (image.path, picture) } }) { first, _ in first }
-        try await pictures.saved(beside: url, copies: gathers, by: library.ciContext) { [self] paths throws(RenderingError) in
-            let moved = stated.compactMap { variant, image in
-                paths[image.path].flatMap { path in path == image.path ? nil : path }.map { path in
-                    let edit = Edit.keys(image.place) { _, _ in ["path": .string(path)] }
-                    return variant.map(edit.within) ?? edit
+        let links = try links(including: staysLinked ? [] : variants)
+        try await pictures(in: links).saved(beside: url, copies: gathers, by: library.ciContext) { paths throws(RenderingError) in ((), try moving(links, using: paths).text) }
+    }
+
+    private struct Link: Sendable {
+        let place: String
+        let value: JSONValue
+        let paths: [String: String]
+
+        func moved(using names: [String: String]) -> JSONValue? {
+            let changes = paths.compactMapKeyedValues { _, old in names[old].flatMap { name in name == old ? nil : name } }
+            func moved(_ value: JSONValue, at key: String) -> JSONValue {
+                switch value {
+                case .object(let members): .object(members.mapKeyedValues { name, member in moved(member, at: name.first == "[" ? key + name : "\(key).\(name)") })
+                case .array(let rows): .array(rows.enumerated().map { index, row in moved(row, at: "\(key)[\(index)]") })
+                case .string: changes[key].map(JSONValue.string) ?? value
+                default: value
                 }
             }
-            return ((), try moved.isEmpty ? text : applying(moved).text)
+            return changes.isEmpty ? nil : moved(value, at: "")
+        }
+    }
+
+    private func moving(_ links: [Link], using paths: [String: String]) throws(RenderingError) -> MaterialDesign {
+        let moved = Dictionary(uniqueKeysWithValues: links.compactMap { link in link.moved(using: paths).map { value in (link.place, value) } })
+        let edits = try moved.isEmpty ? nil : content["variants"]
+        let ordered = Set(
+            moved.compactMap { place, value -> String? in
+                switch (Self.scope(of: place), value.entries) {
+                case (let (name, key)?, nil):
+                    let members = edits?[name]?["edits"]?.entries ?? [:]
+                    return members.keys.contains { member in member.hasPrefix("\(key).") || member.hasPrefix("\(key)[") } ? name : nil
+                default: return nil
+                }
+            })
+        let direct = moved.compactMap { place, value -> Edit? in Self.scope(of: place).map { target in ordered.contains(target.variant) } == true ? nil : .write(place, value) }
+        let places = try ordered.isEmpty ? [] : changes(from: applying(ordered.map { name in .create(variant: name) }))
+        let variants = try ordered.map { name throws(RenderingError) -> Edit in
+            let root = "variants.\(name)"
+            let list = "\(root).edits"
+            let members = edits?[name]?["edits"]?.entries ?? [:]
+            let entries = try places.lazy.filter { path in path.hasPrefix("\(list).") }.map { path throws(RenderingError) in
+                let key = String(path.dropFirst(list.count + 1))
+                let value = moved["\(root).\(key)"] ?? members[key]
+                let object = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode([key: value]) }
+                return String(decoding: object.dropFirst().dropLast(), as: UTF8.self)
+            }
+            return .json(list, "{\(entries.joined(separator: ","))}")
+        }
+        return try moved.isEmpty ? self : applying(direct + variants)
+    }
+
+    private func links(including variants: [Variant]) throws(RenderingError) -> [Link] {
+        let document = try content
+        let base = (document.entries ?? [:]).lazy.filter { key, _ in key != "variants" }
+        let paths = Array(base.flatMap { key, value in value.picturePaths(at: key) { _ in false } })
+        let stated = paths.compactMap { place, path in path.isEmpty ? nil : Link(place: place, value: .string(path), paths: ["": path]) }
+        let known = Set(paths.map { place, _ in String(place.dropLast(".path".count)) })
+        let authored = variants.compactMap { variant in document["variants"]?[variant.name]?["edits"]?.entries.flatMap { edits in edits.isEmpty ? nil : (variant.name, edits) } }
+        let added = try authored.map { name, edits throws(RenderingError) -> [Link] in
+            try RenderingError.checkCancellation()
+            let shown = try showing(variant: name)
+            let places = known.union(shown.images.lazy.flatMap { image in shown.addresses(of: image.place) })
+            return edits.compactMap { key, value in
+                let found = value.picturePaths(at: "") { suffix in
+                    let address = key + suffix
+                    let slot = address.hasSuffix(".path") ? String(address.dropLast(".path".count)) : address
+                    return places.contains(slot) || shown.members(at: slot).last?.parameter.kind == .picture
+                }.filter { _, path in !path.isEmpty }
+                return found.isEmpty ? nil : Link(place: "variants.\(name).\(key)", value: value, paths: Dictionary(uniqueKeysWithValues: found))
+            }
+        }
+        return stated + added.flatMap(\.self)
+    }
+
+    private func pictures(in links: [Link]) -> [String: FieldPicture] {
+        let shown = Dictionary(images.compactMap { image in image.picture.map { picture in (image.path, picture) } }) { first, _ in first }
+        return Dictionary(
+            uniqueKeysWithValues: Set(links.lazy.flatMap { link in link.paths.values }).map { path in
+                (path, shown[path] ?? held[path] ?? .file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL))
+            })
+    }
+}
+
+extension JSONValue {
+    fileprivate func picturePaths(at key: String, includes: (String) -> Bool) -> [(String, String)] {
+        switch self {
+        case .string(let path) where !path.isEmpty && includes(key): return [(key, path)]
+        case .object(let entries):
+            switch (entries["path"], entries["content"]) {
+            case (.string(let path)?, .some): return [("\(key).path", path)]
+            default: return entries.flatMap { name, value in value.picturePaths(at: name.first == "[" ? key + name : "\(key).\(name)", includes: includes) }
+            }
+        case .array(let rows): return rows.enumerated().flatMap { index, row in row.picturePaths(at: "\(key)[\(index)]", includes: includes) }
+        default: return []
         }
     }
 }
@@ -362,18 +482,12 @@ extension MaterialDesign {
         private let content: Content
 
         public static func seed(_ value: UInt32) -> Self { write("seed", value) }
-        public static func set(_ place: String, _ numbers: Double...) -> Self { set(place, numbers) }
-
-        public static func set(_ place: String, _ numbers: [Double]) -> Self {
-            switch MaterialDesign.scope(of: place) {
-            case .some where !numbers.isEmpty:
-                keys(place) { _, _ in
-                    let value: JSONValue = numbers.count == 1 ? .stated(numbers[0]) : .array(numbers.map(JSONValue.stated))
-                    return ["value": value, "follows": .bool(false)]
-                }
-            case nil, .some: Self(place: place, content: .numbers(numbers))
-            }
+        public static func preset(_ place: String, _ name: String) -> Self { write("\(place).base", name) }
+        public static func append(to place: String, preset: String? = nil) -> Self {
+            stated(place) { statement, place throws(RenderingError) in [.write(try statement.nextRow(at: place), ["base": preset].compactMapValues(\.self))] }
         }
+        public static func set(_ place: String, _ numbers: Double...) -> Self { set(place, numbers) }
+        public static func set(_ place: String, _ numbers: [Double]) -> Self { Self(place: place, content: .numbers(numbers)) }
 
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, content: .value(value)) }
         public static func json(_ place: String, _ text: String) -> Self { Self(place: place, content: .text(text)) }
@@ -386,7 +500,7 @@ extension MaterialDesign {
         }
 
         public static func respond(_ place: String, _ response: FieldResponse) -> Self {
-            settling(place) { statement, place throws(RenderingError) in try response.stated(lanes: statement.lanes(at: place), includingDefaults: true) }
+            keys(place) { statement, place throws(RenderingError) in try response.stated(lanes: statement.lanes(at: place), includingDefaults: true) }
         }
 
         public static func resume(_ place: String) -> Self {
@@ -396,36 +510,35 @@ extension MaterialDesign {
             }
         }
 
-        public static func source(_ place: String, lane: field_lane) -> Self { settling(place) { _, _ in ["lane": lane.stated] } }
-        public static func source(_ place: String, reach: field_reach) -> Self { settling(place) { _, _ in ["reach": reach.stated] } }
+        public static func source(_ place: String, lane: field_lane) -> Self { keys(place) { _, _ in ["lane": lane.stated] } }
+        public static func source(_ place: String, reach: field_reach) -> Self { keys(place) { _, _ in ["reach": reach.stated] } }
         public static func guide(_ place: String, field: String?) -> Self { keys(place) { _, _ in ["field": field.map(JSONValue.string) ?? .null] } }
         public static func guide(_ place: String, extent: SIMD2<Float>) -> Self { keys(place) { _, _ in ["extent": .array([.stated(extent.x), .stated(extent.y)])] } }
         public static func picture(_ place: String, linking url: URL) -> Self { keys(place) { statement, _ throws(RenderingError) in ["path": .string(try statement.link(.file(url)))] } }
+        public static func picture(_ place: String, page: Int) -> Self { keys(place) { _, place throws(RenderingError) in ["page": try MaterialStatement.page(page, at: place)] } }
+        public static func picture(_ place: String, layer: String?) -> Self { keys(place) { _, _ in ["layer": layer.map(JSONValue.string) ?? .null] } }
+        public static func picture(_ place: String, content: field_picture_content) -> Self { keys(place) { _, _ in ["content": content.stated] } }
 
-        fileprivate static func keys(_ place: String, _ keys: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [String: JSONValue]) -> Self {
-            stated(place) { statement, place throws(RenderingError) in [try statement.merged(keys(statement, place), at: place)] }
+        public static func picture(_ place: String, _ picture: FieldPicture, layer: String? = nil) -> Self {
+            keys(place) { statement, place throws(RenderingError) in try statement.picture(picture, layer: layer, at: place) }
         }
 
-        private static func settling(_ place: String, _ keys: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [String: JSONValue]) -> Self {
-            Self.keys(place) { statement, place throws(RenderingError) in
-                let stopped: [String: JSONValue] = try statement.holdsFollower(at: place) ? ["follows": .bool(false)] : [:]
-                return try keys(statement, place).merging(stopped) { key, _ in key }
-            }
+        private static func keys(_ place: String, _ keys: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [String: JSONValue]) -> Self {
+            stated(place) { statement, place throws(RenderingError) in [try statement.merged(keys(statement, place), at: place)] }
         }
 
         public static func change<Record: BitwiseCopyable>(_ place: String, storage: RecordStorage<Record>? = nil, _ members: MaterialMember<Record>...) -> Self {
             let layout = storage?.layout ?? RecordLayout(of: Record.self)
-            return stated(place) { statement, place throws(RenderingError) in try members.map { member throws(RenderingError) in try member.edits(statement, place, layout) }.flatMap(\.self) }
+            return stated(place) { statement, place throws(RenderingError) in
+                try members.forEach { member throws(RenderingError) in try statement.add(member.edits(statement, place, layout)) }
+                return []
+            }
         }
 
         public static func field(_ name: String, _ field: Field, of surface: String? = nil) -> Self {
             stated("fields.\(name)") { statement, place throws(RenderingError) in
                 let value = try field.statement(by: statement.parts)
-                let source =
-                    switch surface {
-                    case nil: try statement.resolved(value, at: place)
-                    case let surface?: value.stating(["surface": .string(surface)])
-                    }
+                let source = try statement.resolved(value.stating(["surface": surface.map(JSONValue.string)]), at: place)
                 return [.write(place, source)]
             }
         }
@@ -448,6 +561,7 @@ extension MaterialDesign {
         public static func keep(_ place: String = "") -> Self { Self(place: place, content: .empty(.keep)) }
         public static func restore(_ place: String) -> Self { Self(place: place, content: .empty(.restore)) }
 
+        public static func create(variant name: String) -> Self { write("variants.\(name)", ["edits": JSONValue.object([:])]) }
         public static func take(variant name: String, at place: String = "") -> Self { Self(place: place, content: .text(name, as: .variant)) }
         public static func approve(variant name: String, at date: Date?) -> Self { write("variants.\(name)", ["approved": date?.timeIntervalSince1970 ?? 0]) }
 
@@ -455,8 +569,11 @@ extension MaterialDesign {
 
         fileprivate func stated(by statement: MaterialStatement) throws(RenderingError) -> [Self] {
             switch content {
-            case .empty, .text, .value, .numbers, .design: [self]
-            case .stated(let edits): try edits(statement, place)
+            case .numbers(let numbers) where !numbers.isEmpty && MaterialDesign.scope(of: place) != nil:
+                let value: JSONValue = numbers.count == 1 ? .stated(numbers[0]) : .array(numbers.map(JSONValue.stated))
+                return [try statement.merged(["value": value, "follows": .bool(false)], at: place)]
+            case .empty, .text, .value, .numbers, .design: return [self]
+            case .stated(let edits): return try edits(statement, place)
             }
         }
 
@@ -472,18 +589,15 @@ extension MaterialDesign {
                 return unsafe edit(.text, arena.copy(text), text.count)
             case .numbers(let numbers): return unsafe edit(.lanes, arena.copy(numbers), numbers.count)
             case .design(let design): return unsafe edit(.design, unsafeBitCast(design.handle, to: UnsafeRawPointer.self), 1)
-            case .stated: return unsafe edit(.text)
+            case .stated: throw .refused(.init(.malformed, at: place, stating: "An edit at \(place) still needs its design"))
             }
         }
     }
 
     private func rebased(by root: MaterialStatement) throws(RenderingError) -> MaterialDesign {
         try root.design.library.require(library)
-        let statement = MaterialStatement(on: self)
-        try images.forEach { image throws(RenderingError) in
-            let path = try image.picture.map { picture throws(RenderingError) in try root.link(picture) }
-            try statement.add(path == nil || path == image.path ? [] : [statement.merged(["path": path.map(JSONValue.string) ?? .null], at: image.place)])
-        }
-        return try statement.made()
+        let links = try links(including: [])
+        let paths = try pictures(in: links).mapKeyedValues { _, picture throws(RenderingError) in try root.link(picture) }
+        return try moving(links, using: paths)
     }
 }

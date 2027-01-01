@@ -13,12 +13,12 @@ public struct SpanConstraint: Hashable, Sendable {
         self.preferred = preferred.flatMap { value in value.isFinite ? value : nil }
         self.min = min.isFinite ? Swift.max(0, min) : 0
         self.max = max.isNaN ? .infinity : Swift.max(self.min, max)
-        self.weight = weight.isFinite ? Swift.max(.leastNormalMagnitude, weight) : 1
+        self.weight = weight.isFinite ? (weight > 0 ? weight : .leastNormalMagnitude) : 1
     }
 
     fileprivate func clamped(_ length: Double) -> Double { Swift.min(Swift.max(length, min), max) }
 
-    fileprivate struct Level: Comparable {
+    fileprivate struct Level: Comparable, Sendable {
         let exponent: Int
         let significand: Double
 
@@ -41,9 +41,11 @@ public struct SpanConstraint: Hashable, Sendable {
 
     func resolved(in available: Double, ratios: ClosedRange<Double>) -> Double? {
         switch self {
-        case .fraction(let ratio): available * min(max(ratio, ratios.lowerBound), ratios.upperBound)
-        case .points(let value): value
-        case .fillRemaining: nil
+        case .fraction(let ratio) where ratio.isFinite:
+            let length = available * min(max(ratio, ratios.lowerBound), ratios.upperBound)
+            return length.isFinite ? length : nil
+        case .points(let value) where value.isFinite: return value
+        case .fraction, .points, .fillRemaining: return nil
         }
     }
 }
@@ -52,35 +54,36 @@ public struct SpanConstraint: Hashable, Sendable {
 
 extension [SpanConstraint] {
     public func spans(in availableSpace: Double, gap: Double) -> [Double] {
-        let usable = Swift.min(Swift.max(0, availableSpace - Swift.max(0, gap) * Double(Swift.max(0, count - 1))), .greatestFiniteMagnitude)
-        switch first(where: { $0.preferred != nil }) {
-        case nil: return allSatisfy { $0.min == 0 && $0.max == .infinity } ? map(\.weight).distributing(usable) : filled(to: usable)
-        case .some:
-            let preferred = map { constraint in constraint.preferred.map(constraint.clamped) }
-            let slack = zip(self, preferred).reduce(usable) { remaining, pair in remaining - (pair.1 ?? pair.0.min) }
-            return zip(self, preferred).map { (constraint: SpanConstraint, length: Double?) -> SpanConstraint in
-                switch (slack, length) {
-                case (..<0, _): SpanConstraint(min: constraint.min, max: length ?? constraint.min, weight: length ?? constraint.min)
-                case (_, let length?): SpanConstraint(min: length, max: length)
-                case (_, nil): constraint
-                }
-            }.filled(to: usable)
+        let spacing = gap.isFinite ? Swift.max(0, gap) * Double(Swift.max(0, count - 1)) : 0
+        let usable = Swift.min(Swift.max(0, availableSpace - spacing), .greatestFiniteMagnitude)
+        switch count {
+        case 0: return []
+        case 1: return [self[0].clamped(Swift.min(usable, self[0].preferred ?? usable))]
+        case _ where allSatisfy({ $0.preferred == nil }): return filled(to: usable)
+        default:
+            let preferred = map { constraint in constraint.preferred.map(constraint.clamped) ?? constraint.min }
+            return switch preferred.reduce(usable, -) {
+            case ..<0: zip(self, preferred).map { constraint, length in SpanConstraint(min: constraint.min, max: length, weight: length) }.filled(to: usable)
+            case _ where allSatisfy({ $0.preferred != nil }): preferred
+            default: zip(self, preferred).map { constraint, length in constraint.preferred == nil ? constraint : SpanConstraint(min: length, max: length) }.filled(to: usable)
+            }
         }
     }
 
     private func filled(to usable: Double) -> [Double] {
-        let minima = lazy.map { span in SpanConstraint.Level(span.min, over: span.weight) }
-        let maxima = lazy.filter(\.max.isFinite).map { span in SpanConstraint.Level(span.max, over: span.weight) }
-        let levels = chain(minima, maxima).sorted()
-        let pivot = levels.partitioningIndex { level in
-            let totals = lazy.reductions(0.0) { total, span in total + span.clamped(level.scaled(by: span.weight)) }
-            return totals.contains { $0 >= usable }
-        }
+        let shares = map(\.weight).distributing(usable)
+        return zip(self, shares).allSatisfy { span, share in span.min <= share && share <= span.max } ? shares : bounded(to: usable)
+    }
+
+    private func bounded(to usable: Double) -> [Double] {
+        let bounds = map { span in (lower: SpanConstraint.Level(span.min, over: span.weight), upper: span.max.isFinite ? SpanConstraint.Level(span.max, over: span.weight) : nil) }
+        let levels = chain(bounds.lazy.map(\.lower), bounds.lazy.compactMap(\.upper)).sorted()
+        let pivot = levels.partitioningIndex { level in lazy.reductions(0.0) { total, span in total + span.clamped(level.scaled(by: span.weight)) }.contains { $0 >= usable } }
         let (lower, upper) = (levels.element(at: pivot - 1), levels.element(at: pivot))
-        let fixed = map { span -> Double? in
-            switch (lower, upper) {
-            case (_, let high?) where SpanConstraint.Level(span.min, over: span.weight) >= high: span.min
-            case (let low?, _) where span.max.isFinite && SpanConstraint.Level(span.max, over: span.weight) <= low: span.max
+        let fixed = zip(self, bounds).map { span, bound -> Double? in
+            switch (lower, upper, bound.upper) {
+            case (_, let high?, _) where bound.lower >= high: span.min
+            case (let low?, _, let maximum?) where maximum <= low: span.max
             default: nil
             }
         }
@@ -92,11 +95,14 @@ extension [SpanConstraint] {
 
 extension [Double] {
     func distributing(_ total: Double) -> [Double] {
-        switch self.max() {
-        case let largest? where largest > 0 && total > 0:
+        let sum = reduce(0, +)
+        switch total / sum {
+        case _ where sum <= 0 || total <= 0: return Self(repeating: 0, count: count)
+        case let unit where unit.isNormal: return map { Swift.min(total, $0 * unit) }
+        default:
+            let largest = self.max() ?? 0
             let share = total / reduce(0) { sum, weight in sum + weight / largest }
             return map { weight in SpanConstraint.Level(weight, over: largest).scaled(by: share) }
-        default: return Self(repeating: 0, count: count)
         }
     }
 }

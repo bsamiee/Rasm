@@ -11,7 +11,7 @@ extension PassGraph {
         let device = commandQueue.device
         let sizes = try device.sizes(of: descriptor)
         let structure = try device.accelerationStructure(bytes: sizes.accelerationStructureSize)
-        try encode(label: label, reading: resources, into: structure, access: .write(stages: .accelerationStructure), scratch: sizes.buildScratchBufferSize) { encoder, scratch in
+        try encode(label: label, reading: resources, into: structure, scratch: sizes.buildScratchBufferSize) { encoder, scratch in
             encoder.build(destinationAccelerationStructure: structure, descriptor: descriptor, scratchBuffer: scratch)
         }
         return structure
@@ -61,26 +61,32 @@ extension PassGraph {
     }
 
     public mutating func refit(
-        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation],
+        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, into destination: (any MTLAccelerationStructure)? = nil, reading resources: [any MTLAllocation],
         options: MTLAccelerationStructureRefitOptions = .vertexData, label: String = "Acceleration structure refit"
     ) throws(RenderingError) {
-        try RenderingError.require(structure.device === commandQueue.device, .sameDevice)
+        let target = destination ?? structure
+        try RenderingError.require(structure.device === commandQueue.device && target.device === structure.device, .sameDevice)
+        try RenderingError.require(descriptor.usage.contains(.refit), .parameters)
+        try RenderingError.require(target.size >= structure.size, .capacity(structure.size, limit: target.size))
         let sizes = try commandQueue.device.sizes(of: descriptor)
-        try RenderingError.require(descriptor.usage.contains(.refit) && sizes.accelerationStructureSize <= structure.size, .parameters)
-        try encode(label: label, reading: resources, into: structure, access: .readWrite(stages: .accelerationStructure), scratch: sizes.refitScratchBufferSize) { encoder, scratch in
-            encoder.refit(sourceAccelerationStructure: structure, descriptor: descriptor, destinationAccelerationStructure: nil, scratchBuffer: scratch, options: options)
+        try encode(label: label, reading: resources, from: structure, into: target, scratch: sizes.refitScratchBufferSize) { encoder, scratch in
+            encoder.refit(sourceAccelerationStructure: structure, descriptor: descriptor, destinationAccelerationStructure: destination, scratchBuffer: scratch, options: options)
         }
     }
 
     private mutating func encode(
-        label: String, reading resources: [any MTLAllocation], into structure: any MTLAccelerationStructure, access: ResourceAccess, scratch bytes: Int,
+        label: String, reading resources: [any MTLAllocation], from source: (any MTLAccelerationStructure)? = nil, into target: any MTLAccelerationStructure, scratch bytes: Int,
         _ command: (any MTL4ComputeCommandEncoder, MTL4BufferRange) -> Void
     ) throws(RenderingError) {
+        let inPlace = source === target
+        let inputs = resources + (inPlace ? [] : [source].compactMap(\.self))
+        try RenderingError.require(!StorageIdentity.overlaps(inputs, [target]), .disjointStorage)
+        let reads = inputs.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .accelerationStructure)) }
+        let output = PassResourceUsage(resource: target, access: inPlace ? .readWrite(stages: .accelerationStructure) : .write(stages: .accelerationStructure))
         let scratch = try bytes == 0 ? nil : buffer(of: UInt8.self, count: bytes, label: label)
-        let uses =
-            resources.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .accelerationStructure)) } + [PassResourceUsage(resource: structure, access: access)]
-            + [scratch].compactMap(\.self).map { scratch in PassResourceUsage(resource: scratch, access: .write(stages: .accelerationStructure)) }
-        try computePass(label: label, usages: uses) { scope in command(scope.encoder, scratch?.wholeRange ?? MTL4BufferRange(bufferAddress: 0, length: 0)) }
+        let workspace = [scratch].compactMap(\.self).map { scratch in PassResourceUsage(buffer: scratch, bytes: 0..<bytes, access: .write(stages: .accelerationStructure)) }
+        let range = MTL4BufferRange(bufferAddress: scratch?.gpuAddress ?? 0, length: UInt64(bytes))
+        try computePass(label: label, usages: reads + [output] + workspace) { scope in command(scope.encoder, range) }
     }
 }
 
@@ -96,27 +102,22 @@ extension Renderer {
         return try RenderingError.require(built, or: .unavailable(.accelerationStructure))
     }
 
-    public func compacted(_ structure: any MTLAccelerationStructure, waitingFor: [QueueEventWait] = []) async throws(RenderingError) -> any MTLAccelerationStructure {
+    public func compacted(
+        _ structure: any MTLAccelerationStructure, reading resources: [any MTLAllocation] = [], waitingFor: [QueueEventWait] = []
+    ) async throws(RenderingError) -> any MTLAccelerationStructure {
         try RenderingError.require(structure.device === device, .sameDevice)
         let ring = try offscreenRing()
         let measured = try device.buffer(of: UInt64.self, count: 1, options: .storageModeShared, label: "Acceleration structure size")
-        try await run("Acceleration structure size", reading: structure, writing: measured, on: ring, waitingFor: waitingFor) { encoder in
-            encoder.writeCompactedSize(sourceAccelerationStructure: structure, destinationBuffer: measured.wholeRange)
-        }
+        try await run(.compactedSize(structure, to: measured, offset: 0, reading: resources), on: ring, waitingFor: waitingFor)
         let bytes = try unsafe measured.withRows(of: UInt64.self, count: 1) { rows throws(RenderingError) in try RenderingError.require(Int(exactly: rows[0]), or: .unmet(.parameters)) }
         let compact = try device.accelerationStructure(bytes: bytes)
         compact.label = structure.label
-        try await run("Acceleration structure compaction", reading: structure, writing: compact, on: ring) { encoder in
-            encoder.copyAndCompact(sourceAccelerationStructure: structure, destinationAccelerationStructure: compact)
-        }
+        try await run(.structure(structure, to: compact, compactedSize: bytes, reading: resources), on: ring)
         return compact
     }
 
-    private func run(
-        _ label: String, reading source: any MTLAllocation, writing target: any MTLAllocation, on ring: FrameRing, waitingFor: [QueueEventWait] = [], _ command: (any MTL4ComputeCommandEncoder) -> Void
-    ) async throws(RenderingError) {
-        let usages = [PassResourceUsage(resource: source, access: .read(stages: .accelerationStructure)), PassResourceUsage(resource: target, access: .write(stages: .accelerationStructure))]
-        _ = try await ring.submit(label: label, waitingFor: waitingFor) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages) { scope in command(scope.encoder) } }
+    private func run(_ transfer: Transfer, on ring: FrameRing, waitingFor: [QueueEventWait] = []) async throws(RenderingError) {
+        _ = try await ring.submit(label: transfer.label, waitingFor: waitingFor) { graph throws(RenderingError) in try graph.computePass(label: transfer.label) { scope in scope.perform(transfer) } }
             .completion()
     }
 }
@@ -134,5 +135,3 @@ extension MTLDevice {
         return try RenderingError.require(makeAccelerationStructure(size: bytes), or: .unavailable(.accelerationStructure))
     }
 }
-
-extension MTLBuffer { fileprivate var wholeRange: MTL4BufferRange { MTL4BufferRange(bufferAddress: gpuAddress, length: UInt64(length)) } }

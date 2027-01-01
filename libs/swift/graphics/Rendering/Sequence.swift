@@ -3,20 +3,19 @@ internal import Encoding
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Sequence {
-    package func folded<Value, Failure: Error>(from start: Value, _ step: (Value, Element) throws(Failure) -> Value) throws(Failure) -> Value {
-        var value = start
-        try forEach { element throws(Failure) in value = try step(value, element) }
-        return value
-    }
-
     func settled<Value>() throws(RenderingError) -> [Value] where Element == Result<Value, RenderingError> {
-        let failures = compactMap { outcome in
+        let waits = SubmissionWaits.current
+        var values: [Value] = []
+        values.reserveCapacity(underestimatedCount)
+        var pending: RenderingError?
+        try forEach { outcome throws(RenderingError) in
             switch outcome {
-            case .failure(let error): error
-            case .success: nil
+            case .success(let value): values.append(value)
+            case .failure(let error) where waits?.blocks(error) == true: pending = pending ?? error
+            case .failure(let error): throw error
             }
         }
-        try (failures.first { error in SubmissionWaits.current?.blocks(error) != true } ?? failures.first)?.raise()
-        return try map { outcome throws(RenderingError) in try outcome.get() }
+        try pending?.raise()
+        return values
     }
 }

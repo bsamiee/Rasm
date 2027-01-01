@@ -1,3 +1,4 @@
+private import Algorithms
 public import CasePaths
 public import Encoding
 public import Foundation
@@ -20,6 +21,9 @@ internal import MemberwiseInit
         case message
     }
 
+    public static let errorDomain = "SearchError"
+    private static let english = Locale(languageCode: .english)
+
     public let subject: String
     public var reason: Reason = .missing
     public var query: String? = nil
@@ -28,36 +32,42 @@ internal import MemberwiseInit
     public var nearestLimit = 8
     public var candidateLimit = 100
 
-    public static var errorDomain: String { "SearchError" }
-
-    public var errorDescription: String? {
-        let locale = Locale(identifier: "en")
-        let refusal = "\(reason == .missing ? "No" : "More than one") \(subject)"
-        let text = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let message = text.isEmpty ? refusal : "\(refusal) matching \(text)"
-        func listed(_ names: [String], of total: Int) -> String {
-            let remaining = total - names.count
-            return (remaining > 0 ? names + ["\(remaining) more"] : names).formatted(.list(type: .and).locale(locale))
-        }
-        var alternatives: String { "\(message), candidates: \(listed(Array(candidates.prefix(max(0, candidateLimit))), of: candidates.count))" }
-        switch candidates.count {
-        case 0: return message
-        case _ where text.isEmpty: return alternatives
-        default:
-            let nearest = suggestions(for: text, locale: locale)
-            return switch nearest.count {
-            case 1...: "\(message), nearest: \(listed(nearest.entries, of: nearest.count))"
-            case _ where candidates.count <= nearestLimit: alternatives
-            default: "\(message), none of \(candidates.count) candidates is near"
-            }
+    private var refusal: (code: Int, quantifier: String) {
+        switch reason {
+        case .missing: (1, "No")
+        case .ambiguous: (2, "More than one")
         }
     }
 
-    public static func single<Match>(_ matches: some Collection<Match>, subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
-        switch matches.first {
+    public var errorCode: Int { refusal.code }
+    public var nearest: (entries: [String], count: Int) { suggestions(for: trimmedQuery) }
+
+    public var errorDescription: String? {
+        let heading = "\(refusal.quantifier) \(subject)"
+        let text = trimmedQuery
+        let message = text.isEmpty ? heading : "\(heading) matching \(text)"
+        let nearest = suggestions(for: text)
+        func listed(_ names: some Collection<String>, of total: Int) -> String {
+            let remaining = total - names.count
+            return chain(names, remaining > 0 ? ["\(remaining) more"] : []).formatted(.list(type: .and).locale(Self.english))
+        }
+        return switch (nearest.count, candidates.count) {
+        case (_, 0): message
+        case (1..., _): "\(message), nearest: \(listed(nearest.entries, of: nearest.count))"
+        case (_, let count) where text.isEmpty || count <= nearestLimit: "\(message), candidates: \(listed(candidates.prefix(max(0, candidateLimit)), of: count))"
+        case (_, let count): "\(message), none of \(count) candidates is near"
+        }
+    }
+
+    public static func single<Match>(_ matches: some Sequence<Match>, subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
+        var iterator = matches.makeIterator()
+        return switch iterator.next() {
         case nil: .failure(Self(subject: subject, query: query, candidates: candidates()))
-        case let match? where matches.dropFirst().isEmpty: .success(match)
-        case .some: .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
+        case let first?:
+            switch iterator.next() {
+            case nil: .success(first)
+            case let second?: .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: chain([first, second], IteratorSequence(iterator)).map(named)))
+            }
         }
     }
 
@@ -71,23 +81,64 @@ internal import MemberwiseInit
         try fields.encode(errorDescription, forKey: .message)
     }
 
-    private func suggestions(for text: String, locale: Locale) -> (entries: [String], count: Int) {
-        let matcher = SearchMatcher(text, locale: locale)
-        lazy var breaker = WordBreaker(locale: matcher.folding.locale)
-        let spelled =
-            matcher.isEmpty
-            ? (entries: Array(candidates.prefix(max(0, nearestLimit))), count: candidates.count)
-            : SearchMatcher.select(candidates, limit: nearestLimit) { matcher.hit(in: SearchableCandidate(title: $0), breaker: breaker)?.distance }
-        return spelled.count == 0 ? misspellings(of: text.lowercased()) : spelled
+    private var trimmedQuery: String { query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+
+    private func suggestions(for text: String) -> (entries: [String], count: Int) {
+        let matcher = text.isEmpty || candidates.isEmpty ? nil : SearchMatcher(text, locale: Self.english)
+        switch matcher {
+        case nil: return ([], 0)
+        case let matcher? where matcher.isEmpty: return (Array(candidates.prefix(max(0, nearestLimit))), candidates.count)
+        case let matcher?:
+            let breaker = WordBreaker(locale: matcher.folding.locale)
+            var misses: [String]? = []
+            let matches = SearchMatcher.select(candidates, limit: nearestLimit) { name in
+                let title = matcher.folding.folded(name)
+                let distance = matcher.distance(in: title, breaker: breaker)
+                switch distance {
+                case nil: misses?.append(title)
+                case .some: misses = nil
+                }
+                return distance
+            }
+            return misses.map { misspellings(of: matcher.phrase, in: $0) } ?? matches
+        }
     }
 
-    private func misspellings(of text: String) -> (entries: [String], count: Int) {
-        let count = text.count
-        let budget = count / 2
-        return SearchMatcher.select(candidates, limit: nearestLimit) { name in
-            let candidate = name.lowercased()
-            let edits = abs(candidate.count - count) <= budget ? text.difference(from: candidate).count : .max
-            return edits <= budget ? Double(edits) : nil
+    private func misspellings(of phrase: String, in titles: [String]) -> (entries: [String], count: Int) {
+        let query = Array(phrase)
+        let budget = query.count / 2
+        var row: [Int] = []
+        func differs(_ index: Int, _ character: Character) -> Bool { query[index] != character }
+        func distance(to candidate: String, excess: Int) -> Double? {
+            let first = zip(query.indices, candidate).first(where: differs)?.0 ?? query.endIndex
+            let remaining = candidate.dropFirst(first)
+            switch zip(query.indices[first...].reversed(), remaining.reversed()).first(where: differs) {
+            case nil: return Double(abs(excess))
+            case (let last, _)?:
+                let width = last - first + 1
+                let deletions = (budget + excess) / 2
+                let insertions = (budget - excess) / 2
+                row.replaceSubrange(row.indices, with: 0...width)
+                let possible = remaining.prefix(width + excess).enumerated().allSatisfy { offset, letter in
+                    let start = max(0, offset - deletions)
+                    let end = min(width, offset + insertions + 1)
+                    var diagonal = exchange(&row[start], with: offset < deletions ? offset + 1 : budget + 1)
+                    var best = row[start]
+                    (start..<end).forEach { index in
+                        let cost = query[first + index] == letter ? diagonal : min(diagonal, row[index], row[index + 1]) + 1
+                        diagonal = exchange(&row[index + 1], with: cost)
+                        best = min(best, cost)
+                    }
+                    return best <= budget
+                }
+                return possible && row[width] <= budget ? Double(row[width]) : nil
+            }
         }
+        let found = SearchMatcher.select(titles.indices, limit: nearestLimit) { index in
+            let candidate = titles[index]
+            let excess = candidate.count - query.count
+            return abs(excess) <= budget ? distance(to: candidate, excess: excess) : nil
+        }
+        return (found.entries.map { candidates[$0] }, found.count)
     }
 }

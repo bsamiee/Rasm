@@ -13,6 +13,15 @@ public import VectorLayout
         public var across: shading_texture_wrap = .clamp
         public var mixing: shading_color_mixing = .oklab
         public var smoothness: Float = 0
+
+        public func ramp(in encoding: shading_color_encoding = .init()) -> [vector_ramp_stop] {
+            unsafe stops.isEmpty
+                ? []
+                : Array(unsafeUninitializedCapacity: stops.count) { ramp, count in
+                    unsafe vector_ramp_write(stops, stops.count, encoding, mixing, smoothness, ramp.baseAddress.unsafelyUnwrapped)
+                    count = stops.count
+                }
+        }
     }
 
     public enum Style: Sendable {
@@ -32,7 +41,12 @@ public import VectorLayout
 
     public init(_ tint: SIMD4<Float> = .one, image: (any MTLTexture)? = nil, laterInks: [VectorPaint] = []) { self.init(image.map { .image($0) } ?? .solid, tint: tint, laterInks: laterInks) }
 
-    public var image: (any MTLTexture)? { if case .image(let texture, _, _) = style { texture } else { nil } }
+    public var image: (any MTLTexture)? {
+        switch style {
+        case .image(let texture, _, _): texture
+        default: nil
+        }
+    }
 
     public static func linear(_ gradient: Gradient, from start: SIMD2<Float>, to end: SIMD2<Float>, tint: SIMD4<Float> = .one) -> Self {
         let along = SIMD2<Double>(end) - SIMD2<Double>(start)
@@ -49,7 +63,7 @@ public import VectorLayout
         let placed = frame(across: SIMD2(scale, 0), down: SIMD2(0, scale), from: center)
         let focal = SIMD2<Float>((SIMD2<Double>(focalPoint ?? center) - SIMD2<Double>(center)) * scale)
         let normalized = Float(Double(focalRadius) * scale)
-        try RenderingError.require(normalized.isFinite && [placed.rows.0, placed.rows.2, focal].allSatisfy(\.isFinite), .parameters)
+        try RenderingError.require(normalized.isFinite && placed.rows.0.isFinite && placed.rows.2.isFinite && focal.isFinite, .parameters)
         return Self(.radial(gradient, focalPoint: focal, focalRadius: normalized), tint: tint, frame: placed)
     }
 
@@ -58,51 +72,9 @@ public import VectorLayout
         return Self(.conic(gradient, sweep: sweep), tint: tint, frame: frame(across: SIMD2(cosine, -sine), down: SIMD2(sine, cosine), from: center))
     }
 
-    func record(into tables: inout VectorPaintTables) throws(RenderingError) -> vector_paint {
-        try RenderingError.require(frame.rows.0.isFinite && frame.rows.1.isFinite && frame.rows.2.isFinite, .parameters)
-        var record = vector_paint()
-        (record.frame, record.tint, record.sweep) = (frame, tint, 1)
-        func ramp(_ gradient: Gradient, _ kind: vector_paint_kind) throws(RenderingError) {
-            (record.kind, record.first, record.count) = (kind, try UInt32(rows: tables.stops.count, adding: gradient.stops.count), UInt32(gradient.stops.count))
-            (record.across, record.mixing, record.smoothness) = (gradient.across, gradient.mixing, gradient.smoothness)
-            tables.stops += gradient.stops
-        }
-        switch style {
-        case .solid: ()
-        case .linear(let gradient): try ramp(gradient, .linear)
-        case .radial(let gradient, let focalPoint, let focalRadius):
-            try RenderingError.require(focalPoint.isFinite && focalRadius.isFinite, .parameters)
-            try ramp(gradient, .radial)
-            (record.focal_point, record.focal_radius) = (focalPoint, focalRadius)
-        case .conic(let gradient, let sweep):
-            try RenderingError.require(sweep.isFinite, .parameters)
-            try ramp(gradient, .conic)
-            record.sweep = min(max(sweep, 0x1p-20), 1)
-        case .mesh(let points, let columns, let smoothness, let mixing):
-            (record.kind, record.first, record.count, record.columns) = (.mesh, try UInt32(rows: tables.meshPoints.count, adding: points.count), UInt32(points.count), try UInt16(rows: columns))
-            (record.smoothness, record.mixing) = (smoothness, mixing)
-            tables.meshPoints += points
-        case .freeform(let sites, let mixing):
-            (record.kind, record.first, record.count, record.mixing) = (.freeform, try UInt32(rows: tables.sites.count, adding: sites.count), UInt32(sites.count), mixing)
-            tables.sites += sites
-        case .image(let texture, let across, let down):
-            tables.images.append(texture)
-            (record.kind, record.across, record.down) = (.image, across, down)
-            return Pass.attach(record, [(\.image, texture)])
-        }
-        return record
-    }
-
     private static func frame(across: SIMD2<Double>, down: SIMD2<Double>, from origin: SIMD2<Float>) -> packed_float3x2 {
         packed_float3x2(rows: (SIMD2(across), SIMD2(down), SIMD2(-(Double(origin.x) * across + Double(origin.y) * down))))
     }
-}
-
-struct VectorPaintTables {
-    var images: [any MTLTexture] = []
-    var stops: [vector_stop] = []
-    var meshPoints: [vector_mesh_point] = []
-    var sites: [vector_color_site] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

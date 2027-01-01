@@ -4,8 +4,8 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum PointerError: CancellableError, Equatable {
-    public enum TableFault: Equatable, Sendable {
+@CasePathable @DomainError public enum PointerError: AggregateError, CancellableError, Hashable {
+    public enum TableFault: Hashable, Sendable {
         case truncated
         case signature
         case empty
@@ -27,6 +27,9 @@ public import Encoding
     case singular
     case infeasible
 
+    case capacity(Int)
+    case eventCreation
+
     case services
     case service(UInt64, matches: Int)
     case registry(Int32)
@@ -36,6 +39,8 @@ public import Encoding
     case refused(PointerFilter.Address)
     case unconfirmed(PointerFilter.Address)
     case unrestorable(PointerFilter.Address)
+
+    case aggregate([Self])
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

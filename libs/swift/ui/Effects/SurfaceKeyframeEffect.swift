@@ -1,6 +1,7 @@
 internal import Containers
 public import Rendering
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,23 +11,33 @@ protocol KeyframedEffect: FiniteSurfaceEffect {
 }
 
 public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffect, UnkeptEffect {
+    private final class Recipe: Sendable {
+        let duration: Double
+        let sample: @Sendable (Double) -> EffectChain
+
+        init<Value: Sendable>(_ timeline: sending KeyframeTimeline<Value>, effects: @escaping @Sendable (Value) -> EffectChain) {
+            duration = timeline.duration
+            let frames = Mutex(timeline)
+            sample = { time in effects(frames.withLock { $0.value(time: time) }) }
+        }
+    }
+
     public let input: Input
     public let start: Double
     public let plays: Double
-    private final class Recipe: Sendable {}
-    private let recipe = Recipe()
-    private let duration: Double
+    private let recipe: Recipe
+    private let window: Range<Double>?
     private var isSteady = false
     private var isSolid = false
-    private let chain: @Sendable (_ time: Double) -> EffectChain
 
     public init<Value: Sendable>(
         input: Input, initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
-        @KeyframesBuilder<Value> keyframes: @escaping @Sendable (Input) -> some Keyframes<Value> & SendableMetatype
+        @KeyframesBuilder<Value> keyframes: @Sendable (Input) -> some Keyframes<Value> & SendableMetatype
     ) {
         (self.input, self.start, self.plays) = (input, start, plays)
-        duration = KeyframeTimeline(initialValue: initialValue) { keyframes(input) }.duration
-        chain = { time in effects(KeyframeTimeline(initialValue: initialValue) { keyframes(input) }.value(time: time)) }
+        recipe = Recipe(KeyframeTimeline(initialValue: initialValue) { keyframes(input) }, effects: effects)
+        let end = start + recipe.duration * plays
+        window = start.isFinite && recipe.duration.isFinite && end > start ? start..<end : nil
     }
 
     public var drivers: EffectDriver { .clock }
@@ -34,12 +45,14 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffec
     public var withoutFlashes: Self { with { effect in effect.isSteady = true } }
     public var withoutTransparency: Self { with { effect in effect.isSolid = true } }
 
-    private var length: Double { duration > 0 ? duration * max(plays, 0) : 0 }
-
     public func shown(at time: Double) -> EffectChain {
-        let played = min(max(time - start, 0), length)
-        let isWhole = played > 0 && played == length && plays.truncatingRemainder(dividingBy: 1) == 0
-        let chain = chain(length == 0 ? 0 : isWhole ? duration : played.truncatingRemainder(dividingBy: duration))
+        let position: Double =
+            switch window {
+            case let window? where window.contains(time): (time - start).truncatingRemainder(dividingBy: recipe.duration)
+            case let window? where time >= window.upperBound: recipe.duration * (plays == plays.rounded() ? 1 : plays.truncatingRemainder(dividingBy: 1))
+            case .some, nil: 0
+            }
+        let chain = recipe.sample(position)
         let steady = isSteady ? chain.withoutFlashes : chain
         return isSolid ? steady.withoutTransparency : steady
     }
@@ -48,15 +61,11 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: KeyframedEffec
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.recipe === rhs.recipe && lhs.input == rhs.input && (lhs.start, lhs.plays, lhs.duration, lhs.isSteady, lhs.isSolid) == (rhs.start, rhs.plays, rhs.duration, rhs.isSteady, rhs.isSolid)
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.recipe === rhs.recipe && lhs.input == rhs.input && lhs.isSteady == rhs.isSteady && lhs.isSolid == rhs.isSolid }
 
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { length.isFinite ? windows(of: shown(at: frame.context.time), in: frame) : nil }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { windows(of: shown(at: frame.context.time), in: frame) }
 
-    func windows(of sample: any SurfaceEffect, in frame: EffectFrame) -> [Range<Double>]? {
-        length.isFinite && start.isFinite ? sample.windows(in: frame).map { windows in windows + [start..<start + length] } : nil
-    }
+    func windows(of sample: any SurfaceEffect, in frame: EffectFrame) -> [Range<Double>]? { sample.windows(in: frame).map { windows in window.map { windows + [$0] } ?? windows } }
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
@@ -72,6 +81,6 @@ extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
 extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
     public init<Value: Sendable>(
         initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
-        @KeyframesBuilder<Value> keyframes: @escaping @Sendable () -> some Keyframes<Value> & SendableMetatype
+        @KeyframesBuilder<Value> keyframes: @Sendable () -> some Keyframes<Value> & SendableMetatype
     ) { self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() } }
 }

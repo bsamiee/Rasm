@@ -22,6 +22,7 @@ private actor Host: VirtualKeyboard.Device {
         static func lifetime(_ packets: String...) -> [Self] { [.exclude, .activate] + packets.map { .dispatch(bytes($0)) } + [.release] }
     }
 
+    nonisolated let deviceID: UInt64 = 1
     nonisolated let log = Recorded<Operation>()
 
     private let activated: @Sendable () -> Void

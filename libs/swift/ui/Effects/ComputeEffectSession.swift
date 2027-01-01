@@ -1,7 +1,10 @@
+internal import Algorithms
+internal import Concurrency
 internal import ConcurrencyExtras
 internal import Containers
 internal import Encoding
 public import Imaging
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import Synchronization
@@ -14,6 +17,8 @@ private let revisions = Atomic<UInt64>(0)
 
 public final class ComputeEffectSession: Sendable {
     public final class Allocator: Sendable {
+        static let maximumSlices = 2_048
+
         public let device: any MTLDevice
         private let earlier: SolverMemory?
         private let held = Mutex(SolverMemory())
@@ -28,10 +33,18 @@ public final class ComputeEffectSession: Sendable {
         public func texture(
             width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
         ) throws(RenderingError) -> any MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-            descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
+            let shape: MTLTextureType =
+                switch (depth, slices) {
+                case (nil, nil): .type2D
+                case (.some, nil): .type3D
+                case (nil, let slices?) where 1...Self.maximumSlices ~= slices: .type2DArray
+                default: throw RenderingError.unmet(.parameters)
+                }
+            let limit = MipPyramid.levelCount(width: width, height: max(height, depth ?? 1))
+            try RenderingError.require(min(width, height, depth ?? 1) > 0 && (1...limit).contains(levels), .parameters)
+            let descriptor = MTLTextureDescriptor.plane(pixelFormat, over: SIMD2(width, height), usage: usage)
+            descriptor.textureType = shape
             (descriptor.depth, descriptor.arrayLength, descriptor.mipmapLevelCount) = (depth ?? 1, slices ?? 1, levels)
-            (descriptor.usage, descriptor.storageMode) = (usage, .private)
             let built = try device.texture(descriptor, label: label)
             track(built)
             return built
@@ -103,7 +116,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     final class Storage: Sendable {
-        fileprivate let ring: FrameRing?
+        private let ring: FrameRing?
         fileprivate let held: Mutex<State>
         let solvers = SolverSchedule()
 
@@ -112,59 +125,106 @@ public final class ComputeEffectSession: Sendable {
             held = Mutex(State(queue: ring?.commandQueue))
         }
 
-        deinit { change { state in state.isResident = false } }
+        deinit { setResident(false) }
 
-        @discardableResult fileprivate func change<Answer: Sendable, Failure: Error>(_ edit: (inout State) throws(Failure) -> Answer) throws(Failure) -> Answer {
-            let (answer, earlier) = try held.withLock { state throws(Failure) in
-                let earlier = state.resources
-                let before = state.residents
-                let answer = try edit(&state)
-                let after = state.residents
-                let residency = before.isTriviallyIdentical(to: after) ? nil : ring?.residency
-                residency?.updatePersistent(adding: after.values.lazy.flatMap(\.memory), removing: before.values.lazy.flatMap(\.memory), owner: ObjectIdentifier(self))
-                return (answer, earlier)
-            }
-            extendLifetime(earlier)
+        fileprivate func change<Answer: Sendable, Failure: Error>(_ edit: (inout State) throws(Failure) -> Answer) throws(Failure) -> Answer {
+            var owns = false
+            let (answer, first) = try held.withLock { state throws(Failure) in (try edit(&state), state.changes.next(&owns)) }
+            first?.apply()
+            while owns, let change = held.withLock({ state in state.changes.next(&owns) }) { change.apply() }
             return answer
+        }
+
+        fileprivate func setResident(_ requested: Bool) {
+            let next = requested ? ring?.residency : nil
+            change { state in
+                let prior = exchange(&state.residency, with: next)
+                state.transfer(prior === next ? [:] : state.resources, from: prior, to: next)
+            }
         }
 
         fileprivate func evict(_ scope: Identity) {
             change { state in
-                state =
-                    scope.isEmpty
-                    ? State(queue: ring?.commandQueue, isResident: state.isResident, history: state.history)
-                    : state.with { kept in
-                        kept.resources = kept.resources.filter { slot, _ in !slot.scope.lies(in: scope) }
-                        kept.claims = kept.claims.filter { slot, _ in !slot.scope.lies(in: scope) }
-                    }
+                state.remove(in: scope)
+                (state.queue, state.revision, state.needsFrame) = scope.isEmpty ? (ring?.commandQueue, 0, false) : (state.queue, state.revision, state.needsFrame)
                 solvers.evict(scope)
             }
         }
     }
 
-    fileprivate struct Entry: Sendable {
+    @MemberwiseInit(.fileprivate) fileprivate final class Entry: Sendable {
         let key: Identity
         let value: any Sendable
         let memory: [any MTLAllocation]
+
+        func release(from queue: QueueResidency?) { queue?.updatePersistent(removing: memory, owner: ObjectIdentifier(self)) }
     }
 
-    private enum Reservation: Sendable {
+    fileprivate enum Change: Sendable {
+        case install(Entry, replacing: Entry?, on: QueueResidency?)
+        case retire(Slot, Reservation, from: QueueResidency?)
+
+        func apply() {
+            switch self {
+            case .install(let entry, let prior, let queue):
+                queue?.updatePersistent(adding: entry.memory, owner: ObjectIdentifier(entry))
+                prior?.release(from: queue)
+            case .retire(_, let reservation, let queue): reservation.entry?.release(from: queue)
+            }
+        }
+    }
+
+    fileprivate enum Reservation: Sendable {
         case cached(Entry)
-        case build(Allocator)
+        case build(Allocator, replacing: Entry?)
+
+        var entry: Entry? {
+            switch self {
+            case .cached(let entry): entry
+            case .build(_, let earlier): earlier
+            }
+        }
     }
 
-    fileprivate struct State: Editable, Sendable {
+    fileprivate struct State: ~Copyable {
         var queue: (any MTL4CommandQueue)?
         var revision: UInt64 = 0
-        var isResident = false
+        var residency: QueueResidency?
         var needsFrame = false
         var history = 0
-        var resources: [Slot: Entry] = [:]
-        var claims: [Slot: Allocator] = [:]
+        var resources: [Slot: Reservation] = [:]
+        var changes = SerialQueue<Change>()
 
-        var residents: [Slot: Entry] { isResident ? resources : [:] }
+        mutating func transfer(_ selected: some Sequence<[Slot: Reservation].Element>, from prior: QueueResidency?, to next: QueueResidency? = nil) {
+            var entries = selected.makeIterator()
+            while let (slot, reservation) = entries.next() {
+                switch (next, reservation.entry) {
+                case (let queue?, let entry?): changes.append(.install(entry, replacing: nil, on: queue))
+                case (nil, _): changes.append(.retire(slot, reservation, from: prior))
+                case (.some, nil): break
+                }
+            }
+        }
 
-        func entry(in slot: Slot, on queue: any MTL4CommandQueue, at revision: UInt64) -> Entry? { self.queue === queue && self.revision == revision ? resources[slot] : nil }
+        mutating func remove(in scope: Identity = .root) {
+            let (kept, removed) = resources.partitioned { slot, _ in slot.scope.lies(in: scope) }
+            resources = Dictionary(uniqueKeysWithValues: kept.lazy.map { ($0.key, $0.value) })
+            transfer(removed, from: residency)
+        }
+
+        mutating func bind(_ queue: any MTL4CommandQueue, at revision: UInt64, solvers: SolverSchedule) throws(RenderingError) {
+            try RenderingError.require((self.queue ?? queue) === queue, .sameRing)
+            try RenderingError.require(revision >= self.revision, .cancelled)
+            switch (self.queue, self.revision) {
+            case (.some, revision): break
+            default:
+                remove()
+                solvers.bind(to: revision)
+                (self.queue, self.revision) = (queue, revision)
+            }
+        }
+
+        func entry(in slot: Slot, on queue: any MTL4CommandQueue, at revision: UInt64) -> Entry? { self.queue === queue && self.revision == revision ? resources[slot]?.entry : nil }
     }
 
     private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
@@ -184,12 +244,12 @@ public final class ComputeEffectSession: Sendable {
     public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: stage.root, stage: stage) }
 
     public var isResident: Bool {
-        get { storage.held.withLock(\.isResident) }
-        set { storage.change { state in state.isResident = newValue } }
+        get { storage.held.withLock { state in state.residency != nil } }
+        set { storage.setResident(newValue) }
     }
 
     public var history: Int {
-        get { storage.held.withLock(\.history) }
+        get { storage.held.withLock { state in state.history } }
         set { storage.held.withLock { state in state.history = max(0, newValue) } }
     }
 
@@ -222,37 +282,46 @@ public final class ComputeEffectSession: Sendable {
 
     // --- [RESOURCES]
 
+    func require(_ ring: FrameRing, at revision: UInt64) throws(RenderingError) {
+        try RenderingError.require(ring.device === device, .sameRing)
+        try storage.change { state throws(RenderingError) in try state.bind(ring.commandQueue, at: revision, solvers: storage.solvers) }
+    }
+
     public func resources<Value: Sendable>(of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
         let (queue, revision) = (graph.commandQueue, graph.historyRevision)
         try RenderingError.require(queue.device === device, .sameRing)
         let reservation = try storage.change { state throws(RenderingError) -> Reservation in
-            try RenderingError.require((state.queue ?? queue) === queue, .sameRing)
-            try RenderingError.require(revision >= state.revision, .cancelled)
-            switch state.entry(in: slot, on: queue, at: revision) {
-            case let entry? where entry.key == key: return .cached(entry)
-            case .some, nil:
-                storage.solvers.bind(to: revision)
-                let allocator = Allocator(on: device)
-                state = state.revision == revision ? state : State(revision: revision, isResident: state.isResident, needsFrame: state.needsFrame, history: state.history)
-                (state.queue, state.claims[slot]) = (queue, allocator)
-                return .build(allocator)
+            try state.bind(queue, at: revision, solvers: storage.solvers)
+            let prior = state.resources[slot]
+            switch prior {
+            case .cached(let entry) where entry.key == key: return .cached(entry)
+            case .build(_, let entry?) where entry.key == key:
+                state.resources[slot] = .cached(entry)
+                return .cached(entry)
+            case .cached, .build, nil: break
             }
+            let next = Reservation.build(Allocator(on: device), replacing: prior?.entry)
+            state.resources[slot] = next
+            return next
         }
         let entry: Entry
         switch reservation {
         case .cached(let cached): entry = cached
-        case .build(let allocator):
+        case .build(let allocator, _):
             let built = Result { () throws(RenderingError) in Entry(key: key, value: try make(allocator), memory: allocator.memory.allocations) }
+            defer { extendLifetime((built, allocator)) }
             entry = try storage.change { state in
-                switch state.claims[slot] {
-                case let claim? where claim === allocator:
-                    state.claims[slot] = nil
-                    return built.map { entry in
-                        state.resources[slot] = entry
-                        return entry
+                switch state.resources[slot] {
+                case .build(let claim, let prior) where claim === allocator:
+                    switch built {
+                    case .success(let entry):
+                        state.resources[slot] = .cached(entry)
+                        state.changes.append(.install(entry, replacing: prior, on: state.residency))
+                    case .failure: state.resources[slot] = prior.map(Reservation.cached)
                     }
-                case .some, nil: return built.map { own in state.entry(in: slot, on: queue, at: revision).flatMap { entry in entry.key == key && entry.value is Value ? entry : nil } ?? own }
+                    return built
+                case .cached, .build, nil: return built.map { own in state.entry(in: slot, on: queue, at: revision).flatMap { entry in entry.key == key && entry.value is Value ? entry : nil } ?? own }
                 }
             }.get()
         }
@@ -261,7 +330,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func pyramid(of owner: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
-        try resources(of: owner, for: .init(width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
+        try resources(of: owner, for: .init(width, height, pixelFormat, min(levels, MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
             try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
         }
     }

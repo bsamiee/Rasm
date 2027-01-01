@@ -22,7 +22,8 @@ public import ShadingLayout
         unsafe self.init(look.flare)
         unsafe lamps = listed(look.lamps.first, look.lamps.count)
         let scale = unsafe look.size
-        unsafe elements = listed(look.elements.first, look.elements.count).map { element in element.scaled(by: scale) }
+        let count = unsafe look.elements.first == nil ? 0 : Int(look.elements.count)
+        unsafe elements = UnsafeBufferPointer(start: look.elements.first, count: count).map { element in element.scaled(by: scale) }
         unsafe (glass, ghosts, shafts, threshold, knee) = (look.glass, look.ghosts, look.shafts, look.threshold, look.knee)
     }
 
@@ -39,21 +40,26 @@ public import ShadingLayout
 
     public func plan(
         in scene: (any MTLTexture)? = nil, from coverage: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil,
-        through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, into light: any MTLTexture
+        through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, scale: Float = 1, into light: any MTLTexture
     ) -> Pass.Plan {
         let read: [imaging_flare_role: (any MTLTexture)?] = [.scene: scene, .source: source, .depth: depth, .aperture: opening, .before: before, .coverage: coverage]
-        return plan(reading: read.resources, writing: [.light: .texture(light)])
+        return plan(reading: read.resources, scale: scale, writing: [.light: .texture(light)])
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [imaging_flare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(),
-        writing: [imaging_flare_role: Pass.Plan.Resource] = [:], making: Set<imaging_flare_role> = []
+        size: SIMD2<Int>? = nil, reading: [imaging_flare_role: Pass.Plan.Resource?], scale: Float = 1, halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
+        in whole: shading_kernel_origin = .init(), writing: [imaging_flare_role: Pass.Plan.Resource] = [:], making: Set<imaging_flare_role> = []
     ) -> Pass.Plan {
-        unsafe Pass.Plan(imaging_flare_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { arena in
-            unsafe imaging_flare_scene(
-                flare: flare, lamps: .init(first: arena.buffer(lamps), count: UInt32(clamping: lamps.count), offset: 0),
-                elements: .init(first: arena.buffer(elements), count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1, threshold: threshold,
-                knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
+        Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, bytes, refusal in
+            lamps.withUnsafeBufferPointer { lamps in
+                elements.withUnsafeBufferPointer { elements in
+                    var scene = unsafe imaging_flare_scene(
+                        flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
+                        elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: scale,
+                        threshold: threshold, knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
+                    return unsafe imaging_flare_plan(&scene, request, storage, bytes, refusal)
+                }
+            }
         }
     }
 }
@@ -83,10 +89,7 @@ extension imaging_flare_element {
     }
 
     public init(_ shape: imaging_flare_shape, size: Float, light: SIMD3<Float> = .one, colors: [SIMD3<Float>]) throws(RenderingError) {
-        try RenderingError.require(colors.count <= Int(imaging_flare_color_limit), .capacity(colors.count, limit: Int(imaging_flare_color_limit)))
         self.init(shape, size: size, light: light)
-        let ramp = colors.map { color in packed_float3(color) }
-        color_count = UInt32(ramp.count)
-        withUnsafeMutableBytes(of: &self.colors) { held in ramp.withUnsafeBytes { stated in unsafe held.copyMemory(from: stated) } }
+        color_count = try unsafe RecordLayout.copying(colors.map { packed_float3($0) }.span, into: &self.colors)
     }
 }

@@ -126,26 +126,29 @@ private struct ThemeChange: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
+    @Entry var configuredTheme = Theme.system
     @Entry public var themeAccent: AdaptiveColor?
-    @Entry var configuredTheme: Theme = .system
 
     public var theme: Theme {
         get {
             var effective = configuredTheme
-            effective.colors.systemColors = systemColors
-            effective.colors.scopedAccent = themeAccent
+            effective.colors = scoped(effective.colors)
             return effective
         }
         set {
             var authored = newValue
-            authored.colors.systemColors = nil
-            authored.colors.scopedAccent = nil
+            (authored.colors.systemColors, authored.colors.scopedAccent) = (nil, nil)
             configuredTheme = authored
         }
     }
 
+    private func scoped(_ palette: consuming Palette) -> Palette {
+        (palette.systemColors, palette.scopedAccent) = (systemColors, themeAccent)
+        return palette
+    }
+
     public var resolvedAppearance: ResolvedAppearance { ResolvedAppearance(environment: self) }
-    public var resolvedPalette: ResolvedPalette { theme.colors.resolved(in: self) }
+    public var resolvedPalette: ResolvedPalette { scoped(configuredTheme.colors).resolved(in: self) }
     public var hairlineWidth: CGFloat { configuredTheme.controls.hairlineWidth(pixelLength: pixelLength, contrast: colorSchemeContrast) }
     public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: colorSchemeContrast) }
 }

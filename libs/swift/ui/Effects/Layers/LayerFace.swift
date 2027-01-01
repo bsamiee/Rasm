@@ -48,12 +48,16 @@ public import SwiftUI
     public var changesPerSecond: Double = 0
     public var livesPerSecond: Double = 0
 
-    var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
+    var drivers: EffectDriver {
+        let ripples = swell.depth != 0 && swell.pitch.x > 0 && (foldsPerSecond != .zero || changesPerSecond != 0)
+        let drops = beading.size > 0 && beading.share > 0 && livesPerSecond != 0
+        return span != .zero && (ripples || drops) ? .clock : []
+    }
 
     @unsafe func record(in frame: EffectFrame) -> effect_layer_face {
         let (context, unit) = (frame.context, Float(frame.points(span)))
         let (change, rate) = (Float(context.cycle(changesPerSecond)), context.paced(livesPerSecond))
-        let lives = context.time * rate + Double(beading.age)
+        let lives = context.looped(context.time) * rate + Double(beading.age)
         let whole = lives.rounded(.down)
         let moved = swell.with { swell in
             swell.phase += SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
@@ -64,7 +68,7 @@ public import SwiftUI
         let raised = relief.with { relief in (relief.depth, relief.softness) = (unit * relief.depth, unit * relief.softness) }
         let strewn = beading.with { beading in
             (beading.size, beading.flow, beading.age) = (unit * beading.size, unit * beading.flow, Float(lives - whole))
-            (beading.lives, beading.round) = (beading.lives &+ UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0), context.round(of: rate) ?? beading.round)
+            (beading.lives, beading.round) = (beading.lives &+ (EffectContext.wrapped(whole) ?? 0), context.round(of: abs(rate)) ?? beading.round)
         }
         return unsafe effect_layer_face(pressing: ribs.record(spanning: unit), swell: moved, brushing: grooved, relief: raised, beading: strewn)
     }

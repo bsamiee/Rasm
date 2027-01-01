@@ -72,13 +72,10 @@ public import WindowServer
     }
 
     static func replacing(_ path: FilePath, _ operation: () throws(FileError) -> Void) throws(Self) -> Self? {
-        do throws(FileError) {
-            try operation()
-            return nil
-        } catch {
-            switch error {
-            case .replacementCommitted(let destination, _): return .statePersistenceFailed(path: destination, cause: error as NSError)
-            default: throw .statePersistenceFailed(path: path, cause: error as NSError)
+        try FileError.failure(of: operation).map { error throws(Self) in
+            switch error.committedReplacement {
+            case let destination?: .statePersistenceFailed(path: destination, cause: error as NSError)
+            case nil: throw .statePersistenceFailed(path: path, cause: error as NSError)
             }
         }
     }

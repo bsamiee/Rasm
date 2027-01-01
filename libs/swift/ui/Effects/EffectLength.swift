@@ -29,17 +29,31 @@ extension EffectLength: VectorArithmetic {
 }
 
 extension EffectLength: Codable {
+    private enum CodingKeys: String, CodingKey { case points, share }
+
     public init(from decoder: any Decoder) throws(any Error) {
         let stated = try JSONValue(from: decoder)
-        switch (stated.stated, stated["points"]?.stated, stated["share"]?.stated) {
-        case (let points?, _, _): self.init(points: points)
-        case (nil, nil, nil): throw RenderingError.refused(.init(.malformed, stating: "\(stated.text) is no length. One is a number of points, or states points and a share of the shorter side"))
-        case (nil, let points, let share): self.init(points: points ?? 0, share: share ?? 0)
+        func number(_ value: JSONValue, at path: [any CodingKey]) throws(RenderingError) -> Double {
+            let result = value.literal == nil ? Double(exactly: value) : value.stated
+            return try RenderingError.require(result, or: .refused(.init(.malformed, at: DesignParts.path(for: path), stating: "A length component must be a number representable as a Double")))
+        }
+        func component(_ key: CodingKeys) throws(RenderingError) -> Double? { try stated[key.rawValue].map { value throws(RenderingError) in try number(value, at: decoder.codingPath + [key]) } }
+        switch stated {
+        case .object:
+            let (points, share) = try (component(.points), component(.share))
+            try RenderingError.require(points != nil || share != nil, .malformed, at: DesignParts.path(for: decoder.codingPath), stating: "A length requires points or a share of the shorter side")
+            self.init(points: points ?? 0, share: share ?? 0)
+        default: self.init(points: try number(stated, at: decoder.codingPath))
         }
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let both: [String: JSONValue] = points == 0 ? ["share": .stated(share)] : ["points": .stated(points), "share": .stated(share)]
-        try (share == 0 ? JSONValue.stated(points) : .object(both)).encode(to: encoder)
+        switch share {
+        case 0: try JSONValue.stated(points).encode(to: encoder)
+        default:
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(points == 0 ? nil : JSONValue.stated(points), forKey: .points)
+            try fields.encode(JSONValue.stated(share), forKey: .share)
+        }
     }
 }

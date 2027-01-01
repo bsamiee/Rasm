@@ -1,4 +1,3 @@
-internal import Algorithms
 public import AppKit
 internal import CoreGraphics
 internal import Desktop
@@ -168,7 +167,8 @@ public import SwiftUI
             let start = previous.startLocation
             let movement = CGVector(dx: point.x - start.x, dy: point.y - start.y)
             let distance = hypot(movement.dx, movement.dy)
-            let estimator = ending ? velocityEstimator : velocityEstimator.recording(point, at: .seconds(timestamp))
+            let isStationary = previous.location == point && modifiers != previous.modifiers && providedVelocity == .zero
+            let estimator = ending || isStationary ? velocityEstimator : velocityEstimator.recording(point, at: .seconds(timestamp))
             let nextPhase: Phase =
                 switch (phase, ending) {
                 case (.pending, _) where distance < configuration.minimumDistance: .pending
@@ -186,6 +186,14 @@ public import SwiftUI
                 timestamp: timestamp, lockedAxis: axis, modifiers: modifiers)
             return (nextPhase == .pending ? nil : Transition(phase: nextPhase, sample: sample), Self(configuration: configuration, phase: nextPhase, latest: sample, velocityEstimator: estimator))
         default: return ending ? evaluating(.cancelled) : (nil, self)
+        }
+    }
+
+    private func modifying(_ modifiers: EventModifiers, at timestamp: TimeInterval) -> Event? {
+        switch (phase, latest) {
+        case (.active, let previous?) where timestamp.isFinite && timestamp >= previous.timestamp && modifiers != previous.modifiers:
+            .changed(location: previous.location, timestamp: timestamp, velocity: .zero, modifiers: modifiers)
+        default: nil
         }
     }
 
@@ -221,14 +229,39 @@ extension Drag {
             case applicationResigned
         }
 
-        private struct Capture {
-            let id = UUID()
+        @MainActor private final class Capture {
+            weak var session: Session?
             weak var view: NSView?
             weak var window: NSWindow?
             let coordinateMode: CoordinateMode
             let mouseNumber: Int64?
-            let interruption: ContactInterruption
+            var interruption: ContactInterruption?
             let onTransition: @MainActor (Drag.Transition, ReleaseReason?) -> Void
+
+            init(_ session: Session, event: NSEvent, view: NSView, window: NSWindow, coordinateMode: CoordinateMode, onTransition: @escaping @MainActor (Drag.Transition, ReleaseReason?) -> Void) {
+                (self.session, self.view, self.window) = (session, view, window)
+                (self.coordinateMode, mouseNumber, self.onTransition) = (coordinateMode, event.mouseNumber, onTransition)
+                let modifiers: @MainActor (NSEvent) -> Void = { [weak self] event in self?.session?.receive(event) }
+                let cancel: @MainActor (ReleaseReason) -> Bool = { [weak self] reason in self?.session?.dispatch(.cancelled, cancellation: reason) ?? false }
+                interruption = ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: session.drag.configuration.cancelsOnEscape, onModifiers: modifiers, cancel: cancel)
+            }
+
+            func input(_ event: NSEvent, for drag: Drag, since timestamp: TimeInterval) -> (event: Event?, cancellation: ReleaseReason) {
+                switch (view, window) {
+                case (let view?, let window?) where (unsafe view.window) === window:
+                    let update: Event? =
+                        switch event.type {
+                        case .flagsChanged where event.window == nil || event.window === window: drag.modifying(EventModifiers(appKitFlags: event.modifierFlags), at: event.timestamp)
+                        case .flagsChanged: nil
+                        default:
+                            Event(
+                                event, for: drag.configuration.button, location: event.window === window ? Session.point(for: event, in: view, mode: coordinateMode) : nil, since: timestamp,
+                                mouseNumber: mouseNumber)
+                        }
+                    return (update, .cancelled)
+                default: return (.cancelled, .windowInvalidated)
+                }
+            }
         }
 
         public private(set) var drag: Drag
@@ -245,14 +278,14 @@ extension Drag {
             with event: NSEvent, in view: NSView, coordinateMode: CoordinateMode = .screenQuartz, onTransition: @escaping @MainActor (Drag.Transition, ReleaseReason?) -> Void
         ) -> Bool {
             let isPress = MouseButton.Change(event) == .button(drag.configuration.button, .down) && event.window === (unsafe view.window) && event.timestamp.isFinite
-            let point = isPress ? point(for: event, in: view, mode: coordinateMode) : nil
-            point.map { _ in cancel() }
-            switch (point, event.window) {
-            case (let point?, let window?) where capture == nil:
-                let interruption = ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: drag.configuration.cancelsOnEscape) { [weak self] reason in
-                    self?.dispatch(.cancelled, cancellation: reason) == true
-                }
-                capture = Capture(view: view, window: window, coordinateMode: coordinateMode, mouseNumber: event.mouseNumber, interruption: interruption, onTransition: onTransition)
+            let point = isPress ? Self.point(for: event, in: view, mode: coordinateMode) : nil
+            let start = point.flatMap { point in
+                cancel()
+                return event.window.map { (point, $0) }
+            }
+            switch start {
+            case (let point, let window)? where capture == nil && (unsafe view.window) === window && !window.isBlockedByModalInput:
+                capture = Capture(self, event: event, view: view, window: window, coordinateMode: coordinateMode, onTransition: onTransition)
                 startTimestamp = event.timestamp
                 return dispatch(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
             default: return false
@@ -260,23 +293,20 @@ extension Drag {
         }
 
         @discardableResult public func receive(_ event: NSEvent) -> Bool {
-            let id = capture?.id
-            let update = capture.flatMap { capture in
-                let view = capture.view.flatMap { view in capture.window != nil && (unsafe view.window) === capture.window && event.window === capture.window ? view : nil }
-                let location = view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }
-                return Event(event, for: drag.configuration.button, location: location, since: startTimestamp, mouseNumber: capture.mouseNumber)
-            }
-            let changed =
-                switch (drag.phase, update) {
-                case (.pending, .ended(let location, let time, let velocity, let modifiers)): dispatch(.changed(location: location, timestamp: time, velocity: velocity, modifiers: modifiers))
-                default: false
-                }
-            return capture?.id == id ? update.map { dispatch($0) } ?? false : changed
+            capture.map { active in
+                let (update, cancellation) = active.input(event, for: drag, since: startTimestamp)
+                let changed =
+                    switch (drag.phase, update) {
+                    case (.pending, .ended(let location, let time, let velocity, let modifiers)): dispatch(.changed(location: location, timestamp: time, velocity: velocity, modifiers: modifiers))
+                    default: false
+                    }
+                return capture === active ? update.map { dispatch($0, cancellation: cancellation) } ?? false : changed
+            } ?? false
         }
 
         public func cancel(reason: ReleaseReason = .cancelled) { dispatch(.cancelled, cancellation: reason) }
 
-        private func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
+        private static func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
             let point: CGPoint? =
                 switch mode {
                 case .viewLocal: view.convert(event.locationInWindow, from: nil)
@@ -287,13 +317,22 @@ extension Drag {
         }
 
         @discardableResult private func dispatch(_ event: Event, cancellation: ReleaseReason = .cancelled) -> Bool {
-            let transition = capture == nil ? nil : drag.receive(event)
-            let isOver = transition?.phase == .ended || transition?.phase == .cancelled
+            let transition = capture.flatMap { _ in drag.receive(event) }
+            let reason: ReleaseReason? =
+                switch transition?.phase {
+                case .ended: .ended
+                case .cancelled: cancellation
+                default: nil
+                }
             let report = capture?.onTransition
-            capture = isOver ? nil : capture
-            drag = isOver ? Drag(configuration: drag.configuration) : drag
-            transition.map { report?($0, isOver ? ($0.phase == .ended ? .ended : cancellation) : nil) }
-            return transition != nil
+            let retired = reason.flatMap { _ in capture.take() }
+            retired?.session = nil
+            retired?.interruption = nil
+            drag = retired == nil ? drag : Drag(configuration: drag.configuration)
+            return transition.map { transition in
+                report?(transition, reason)
+                return true
+            } ?? false
         }
     }
 }
@@ -353,9 +392,18 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
         tracker.surface.show(isEnding ? nil : shown, on: channel)
         let click = isClick && isInside ? onClick : nil
         let press = isEnding ? tracker.press.take() : nil
-        let missed = isClick && click == nil ? Drag.Transition(phase: .cancelled, sample: nil) : nil
-        [change, end, missed].compacted().forEach(onTransition)
-        click.map { perform in press.map(perform) }
+        let finish = isClick && click == nil ? Drag.Transition(phase: .cancelled, sample: nil) : end
+        switch (change, finish) {
+        case (let initial?, let final?):
+            onTransition(initial)
+            onTransition(final)
+        case (let transition?, nil), (nil, let transition?): onTransition(transition)
+        case (nil, nil): ()
+        }
+        switch (click, press) {
+        case (let click?, let press?): click(press)
+        default: ()
+        }
     }
 }
 

@@ -428,12 +428,7 @@ public actor UnmanagedSpaceRegistry {
         var updated = entries
         change(&updated)
         let failure = updated == entries ? nil : FileError.failure { () throws(FileError) in try journal?.write(updated.elements) }
-        let isCommitted =
-            switch failure {
-            case nil, .replacementCommitted?: true
-            case .some: false
-            }
-        entries = isCommitted ? updated : entries
+        entries = failure == nil || failure?.committedReplacement != nil ? updated : entries
         try failure.map(WindowServerError.init(classifying:))?.raise()
     }
 }

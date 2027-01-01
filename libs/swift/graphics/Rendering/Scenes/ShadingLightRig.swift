@@ -19,15 +19,24 @@ extension shading_light_rig {
     ) -> PlacedRig {
         let capacity = unsafe Int(lamps.count) + Int(shading_light_rig_added_lamps)
         let stand = packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(back, 0), SIMD4(middle, 1)))
-        var lights = Array(repeating: shading_light(), count: capacity)
-        var emitters = Array(repeating: shading_lamp(), count: capacity)
-        var masks = unsafe Array(repeating: shading_light_mask(), count: Int(cards.count))
-        let placed = withUnsafePointer(to: self) { rig in withUnsafePointer(to: daylight) { daylight in unsafe shading_rig_place(rig, daylight, stand, &lights, &emitters, &masks) } }
-        let lamps = lights.prefix(Int(placed.lamps)).map { row in
-            var light = row
-            let index = exchange(&light.emitter, with: 0)
-            return SceneLamp(light, emitter: index == 0 ? nil : emitters[Int(index) - 1])
+        let count = unsafe Int(cards.count)
+        return withUnsafeTemporaryAllocation(of: shading_light.self, capacity: capacity) { lights in
+            withUnsafeTemporaryAllocation(of: shading_lamp.self, capacity: capacity) { emitters in
+                withUnsafeTemporaryAllocation(of: shading_light_mask.self, capacity: count) { masks in
+                    let placed = withUnsafePointer(to: self) { rig in
+                        withUnsafePointer(to: daylight) { daylight in
+                            unsafe shading_rig_place(rig, daylight, stand, lights.baseAddress.unsafelyUnwrapped, emitters.baseAddress.unsafelyUnwrapped, masks.baseAddress)
+                        }
+                    }
+                    let lamps = unsafe lights.prefix(Int(placed.lamps)).map { row in
+                        var light = row
+                        let index = exchange(&light.emitter, with: 0)
+                        return unsafe SceneLamp(light, emitter: index == 0 ? nil : emitters[Int(index) - 1])
+                    }
+                    let cards = unsafe masks.prefix(Int(placed.cards)).map { mask in LightMask(mask) }
+                    return PlacedRig(lamps: lamps, masks: cards, surroundings: placed.surroundings, illuminance: placed.illuminance)
+                }
+            }
         }
-        return PlacedRig(lamps: lamps, masks: masks.prefix(Int(placed.cards)).map { mask in LightMask(mask) }, surroundings: placed.surroundings, illuminance: placed.illuminance)
     }
 }

@@ -11,7 +11,7 @@ struct Fault: Encodable, Sendable {
         case data
     }
 
-    fileprivate enum Tag: String, Codable {
+    fileprivate enum Tag: String, Encodable {
         case cause = "Cause"
         case defect = "Defect"
     }
@@ -23,10 +23,10 @@ struct Fault: Encodable, Sendable {
 
     init?(_ failure: any Error, in dialect: Dialect) {
         let error = (failure as? Defect)?.error ?? failure
-        let message = error.encodedMessage
+        var message: String { error.encodedMessage }
         switch (dialect.failures, failure) {
         case (_, JSONRPCError.refused(let object)): self.init(object.code, object.message, data: object.data)
-        case (.causes, _): self.init(.init(rawValue: 0), tag: .cause, message, data: [Reason(failure)])
+        case (.causes, _): self.init(.init(rawValue: 0), tag: .cause, message, data: [Cause(failure)])
         case (.errorObjects(let code?), _) where failure.isCancellation: self.init(code, message)
         case (.errorObjects(nil), _) where failure.isCancellation: return nil
         case (.errorObjects, JSONRPCError.malformed): self.init(.invalidParams, message, data: EncodedError(error))
@@ -43,24 +43,16 @@ struct Fault: Encodable, Sendable {
         try fields.encodeIfPresent(tag, forKey: .tag)
         try fields.encode(code, forKey: .code)
         try fields.encode(message, forKey: .message)
-        try data.map { data in try fields.encode(data, forKey: .data) }
+        try data?.encode(to: fields.superEncoder(forKey: .data))
     }
 }
 
-@TaggedDecodable(cases: .capitalized) private enum Cause {
-    case fail(error: JSONValue = .null)
-    case die(defect: JSONValue = .null)
-    case interrupt
-}
-
-struct Defect: Error { let error: any Error }
-
-@TaggedEncodable(cases: .capitalized) private enum Reason: Sendable {
-    case fail(error: EncodedError)
-    case die(defect: EncodedError)
+@TaggedCodable(cases: .capitalized) private enum Cause<Value: Sendable>: Sendable {
+    case fail(error: Value?)
+    case die(defect: Value?)
     case interrupt(fiberId: JSONValue = .null)
 
-    init(_ error: any Error) {
+    init(_ error: any Error) where Value == EncodedError {
         self =
             switch error {
             case let defect as Defect: .die(defect: EncodedError(defect.error))
@@ -70,21 +62,24 @@ struct Defect: Error { let error: any Error }
     }
 }
 
+struct Defect: Error { let error: any Error }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Envelope {
     func failure() -> JSONRPCError {
         do {
             let details = try fields.nestedContainer(keyedBy: Fault.CodingKeys.self, forKey: .error)
-            let tag = dialect.failures == .causes ? try? details.decode(Fault.Tag.self, forKey: .tag) : nil
+            let tagged = dialect.failures == .causes && details.contains(.tag)
+            let tag = try tagged ? details.superDecoder(forKey: .tag).singleValueContainer().decodeIfMatching(String.self).flatMap(Fault.Tag.init(rawValue:)) : nil
             let code = try details.decode(JSONRPCError.ErrorObject.Code.self, forKey: .code)
             let message = try details.decode(String.self, forKey: .message)
             switch tag {
             case .cause? where !isUncorrelated:
-                let causes = try details.decode([Cause].self, forKey: .data).map { cause -> JSONRPCError in
+                let causes = try details.decode([Cause<JSONValue>].self, forKey: .data).map { cause -> JSONRPCError in
                     switch cause {
-                    case .fail(let error): .failed(message: message, error)
-                    case .die(let defect): .died(message: message, defect)
+                    case .fail(let error): .failed(message: message, error ?? .null)
+                    case .die(let defect): .died(message: message, defect ?? .null)
                     case .interrupt: .interrupted
                     }
                 }
@@ -97,15 +92,6 @@ extension Envelope {
                 }
             }
         } catch { return JSONRPCError(error) }
-    }
-}
-
-extension Error {
-    var isCancellation: Bool {
-        switch self as any Error {
-        case is CancellationError, JSONRPCError.cancelled: true
-        default: false
-        }
     }
 }
 

@@ -38,6 +38,9 @@ LD_RUNPATH_SEARCH_PATHS = $(inherited) $(SWIFT_TESTING_RUNPATH_$(WRAPPER_EXTENSI
 // --- [APP_INTENTS] ---------------------------------------------------------------------
 
 LM_SKIP_METADATA_EXTRACTION = YES
+LM_SKIP_METADATA_EXTRACTION[target=Hamvar] = NO
+LM_SKIP_METADATA_EXTRACTION[target=HamvarIntents] = NO
+LM_SKIP_METADATA_EXTRACTION[target=HamvarWidget] = NO
 LM_SKIP_METADATA_EXTRACTION[target=Interface] = NO
 LM_SKIP_METADATA_EXTRACTION[target=Relay] = NO
 LM_SKIP_METADATA_EXTRACTION[target=RelayWidget] = NO

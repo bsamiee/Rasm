@@ -11,20 +11,17 @@ extension Stat {
         public let inode: Inode
     }
 
-    package struct Revision: Equatable, Sendable {
-        let identity: Identity
-        let size: Int64
-        let modified: Duration
+    public struct Revision: Hashable, Sendable {
+        public let identity: Identity
+        public let size: Int64
+        public let modified: Duration
     }
 
     public var identity: Identity { Identity(device: deviceID, inode: inode) }
     public var modified: Duration { Duration(st_mtim) }
-    public var modificationDate: Date {
-        let (seconds, attoseconds) = modified.components
-        return Date(timeIntervalSince1970: TimeInterval(seconds)) + TimeInterval(attoseconds) / 1e18
-    }
+    public var modificationDate: Date { Date(timeIntervalSince1970: TimeInterval(st_mtim.tv_sec)) + Duration.nanoseconds(st_mtim.tv_nsec) / .seconds(1) }
 
-    package var revision: Revision { Revision(identity: identity, size: size, modified: modified) }
+    public var revision: Revision { Revision(identity: identity, size: size, modified: modified) }
 
     package var contentVersion: Stat {
         var version = self

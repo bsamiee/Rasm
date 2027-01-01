@@ -143,9 +143,7 @@ extension DesktopState {
                 let target = outcome.workspaceSlot.map { slot in LogicalWorkspaceKey(surface: key.surface, slot: max(1, slot)) } ?? key
                 rehome(window.id, to: target)
                 var workspace = layoutWorkspaces[target] ?? LogicalWorkspace(policy: policy)
-                workspace.tiling =
-                    outcome.manageFloating.map { floating in (workspace.tiling.states[window.id] == .floating) == floating ? workspace.tiling : workspace.tiling.togglingFloating(window.id) }
-                    ?? workspace.tiling
+                workspace.tiling = outcome.manageFloating.map { workspace.tiling.settingFloating($0, for: window.id) } ?? workspace.tiling
                 layoutWorkspaces[target] = workspace
                 seed(windows[window.id].map { current in [current] } ?? [], in: target)
                 return target
@@ -182,8 +180,7 @@ extension DesktopState {
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
         case .frontmostApplicationChanged(let pid): revealStash(of: pid, process: frontmostPID == pid ? frontmost?.process : nil, bundleID: frontmostPID == pid ? frontmost?.bundleIdentifier : nil)
         case .missionControlChanged(let isActive): cover(isActive)
-        case .secureInputChanged(enabled: true): interruptInput()
-        case .secureInputChanged(enabled: false): []
+        case .secureInputChanged(let enabled): enabled ? interruptInput() : []
         case .application(let pid, let isResponsive): mark(pid, isResponsive: isResponsive)
         }
     }
@@ -244,18 +241,19 @@ extension DesktopState {
     }
 
     func floating(_ id: WindowSnapshot.ID, in key: LogicalWorkspaceKey) -> LogicalWorkspace {
-        (layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)).with { workspace in workspace.tiling = workspace.tiling.settingState(.floating, for: id) }
+        (layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)).with { workspace in workspace.tiling = workspace.tiling.settingFloating(true, for: id) }
     }
 
     private mutating func evict(_ windowID: WindowSnapshot.ID, from key: LogicalWorkspaceKey?) {
-        key.map { key in
-            layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
-                workspace.mapLayouts { layout in LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { member in member != windowID }) }
-                    .with { next in
-                        next.focused = workspace.focused == windowID ? nil : workspace.focused
-                        next.stripMotion = next.strip == workspace.strip ? workspace.stripMotion : nil
-                    }
+        switch (key, key.flatMap { layoutWorkspaces[$0] }) {
+        case (let key?, let previous?):
+            layoutWorkspaces[key] = previous.mapLayouts { layout in
+                LogicalWorkspace.Layout(mode: layout.mode, tiling: layout.tiling.removing(windowID), strip: layout.strip.retaining { $0 != windowID })
+            }.with { next in
+                next.focused = next.focused == windowID ? nil : next.focused
+                next.stripMotion = next.strip == previous.strip ? previous.stripMotion : nil
             }
+        default: break
         }
     }
 

@@ -6,16 +6,27 @@ internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension HIDPP {
+    public struct Reply: Equatable, Sendable {
+        public let feature: Feature
+        public let function: UInt8
+        public let softwareID: UInt8
+        public let refusal: UInt8?
+    }
+}
+
 extension HIDConnection {
     struct Origin: Sendable {
         let connection: Tagged<HIDConnection, UUID>
         let vendor: UInt32?
         let product: UInt32?
         let serial: String?
+        let registryID: UInt64?
 
         init(_ connection: HIDConnection, _ descriptor: Descriptor) {
             (self.connection, vendor, product) = (connection.id, descriptor.vendorID, descriptor.productID)
             serial = descriptor.serialNumber.flatMap { $0.isEmpty ? nil : $0 }
+            registryID = descriptor.registryID
         }
 
         func overlaps(_ other: Self) -> Bool {
@@ -25,7 +36,8 @@ extension HIDConnection {
         }
 
         func identifies(_ other: Self) -> Bool {
-            connection == other.connection || vendor != nil && product != nil && serial != nil && vendor == other.vendor && product == other.product && serial == other.serial
+            connection == other.connection || registryID != nil && registryID == other.registryID && overlaps(other)
+                || vendor != nil && product != nil && serial != nil && vendor == other.vendor && product == other.product && serial == other.serial
         }
     }
 
@@ -73,7 +85,7 @@ extension HIDConnection {
             }
         }
 
-        var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy { !$0.mask.isEmpty } }
+        var isSingle: Bool { !alternatives.isEmpty && alternatives.allSatisfy(\.isFramed) }
         var routes: Set<Route> { alternatives.isEmpty ? [.any(path)] : Set(alternatives.lazy.map { Route.frame(path, $0.id, $0.length) }) }
         var firstRoute: Route { alternatives.first.map { .frame(path, $0.id, $0.length) } ?? .any(path) }
         var observation: Self { Self(use: .observe(path), alternatives: alternatives, isComplete: isComplete) }
@@ -134,6 +146,27 @@ extension HIDConnection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnection.Reservation] {
+    func unmatchedReply(_ report: HIDReport, from origin: HIDConnection.Origin, target: HIDConnection.Target?, directory: HIDPP.Directory?) -> HIDPP.Reply? {
+        switch (target, directory) {
+        case (let target?, let directory?) where !directory.version.isLegacy && directory.version.protocolNumber >= 2 && HIDPP.isMessage(report):
+            let refusal = report[2] == 0xFF
+            let prefix = HIDPP.Frame.headerLength + (refusal ? 1 : 0)
+            let (index, command) = (report[prefix - 2], report[prefix - 1])
+            let softwareID = command & 0x0F
+            switch index {
+            case 0x80...0x83, 0x8F, 0xFF: return nil
+            case _ where softwareID == 0 || self[.any(.interrupt)]?.values.contains(where: { $0.origin.overlaps(origin) }) == true: return nil
+            default:
+                let feature = index == 0 ? HIDPP.Feature.root(target) : directory.byIndex[index]
+                let local = self[.frame(.interrupt, report.id, report.wireBytes.count)]?.values.contains { record in
+                    record.origin.overlaps(origin) && record.expectation.alternatives.contains { $0.matches(report, prefix: prefix) }
+                }
+                return local == true ? nil : feature.map { HIDPP.Reply(feature: $0, function: command >> 4, softwareID: softwareID, refusal: refusal ? report[prefix] : nil) }
+            }
+        default: return nil
+        }
+    }
+
     func blocks(_ next: HIDConnection.Expectation, from origin: HIDConnection.Origin) -> Bool {
         let routes = next.alternatives.isEmpty ? Set(keys) : next.routes.union([.any(next.path)])
         return routes.contains { route in
@@ -172,17 +205,22 @@ extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnec
     }
 
     func candidate(for report: HIDReport, on path: HIDConnection.Expectation.Path, from origin: HIDConnection.Origin) -> HIDConnection.Reservation? {
-        let routes: [Key] = [.frame(path, report.id, report.wireBytes.count), .any(path)]
-        let matches = routes.lazy.compactMap { self[$0]?.values }.joined().filter { $0.origin.overlaps(origin) && $0.expectation.accepts(report) }
-        var iterator = matches.makeIterator()
-        let first = iterator.next()
-        return first?.origin.identifies(origin) == true && iterator.next() == nil ? first : nil
+        switch self[.frame(path, report.id, report.wireBytes.count)] {
+        case let frame? where self[.any(path)]?.values.contains(where: { $0.origin.overlaps(origin) }) != true:
+            var iterator = frame.values.lazy.filter { $0.origin.overlaps(origin) && $0.expectation.accepts(report) }.makeIterator()
+            switch iterator.next() {
+            case let first? where first.origin.identifies(origin) && iterator.next() == nil: return first.exchange == nil || first.origin.connection == origin.connection ? first : nil
+            default: return nil
+            }
+        default: return nil
+        }
     }
 
     mutating func settle(_ candidate: HIDConnection.Reservation?) -> HIDConnection.Reservation? {
-        switch (candidate?.delivery, candidate) {
+        let current = candidate.flatMap { self[$0.expectation.firstRoute]?[$0.id] }
+        switch (current?.delivery, current) {
         case (.repeated?, _): return nil
-        case (_, let record?) where record.expectation.isSingle && self[record.expectation.firstRoute]?[record.id] != nil:
+        case (_, let record?) where record.expectation.isSingle:
             remove(record)
             return record
         default: return nil

@@ -74,7 +74,7 @@ extension ChartCells {
             let (seen, count) = (lattice.seen, binning.size.x * binning.size.y)
             let bins: any MTLBuffer
             let hit: ChartHit?
-            switch (colors, seen.cell(at: pointer.values, in: pointer.frame)) {
+            switch (colors, seen.cell(under: pointer)) {
             case (.some, let cell?):
                 bins = try pointer.renderer.device.buffer(of: UInt8.self, count: binning.record.size, options: .storageModeShared, label: "Chart.Bins")
                 let ink = try await pointer.pick { page, graph throws(RenderingError) in try draw(binning, into: bins, on: page, graph: &graph) }
@@ -155,6 +155,15 @@ private struct Binning {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension chart_lattice {
+    func cell(under pointer: ChartPointer) -> SIMD2<UInt32>? {
+        let frame = pointer.geometry
+        let shares = frame.shares(right: Float(pointer.place.x), down: Float(pointer.place.y))
+        let x = Float(columns) * shading_value_scale_share_from(across, frame.across, shares.x)
+        let y = Float(rows) * shading_value_scale_share_from(up, frame.up, shares.y)
+        let at = cell(across: x, up: y)
+        return shares.x.isFinite && shares.y.isFinite && (0..<Float(columns)).contains(at.x) && (0..<Float(rows)).contains(at.y) ? SIMD2(UInt32(at.x), UInt32(at.y)) : nil
+    }
+
     func cell(at values: SIMD2<Double>, in frame: ChartFrame) -> SIMD2<UInt32>? {
         let measured = SIMD2<Float>(values - frame.origin)
         let index = index(across: measured.x, up: measured.y)

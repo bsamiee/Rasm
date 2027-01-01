@@ -63,7 +63,7 @@ internal import notify
 
         init(_ notification: DarwinNotification, _ register: (String, inout Int32) -> UInt32) throws(HostError) {
             var id = NOTIFY_TOKEN_INVALID
-            try notification.check(register(notification.name, &id))
+            try notification.check(register(notification.validName, &id))
             (self.notification, self.id) = (notification, id)
         }
 
@@ -81,14 +81,16 @@ internal import notify
     public let name: String
     @Init(.ignore) var calls = Calls()
 
-    public var state: UInt64 { get throws(HostError) { try Token(self, calls.check).state() } }
+    fileprivate var registered: Token { get throws(HostError) { try Token(self, calls.check) } }
 
-    public func publisher() throws(HostError) -> Publisher { try Publisher(token: Token(self, calls.check)) }
+    public var state: UInt64 { get throws(HostError) { try registered.state() } }
+
+    public func publisher() throws(HostError) -> Publisher { try Publisher(token: registered) }
 
     public func post() throws(HostError) {
         let user = calls.user()
         try HostError.require(user == 0 || !isReserved(from: user), .reserved(.notification(name), user))
-        try check(calls.post(name))
+        try check(calls.post(validName))
     }
 
     public static func deliveries(of names: Set<String>, bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(HostError) -> AsyncStream<Void> {
@@ -111,10 +113,14 @@ internal import notify
             })
     }
 
-    fileprivate func check(_ call: @autoclosure () -> UInt32) throws(HostError) {
-        let status = name.utf8.contains(0) ? UInt32(NOTIFY_STATUS_INVALID_NAME) : call()
-        try HostError.require(status == UInt32(NOTIFY_STATUS_OK), .notify(.notification(name), NotifyStatus(status)))
+    private var validName: String {
+        get throws(HostError) {
+            try HostError.require(!name.utf8.contains(0), .notify(.notification(name), NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME))))
+            return name
+        }
     }
+
+    private func check(_ status: UInt32) throws(HostError) { try HostError.require(status == UInt32(NOTIFY_STATUS_OK), .notify(.notification(name), NotifyStatus(status))) }
 
     fileprivate func observe(_ deliver: @escaping @Sendable () -> Void) throws(HostError) -> Token { try Token(self) { name, id in calls.dispatch(name, &id, deliver) } }
 
@@ -125,14 +131,24 @@ internal import notify
 }
 
 extension DarwinNotification.State {
-    private init(state: UInt64) throws(HostError) { self = try HostError.require(Self(rawValue: state), or: .unrecognized(.notification(Self.notification.name), String(state))) }
+    public init?(rawValue: UInt64) where Self: CaseIterable {
+        switch Self.allCases.first(where: { $0.rawValue == rawValue }) {
+        case let value?: self = value
+        case nil: return nil
+        }
+    }
 
-    public static var current: Self { get throws(HostError) { try Self(state: notification.state) } }
+    private init(reading token: DarwinNotification.Token) throws(HostError) {
+        let state = try token.state()
+        self = try HostError.require(Self(rawValue: state), or: .unrecognized(.notification(token.notification.name), String(state)))
+    }
+
+    public static var current: Self { get throws(HostError) { try Self(reading: notification.registered) } }
 
     public static func changes() throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let token = try notification.observe { wake.yield() }
         wake.onTermination = { _ in extendLifetime(token) }
-        return wakes.readings { [weak token] in Result { () throws(HostError) in try Self(state: HostError.require(token, or: .cancelled).state()) } }
+        return wakes.readings { [weak token] in Result { () throws(HostError) in try Self(reading: HostError.require(token, or: .cancelled)) } }
     }
 }

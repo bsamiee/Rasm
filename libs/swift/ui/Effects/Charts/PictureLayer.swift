@@ -49,7 +49,7 @@ extension ChartPicture {
         by pointer: ChartPointer, shaped shape: chart_cell = .rectangular, drawing draw: ((ChartPage, inout PassGraph) throws(RenderingError) -> [Pass])? = nil
     ) async throws(RenderingError) -> (cell: SIMD2<UInt32>, lattice: chart_lattice, held: SIMD4<Float>)? {
         let lattice = try lattice(on: pointer.frame, shaped: shape)
-        switch lattice.cell(at: pointer.values, in: pointer.frame) {
+        switch lattice.cell(under: pointer) {
         case let cell?:
             let place = SIMD2((cell.x + lattice.first) % UInt32(texture.width), cell.y)
             let held: SIMD4<Float>? =

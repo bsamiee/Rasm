@@ -24,11 +24,10 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     case stops
 
     func mark(at value: Double, on scale: NumericScale) -> Double? {
-        let isEnd = scale.isEndOrNeutral(value)
-        return switch self {
+        switch self {
         case .off: nil
-        case .ends: isEnd ? value : nil
-        case .stops: isEnd || scale.isStop(value) ? value : nil
+        case .ends: scale.isEndOrNeutral(value) ? value : nil
+        case .stops: scale.isStop(value) || scale.isEndOrNeutral(value) ? value : nil
         }
     }
 }
@@ -52,12 +51,12 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
     public var reset: EventModifiers = .option
 
     var centered: Self {
+        let defaults = Self()
+        let standard = coarse == defaults.coarse && fine == defaults.fine && bypass == defaults.bypass
         var bar = self
-        (bar.coarse, bar.fine, bar.bypass) = modifiers == Self().modifiers ? ([], .shift, .command) : (coarse, fine, bypass)
-        return bar
+        (bar.coarse, bar.fine, bar.bypass) = ([], .shift, .command)
+        return standard ? bar : self
     }
-
-    private var modifiers: SIMD4<Int> { SIMD4(coarse.rawValue, fine.rawValue, bypass.rawValue, reset.rawValue) }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(distance)
@@ -65,10 +64,10 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
         hasher.combine(fineFactor)
         hasher.combine(respondsToScroll)
         hasher.combine(drag)
-        hasher.combine(modifiers)
+        hasher.combine(SIMD4(coarse.rawValue, fine.rawValue, bypass.rawValue, reset.rawValue))
     }
 
-    package func response(to modifiers: EventModifiers) -> (factor: Double, bypassesAttraction: Bool) {
+    public func response(to modifiers: EventModifiers) -> (factor: Double, bypassesAttraction: Bool) {
         let (isCoarse, isFine) = (matches(coarse, in: modifiers), matches(fine, in: modifiers))
         let factor = isCoarse == isFine ? 1 : (isCoarse ? coarseFactor : fineFactor).positiveFinite ?? 1
         return (factor, bypass == fine ? isFine && !isCoarse : matches(bypass, in: modifiers))
@@ -88,17 +87,17 @@ public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
 }
 
 public struct AdjustableAxis: ~Sendable {
-    let title: Text
-    package private(set) var axis = Axis.horizontal
-    let scale: NumericScale
-    package let admitted: NumericScale
-    let describe: (Double, Locale) -> Text
+    public let title: Text
+    public private(set) var axis = Axis.horizontal
+    public let scale: NumericScale
+    public let admitted: NumericScale
+    let describe: @MainActor (Double, Locale) -> Text
 
     public init(
         _ title: LocalizedStringResource, on scale: NumericScale, limits: ClosedRange<Double>? = nil, format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil
     ) { self.init(Text(title), on: scale, limits: limits, format: format, unit: unit) }
 
-    init(_ title: Text, on scale: NumericScale, admitted: NumericScale? = nil, describe: @escaping (Double, Locale) -> Text) {
+    init(_ title: Text, on scale: NumericScale, admitted: NumericScale? = nil, describe: @escaping @MainActor (Double, Locale) -> Text) {
         (self.title, self.scale, self.admitted, self.describe) = (title, scale, admitted ?? scale, describe)
     }
 
@@ -113,7 +112,7 @@ public struct AdjustableAxis: ~Sendable {
         }
     }
 
-    package func along(_ axis: Axis) -> Self {
+    public func along(_ axis: Axis) -> Self {
         var part = self
         part.axis = axis
         return part
@@ -144,7 +143,8 @@ struct AdjustmentTrack: Equatable {
         var parts: [Int]
         var cursor: SIMD2<Double>
         var isRelative = true
-        var factor: Double?
+        var moved: Axis.Set = []
+        var bypassesAttraction = false
     }
 
     let parts: [AdjustableAxis]
@@ -175,11 +175,12 @@ struct AdjustmentTrack: Equatable {
         return nearest.flatMap { part in distance(part) <= thumbRadius ? part : nil }
     }
 
-    func hold(at point: CGPoint, values: SIMD2<Double>) -> Hold {
+    func hold(at point: CGPoint, values: SIMD2<Double>, movesWithThumb: Bool = false) -> Hold {
         let moving = parts.indices.filter { parts[$0].admitted.canMove }
         let (held, isRelative): ([Int], Bool) =
             switch pointer {
             case .steps: (moving, true)
+            case .position where movesWithThumb: (moving, true)
             case .position where isRange: rangeHold(at: point, values: values, moving: moving)
             case .position: (moving, parts.indices.allSatisfy { separation(from: point, toThumb: $0, values: values) <= thumbRadius })
             }
@@ -218,18 +219,32 @@ struct AdjustmentTrack: Equatable {
         let ahead = isUndecided ? travel(of: 0, by: delta, factor: factor) : 0
         let thumb = ahead < 0 ? 0 : 1
         let isFree = ahead != 0 && parts[thumb].admitted.neighbor(of: values[thumb], by: ahead < 0 ? -1 : 1) != nil
-        let held = Hold(parts: isFree ? [thumb] : hold.parts, cursor: hold.factor ?? factor == factor ? hold.cursor : values, isRelative: hold.isRelative, factor: factor)
-        let moved = held.parts.reduce((cursor: held.cursor, values: values)) { moved, part in
+        let targets = isFree ? [thumb] : hold.parts
+        let proposals = targets.lazy.compactMap { part -> (index: Int, axis: Axis.Set, distance: Double)? in
             let movement = isUndecided ? ahead : travel(of: part, by: delta, factor: factor)
-            let next = push(part, of: held, by: movement, bypass: bypass, value: values[part])
-            return (cursor: moved.cursor.replacing(part, with: next.cursor), values: moved.values.replacing(part, with: next.value))
+            let axis: Axis.Set = parts[part].axis == .horizontal ? .horizontal : .vertical
+            let retarget = !hold.isRelative || hold.moved.contains(axis) && bypass != hold.bypassesAttraction
+            let allowed = movement == 0 ? retarget : !parts[part].admitted.isPassed(by: hold.cursor[part], toward: movement)
+            return allowed ? (part, axis, movement) : nil
         }
-        return (Hold(parts: held.parts, cursor: moved.cursor, factor: factor), moved.values)
+        let moved = proposals.reduce((cursor: hold.cursor, values: values, axes: hold.moved)) { moved, target in
+            let part = target.index
+            let next = push(part, from: hold.cursor[part], by: target.distance, factor: factor, bypass: bypass, value: values[part])
+            return (moved.cursor.replacing(part, with: next.cursor), moved.values.replacing(part, with: next.value), moved.axes.union(target.axis))
+        }
+        return (Hold(parts: targets, cursor: moved.cursor, moved: moved.axes, bypassesAttraction: bypass), moved.values)
     }
 
     func runsAlong(_ delta: CGSize) -> Bool {
         let axis: Axis = abs(delta.width) > abs(delta.height) ? .horizontal : .vertical
         return delta != .zero && parts.contains { $0.axis == axis && $0.admitted.canMove }
+    }
+
+    func scroll(at location: CGPoint, by event: WheelEvent, modifiers: EventModifiers, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>)? {
+        let initial = Hold(parts: hold(at: location, values: values).parts, cursor: values)
+        let moves = runsAlong(CGSize(width: event.delta.dx, height: event.delta.dy))
+        let result = moves ? scroll(initial, by: event, modifiers: modifiers, values: values) : nil
+        return result.flatMap { Edit.matches($0.hold.cursor, values) ? nil : $0 }
     }
 
     func scroll(_ hold: Hold, by event: WheelEvent, modifiers: EventModifiers, values: SIMD2<Double>) -> (hold: Hold, values: SIMD2<Double>) {
@@ -238,37 +253,51 @@ struct AdjustmentTrack: Equatable {
         switch event.unit {
         case .points: return move(hold, by: movement, modifiers: modifiers, values: values)
         case .lines:
-            let factor = metrics.response(to: modifiers).factor * (area.isReversed ? -1 : 1)
-            let next = stepped(hold.parts, from: values) { part in Double(forward(movement, along: part.axis).rounded(.awayFromZero)) * factor }
+            let (factor, bypass) = metrics.response(to: modifiers)
+            let next = stepped(hold.parts, from: values, bypass: bypass) { part in Double(forward(movement, along: part.axis).rounded(.awayFromZero)) * (area.isReversed ? -factor : factor) }
             return (Hold(parts: hold.parts, cursor: next), next)
         }
     }
 
-    func press(_ key: RovingDelta, factor: Double, only part: Int?, values: SIMD2<Double>, reversedAxes: Axis.Set = []) -> SIMD2<Double>? {
+    func movement(for press: KeyPress) -> (key: RovingDelta, factor: Double, bypass: Bool)? {
+        let shortcuts = press.modifiers.intersection([.command, .control])
+        let response = metrics.response(to: press.modifiers)
+        let allowed = shortcuts.isEmpty || metrics.bypass.isSuperset(of: shortcuts) && response.bypassesAttraction
+        let key = allowed ? RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
+        return key.map { ($0, response.factor, response.bypassesAttraction) }
+    }
+
+    func press(_ key: RovingDelta, factor: Double, bypass: Bool = false, only part: Int?, values: SIMD2<Double>, reversedAxes: Axis.Set = []) -> SIMD2<Double>? {
         let (axis, steps): (Axis?, Double) =
             switch key {
             case .right: (.horizontal, factor)
             case .left: (.horizontal, -factor)
             case .up: (.vertical, factor)
             case .down: (.vertical, -factor)
-            case .pageUp: (.vertical, metrics.coarseFactor)
-            case .pageDown: (.vertical, -metrics.coarseFactor)
+            case .pageUp: (.vertical, metrics.coarseFactor.positiveFinite ?? 1)
+            case .pageDown: (.vertical, -(metrics.coarseFactor.positiveFinite ?? 1))
             case .end: (nil, .infinity)
             case .home: (nil, -.infinity)
             }
         let isLine = parts.allSatisfy { $0.axis == parts.first?.axis }
         let targets = parts.indices.filter { index in (part ?? index) == index && (axis.map { isLine || parts[index].axis == $0 } ?? parts[index].admitted.isBounded) }
-        let next = stepped(targets, from: values) { part in axis == part.axis && (area.isReversed || reversedAxes.contains(part.axis == .horizontal ? .horizontal : .vertical)) ? -steps : steps }
+        let next = stepped(targets, from: values, bypass: bypass) { part in
+            axis == part.axis && (area.isReversed || reversedAxes.contains(part.axis == .horizontal ? .horizontal : .vertical)) ? -steps : steps
+        }
         return Edit.matches(next, values) ? nil : next
     }
 
-    func step(_ part: Int, toward point: CGPoint, factor: Double, values: SIMD2<Double>) -> SIMD2<Double> {
+    func step(_ part: Int, toward point: CGPoint, factor: Double, bypass: Bool = false, values: SIMD2<Double>) -> SIMD2<Double> {
         let way = track(of: part).fraction(at: point[parts[part].axis]) - parts[part].scale.fraction(of: values[part])
-        return stepped([part], from: values) { _ in way == 0 ? 0 : way > 0 ? factor : -factor }
+        return stepped([part], from: values, bypass: bypass) { _ in way == 0 ? 0 : way > 0 ? factor : -factor }
     }
 
-    private func stepped(_ targets: [Int], from values: SIMD2<Double>, by steps: (AdjustableAxis) -> Double) -> SIMD2<Double> {
-        targets.reduce(values) { next, index in next.replacing(index, with: parts[index].admitted.neighbor(of: values[index], by: steps(parts[index])) ?? values[index]) }
+    private func stepped(_ targets: [Int], from values: SIMD2<Double>, bypass: Bool, by steps: (AdjustableAxis) -> Double) -> SIMD2<Double> {
+        targets.reduce(values) { next, index in
+            let part = parts[index]
+            let value = part.admitted.neighbor(of: values[index], by: steps(part), bypassingAttraction: bypass)
+            return next.replacing(index, with: value ?? values[index])
+        }
     }
 
     private func forward(_ movement: CGSize, along axis: Axis) -> CGFloat { axis == .vertical ? -movement.height : layoutDirection == .rightToLeft ? -movement.width : movement.width }
@@ -283,18 +312,17 @@ struct AdjustmentTrack: Equatable {
         return extent > 0 && travel.isFinite ? travel : 0
     }
 
-    private func push(_ index: Int, of hold: Hold, by travel: Double, bypass: Bool, value: Double) -> (cursor: Double, value: Double) {
-        let (part, cursor) = (parts[index], hold.cursor[index])
+    private func push(_ index: Int, from cursor: Double, by travel: Double, factor: Double, bypass: Bool, value: Double) -> (cursor: Double, value: Double) {
+        let part = parts[index]
         let next =
             switch pointer {
+            case _ where travel == 0: cursor
             case .position: part.admitted.clamp(part.scale.value(at: part.scale.fraction(of: cursor) + travel))
             case .steps: part.admitted.travelling(from: cursor, by: travel)
             }
         return switch pointer {
-        case .position where travel == 0 && !hold.isRelative: (cursor, part.admitted.snap(cursor, bypassingAttraction: bypass))
-        case _ where travel == 0 || part.admitted.isPassed(by: cursor, toward: travel): (cursor, value)
         case .position: (next, part.admitted.snap(next, bypassingAttraction: bypass))
-        case .steps: (next, part.admitted.resting(at: next, from: value, factor: hold.factor ?? 1, bypassingAttraction: bypass))
+        case .steps: (next, part.admitted.resting(at: next, from: travel == 0 ? nil : value, factor: factor, bypassingAttraction: bypass))
         }
     }
 }

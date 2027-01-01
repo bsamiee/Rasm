@@ -95,7 +95,7 @@ public struct Capture: Encodable, Sendable {
             await Result { () async throws(AutomationError) -> Self in
                 let frame = display.frame
                 let scale = CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
-                let windows = listed.compactMap { window in window.frame.intersects(frame) ? window.windowID : nil }
+                let windows = listed.compactMap { window in window.frame.intersection(frame).isFiniteNonEmpty ? window.windowID : nil }
                 let image = try await AutomationError.catching {
                     try await CaptureService.captureScreen(frame, options: CaptureOptions(scale: scale, longestSide: longestSide?.rawValue, ignoresShadows: false)).image
                 }
@@ -121,10 +121,12 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try await requireCaptureAccess()
         let spoken: Locale.Language = language
-        let readsPixels = recognizeText || nameControls
-        let captureSide = readsPixels ? nil : longestSide
-        let order = source.windowOrder
-        let unique = order.map { Capture.Source.windows(numbers: $0.numbers) } ?? source
+        let captureSide = recognizeText || nameControls ? nil : longestSide
+        let (unique, offsets): (Capture.Source, [Int]?) =
+            switch source.windowOrder {
+            case let order? where order.numbers.count < order.offsets.count: (.windows(numbers: order.numbers), order.offsets)
+            default: (source, nil)
+            }
         let (shots, activation, restored) = try await withCaptureSource(unique) {
             let targets = await capturePlan(unique, showing: true).map { entry in entry.map { plan in (plan, nameControls ? unlabeledControls(in: plan.windows) : []) } }
             return await targets.concurrentMap { entry in
@@ -142,7 +144,7 @@ extension ApplicationSession {
                 let raw = captured.image
                 let sized: CGImage =
                     switch longestSide {
-                    case let side? where readsPixels: try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                    case let side? where captureSide == nil: try await AutomationError.catching { try await raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
                     case .some, nil: raw
                     }
                 try await self.requireOpen()
@@ -158,7 +160,7 @@ extension ApplicationSession {
                     backingStore: captured.backingStore, document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized, generatedNames: names)
             }
         }
-        return (order?.offsets.map { frames[$0] } ?? frames, activation, restored)
+        return (offsets?.map { frames[$0] } ?? frames, activation, restored)
     }
 
     func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
@@ -191,20 +193,15 @@ extension ApplicationSession {
         }
         let reads = await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
             await Result { () async throws(AutomationError) -> [RecognizedText] in
-                let plan = try entry.get()
-                let shot = try await plan.capture(longestSide: nil)
+                let shot = try await entry.get().capture(longestSide: nil)
                 try await self.requireOpen()
                 return try await Recognition.recognize(in: shot.image, frame: shot.frame, language: language, purpose: .labels(labels), policy: recognitionPolicy).text
             }
         }
         let recognized = try zip(windows, reads).map { window, lines throws(AutomationError) -> (CGWindowID, [RecognizedText])? in
-            switch lines {
-            case .success(let text): (window, text)
-            case .failure(.absent), .failure(.noBackingStore): nil
-            case .failure(let error): throw error
-            }
+            do throws(AutomationError) { return (window, try lines.get()) } catch .absent, .noBackingStore { return nil }
         }
-        return Dictionary(uniqueKeysWithValues: recognized.compactMap(\.self))
+        return Dictionary(uniqueKeysWithValues: recognized.lazy.compacted())
     }
 }
 

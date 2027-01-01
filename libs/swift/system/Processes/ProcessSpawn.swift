@@ -1,6 +1,6 @@
+internal import Algorithms
 public import Concurrency
 internal import Darwin
-internal import Dispatch
 internal import Encoding
 internal import Files
 internal import Subprocess
@@ -11,8 +11,15 @@ public import System
 extension ProcessInstance {
     @discardableResult public static func spawn(
         executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true,
-        input: FileDescriptor? = nil
+        input: FileDescriptor? = nil, output: FileDescriptor? = nil, error: FileDescriptor? = nil, startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = [],
+        disclaimResponsibility: Bool = false
     ) throws(Errno) -> (process: Self, exit: Deferred<ProcessExit, Never>) {
+        let variables = try environment.map { entries throws(Errno) in
+            try entries.map { key, value throws(Errno) in
+                try Errno.require(!key.isEmpty && !key.utf8.contains(UInt8(ascii: "=")), .invalidArgument)
+                return "\(key)=\(value)"
+            }
+        }
         var attributes: posix_spawnattr_t?
         try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
         defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
@@ -25,57 +32,52 @@ extension ProcessInstance {
         var actions: posix_spawn_file_actions_t?
         try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
         defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
-        func standard(_ descriptor: Int32, _ access: Int32) throws(Errno) {
-            try checkPOSIX(
-                discardStandardIO ? unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) : unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor))
-        }
-        switch input {
-        case .standardInput?: try checkPOSIX(unsafe posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO))
-        case let input?: try checkPOSIX(unsafe posix_spawn_file_actions_adddup2(&actions, input.rawValue, STDIN_FILENO))
-        case nil: try standard(STDIN_FILENO, O_RDONLY)
-        }
-        try standard(STDOUT_FILENO, O_WRONLY)
-        try standard(STDERR_FILENO, O_WRONLY)
+        let streams: [(target: FileDescriptor, source: FileDescriptor?)] = [(.standardInput, input), (.standardOutput, output), (.standardError, error)]
+        let redirects = streams.filter { target, source in source.map { $0 != target } ?? (discardStandardIO && !descriptors.contains(target)) }
+        let inherited = (descriptors + streams.map(\.target)).filter { descriptor in !redirects.contains { $0.target == descriptor } }
+        try unsafe PlatformOptions.configureSpawn(&attributes, &actions, startSuspended: startSuspended, inheriting: inherited, disclaimResponsibility: disclaimResponsibility)
         try checkPOSIX(unsafe workingDirectory?.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) } ?? 0)
+        let overwritten = redirects.map(\.target).filter { source in redirects.contains { $0.source == source && $0.target.rawValue > source.rawValue } }
+        var saved = UniqueArray<OwnedFileDescriptor>(capacity: overwritten.count)
+        defer { extendLifetime(saved) }
+        let originals = try overwritten.map { source throws(Errno) in
+            let copy = try source.duplicate(minimum: STDERR_FILENO + 1)
+            let descriptor = copy.descriptor
+            try Errno.require(!inherited.contains(descriptor) && !redirects.contains { $0.source == descriptor }, .badFileDescriptor)
+            saved.append(copy)
+            return (source: source, descriptor: descriptor)
+        }
+        try redirects.forEach { target, source throws(Errno) in
+            switch source {
+            case let source?:
+                let file = originals.first { $0.source == source }?.descriptor ?? source
+                try checkPOSIX(unsafe posix_spawn_file_actions_adddup2(&actions, file.rawValue, target.rawValue))
+            case nil: try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, target.rawValue, _PATH_DEVNULL, target == .standardInput ? O_RDONLY : O_WRONLY, 0))
+            }
+        }
         var pid: pid_t = 0
         try unsafe withCStringArray(arguments, executable: executable) { argv throws(Errno) in
-            let path = try unsafe Errno.require(argv.pointee, or: .noMemory)
+            let path = try unsafe Errno.require(argv.pointee, or: .invalidArgument)
             let start = { (variables: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) in try checkPOSIX(unsafe posix_spawn(&pid, path, &actions, &attributes, argv, variables)) }
-            switch environment {
-            case let custom?: try unsafe withCStringArray(custom.map { key, value in "\(key)=\(value)" }, start)
+            switch variables {
+            case let custom?: try unsafe withCStringArray(custom, start)
             case nil: try unsafe start(environ)
             }
         }
         try Errno.require(pid > 0, .noSuchProcess)
-        let exit = Deferred<ProcessExit, Never>()
-        let watch = try? ProcessExit.openWatch(of: pid).relinquish()
-        let reaper = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
-        reaper.setEventHandler { [pid] in
-            exit.resolve(ProcessExit(reaping: pid, seenBy: watch))
-            reaper.cancel()
-        }
-        defer { reaper.activate() }
-        do throws(Errno) { return (try record(of: pid, includingEnded: true).instance, exit) } catch {
-            switch Result(catching: { () throws(Errno) in try TerminationStatus.unreaped(pid, options: WNOHANG) }) {
-            case .success(.some), .failure(.noChildProcess): ()
-            case .success(nil), .failure: kill(pid, SIGKILL)
-            }
-            throw error
-        }
+        return try ownChild(pid)
     }
 
-    private static func withCStringArray<Value>(
-        _ strings: [String], executable: FilePath? = nil, _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value
-    ) throws(Errno) -> Value {
-        var pointers: [UnsafeMutablePointer<CChar>?] = unsafe [executable].compactMap(\.self).map { path in unsafe path.withPlatformString { name in unsafe strdup(name) } }
-        unsafe pointers.append(contentsOf: strings.map { string in unsafe strdup(string) })
-        defer { unsafe pointers.forEach { pointer in unsafe free(pointer) } }
-        unsafe pointers.append(nil)
-        return try pointers.withUnsafeMutableBufferPointer { buffer throws(Errno) in
-            switch buffer.baseAddress {
-            case let base? where unsafe !buffer.dropLast().contains(nil): try unsafe body(base)
-            default: throw .noMemory
-            }
+    private static func withCStringArray(_ strings: [String], executable: FilePath? = nil, _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Void) throws(Errno) {
+        var bytes = executable.map { path in unsafe path.withPlatformString { name in unsafe Array(UnsafeBufferPointer(start: name, count: path.length + 1)) } } ?? []
+        bytes.append(contentsOf: strings.lazy.flatMap(\.utf8CString))
+        let count = strings.count + (executable == nil ? 0 : 1)
+        let offsets: [Int] = bytes.lazy.split(separator: 0, maxSplits: count + 1, omittingEmptySubsequences: false).map(\.startIndex)
+        try Errno.require(offsets.count == count + 1, .invalidArgument)
+        try bytes.withUnsafeMutableBufferPointer { buffer throws(Errno) in
+            var pointers = unsafe offsets.dropLast().map { offset in unsafe buffer.baseAddress?.advanced(by: offset) }
+            unsafe pointers.append(nil)
+            try unsafe body(&pointers)
         }
     }
 }

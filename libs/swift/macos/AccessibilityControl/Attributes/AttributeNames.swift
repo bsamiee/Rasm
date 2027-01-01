@@ -18,7 +18,7 @@ extension Element {
                 scalar(\.minuteField), scalar(\.monthField), scalar(\.secondField), scalar(\.yearField), scalar(\.extrasMenuBar), scalar(\.menuBar), scalar(\.menuItemPrimaryUIElement),
                 scalar(\.shownMenu), scalar(\.disclosedByRow), scalar(\.header), scalar(\.activeElement), scalar(\.editableAncestor), scalar(\.focusableAncestor), scalar(\.highestEditableAncestor),
                 scalar(\.mathBase), scalar(\.mathFractionDenominator), scalar(\.mathFractionNumerator), scalar(\.mathOver), scalar(\.mathRootIndex), scalar(\.mathSubscript), scalar(\.mathSuperscript),
-                scalar(\.mathUnder)
+                scalar(\.mathUnder), scalar(\.markerGroupUIElement)
             ]
         }()
 
@@ -31,7 +31,7 @@ extension Element {
                 array(\.columnHeaderUIElements), array(\.columns), array(\.columnTitles), array(\.disclosedRows), array(\.rowHeaderUIElements), array(\.rows), array(\.selectedCells),
                 array(\.selectedColumns), array(\.selectedRows), array(\.visibleCells), array(\.visibleColumns), array(\.visibleRows), array(\.describedBy), array(\.domClassList),
                 array(\.dropEffects), array(\.errorMessageElements), array(\.linkUIElements), array(\.owns), array(\.mathPostscripts), array(\.mathPrescripts), array(\.mathRootRadicand),
-                array(\.userInputLabels)
+                array(\.userInputLabels), array(\.attributedUserInputLabels), array(\.markerValues)
             ]
         }()
 
@@ -42,6 +42,7 @@ extension Element {
         // --- [IDENTITY]
 
         public var attributedDescription: Attribute<AttributedText<Element>, ReadOnly> { .init(.attributedDescription, decoding: \.attributedText) }
+        public var attributedUserInputLabels: Attribute<[AttributedText<Element>], ReadOnly> { .init(.attributedUserInputLabels, elements: \.attributedText) }
         public var className: Attribute<String, ReadOnly> { .init(.init(rawValue: "AXClassName"), decoding: \.text) }
         public var document: Attribute<URL, ReadOnly> { .init(.document, decoding: \.documentURL) }
         public var embeddedImageDescription: Attribute<String, ReadOnly> { .init(.embeddedImageDescriptionAttribute, decoding: \.text) }
@@ -106,6 +107,8 @@ extension Element {
         public var modal: Attribute<Bool, ReadOnly> { .init(.modal) }
         public var required: Attribute<Bool, ReadOnly> { .init(.required) }
         public var selected: Attribute<Bool, ReadWrite<Bool>> { .init(.selected) }
+        public var supportsEventProcessedNotification: Attribute<Bool, ReadOnly> { .init(.supportsEventProcessedNotification) }
+        public var supportsMainThreadIdleNotification: Attribute<Bool, ReadOnly> { .init(.supportsMainThreadIdleNotification) }
 
         // --- [GEOMETRY]
 
@@ -180,9 +183,11 @@ extension Element {
 
         public var horizontalUnitDescription: Attribute<String, ReadOnly> { .init(.horizontalUnitDescription, decoding: \.text) }
         public var horizontalUnits: Attribute<NSAccessibility.RulerUnitValue, ReadOnly> { .init(.horizontalUnits) }
+        public var markerGroupUIElement: Attribute<Element, ReadOnly> { .init(.markerGroupUIElement) }
         public var markerType: Attribute<NSAccessibility.RulerMarkerTypeValue, ReadOnly> { .init(.markerType) }
         public var markerTypeDescription: Attribute<String, ReadOnly> { .init(.markerTypeDescription, decoding: \.text) }
         public var markerUIElements: Attribute<[Element], ReadOnly> { .init(.markerUIElements) }
+        public var markerValues: Attribute<[Double], ReadOnly> { .init(.markerValues, elements: \.number) }
         public var unitDescription: Attribute<String, ReadOnly> { .init(.unitDescription, decoding: \.text) }
         public var units: Attribute<NSAccessibility.RulerUnitValue, ReadOnly> { .init(.units) }
         public var verticalUnitDescription: Attribute<String, ReadOnly> { .init(.verticalUnitDescription, decoding: \.text) }
@@ -255,10 +260,13 @@ extension Element {
         public var expandedTextValue: Attribute<String, ReadOnly> { .init(.init(rawValue: kAXExpandedTextValueAttribute), decoding: \.text) }
         public var focusableAncestor: Attribute<Element, ReadOnly> { .init(.init(rawValue: kAXFocusableAncestorAttribute)) }
         public var grabbed: Attribute<Bool, ReadOnly> { .init(.init(rawValue: kAXGrabbedAttribute)) }
+        public var hasDocumentRoleAncestor: Attribute<Bool, ReadOnly> { .init(.init(rawValue: kAXHasDocumentRoleAncestorAttribute)) }
         public var hasPopup: Attribute<Bool, ReadOnly> { .init(.hasPopup) }
+        public var hasWebApplicationAncestor: Attribute<Bool, ReadOnly> { .init(.init(rawValue: kAXHasWebApplicationAncestorAttribute)) }
         public var headingLevel: Attribute<Int, ReadOnly> { .init(.headingLevelAttribute, decoding: \.index) }
         public var highestEditableAncestor: Attribute<Element, ReadOnly> { .init(.init(rawValue: kAXHighestEditableAncestorAttribute)) }
         public var inlineText: Attribute<Bool, ReadOnly> { .init(.init(rawValue: kAXInlineTextAttribute)) }
+        public var intersectionWithSelectionRange: Attribute<Range<Int>, ReadOnly> { .init(.intersectionWithSelectionRange, decoding: \.characterRange) }
         public var invalid: Attribute<String, ReadOnly> { .init(.invalid, decoding: \.text) }
         public var keyShortcuts: Attribute<String, ReadOnly> { .init(.init(rawValue: kAXKeyShortcutsAttribute), decoding: \.text) }
         public var linkUIElements: Attribute<[Element], ReadOnly> { .init(.init(rawValue: kAXLinkUIElementsAttribute)) }
@@ -266,6 +274,7 @@ extension Element {
         public var loadingProgress: Attribute<Double, ReadOnly> { .init(.loadingProgress, decoding: \.number) }
         public var owns: Attribute<[Element], ReadOnly> { .init(.init(rawValue: kAXOwnsAttribute)) }
         public var popupValue: Attribute<String, ReadOnly> { .init(.popupValue, decoding: \.text) }
+        public var preventKeyboardDOMEventDispatch: Attribute<Bool, ReadWrite<Bool>> { .init(.init(rawValue: kAXPreventKeyboardDOMEventDispatchAttribute)) }
         public var valueAutofillAvailable: Attribute<Bool, ReadOnly> { .init(.init(rawValue: kAXValueAutofillAvailableAttribute)) }
         public var visited: Attribute<Bool, ReadOnly> { .init(.visitedAttribute) }
 

@@ -63,7 +63,7 @@ On macOS the default shell includes `apple`, a shell of its own with Swift, C++ 
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in environment `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
 - Shell `default` links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
-- On macOS it links the Bash, jq and Clang `PresetsPlugin` runs at `.cache/listing-tools`, as Xcode builds start without the shell's `PATH`
+- Swift and .NET environments link native generators at `.cache/listing-tools` for Xcode and editors that start without the shell's `PATH`
 
 Xcode and SwiftPM ownership:
 - Select the newest Xcode, including betas, for its SDK and embedded SwiftPM. Match `swift-tools-version` to the SwiftPM that loads each manifest
@@ -451,7 +451,7 @@ Cases that cost sessions time:
 - `unsupported operator in a literal expression` on a raw value -> write the folded literal, as `InferSendableFromCaptures` blocks operators there
 - Wrong dialect in a compiled Clang target -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
 - Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
-- `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
+- Objective-C++ in `MacOSSPI` uses Clang modules. Xcode reads `CLANG_DISABLE_CXX_MODULES = NO` from the workspace. The package enables `-fcxx-modules` for SwiftPM clients outside the workspace so Clang uses the module cache that SwiftPM supplies.
 - Metal accepts only one `--config` -> pass the shared configuration there and each target response file through `@file`
 - Settings needed by both SwiftPM and Xcode -> use the package or target Metal configuration. SwiftPM does not load the Xcode overrides
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate

@@ -5,6 +5,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,8 +70,10 @@ public import SwiftUI
             let stated = record(in: frame, share: share.value)
             try stated.radiusFailure?.raise()
             let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
-            let work = imaging_blur_work(blur: stated.held, frame: imaging_blur_frame(frame, of: try textures.content()).held)
-            try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))] }
+            try textures.filter(in: frame, into: &graph) { input, output, _ in
+                let work = imaging_blur_work(blur: stated.held, frame: imaging_blur_frame(frame, of: input).held)
+                return [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))]
+            }
         }
     }
 }
@@ -95,9 +98,9 @@ extension imaging_blur {
 
 extension imaging_blur_frame {
     init(_ frame: EffectFrame, of picture: any MTLTexture) {
-        let format = picture.pixelFormat
         self.init(
-            pixel: Float(frame.pixelSize.width), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries, exact: format == .rgba32Float ? 1 : 0)
+            pixel: Float(frame.pixelSize.width), reads: UInt32(frame.reads()), primaries: frame.context.destination.displayEncoding.primaries,
+            exact: picture.pixelFormat.layout.component == .float ? 1 : 0)
     }
 }
 

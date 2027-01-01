@@ -5,7 +5,6 @@ public import Concurrency
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import MacOSSPI
 internal import MemberwiseInit
 public import Processes
 internal import Synchronization
@@ -47,7 +46,7 @@ public final class ServerConnection: Sendable {
     public let accessibility: AccessibilityClient
     let windowAccess: WindowAccess
     let frameWriter: FrameWriter
-    package let sharedConnectionID: Int32
+    let sharedConnectionID: Int32
     let spaceMembershipChanges = Mutex<[CGWindowID: PendingSpaceMembership]>([:])
     private let queryConnection: OwnedConnection
     private let captureConnection: OwnedConnection
@@ -62,44 +61,32 @@ public final class ServerConnection: Sendable {
 
     public convenience init(client: AccessibilityClient, windows: WindowPolicy = .init()) throws(WindowServerError) { try self.init(transport: .live, client: client, windows: windows) }
 
-    package init(
+    init(
         transport: ServerTransport, accessibility policy: AccessibilityClient.Policy = .init(), client: AccessibilityClient? = nil, windows: WindowPolicy = .init(),
         eventThread: DedicatedRunLoopThread? = nil
     ) throws(WindowServerError) {
-        let thread = eventThread ?? Self.notificationThread
         let shared = try transport.mainConnectionID()
-        let query = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
-        let events = OwnedConnection(id: try thread.runLoop.run(transport.openConnection)) { id in thread.runLoop.run { transport.releaseConnection(id) } }
-        let capture = OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection)
+        queryConnection = try OwnedConnection(transport)
+        subscriptions = try NotificationSubscriptions(transport: transport, query: queryConnection, thread: eventThread ?? Self.notificationThread)
+        captureConnection = try OwnedConnection(transport)
         let active =
             client ?? AccessibilityClient(policy: policy) { pid throws(AccessibilityError) in try AccessibilityError.catching { try ProcessSerial.of(pid)?.pendingEventAge(connectionID: shared) } }
-        let owned = client == nil ? active : nil
-        (self.transport, accessibility, ownedClient, sharedConnectionID) = (transport, active, owned, shared)
-        (queryConnection, captureConnection) = (query, capture)
+        (self.transport, accessibility, ownedClient, sharedConnectionID) = (transport, active, client == nil ? active : nil, shared)
         windowAccess = .live(in: active, policy: windows)
         frameWriter = FrameWriter(
             accessor: windowAccess,
-            requireOwner: { id, owner throws(WindowServerError) in
-                let current = try query.access { connection in transport.windowOwner?(id, connection) ?? transport.windows(connection, .ids([id]), false, [])?.first { $0.id == id }?.ownerConnection }
+            requireOwner: { [queryConnection, windowOwner = transport.windowOwner, windows = transport.windows] id, owner throws(WindowServerError) in
+                let current = try queryConnection.access { connection in windowOwner?(id, connection) ?? windows(connection, .ids([id]), false, [])?.first { $0.id == id }?.ownerConnection }
                 try WindowServerError.require(current == owner, .absent)
             })
-        subscriptions = NotificationSubscriptions(transport: transport, connection: events, thread: thread) { (try? query.access(transport.isExposeShieldVisible)) ?? false }
     }
 
     deinit { close() }
 
     public var isMissionControlActive: Bool { subscriptions.isMissionControlActive }
-
-    package var queryConnectionID: Int32? { queryConnection.id }
-    package var eventConnectionID: Int32? { subscriptions.connectionID }
-
     var stageManagerWindows: [CGRect] { (try? withQueryConnection(transport.stageManagerWindows)) ?? [] }
 
     // --- [CONNECTIONS]
-
-    package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
-        try transport.connectionIdentity(connectionID ?? sharedConnectionID)
-    }
 
     func requireOpen() throws(WindowServerError) {
         try WindowServerError.checkCancellation()
@@ -119,14 +106,12 @@ public final class ServerConnection: Sendable {
         return try WindowServerError.require(ProcessSerial.of(process.pid), or: .absent).pendingEventAge(connectionID: sharedConnectionID)
     }
 
-    public func processDisplayName(of pid: pid_t) -> String? { try? withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
-
     // --- [TRANSACTIONS]
 
     public func withTransaction<Value>(synchronous: Bool = false, _ body: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
         let scope = WindowTransaction(synchronous: synchronous)
         let scopes = Self.activeTransactions.merging([ObjectIdentifier(self): scope]) { _, child in child }
-        let outcome = Result { () throws(WindowServerError) in try WindowServerError.catching { try Self.$activeTransactions.withValue(scopes, operation: body) } }
+        let outcome = Self.$activeTransactions.withValue(scopes) { Result(catching: body) }
         let staged = scope.close()
         let value = try outcome.get()
         try performTransaction(staged.operations, synchronous: staged.synchronous)
@@ -169,9 +154,6 @@ public final class ServerConnection: Sendable {
     public func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
     public func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
-    package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { SLEventSetWindowLocation?(event, location) }
-    package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
-
     // --- [CAPTURE_EXCLUSION]
 
     public func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
@@ -186,14 +168,13 @@ public final class ServerConnection: Sendable {
         case let active?:
             let written = frameWriter.close()
             active.values.forEach { $0.cancel() }
-            subscriptions.close()
-            queryConnection.close()
-            captureConnection.close()
+            let releases = [subscriptions.close(), queryConnection.close(), captureConnection.close()]
             Task.detached { [processes = windowAccess.processes, ownedClient, retired] in
                 _ = await written.wait()
                 await active.values.async.forEach { await $0.value }
+                await releases.async.forEach { _ = await $0.wait() }
                 await processes?.finish()
-                ownedClient?.close()
+                await ownedClient?.finish()
                 retired.resolve()
             }
         }
@@ -201,30 +182,44 @@ public final class ServerConnection: Sendable {
 
     public func finish() async {
         close()
-        await withTaskCancellationShield {
-            _ = await retired.wait()
-            await ownedClient?.finish()
-        }
+        _ = await retired.wait()
     }
 }
 
 final class OwnedConnection: Sendable {
-    private let current: Mutex<(id: Int32, release: @Sendable (Int32) -> Void)?>
+    final class Handle: Sendable {
+        let id: Int32
+        let released = Deferred<Void, Never>()
+        private let release: @Sendable (Int32) -> Void
 
-    init(id: Int32, release: @escaping @Sendable (Int32) -> Void) { current = Mutex((id, release)) }
+        init(_ transport: ServerTransport) throws(WindowServerError) { (id, release) = (try transport.openConnection(), transport.releaseConnection) }
 
-    deinit { close() }
-
-    var id: Int32? { current.withLock { $0?.id } }
-
-    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
-        try current.withLock { held throws(WindowServerError) in try operation(WindowServerError.require(held?.id, or: .notOpen)) }
+        deinit {
+            release(id)
+            released.resolve()
+        }
     }
 
-    func close() {
-        switch current.withLock({ $0.take() }) {
-        case let held?: held.release(held.id)
-        case nil: return
-        }
+    private let current: Mutex<Handle?>
+    private let serial = Mutex(())
+    let released: Deferred<Void, Never>
+
+    init(_ transport: ServerTransport) throws(WindowServerError) {
+        let handle = try Handle(transport)
+        current = Mutex(handle)
+        released = handle.released
+    }
+
+    var handle: Handle? { current.withLock { $0 } }
+
+    func access<Value>(_ operation: (Int32) throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+        let handle = try WindowServerError.require(self.handle, or: .notOpen)
+        defer { extendLifetime(handle) }
+        return try serial.withLock { _ throws(WindowServerError) in try operation(handle.id) }
+    }
+
+    @discardableResult func close() -> Deferred<Void, Never> {
+        _ = current.withLock { $0.take() }
+        return released
     }
 }

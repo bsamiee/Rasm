@@ -32,31 +32,29 @@ extension EffectTextures {
     }
 
     func working(in wanted: shading_color_encoding, of frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
-        let source = try content()
-        let (given, output) = (shading_color_pixel(space: frame.context.destination), shading_color_pixel(encoding: wanted, alpha: .premultiplied))
-        let isAlike = given.stored(in: source.pixelFormat).encoding == wanted && source.pixelFormat.canFilter(on: source.device)
-        let light = try isAlike ? source : graph.effectTexture(like: source, format: source.pixelFormat.working(on: source.device), label: "Effects.Working")
-        try graph.transferEffect(source, into: light, from: isAlike ? output : given, to: output)
-        return (light, output)
+        let output = shading_color_pixel(encoding: wanted, alpha: .premultiplied)
+        return (try graph.sampled(content(), from: .init(space: frame.context.destination), to: output), output)
     }
 
     func lit(
         in encoding: shading_color_encoding, of frame: EffectFrame, label: String, into graph: inout PassGraph,
         _ draw: (_ light: (any MTLTexture)?, _ picture: any MTLTexture, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) {
-        let light = try source.map { _ throws(RenderingError) in try working(in: encoding, of: frame, into: &graph).picture }
-        let picture = try graph.effectTexture(like: destination, format: .rgba16Float, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
+        let output = shading_color_pixel(encoding: encoding, alpha: .premultiplied)
+        let light = try source.map { source throws(RenderingError) in try graph.sampled(source, from: .init(space: frame.context.destination), to: output) }
+        let format = destination.pixelFormat.working(on: destination.device, including: light?.pixelFormat)
+        let picture = try graph.effectTexture(like: destination, format: format, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
         try draw(light, picture, &graph)
-        try present(picture, as: shading_color_pixel(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
+        try present(picture, as: output, in: frame, into: &graph)
     }
 
     func filter(
         in frame: EffectFrame, into graph: inout PassGraph, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
-        let light = try working(in: frame.context.working(for: content()).displayEncoding, of: frame, into: &graph)
-        let isDirect = shading_color_pixel(space: frame.context.destination).stored(in: destination.pixelFormat).encoding == light.encoding.encoding
-        let format = [light.picture, destination].map(\.pixelFormat.working).contains(.rgba32Float) ? MTLPixelFormat.rgba32Float.working(on: destination.device) : .rgba16Float
-        let writes = isDirect && destination.allows(.shaderWrite) && !StorageIdentity.overlaps(light.picture, destination)
+        let light = try working(.linear, in: frame, into: &graph)
+        let linear = frame.context.destination.stored(in: destination.pixelFormat).displayEncoding.transfer == .linear
+        let writes = linear && destination.allows(.shaderWrite) && !StorageIdentity.overlaps(light.picture, destination)
+        let format = destination.pixelFormat.working(on: destination.device, including: light.picture.pixelFormat)
         let output = try writes ? destination : graph.effectTexture(like: destination, format: format, label: "Effects.Filtered")
         try EffectLibrary.encode(passes(light.picture, output, &graph), into: &graph)
         try present(output, as: light.encoding, in: frame, into: &graph)
@@ -67,9 +65,7 @@ extension EffectTextures {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [ROLES]
+// --- [ROLES] ---------------------------------------------------------------------------
 
 extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Resource? {
     static func expected(where reads: [Key: Bool]) -> Self { expected(reads.filter { _, isRead in isRead }.keys) }
@@ -80,12 +76,12 @@ extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Res
     static func pictures(_ textures: [Key: (any MTLTexture)?]) -> Self { textures.compactMapValues { texture in texture.map { texture in .texture(texture) } } }
 }
 
-// --- [FORMATS]
+// --- [FORMATS] -------------------------------------------------------------------------
 
 extension FieldPicture {
     var covering: field_lane {
         switch source {
-        case .texture(let texture): texture.pixelFormat.hasAlpha ? .w : .x
+        case .texture(let texture): texture.pixelFormat.layout.has_alpha ? .w : .x
         case .image where holds == .data, .file where holds == .data: .x
         case .image(let image): [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) ? .luminance : .w
         case .file: .luminance
@@ -95,19 +91,13 @@ extension FieldPicture {
 }
 
 extension MTLPixelFormat {
-    var hasAlpha: Bool { layout.has_alpha }
-
-    var working: Self {
-        switch self {
-        case .r32Float, .rg32Float, .rgba32Float: .rgba32Float
-        default: .rgba16Float
-        }
+    func working(on device: any MTLDevice, including input: Self? = nil) -> Self {
+        let wide = layout.component == .float || input?.layout.component == .float
+        return wide && device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
     }
-
-    func working(on device: any MTLDevice) -> Self { device.supports32BitFloatFiltering ? working : .rgba16Float }
 }
 
-// --- [TRANSFERS]
+// --- [TRANSFERS] -----------------------------------------------------------------------
 
 extension PassGraph {
     mutating func effectPath(
@@ -133,23 +123,33 @@ extension PassGraph {
         try transferEffect(source, into: destination, from: encoding, to: encoding)
     }
 
+    mutating func sampled(_ picture: any MTLTexture, from given: shading_color_pixel, to wanted: shading_color_pixel) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(picture.pixelFormat.layout.sampled == .float, .pixelFormat(.rgba16Float))
+        let stored = given.stored(in: picture.pixelFormat)
+        let direct = stored.encoding == wanted.encoding && stored.alpha == wanted.alpha && picture.pixelFormat.canFilter(on: picture.device)
+        func converted() throws(RenderingError) -> any MTLTexture {
+            try RenderingError.require(picture.textureType == .type2D, .textureType(.type2D))
+            let light = try effectTexture(like: picture, format: picture.pixelFormat.working(on: picture.device), label: "Effects.Working")
+            try transferEffect(picture, into: light, from: given, to: wanted)
+            return light
+        }
+        return try direct ? picture : converted()
+    }
+
     mutating func transferEffect(
         _ source: any MTLTexture, into destination: any MTLTexture, from input: shading_color_pixel, to output: shading_color_pixel, highlights: HighlightMapping? = nil
     ) throws(RenderingError) {
         let (read, write) = (input.stored(in: source.pixelFormat), output.stored(in: destination.pixelFormat))
         let isUnchanged = read.encoding == write.encoding && read.alpha == write.alpha && highlights == nil
-        let isHeld = isUnchanged && source === destination
-        let picture = try !isHeld && StorageIdentity.overlaps(source, destination) ? cut(source, to: MTLRegionMake2D(0, 0, source.width, source.height)) : source
-        let color = ImagePresentation.ColorMapping(from: input, to: output, highlights: highlights)
-        let copies = isUnchanged && picture.canCopy(to: destination)
-        try RenderingError.require(isHeld || copies || picture.allows(.shaderRead), .textureUsage(.shaderRead))
-        try encode(
-            isHeld
-                ? []
-                : copies
-                    ? [.copy(from: picture, to: destination)]
-                    : destination.allows(.shaderWrite)
-                        ? ImagePresentation.copy(picture, into: destination, color: color) : ImagePresentation(blend: .disabled).passes(picture, into: destination, color: color))
+        let held = isUnchanged && source === destination
+        let picture = try !held && StorageIdentity.overlaps(source, destination) ? cut(source, to: MTLRegionMake2D(0, 0, source.width, source.height)) : source
+        func converted() throws(RenderingError) -> [Pass] {
+            try RenderingError.require(picture.allows(.shaderRead), .textureUsage(.shaderRead))
+            let color = ImagePresentation.ColorMapping(from: input, to: output, highlights: highlights)
+            return try destination.allows(.shaderWrite)
+                ? ImagePresentation.copy(picture, into: destination, color: color) : ImagePresentation(blend: .disabled).passes(picture, into: destination, color: color)
+        }
+        try encode(held ? [] : isUnchanged && picture.canCopy(to: destination) ? [.copy(from: picture, to: destination)] : converted())
     }
 
     public mutating func pyramid(
@@ -157,19 +157,23 @@ extension PassGraph {
         converting color: (from: shading_color_pixel, to: shading_color_pixel)? = nil
     ) throws(RenderingError) -> any MTLTexture {
         let pyramid = try MipPyramid(width: picture.width, height: picture.height, pixelFormat: pixelFormat, levels: levels, in: &self)
-        switch color {
-        case let color?:
-            try transferEffect(picture, into: pyramid.levels[0], from: color.from, to: color.to)
-            try EffectLibrary.encode(pyramid.reductions(by: reduction), into: &self)
-        case nil: try EffectLibrary.encode(MipPyramid.passes(of: picture, into: pyramid.levels, reduction: reduction), into: &self)
-        }
+        let passes =
+            switch color {
+            case let color?: try ImagePresentation.copy(picture, into: pyramid.levels[0], color: .init(from: color.from, to: color.to)) + pyramid.reductions(by: reduction)
+            case nil: try MipPyramid.passes(of: picture, into: pyramid.levels, reduction: reduction)
+            }
+        try EffectLibrary.encode(passes, into: &self)
         return pyramid.texture
     }
 
-    mutating func leveled(_ picture: (any MTLTexture)?) throws(RenderingError) -> (any MTLTexture)? {
-        switch picture {
-        case let flat? where flat.textureType == .type2D && flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try pyramid(of: flat)
-        default: picture
+    mutating func leveled(_ picture: (any MTLTexture)?, encodedAs color: shading_color_pixel? = nil) throws(RenderingError) -> (any MTLTexture)? {
+        try picture.map { flat throws(RenderingError) in
+            let levels = MipPyramid.levelCount(width: flat.width, height: flat.height)
+            let conversion: (from: shading_color_pixel, to: shading_color_pixel)? = color.flatMap { pixel in
+                pixel.stored(in: flat.pixelFormat).encoding.transfer == .linear ? nil : (pixel, shading_color_pixel(encoding: pixel.encoding.linear, alpha: pixel.alpha))
+            }
+            let needsLevels = flat.textureType == .type2D && levels > 1 && (conversion != nil || flat.mipmapLevelCount < levels || !flat.pixelFormat.canFilter(on: flat.device))
+            return try needsLevels ? pyramid(of: flat, pixelFormat: flat.pixelFormat.working(on: flat.device), converting: conversion) : flat
         }
     }
 }

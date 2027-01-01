@@ -37,7 +37,8 @@ CF_IMPLICIT_BRIDGING_DISABLED
 
 // --- [NAMES]
 
-#define AX_NAME(type, name, stem, kind) SPI_WEAK_OBJECT(NSAccessibility##type, ax_##name, NSAccessibility##stem##kind, @"AX" #stem)
+#define AX_NAME(type, name, value, ...) SPI_WEAK_OBJECT(NSAccessibility##type, ax_##name, NSAccessibility##value##__VA_ARGS__, @"AX" #value)
+AX_NAME(AttributeName, attributed_user_input_labels_attribute, AttributedUserInputLabels, Attribute)
 AX_NAME(AttributeName, content_size_attribute, ContentSize, Attribute)
 AX_NAME(AttributeName, enhanced_user_interface_attribute, EnhancedUserInterface, Attribute)
 AX_NAME(AttributeName, full_screen_attribute, FullScreen, Attribute)
@@ -50,16 +51,24 @@ AX_NAME(NotificationName, focused_tab_changed_notification, FocusedTabChanged, N
 AX_NAME(NotificationName, main_thread_idle_notification, MainThreadIdle, Notification)
 AX_NAME(NotificationName, remote_elements_added_notification, RemoteApplicationElementsAdded, Notification)
 AX_NAME(NotificationName, remote_elements_removed_notification, RemoteApplicationElementsRemoved, Notification)
-AX_NAME(NotificationUserInfoKey, event_source_process_id_key, EventSourceProcessIDKey, )
-AX_NAME(NotificationUserInfoKey, event_source_user_data_key, EventSourceUserDataKey, )
-AX_NAME(NotificationUserInfoKey, remote_application_elements_key, RemoteApplicationElementsKey, )
+AX_NAME(NotificationUserInfoKey, event_source_process_id_key, EventSourceProcessIDKey)
+AX_NAME(NotificationUserInfoKey, event_source_state_id_key, EventSourceStateID, Key)
+AX_NAME(NotificationUserInfoKey, event_source_user_data_key, EventSourceUserDataKey)
+AX_NAME(NotificationUserInfoKey, event_timestamp_key, EventTimestampKey)
+AX_NAME(NotificationUserInfoKey, main_thread_idle_until_key, MainThreadIdleUntilKey)
+AX_NAME(NotificationUserInfoKey, remote_application_elements_key, RemoteApplicationElementsKey)
+AX_NAME(ParameterizedAttributeName, scroll_to_show_descendant_attribute, ScrollToShowDescendant, ParameterizedAttributeAction)
 AX_NAME(Subrole, segment_subrole, Segment, Subrole)
 #undef AX_NAME
 
+#define AX_SECTION_KEY(name, value) SPI_WEAK_OBJECT(NSString*, ax_section_##name##_key, NSAccessibility##value##Key, @ #value)
+AX_SECTION_KEY(description, SectionDescription)
+AX_SECTION_KEY(object, SectionObject)
+AX_SECTION_KEY(unique_id, SectionUniqueID)
+#undef AX_SECTION_KEY
+
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibilityFrameAttribute, @"AXFrame")
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
-SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
-SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
 
 #endif
 

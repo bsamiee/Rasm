@@ -3,12 +3,12 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CryptoKit
+internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
 internal import Host
 public import ServiceManagement
-internal import System
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,7 +39,11 @@ public struct LaunchdService: Sendable {
 
     struct Operations: Sendable {
         var bundle = Bundle.main.bundleURL
-        var isReadOnly: @Sendable (URL) throws(any Error) -> Bool = { try $0.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly == true }
+        var isReadOnly: @Sendable (URL) throws(any Error) -> Bool = { bundle in
+            var location = bundle
+            location.removeCachedResourceValue(forKey: .volumeIsReadOnlyKey)
+            return try location.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly == true
+        }
         var status: @Sendable (Kind) -> SMAppService.Status = { $0.service.status }
         var register: @Sendable (Kind) throws(any Error) -> Void = { try $0.service.register() }
         var unregister: @Sendable (Kind) async throws(any Error) -> Void = { try await $0.service.unregister() }
@@ -55,21 +59,31 @@ public struct LaunchdService: Sendable {
 
     private struct Declaration: Sendable {
         let file: URL
+        let fingerprintKey: String
+        let machServices: Set<String>
+        let startsCurrentProcess: Bool
         let shutdownLimit: Duration?
-        let executable: FilePath
 
         func fingerprint(using operations: Operations) async throws(HostingError) -> Data {
-            try await HostingError.catching(at: file) { try await PropertyListEncoder().encode([Data(contentsOf: file), operations.codeIdentity(executable.url)]) }
+            let data = try HostingError.catching(at: file) { try Data(contentsOf: file) }
+            let program = try LaunchdPlist.read(data, from: file, in: operations.bundle).executable.url
+            let code = try await HostingError.catching(at: program) { try await operations.codeIdentity(program) }
+            return Data(SHA256.hash(data: data)) + code
         }
+
+        func record(_ fingerprint: Data?, using operations: Operations) { operations.save(fingerprint, fingerprintKey) }
     }
 
     public static let mainApp = Self(kind: .mainApp, label: AppIdentity.Configuration.bundle().identifier, declaration: nil)
 
     private static let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
     private static let locks = AsyncLock(keyedBy: Kind.self)
+    private static let changes = Broadcast<Kind>()
+    static let calls: any TaskExecutor = DispatchConcurrentQueue(label: String(reflecting: LaunchdService.self))
 
     public let kind: Kind
     public let label: String
+    public var machServices: Set<String> { declaration?.machServices ?? [] }
     private let declaration: Declaration?
 
     public static func loginItem(identifier: String) -> Self { Self(kind: .loginItem(identifier: identifier), label: identifier, declaration: nil) }
@@ -90,9 +104,11 @@ public struct LaunchdService: Sendable {
                     try FileError.ifPresent(file) { try isPropertyList(file) ? Data(contentsOf: file) : nil }.flatMap(\.self)
                 }
                 return try plist.map { data throws(HostingError) in
-                    let job = try HostingError.catching(at: file) { try PropertyListDecoder().decode(LaunchdPlist.self, from: data) }
-                    let executable = try HostingError.require(job.resolveExecutable(in: root), or: .noExecutable(file))
-                    return Self(kind: folder.kind(file.lastPathComponent), label: job.label, declaration: Declaration(file: file, shutdownLimit: job.exitTimeout, executable: executable))
+                    let (job, executable) = try LaunchdPlist.read(data, from: file, in: root)
+                    let key = "launchd.\(folder.name).registered.\(file.lastPathComponent)"
+                    let current = executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable
+                    let declaration = Declaration(file: file, fingerprintKey: key, machServices: job.machServices, startsCurrentProcess: current, shutdownLimit: current ? job.exitTimeout : nil)
+                    return Self(kind: folder.kind(file.lastPathComponent), label: job.label, declaration: declaration)
                 }
             }.compactMap(\.self)
         }
@@ -103,20 +119,19 @@ public struct LaunchdService: Sendable {
 
     public var status: SMAppService.Status { kind.service.status }
 
-    var startsCurrentProcess: Bool { kind == .mainApp || declaration.map { declared in declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable } ?? false }
-    var shutdownLimit: Duration? { startsCurrentProcess ? declaration?.shutdownLimit : nil }
+    var startsCurrentProcess: Bool { kind == .mainApp || declaration?.startsCurrentProcess == true }
+    var shutdownLimit: Duration? { declaration?.shutdownLimit }
 
     @MainActor public func statuses<Events: AsyncSequence<Void, Never> & Sendable>(
         whenActivating application: NSApplication = .shared, refreshingOn events: Events = AsyncStream<Void> { $0.finish() }
     ) -> some AsyncSequence<SMAppService.Status, Never> & Sendable {
         let activations = AsyncStream<Void>(
             { _ in }, bufferingPolicy: .bufferingNewest(1), observing: { observer in NotificationCenter.default.addObserver(of: application, for: .didBecomeActive, using: observer) })
-        return merge(activations, events).readings { status }
+        let registrations = Self.changes.stream(bufferingNewest: 1).filter { $0.missed > 0 || $0.element == kind }.map { _ in () }
+        return merge(activations, registrations, events).readings { await withTaskExecutorPreference(Self.calls, isolation: nil) { status } }
     }
 
     // --- [REGISTRATION]
-
-    private var fingerprintKey: String { "launchd.registered.\(label)" }
 
     @discardableResult public func register() async throws(HostingError) -> Registration { try await register(using: Operations()) }
     public func unregister() async throws(HostingError) { try await unregister(using: Operations()) }
@@ -129,13 +144,9 @@ public struct LaunchdService: Sendable {
             switch initial {
             case .requiresApproval: return .awaitingApproval
             case .enabled:
-                switch try await declaration?.fingerprint(using: operations) {
-                case let current? where current != operations.stored(fingerprintKey):
-                    try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
-                    try await remove(using: operations)
-                    return try install(current, using: operations)
-                default: return .unchanged
-                }
+                let current = try await declaration?.fingerprint(using: operations)
+                let installed = declaration.flatMap { operations.stored($0.fingerprintKey) }
+                return try await current == installed ? .unchanged : replace(with: current, using: operations)
             case .notRegistered, .notFound:
                 try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
                 return try await install(declaration?.fingerprint(using: operations), using: operations)
@@ -151,21 +162,31 @@ public struct LaunchdService: Sendable {
         try HostingError.require(!HostingError.catching(at: bundle) { try isReadOnly(bundle) }, .temporaryPlace(bundle))
     }
 
-    private func changing<Value>(_ mutation: () async throws(HostingError) -> Value) async throws(HostingError) -> Value {
-        try await Self.locks.withLock(for: kind) { () async throws(HostingError) in try await withTaskCancellationShield(operation: mutation) }
+    @concurrent private func changing<Value: Sendable>(_ mutation: @Sendable () async throws(HostingError) -> Value) async throws(HostingError) -> Value {
+        try await Self.locks.withLock(for: kind) { () async throws(HostingError) in
+            defer { Self.changes.yield(kind) }
+            return try await withTaskExecutorPreference(Self.calls) { () async throws(HostingError) in try await withTaskCancellationShield(operation: mutation) }
+        }
+    }
+
+    private func replace(with fingerprint: Data?, using operations: Operations) async throws(HostingError) -> Registration {
+        try Self.requirePermanentPlace(of: operations.bundle, isReadOnly: operations.isReadOnly)
+        try await remove(using: operations)
+        return try install(fingerprint, using: operations)
     }
 
     private func install(_ fingerprint: Data?, using operations: Operations) throws(HostingError) -> Registration {
         let attempt = Result(catching: { try operations.register(kind) })
-        let result: Registration =
+        let (result, installed): (Registration, Data?) =
             switch (attempt, operations.status(kind)) {
-            case (.success, .enabled): .registered
-            case (.success, .requiresApproval): .requestedApproval
-            case (.failure(let cause), .requiresApproval) where Self.matches(cause, kSMErrorLaunchDeniedByUser): .requestedApproval
+            case (.success, .enabled): (.registered, fingerprint)
+            case (.success, .requiresApproval): (.requestedApproval, fingerprint)
+            case (.failure(let cause), .requiresApproval) where Self.matches(cause, kSMErrorLaunchDeniedByUser): (.requestedApproval, nil)
+            case (.failure(let cause), .enabled) where Self.matches(cause, kSMErrorAlreadyRegistered): (.unchanged, nil)
             case (.failure(let cause), let status): throw refusal(status, cause)
             case (.success, let status): throw refusal(status)
             }
-        operations.save(fingerprint, fingerprintKey)
+        declaration?.record(installed, using: operations)
         return result
     }
 
@@ -174,7 +195,7 @@ public struct LaunchdService: Sendable {
             let status = operations.status(kind)
             try HostingError.require(Self.matches(error, kSMErrorJobNotFound) && (status == .notRegistered || status == .notFound), refusal(status, error))
         }
-        operations.save(nil, fingerprintKey)
+        declaration?.record(nil, using: operations)
     }
 
     private func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> HostingError {

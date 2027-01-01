@@ -25,12 +25,14 @@ extension PassScope where Self: ~Copyable {
 
     public mutating func updateFence(_ fence: any MTLFence, afterEncoderStages: MTLStages) throws(RenderingError) {
         try RenderingError.require(Self.stages.isSuperset(of: afterEncoderStages), .encoderStages(Self.stages))
+        try RenderingError.require(encoder.commandBuffer?.device === fence.device, .sameDevice)
         retain(object: fence)
         encoder.updateFence(fence, afterEncoderStages: afterEncoderStages)
     }
 
     public mutating func waitForFence(_ fence: any MTLFence, beforeEncoderStages: MTLStages) throws(RenderingError) {
         try RenderingError.require(Self.stages.isSuperset(of: beforeEncoderStages), .encoderStages(Self.stages))
+        try RenderingError.require(encoder.commandBuffer?.device === fence.device, .sameDevice)
         retain(object: fence)
         encoder.waitForFence(fence, beforeEncoderStages: beforeEncoderStages)
     }
@@ -39,20 +41,52 @@ extension PassScope where Self: ~Copyable {
 protocol RecordingScope: PassScope, ~Copyable { var recording: PassRecording { get set } }
 
 extension RecordingScope where Self: ~Copyable {
-    fileprivate mutating func prepare(_ usages: [PassResourceUsage]) throws(RenderingError) { try recording.prepare(usages, in: encoder, for: Self.self) }
+    fileprivate mutating func prepare(_ usages: [PassResourceUsage], at stages: MTLStages? = nil) throws(RenderingError) {
+        try recording.prepare(usages, in: encoder, stages: stages ?? Self.stages, awaiting: Self.awaitableStages)
+    }
+
+    fileprivate mutating func prepareBindings(_ usages: [PassResourceUsage], at stages: MTLStages) throws(RenderingError) {
+        try PassResourceUsage.validateTextureBindings(usages)
+        try prepare(usages, at: stages)
+    }
 
     mutating func order(_ usages: [PassResourceUsage]) throws(RenderingError) {
         try recording.barriers(for: usages, awaiting: Self.awaitableStages).encode(in: encoder, at: .encoder, fence: recording.fence)
     }
 
-    fileprivate mutating func attempt(_ work: (inout Self) throws(RenderingError) -> Void) { do throws(RenderingError) { try work(&self) } catch { recording.fail(error) } }
+    fileprivate mutating func bind(_ table: (any MTL4ArgumentTable)?, at stages: MTLRenderStages? = nil, _ set: (Encoder) -> Void) {
+        attempt { scope throws(RenderingError) in
+            try stages?.requireRenderStages()
+            switch table {
+            case let table? where table.device !== scope.recording.fence.device: throw .unmet(.sameDevice)
+            case let table?: scope.recording.residency.retain(table)
+            case nil: ()
+            }
+            set(scope.encoder)
+        }
+    }
+
+    fileprivate mutating func attempt(on device: (any MTLDevice)? = nil, _ work: (inout Self) throws(RenderingError) -> Void) {
+        do throws(RenderingError) {
+            try recording.failure?.raise()
+            try RenderingError.require(device.map { $0 === recording.fence.device } ?? true, .sameDevice)
+            try work(&self)
+        } catch { recording.fail(error) }
+    }
 }
 
 public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
+    public enum Attachment: Hashable, Sendable {
+        case color(Int)
+        case depth, stencil
+    }
+
     public static var stages: MTLStages { [.vertex, .object, .mesh, .fragment, .tile] }
     public static var awaitableStages: MTLStages { [.vertex, .object, .mesh] }
 
     public let encoder: any MTL4RenderCommandEncoder
+    private var pipelineState: (any MTLRenderPipelineState)?
+    private var deferredStores: [Attachment: RenderAttachments.Store] = [:]
     var recording: PassRecording
 
     init(encoder: any MTL4RenderCommandEncoder, recording: consuming PassRecording) {
@@ -60,46 +94,92 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         self.recording = recording
     }
 
+    mutating func record<Value>(_ outputs: RenderAttachments, _ body: (inout Self) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        deferredStores = outputs.deferredStores
+        defer {
+            deferredStores.forEach { attachment, store in
+                let action: MTLStoreAction = store.action == .unknown ? .dontCare : store.action
+                switch attachment {
+                case .color(let index): encoder.setColorStoreAction(action, index: index)
+                case .depth: encoder.setDepthStoreAction(action)
+                case .stencil: encoder.setStencilStoreAction(action)
+                }
+            }
+        }
+        let value = try body(&self)
+        try recording.failure?.raise()
+        try RenderingError.require(deferredStores.values.allSatisfy { $0.action != .unknown }, .requiredInput)
+        return value
+    }
+
     // --- [CONFIGURATION]
 
     public mutating func retain(object: any AnyObject & Sendable) { recording.residency.retain(object: object) }
 
     public mutating func setRenderPipelineState(_ pipelineState: any MTLRenderPipelineState) {
-        recording.residency.retain(pipelineState)
-        encoder.setRenderPipelineState(pipelineState)
+        attempt(on: pipelineState.device) { scope in
+            scope.recording.residency.retain(pipelineState)
+            scope.pipelineState = pipelineState
+            scope.encoder.setRenderPipelineState(pipelineState)
+        }
     }
 
     public mutating func setDepthStencilState(_ state: (any MTLDepthStencilState)?) {
-        state.map { retain(object: $0) }
-        encoder.setDepthStencilState(state)
+        attempt { scope throws(RenderingError) in
+            switch state {
+            case let state? where state.device !== scope.recording.fence.device: throw .unmet(.sameDevice)
+            case let state?: scope.retain(object: state)
+            case nil: ()
+            }
+            scope.encoder.setDepthStencilState(state)
+        }
     }
 
-    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?, atStages stages: MTLRenderStages) {
-        table.map { table in recording.residency.retain(table) }
-        encoder.setArgumentTable(table, stages: stages)
+    public mutating func setStoreAction(_ action: MTLStoreAction, for attachment: Attachment) throws(RenderingError) {
+        let store = try RenderingError.require(deferredStores[attachment], or: .unmet(.region))
+        try store.require(action, for: attachment)
+        deferredStores[attachment]?.action = action
     }
+
+    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?, atStages stages: MTLRenderStages) { bind(table, at: stages) { $0.setArgumentTable(table, stages: stages) } }
 
     // --- [COMMANDS]
 
     public mutating func draw(_ draw: Pass.Draw, usages: [PassResourceUsage] = []) throws(RenderingError) {
-        try prepare(draw.usages() + usages)
+        try prepareBindings(draw.usages() + usages, at: [.vertex, .fragment])
         draw.encode(in: encoder)
     }
 
+    public mutating func drawMesh(_ grid: Pass.MeshGrid, meshThreads: MTLSize? = nil, objectThreads: MTLSize? = nil, usages: [PassResourceUsage]) throws(RenderingError) {
+        let pipeline = try RenderingError.require(pipelineState, or: .unmet(.requiredInput))
+        let hasObject = pipeline.maxTotalThreadsPerObjectThreadgroup > 0
+        let launch = try grid.launch(on: pipeline, mesh: meshThreads, object: objectThreads, hasObject: hasObject)
+        try prepareBindings(launch.fetched + usages, at: hasObject ? [.object, .mesh, .fragment] : [.mesh, .fragment])
+        grid.encode(launch.groups, in: encoder)
+    }
+
+    public mutating func dispatchThreadsPerTile(_ threads: MTLSize? = nil, usages: [PassResourceUsage]) throws(RenderingError) {
+        let pipeline = try RenderingError.require(pipelineState, or: .unmet(.requiredInput))
+        let group = try pipeline.tileGroup(threads, in: encoder)
+        try prepareBindings(usages, at: .tile)
+        encoder.dispatchThreadsPerTile(group)
+    }
+
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
-        try prepare([buffer.usage(of: range, stages: Self.awaitableStages)] + usages)
+        try prepare([buffer.usage(of: range, access: .read(stages: Self.awaitableStages))] + usages, at: Self.stages.subtracting(.tile))
         encoder.executeCommands(buffer: buffer, range: range)
     }
 
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(RenderingError) {
         let range = try PassResourceUsage(arguments: MTLIndirectCommandBufferExecutionRange.self, in: rangeBuffer, at: rangeOffset, stages: Self.awaitableStages)
-        try prepare([PassResourceUsage(resource: buffer, access: .read(stages: Self.awaitableStages)), range] + usages)
+        try prepare([PassResourceUsage(resource: buffer, access: .read(stages: Self.awaitableStages)), range] + usages, at: Self.stages.subtracting(.tile))
         encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
     }
 
     public mutating func writeTimestamp(after stage: MTLRenderStages, counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
         attempt { scope throws(RenderingError) in
-            try RenderingError.require((0..<counterHeap.count).contains(index), .region)
+            try stage.requireRenderStages()
+            try counterHeap.requireTimestamp(at: index)
             scope.recording.residency.retain(counterHeap)
             scope.encoder.writeTimestamp(granularity: granularity, after: stage, counterHeap: counterHeap, index: index)
         }
@@ -123,17 +203,31 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     public mutating func retain(object: any AnyObject & Sendable) { recording.residency.retain(object: object) }
 
     public mutating func setComputePipelineState(_ pipelineState: any MTLComputePipelineState) {
-        recording.residency.retain(pipelineState)
-        self.pipelineState = pipelineState
-        encoder.setComputePipelineState(pipelineState)
+        attempt(on: pipelineState.device) { scope in
+            scope.recording.residency.retain(pipelineState)
+            scope.pipelineState = pipelineState
+            scope.encoder.setComputePipelineState(pipelineState)
+        }
     }
 
-    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) {
-        table.map { table in recording.residency.retain(table) }
-        encoder.setArgumentTable(table)
-    }
+    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) { bind(table) { $0.setArgumentTable(table) } }
 
     // --- [COMMANDS]
+
+    public mutating func dispatch(_ grid: Pass.Grid, imageblock: SIMD2<Int>? = nil, usages: [PassResourceUsage]) throws(RenderingError) {
+        let pipeline = try RenderingError.require(pipelineState, or: .unmet(.requiredInput))
+        let launch = try grid.launch(on: pipeline, from: .zero, upperBound: nil, isMultiple: false)
+        let configure = try imageblock.map { size throws(RenderingError) in
+            try RenderingError.require(all(size .> .zero) && all(size .<= SIMD2(repeating: pipeline.device.maximumTexture2DExtent)), .region)
+            let bytes = pipeline.imageblockMemoryLength(forDimensions: MTLSize(width: size.x, height: size.y, depth: 1))
+            let limit = pipeline.device.maxThreadgroupMemoryLength - pipeline.staticThreadgroupMemoryLength
+            try RenderingError.require(bytes <= limit, .capacity(bytes, limit: limit))
+            return { (encoder: any MTL4ComputeCommandEncoder) in encoder.setImageblockSize(width: size.x, height: size.y) }
+        }
+        try prepareBindings(launch.accesses(including: usages), at: .dispatch)
+        configure?(encoder)
+        launch.encode(in: encoder)
+    }
 
     public mutating func copy(from source: any MTLBuffer, sourceOffset: Int, to target: any MTLBuffer, destinationOffset: Int, size: Int) {
         perform(.buffer(source, from: sourceOffset, to: target, at: destinationOffset, size: size))
@@ -145,22 +239,57 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     ) { perform(Transfer(copying: source, region: region, level: sourceLevel, slice: sourceSlice, to: target, at: origin, destinationLevel: destinationLevel, destinationSlice: destinationSlice)) }
 
     public mutating func copy(from source: TensorSlice, to target: TensorSlice) { perform(.tensor(source, to: target)) }
+    public mutating func copy(from source: any MTLAccelerationStructure, to target: any MTLAccelerationStructure, compactedSize: Int? = nil, reading resources: [any MTLAllocation] = []) {
+        perform(.structure(source, to: target, compactedSize: compactedSize, reading: resources))
+    }
+
+    public mutating func writeCompactedSize(of source: any MTLAccelerationStructure, to target: any MTLBuffer, offset: Int = 0, reading resources: [any MTLAllocation] = []) {
+        perform(.compactedSize(source, to: target, offset: offset, reading: resources))
+    }
+
+    public mutating func copy(
+        from source: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, to target: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, options: MTLBlitOption = []
+    ) {
+        let rows = Transfer.Rows(buffer: source, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
+        perform(.upload(rows, to: Transfer.Place(texture: target, level: level, slice: slice, origin: region.origin), size: region.size))
+    }
+
+    public mutating func copy(
+        from source: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, to target: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, options: MTLBlitOption = []
+    ) {
+        let rows = Transfer.Rows(buffer: target, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
+        perform(.read(Transfer.Place(texture: source, level: level, slice: slice, origin: region.origin), to: rows, size: region.size))
+    }
+
     public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) { perform(.fill(buffer, range: range, value: value)) }
+    public mutating func generateMipmaps(for texture: any MTLTexture) { perform(.mipmaps(texture)) }
+
+    public mutating func optimizeContents(of texture: any MTLTexture, for access: Pass.TextureAccess, subresource: (slice: Int, level: Int)? = nil) {
+        perform(.optimize(texture, for: access, subresource: subresource))
+    }
+
+    public mutating func resetCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>) { perform(.resetCommands(buffer, range)) }
+
+    public mutating func copyCommands(sourceBuffer: any MTLIndirectCommandBuffer, sourceRange: Range<Int>, destinationBuffer: any MTLIndirectCommandBuffer, destinationIndex: Int) {
+        perform(.copyCommands(sourceBuffer, sourceRange, to: destinationBuffer, at: destinationIndex))
+    }
+
+    public mutating func optimizeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>) { perform(.optimizeCommands(buffer, range)) }
 
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
-        try prepare([buffer.usage(of: range, stages: .dispatch)] + usages)
+        try prepare([buffer.usage(of: range, access: .read(stages: .dispatch))] + usages, at: .dispatch)
         encoder.executeCommands(buffer: buffer, range: range)
     }
 
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(RenderingError) {
         let range = try PassResourceUsage(arguments: MTLIndirectCommandBufferExecutionRange.self, in: rangeBuffer, at: rangeOffset, stages: .dispatch)
-        try prepare([PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)), range] + usages)
+        try prepare([PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)), range] + usages, at: .dispatch)
         encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
     }
 
-    private mutating func perform(_ transfer: Transfer) {
+    mutating func perform(_ transfer: Transfer) {
         attempt { scope throws(RenderingError) in
-            let usages = try transfer.usages()
+            let (transfer, usages) = try transfer.prepared()
             switch usages.first {
             case nil: ()
             case .some:
@@ -174,7 +303,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
 
     public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
         attempt { scope throws(RenderingError) in
-            try RenderingError.require((0..<counterHeap.count).contains(index), .region)
+            try counterHeap.requireTimestamp(at: index)
             switch (granularity, scope.encoder.stages().contains(.dispatch)) {
             case (.precise, false): try scope.prime()
             default: ()
@@ -185,8 +314,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     private mutating func prime() throws(RenderingError) {
-        let device = try RenderingError.require(pipelineState?.device ?? encoder.commandBuffer?.device, or: .unavailable(.device))
-        let renderer = try recording.renderer.value(orMaking: { () throws(RenderingError) in try Renderer.shared(for: device) })
+        let renderer = try recording.renderer.orShared(for: recording.fence.device)
         let primer = try renderer.pipelineLibrary().prepared(ComputeRequest("rendering_timestamp_primer", reflects: false))
         recording.residency.retain(primer)
         encoder.setComputePipelineState(primer)
@@ -200,6 +328,7 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
     public static var stages: MTLStages { .machineLearning }
 
     public let encoder: any MTL4MachineLearningCommandEncoder
+    private var intermediatesHeapSize: Int?
     var recording: PassRecording
 
     init(encoder: any MTL4MachineLearningCommandEncoder, recording: consuming PassRecording) {
@@ -210,25 +339,31 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
     public mutating func retain(object: any AnyObject & Sendable) { recording.residency.retain(object: object) }
 
     public mutating func setPipelineState(_ pipelineState: any MTL4MachineLearningPipelineState) {
-        recording.residency.retain(pipelineState)
-        encoder.setPipelineState(pipelineState)
+        attempt(on: pipelineState.device) { scope in
+            scope.recording.residency.retain(pipelineState)
+            scope.intermediatesHeapSize = pipelineState.intermediatesHeapSize
+            scope.encoder.setPipelineState(pipelineState)
+        }
     }
 
-    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) {
-        table.map { table in recording.residency.retain(table) }
-        encoder.setArgumentTable(table)
-    }
+    public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) { bind(table) { $0.setArgumentTable(table) } }
 
-    public mutating func dispatchNetwork(intermediatesHeap heap: any MTLHeap) {
-        recording.residency.retain(heap)
-        encoder.dispatchNetwork(intermediatesHeap: heap)
+    public mutating func dispatchNetwork(intermediatesHeap heap: any MTLHeap, usages: [PassResourceUsage] = []) {
+        attempt { scope throws(RenderingError) in
+            let required = try RenderingError.require(scope.intermediatesHeapSize, or: .unmet(.requiredInput))
+            try RenderingError.require(heap.size >= required, .capacity(required, limit: heap.size))
+            let scratch = PassResourceUsage(resource: heap, access: .readWrite(stages: .machineLearning))
+            try RenderingError.require(!usages.contains { usage in StorageIdentity.overlaps(usage.storageRegions, scratch.storageRegions) }, .disjointStorage)
+            try scope.prepare(usages + [scratch])
+            scope.encoder.dispatchNetwork(intermediatesHeap: heap)
+        }
     }
 }
 
 struct PassRecording: ~Copyable {
     var residency: RecordingResidency
     let renderer: Renderer?
-    fileprivate let fence: any MTLFence
+    let fence: any MTLFence
     private let attachments: [StorageIdentity.Region]
     private(set) var queue: BarrierTracker
     private(set) var accesses: BarrierTracker.Accesses
@@ -249,11 +384,12 @@ struct PassRecording: ~Copyable {
         return earlier
     }
 
-    fileprivate mutating func prepare<Scope: PassScope & ~Copyable>(_ usages: [PassResourceUsage], in encoder: any MTL4CommandEncoder, for _: Scope.Type) throws(RenderingError) {
+    fileprivate mutating func prepare(_ usages: [PassResourceUsage], in encoder: any MTL4CommandEncoder, stages: MTLStages, awaiting producers: MTLStages) throws(RenderingError) {
         do throws(RenderingError) {
-            try PassResourceUsage.validate(usages, stages: Scope.stages)
+            try failure?.raise()
+            try PassResourceUsage.validate(usages, stages: stages, device: fence.device)
             try RenderingError.require(attachments.isEmpty || !usages.contains { usage in StorageIdentity.overlaps(usage.storageRegions, attachments) }, .disjointStorage)
-            let earlier = try barriers(for: usages, awaiting: Scope.awaitableStages)
+            let earlier = try barriers(for: usages, awaiting: producers)
             usages.forEach { usage in
                 residency.retain(usage.resource)
                 queue.mapPages(of: usage.resource)
@@ -271,18 +407,27 @@ struct PassRecording: ~Copyable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension MTLRenderStages {
+    fileprivate func requireRenderStages() throws(RenderingError) {
+        try RenderingError.require(!isEmpty && isSubset(of: [.vertex, .fragment, .object, .mesh, .tile]), .encoderStages(RenderPassScope.stages))
+    }
+}
+
+extension MTL4CounterHeap { fileprivate func requireTimestamp(at index: Int) throws(RenderingError) { try RenderingError.require(type == .timestamp && (0..<count).contains(index), .region) } }
+
 extension MTLIndexType {
     var stride: Int { self == .uint16 ? MemoryLayout<UInt16>.stride : MemoryLayout<UInt32>.stride }
 
     func bytes(of indices: Range<Int>, in buffer: any MTLBuffer) throws(RenderingError) -> Range<Int> {
         try RenderingError.require(indices.lowerBound >= 0 && indices.upperBound <= buffer.length / stride && buffer.gpuAddress.isMultiple(of: UInt64(stride)), .region)
+        try RenderingError.require(UInt64(indices.upperBound * stride) <= .max - buffer.gpuAddress, .region)
         return (indices.lowerBound * stride)..<(indices.upperBound * stride)
     }
 }
 
 extension MTLIndirectCommandBuffer {
-    fileprivate func usage(of range: Range<Int>, stages: MTLStages) throws(RenderingError) -> PassResourceUsage {
+    func usage(of range: Range<Int>, access: ResourceAccess) throws(RenderingError) -> PassResourceUsage {
         try RenderingError.require(range.lowerBound >= 0 && range.upperBound <= size, .capacity(range.upperBound, limit: size))
-        return PassResourceUsage(resource: self, access: .read(stages: stages))
+        return PassResourceUsage(resource: self, access: access)
     }
 }

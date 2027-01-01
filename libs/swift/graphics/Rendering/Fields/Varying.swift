@@ -16,18 +16,19 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
 extension Varying: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
-        switch stated.stated ?? stated["value"]?.stated {
-        case let value?:
-            self.init(
-                value,
-                follows: try stated["times"].map { times throws(RenderingError) in try Following(times, by: parts, at: DesignStep.inner("times", of: DesignParts.path(for: decoder.codingPath))) })
-        case nil: throw RenderingError.refused(.init(.malformed, stating: "\(stated.text) is no number, nor a value times what a field answers"))
-        }
+        let stated = try JSONValue(from: decoder)
+        let place = DesignParts.path(for: decoder.codingPath)
+        let path = stated.entries == nil ? place : DesignStep.inner("value", of: place)
+        let value = try RenderingError.require(
+            (stated["value"] ?? stated).stated, or: .refused(.init(.malformed, at: path, stating: "\(stated.text) is no number, nor a value times what a field answers")))
+        let times = try stated["times"].map { times throws(RenderingError) in try Following(times, by: DesignParts.of(decoder.userInfo), at: DesignStep.inner("times", of: place)) }
+        self.init(value, follows: times)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let times = try follows.map { follows throws(RenderingError) in try follows.stated(by: DesignParts.of(encoder.userInfo)) }
+        let times = try follows.map { follows throws(RenderingError) in
+            try follows.stated(by: DesignParts.of(encoder.userInfo), at: DesignStep.inner("times", of: DesignParts.path(for: encoder.codingPath)))
+        }
         try (times.map { times in JSONValue.object(["value": .stated(value), "times": .object(times)]) } ?? .stated(value)).encode(to: encoder)
     }
 }

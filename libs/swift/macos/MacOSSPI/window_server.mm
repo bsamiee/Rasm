@@ -6,12 +6,9 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <functional>
-#include <iterator>
 #include <optional>
 #include <span>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -28,7 +25,6 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSKeyValueCoding.h>
-#import <Foundation/NSMethodSignature.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
@@ -40,6 +36,7 @@
 #include <os/log.h>
 
 #include "layer_surface.h"
+#include "runtime.hxx"
 
 #pragma clang assume_nonnull begin
 
@@ -114,41 +111,10 @@ extern "C" {
     std::int32_t connection, std::uint32_t owner, NSArray<NSNumber*>* spaces, std::uint32_t options, std::uint64_t* set_tags, std::uint64_t* clear_tags) NS_RETURNS_RETAINED;
 }
 
-namespace {
-
-template <typename Operation, typename... Arguments>
-    requires std::invocable<Operation, Arguments...>
-auto contain(const std::invoke_result_t<Operation, Arguments...> fallback, Operation&& operation, Arguments&&... arguments) noexcept -> std::invoke_result_t<Operation, Arguments...> {
-    @autoreleasepool {
-        try {
-            return std::invoke(std::forward<Operation>(operation), std::forward<Arguments>(arguments)...);
-        } catch (id __unsafe_unretained exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}@", exception);
-        } catch (const std::exception& exception) {
-            os_log_fault(OS_LOG_DEFAULT, "%{public}@", @(exception.what()));
-        } catch (...) {
-            os_log_fault(OS_LOG_DEFAULT, "Unknown window server exception");
-        }
-        return fallback;
-    }
-}
-
-template <std::integral Value>
-auto read_value(Value& result, std::invocable auto read) noexcept -> bool {
-    return contain(std::nullopt, std::move(read))
-        .transform([&result](const Value value) {
-            result = value;
-            return true;
-        })
-        .value_or(false);
-}
-
-}
-
 // --- [EVENTS]
 
 extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t pid, const std::uint32_t version) noexcept {
-    return contain(false, [&] {
+    return spi::contain(false, [&] {
         [[clang::no_destroy]] static const Class issuer =
             &sl_event_record_pointer != nullptr && &SLEventSetAuthenticationMessage != nullptr && [SLSEventAuthenticationMessage respondsToSelector:@selector(messageWithEventRecord:pid:version:)]
                 ? SLSEventAuthenticationMessage.class
@@ -168,21 +134,10 @@ extern "C" bool skylight_event_authenticate(const CGEventRef event, const pid_t 
 namespace {
 
 template <typename Value>
-auto encoding() -> std::string_view {
-    return std::data(@encode(Value));
-}
-
-template <typename Value>
-auto returns_value(NSMethodSignature* const _Nullable method) -> bool {
-    return method.numberOfArguments == 2 && method.methodReturnLength == sizeof(Value) && method.methodReturnType == encoding<Value>();
-}
-
-template <typename Value>
 auto has_property(const Class type, const SEL getter, const SEL setter) noexcept -> bool {
-    return contain(false, [&] {
-        NSMethodSignature* const write = [type instanceMethodSignatureForSelector:setter];
-        return [type instancesRespondToSelector:getter] && [type instancesRespondToSelector:setter] && returns_value<Value>([type instanceMethodSignatureForSelector:getter])
-               && write.numberOfArguments == 3 && write.methodReturnType == encoding<void>() && [write getArgumentTypeAtIndex:2] == encoding<Value>();
+    return spi::contain(false, [&] {
+        return [type instancesRespondToSelector:getter] && [type instancesRespondToSelector:setter] && spi::returns_value<Value>([type instanceMethodSignatureForSelector:getter])
+               && spi::matches<void, Value>([type instanceMethodSignatureForSelector:setter]);
     });
 }
 
@@ -197,11 +152,7 @@ extern "C" bool glass_effect_view_has_variant() noexcept { return has_property<N
 @end
 
 extern "C" bool core_cursor_type(NSCursor* const cursor, NSInteger* const CF_NOESCAPE result) noexcept {
-    return read_value(*result, [cursor] {
-        const SEL getter = @selector(_coreCursorType);
-        NSMethodSignature* const signature = [cursor respondsToSelector:getter] ? [cursor methodSignatureForSelector:getter] : nil;
-        return returns_value<NSInteger>(signature) ? std::optional{[cursor _coreCursorType]} : std::nullopt;
-    });
+    return spi::read_value(*result, cursor, @selector(_coreCursorType), [cursor] { return [cursor _coreCursorType]; });
 }
 
 // --- [BACKDROPS]
@@ -224,7 +175,8 @@ auto configured(CAFilter* const filter, NSDictionary<NSString*, NSNumber*>* cons
     __block bool matches = true;
     [numbers enumerateKeysAndObjectsUsingBlock:^(NSString* key, NSNumber* number, BOOL* stop) {
         NSNumber* const actual = number_for_key(filter, key);
-        matches = actual != nil && std::isfinite(actual.doubleValue) && (actual.objCType == encoding<float>() ? std::is_eq(actual.floatValue <=> number.floatValue) : [actual isEqualToNumber:number]);
+        matches =
+            actual != nil && std::isfinite(actual.doubleValue) && (actual.objCType == spi::encoding<float>() ? std::is_eq(actual.floatValue <=> number.floatValue) : [actual isEqualToNumber:number]);
         *stop = !matches;
     }];
     return matches && (!masked || has_mask(filter));
@@ -232,16 +184,16 @@ auto configured(CAFilter* const filter, NSDictionary<NSString*, NSNumber*>* cons
 
 }
 
-extern "C" NSNumber* _Nullable ca_filter_number(CAFilter* const filter, NSString* const key) noexcept { return contain(nil, number_for_key, filter, key); }
+extern "C" NSNumber* _Nullable ca_filter_number(CAFilter* const filter, NSString* const key) noexcept { return spi::contain(nil, number_for_key, filter, key); }
 
-extern "C" bool ca_filter_has_mask(CAFilter* const filter) noexcept { return contain(false, has_mask, filter); }
+extern "C" bool ca_filter_has_mask(CAFilter* const filter) noexcept { return spi::contain(false, has_mask, filter); }
 
 extern "C" bool ca_filter_matches(CAFilter* const filter, NSString* const type, NSDictionary<NSString*, NSNumber*>* const numbers) noexcept {
-    return contain(false, [&] { return has_type(filter, type) && configured(filter, numbers, [type isEqualToString:ca_filter_variable_blur()]); });
+    return spi::contain(false, [&] { return has_type(filter, type) && configured(filter, numbers, [type isEqualToString:ca_filter_variable_blur()]); });
 }
 
 extern "C" CAFilter* _Nullable ca_filter_make(NSString* const type, NSDictionary<NSString*, NSNumber*>* const numbers, const CGImageRef _Nullable mask) noexcept {
-    return contain(nil, [&] {
+    return spi::contain(nil, [&] {
         const bool masked = [type isEqualToString:ca_filter_variable_blur()];
         const bool accepts = masked == (mask != nullptr) && numbers[ca_filter_input_mask_image()] == nil && [CAFilter respondsToSelector:@selector(filterWithType:)] &&
                              [CAFilter instancesRespondToSelector:@selector(type)];
@@ -466,7 +418,7 @@ auto create(const Spaces& spaces, const skylight_space_request& request, const C
 }
 
 extern "C" bool skylight_unmanaged_space_is_available(const std::int32_t connection) noexcept {
-    return connection > 0 && contain(false, [&] { return route(connection, {.type = skylight_space_unmanaged, .requires_binding = true}, false).has_value(); });
+    return connection > 0 && spi::contain(false, [&] { return route(connection, {.type = skylight_space_unmanaged, .requires_binding = true}, false).has_value(); });
 }
 
 extern "C" CGError skylight_space_create(const std::int32_t connection,
@@ -490,7 +442,8 @@ extern "C" CGError skylight_space_create(const std::int32_t connection,
     };
     const bool managed = !request.is_native && request.type != skylight_space_unmanaged;
     const bool valid = connection > 0 && out_space->space_id == 0 && (!managed || request.dock > 0);
-    return valid ? contain(kCGErrorCannotComplete, [&] { return route(connection, request, recovery_name != nullptr).transform(acquire).value_or(kCGErrorNotImplemented); }) : kCGErrorIllegalArgument;
+    return valid ? spi::contain(kCGErrorCannotComplete, [&] { return route(connection, request, recovery_name != nullptr).transform(acquire).value_or(kCGErrorNotImplemented); })
+                 : kCGErrorIllegalArgument;
 }
 
 extern "C" void skylight_owned_space_destroy(const skylight_owned_space space) noexcept {
@@ -509,11 +462,11 @@ extern "C" CGError skylight_space_remove(const std::int32_t connection, const st
         return recovery_name == nullptr ? spaces.remove(space_id) : recover();
     };
     const bool valid = connection > 0 && space_id != 0 && (recovery_name == nullptr || backend != skylight_space_backend_preferred);
-    return valid ? contain(kCGErrorCannotComplete, remove) : kCGErrorIllegalArgument;
+    return valid ? spi::contain(kCGErrorCannotComplete, remove) : kCGErrorIllegalArgument;
 }
 
 extern "C" CFArrayRef _Nullable skylight_spaces_copy(const std::int32_t connection, const std::uint32_t options, const skylight_space_backend backend) noexcept {
-    return connection > 0 ? contain(nullptr, [&] { return (__bridge_retained CFArrayRef)Spaces{.connection = connection, .backend = backend}.listed(options); }) : nullptr;
+    return connection > 0 ? spi::contain(nullptr, [&] { return (__bridge_retained CFArrayRef)Spaces{.connection = connection, .backend = backend}.listed(options); }) : nullptr;
 }
 
 extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(const std::int32_t connection,
@@ -527,15 +480,15 @@ extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(const std::int32_t c
         return (__bridge_retained CFArrayRef)Spaces{.connection = connection, .backend = backend}.numbers(&SLSCopySpacesForWindows, operation, options, windows);
     };
     const auto targets = identifiers(window_ids, window_count);
-    return connection > 0 && targets ? contain(nullptr, query, *targets) : nullptr;
+    return connection > 0 && targets ? spi::contain(nullptr, query, *targets) : nullptr;
 }
 
 extern "C" CFStringRef _Nullable skylight_space_name_copy(const std::int32_t connection, const std::uint64_t space_id, const skylight_space_backend backend) noexcept {
-    return connection > 0 && space_id != 0 ? contain(nullptr, [&] { return (__bridge_retained CFStringRef)Spaces{.connection = connection, .backend = backend}.name(space_id); }) : nullptr;
+    return connection > 0 && space_id != 0 ? spi::contain(nullptr, [&] { return (__bridge_retained CFStringRef)Spaces{.connection = connection, .backend = backend}.name(space_id); }) : nullptr;
 }
 
 extern "C" bool skylight_space_level(const std::int32_t connection, const std::uint64_t space_id, const skylight_space_backend backend, std::int32_t* const CF_NOESCAPE out_level) noexcept {
-    return connection > 0 && space_id != 0 && read_value(*out_level, [&] { return Spaces{.connection = connection, .backend = backend}.level(space_id); });
+    return connection > 0 && space_id != 0 && spi::read_value(*out_level, [&] { return Spaces{.connection = connection, .backend = backend}.level(space_id); });
 }
 
 extern "C" CGError skylight_membership_change(const std::int32_t connection,
@@ -571,7 +524,7 @@ extern "C" CGError skylight_membership_change(const std::int32_t connection,
     const auto targets = identifiers(window_ids, window_count);
     const auto places = identifiers(space_ids, space_count);
     const bool valid = connection > 0 && targets && places && (membership == skylight_space_membership_removing ? !places->empty() : places->size() == 1);
-    return !valid ? kCGErrorIllegalArgument : targets->empty() ? kCGErrorSuccess : contain(kCGErrorCannotComplete, submit, *targets, *places);
+    return !valid ? kCGErrorIllegalArgument : targets->empty() ? kCGErrorSuccess : spi::contain(kCGErrorCannotComplete, submit, *targets, *places);
 }
 
 extern "C" CGError skylight_display_space_set(const std::int32_t connection, const CFStringRef display_identifier, const std::uint64_t space_id) noexcept {
@@ -580,7 +533,7 @@ extern "C" CGError skylight_display_space_set(const std::int32_t connection, con
         const auto operation = [&] { return [SLS_OPERATION(ManagedDisplaySetCurrentSpace, initWithDisplayIdentifier:spaceID:) initWithDisplayIdentifier:display spaceID:space_id]; };
         return Spaces{.connection = connection}.submit(&SLSManagedDisplaySetCurrentSpace, operation, display, space_id);
     };
-    return space_id != 0 ? contain(kCGErrorCannotComplete, submit) : kCGErrorIllegalArgument;
+    return space_id != 0 ? spi::contain(kCGErrorCannotComplete, submit) : kCGErrorIllegalArgument;
 }
 
 extern "C" CGError skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const _Nullable CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
@@ -592,7 +545,7 @@ extern "C" CGError skylight_spaces_visibility_set(const std::int32_t connection,
         return Spaces{.connection = connection}.submit(visible ? &SLSShowSpaces : &SLSHideSpaces, operation, spaces);
     };
     const auto ids = identifiers(space_ids, count);
-    return connection <= 0 || !ids ? kCGErrorIllegalArgument : ids->empty() ? kCGErrorSuccess : contain(kCGErrorCannotComplete, submit, *ids);
+    return connection <= 0 || !ids ? kCGErrorIllegalArgument : ids->empty() ? kCGErrorSuccess : spi::contain(kCGErrorCannotComplete, submit, *ids);
 }
 
 #undef SLS_OPERATION

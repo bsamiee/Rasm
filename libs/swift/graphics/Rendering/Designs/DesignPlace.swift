@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import CasePathsCore
 package import Encoding
 internal import Foundation
@@ -11,6 +10,10 @@ enum DesignStep: Hashable {
     case next
 
     static func steps(to place: String) throws(RenderingError) -> [Self] {
+        try RenderingError.require(parsed(place), or: .refused(.init(.malformed, at: place, stating: "The design path \(place) has an invalid name or index")))
+    }
+
+    static func parsed(_ place: String) -> [Self]? {
         let tokens = place.matches(of: /\.?(?<name>(?:[^.\[\]\\]|\\[.\[\]\\])+)|\[(?<entry>[0-9]*)\]/)
         let steps = tokens.enumerated().compactMap { index, token -> Self? in
             switch (token.output.name, token.output.entry) {
@@ -20,8 +23,7 @@ enum DesignStep: Hashable {
             }
         }
         let isWhole = steps.count == tokens.count && tokens.lazy.map { token in token.output.0.utf8 }.joined().elementsEqual(place.utf8)
-        try RenderingError.require(isWhole, .malformed, at: place, stating: "The design path \(place) has an invalid name or index")
-        return steps
+        return isWhole ? steps : nil
     }
 
     static func inner(_ name: String, of place: String) -> String {
@@ -43,29 +45,27 @@ enum DesignStep: Hashable {
 // --- [VALUES]
 
 extension JSONValue {
-    package static func stated(_ number: Double) -> Self {
-        switch (number.isFinite, Int64(exactly: number)) {
-        case (false, _): .string(number.description)
-        case (true, let whole?): .integer(Int128(whole))
-        case (true, nil): .number(number)
+    static let nonfinite = (positive: "inf", negative: "-inf", nan: "nan")
+
+    package static func stated(_ number: some BinaryFloatingPoint) -> Self {
+        switch number.floatingPointClass {
+        case .positiveInfinity: .string(nonfinite.positive)
+        case .negativeInfinity: .string(nonfinite.negative)
+        case .quietNaN, .signalingNaN: .string(nonfinite.nan)
+        default: Int128(exactly: number).map(Self.integer) ?? UInt128(exactly: number).map(Self.unsignedInteger) ?? .number(Double(number))
         }
     }
 
-    package static func stated(_ number: Float) -> Self { stated(Double(number.description) ?? Double(number)) }
     static func stated(_ lanes: [Self]) -> Self { lanes.count == 1 ? lanes[0] : .array(lanes) }
 
     package var entries: [String: Self]? { self.object }
     package var list: [Self]? { self.array }
-    package var stated: Double? { double ?? self.string.flatMap { text in Double(text) } }
-    package var text: String { self.string ?? (try? JSONEncoder().encode(self)).map { data in String(decoding: data, as: UTF8.self) } ?? "null" }
+    package var stated: Double? { self.number ?? Double(exactly: self) ?? self.string.flatMap { Double($0) } }
 
-    var whole: Int128? {
+    package var text: String {
         switch self {
-        case .integer(let number): number
-        case .unsignedInteger(let number): Int128(exactly: number)
-        case .number(let number): Int128(exactly: number)
-        case .string(let text): Int128(text)
-        case .null, .bool, .array, .object: nil
+        case .string(let text): return text
+        default: do { return String(decoding: try JSONEncoder().encode(self), as: UTF8.self) } catch { return error.localizedDescription }
         }
     }
 
@@ -90,7 +90,7 @@ extension JSONValue {
             case .object(let entries) where !isWhole(place, self):
                 entries.sorted { one, other in one.key < other.key }.flatMap { name, value in value.leaves(at: DesignStep.inner(name, of: place), endingAt: isWhole) }
             case .array(let list) where !isWhole(place, self): list.enumerated().flatMap { index, value in value.leaves(at: "\(place)[\(index)]", endingAt: isWhole) }
-            case .null, .bool, .integer, .unsignedInteger, .number, .string, .array, .object: []
+            case .null, .bool, .integer, .unsignedInteger, .number, .decimal, .string, .array, .object: []
             }
         return inner.isEmpty ? [(place: place, value: self)] : inner
     }
@@ -100,17 +100,16 @@ extension JSONValue {
         case .string(let text): .string(change(key, text))
         case .object(let entries): .object(entries.mapKeyedValues { name, value in value.replacing(under: name, change) })
         case .array(let list): .array(list.map { value in value.replacing(under: key, change) })
-        case .null, .bool, .integer, .unsignedInteger, .number: self
+        case .null, .bool, .integer, .unsignedInteger, .number, .decimal: self
         }
     }
 
     func value(along steps: ArraySlice<DesignStep>) -> Self? {
-        steps.reduce(Optional(self)) { value, step in
-            switch (value, step) {
-            case (.object(let entries)?, .name(let name)): entries[name]
-            case (.array(let list)?, _): step.index(in: list).flatMap { index in index < list.count ? list[index] : nil }
-            case (_, _): nil
-            }
+        switch (steps.first, self) {
+        case (nil, _): self
+        case (.name(let name)?, .object(let entries)): entries[name]?.value(along: steps.dropFirst())
+        case (let step?, .array(let list)): step.index(in: list).flatMap { index in index < list.count ? list[index].value(along: steps.dropFirst()) : nil }
+        default: nil
         }
     }
 
@@ -146,7 +145,7 @@ extension JSONValue {
         func differences(_ before: Self?, _ after: Self, at place: String) -> [(String, Self)] {
             switch (before, after) {
             case _ where before == after: []
-            case (.object(let old)?, .object(let new)) where old.keys.allSatisfy { name in new[name] != nil }:
+            case (.object(let old)?, .object(let new)) where old[""] == new[""] && old.keys.allSatisfy { name in new[name] != nil }:
                 new.flatMap { name, value in differences(old[name], value, at: DesignStep.inner(name, of: place)) }
             case (.array(let old)?, .array(let new)) where old.count == new.count: new.indices.flatMap { index in differences(old[index], new[index], at: "\(place)[\(index)]") }
             case (_, _): [(place, after)]
@@ -155,30 +154,41 @@ extension JSONValue {
         return Dictionary(differences(earlier, self, at: "")) { _, change in change }
     }
 
-    func keeping(_ original: Self, readAs known: Self, by parts: DesignParts) -> Self {
+    func keeping(_ original: Self, readAs known: Self?, by parts: DesignParts) throws(RenderingError) -> Self {
         switch (original, known, self) {
-        case _ where known == self: original
-        case (.object(let old), .object(let read), .object(let made)) where !parts.isRetyped(from: read, to: made):
-            .object(
-                old.filter { key, _ in read[key] == nil && made[key] == nil }.merging(
-                    made.mapKeyedValues { key, value in old[key].flatMap { held in read[key].map { projection in value.keeping(held, readAs: projection, by: parts) } } ?? value }
-                ) { _, stated in stated })
-        case (.array(let old), .array(let read), .array(let made)) where old.count == read.count:
-            .array(zip(made, made.sources(in: read)).map { value, source in source.map { index in value.keeping(old[index], readAs: read[index], by: parts) } ?? value })
-        default: self
+        case _ where known == self: return original
+        case (.string(let name), _, .string(let next)): return try parts.replacing(name, with: next)
+        case (.object(let old), _, .object(let made)) where (known != nil || !made.isEmpty) && !parts.isRetyped(from: known?.entries ?? old, to: made):
+            let read = known?.entries ?? [:]
+            let entries = try made.compactMapKeyedValues { key, value throws(RenderingError) -> Self? in
+                switch old[key] {
+                case let held?: try value.keeping(held, readAs: read[key], by: parts)
+                case nil: read[key] == value ? nil : value
+                }
+            }
+            return .object(old.filter { key, _ in read[key] == nil }.merging(entries) { _, stated in stated })
+        case (.array(let old), _, .array(let made)):
+            let read = known?.list.flatMap { list in list.count == old.count ? list : nil }
+            let sources = made.sources(in: read ?? old)
+            return .array(
+                try made.enumerated().map { row, value throws(RenderingError) in
+                    try sources[row].map { index throws(RenderingError) in try value.keeping(old[index], readAs: read?[index], by: parts) } ?? value
+                })
+        default: return self
         }
     }
 }
 
 extension [JSONValue] {
-    fileprivate func sources(in read: Self) -> [Int?] {
-        let keys: [(Element) -> Element?] = [{ row in row["name"]?.string.map(Element.string) }, { row in row }] + (count == read.count ? [{ _ in .null }] : [])
-        return keys.reduce([Int?](repeating: nil, count: count)) { sources, key in
-            let claimed = Set(sources.compactMap(\.self))
+    fileprivate func sources(in read: Self) -> [Int: Int] {
+        let fixed = indices.prefix(read.count).filter { index in self[index] == read[index] }
+        func matched<Key: Hashable>(_ sources: [Int: Int], by key: (Element) -> Key) -> [Int: Int] {
+            let claimed = Set(sources.values)
             let open = Dictionary(grouping: read.indices.filter { index in !claimed.contains(index) }) { index in key(read[index]) }
             let wanted = Dictionary(grouping: indices.filter { index in sources[index] == nil }) { index in key(self[index]) }
-            let found = Dictionary(uniqueKeysWithValues: wanted.filter { key, _ in key != nil }.flatMap { key, rows in zip(rows, open[key] ?? []) })
-            return sources.indexed().map { index, source in source ?? found[index] }
+            return sources.merging(wanted.flatMap { key, rows in zip(rows, open[key] ?? []) }) { held, _ in held }
         }
+        let exact = matched(Dictionary(uniqueKeysWithValues: zip(fixed, fixed))) { $0 }
+        return matched(exact) { row in row["name"]?.string }
     }
 }

@@ -1,3 +1,4 @@
+internal import Encoding
 internal import Foundation
 internal import IOSurface
 @unsafe @preconcurrency package import Metal
@@ -39,18 +40,15 @@ extension Dictionary where Value == any MTLTexture { var resources: [Key: Pass.P
 
 extension RawRepresentable<UInt32> where Self: Hashable {
     package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
-        try own.resources.merging(numbering(pictures, limit: limit).resources) { own, _ in own }
+        try own.resources.merging(numbering(pictures.lazy.map { Pass.Plan.Resource.texture($0) }, limit: limit)) { own, _ in own }
     }
 
-    func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
-        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
-        let bound = binding(values)
-        try RenderingError.require(bound.count == values.count, .capacity(values.count, limit: bound.count))
-        return bound
-    }
-
-    func binding<Value>(_ values: some Sequence<Value>) -> [Self: Value] {
-        Dictionary(uniqueKeysWithValues: zip(rawValue...UInt32.max, values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
+    func numbering<Value>(_ values: some Collection<Value>, limit: Int = .max) throws(RenderingError) -> [Self: Value] {
+        let count = values.count
+        let capacity = max(0, min(limit, UInt64.bitWidth - Int(rawValue)))
+        try RenderingError.require(count <= capacity, .capacity(count, limit: capacity))
+        let roles = try (0..<count).map { offset throws(RenderingError) in try RenderingError.require(Self(rawValue: rawValue + UInt32(offset)), or: .unmet(.capacity(count, limit: offset))) }
+        return Dictionary(uniqueKeysWithValues: zip(roles, values))
     }
 }
 

@@ -1,12 +1,96 @@
+internal import Concurrency
 package import CoreGraphics
-@unsafe @preconcurrency package import CoreImage
+package import CoreImage
 internal import Dispatch
 internal import Encoding
+internal import Foundation
 package import Rendering
+internal import Synchronization
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SIZES]
+final class BitmapStrip: Sendable {
+    private let storage: Mutex<[UInt8]>
+    private let reservation: Reservation
+    private let staging: Reservation
+    private let capacity: Int
+    private let available: Int
+
+    init(bytes: Int, available: Int, within memory: PixelBudget, staging size: Int128, on disk: PixelBudget) async throws(RenderingError) {
+        let shared = disk === memory
+        staging = try await disk.reserve(size + Int128(shared ? bytes : 0))
+        reservation = try await memory.reserve(bytes, unless: shared ? staging : nil)
+        capacity = bytes
+        storage = Mutex([])
+        self.available = available
+    }
+
+    func write(_ image: CIImage, layout: BitmapLayout, space: CGColorSpace, by context: CIContext, to file: FileHandle) async throws(RenderingError) {
+        let (extent, width, height) = try image.extent.finitePixelExtent()
+        let row = try reservation.budget.admit(width: width, height: 1, bytesPerPixel: layout.bytesPerPixel)
+        try RenderingError.require(row <= capacity, .capacity(row, limit: capacity))
+
+        func render(_ rows: Range<Int>) async throws(RenderingError) -> Range<Int>? {
+            try RenderingError.checkCancellation()
+            let size = rows.count * row
+            let region = CGRect(x: extent.minX, y: extent.maxY - CGFloat(rows.upperBound), width: extent.width, height: CGFloat(rows.count))
+            let shortage = try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) -> Int? in
+                defer { extendLifetime(self) }
+                return try RenderingError.bridging(as: RenderingError.renderFailed) {
+                    try storage.withLock { data in
+                        switch data.count {
+                        case ..<size:
+                            data.removeAll()
+                            data = Array(repeating: 0, count: size)
+                        default: break
+                        }
+                        let (unused, remaining) = (capacity - data.count, available - data.count)
+                        return try data.withUnsafeMutableBytes { buffer -> Int? in
+                            let target = unsafe CIRenderDestination(bitmapData: buffer.baseAddress.unsafelyUnwrapped, width: width, height: rows.count, bytesPerRow: row, format: layout.ciFormat)
+                            target.store(in: space, alpha: layout.isOpaque ? .none : .premultiplied)
+                            let estimate = try context.estimateRender(image, from: region, to: target, at: .zero)
+                            let peak = Int(clamping: Int128(estimate.plannedPeakMemory) * 1_000_000)
+                            let extra: Reservation? =
+                                switch peak {
+                                case ...unused: reservation
+                                case ...remaining: reservation.budget.reserveIfAvailable(peak - unused)
+                                default: nil
+                                }
+                            switch extra {
+                            case nil: return peak
+                            case let intermediates?:
+                                defer { extendLifetime(intermediates) }
+                                _ = try context.startTask(toRender: image, from: region, to: target, at: .zero).waitUntilCompleted()
+                                return nil
+                            }
+                        }
+                    }
+                }
+            }
+            try RenderingError.checkCancellation()
+            switch shortage {
+            case nil:
+                try await OperationQueue.reading.run { [self] () throws(RenderingError) in
+                    try RenderingError.bridging(as: RenderingError.unwritten) { try storage.withLock { data in try file.write(contentsOf: data.prefix(size)) } }
+                }
+                return rows.upperBound == height ? nil : (rows.upperBound..<height).prefix(rows.count)
+            case let peak?:
+                let previous = storage.withLock { data in
+                    defer { data.removeAll() }
+                    return data.count
+                }
+                let room = available - row
+                try RenderingError.require(previous > row, peak > room ? .capacity(peak, limit: room) : .workingSet(bytes: peak, limit: room))
+                return rows.prefix(max(1, rows.count / 2))
+            }
+        }
+
+        var rows = (0..<height).prefix(capacity / row)
+        while let next = try await render(rows) { rows = next }
+    }
+}
+
+// --- [SIZES] ---------------------------------------------------------------------------
 
 extension CGSize {
     package func fittedPixels(longestSide: Int) throws(RenderingError) -> (width: Int, height: Int) {
@@ -58,8 +142,8 @@ extension CIImage {
         let target = CGRect(x: 0, y: 0, width: width, height: height)
         let transform = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
         let scale = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
-        let image = clampedToExtent().transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size)
-        return (image.cropped(to: target), width, height)
+        let image = extent == target ? self : clampedToExtent().transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size).cropped(to: target)
+        return (image, width, height)
     }
 }
 
@@ -69,9 +153,9 @@ extension CIRenderDestination { func store(in space: CGColorSpace?, alpha: CIRen
 
 extension CIContext {
     package func floatPixels(
-        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
+        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied, within memory: PixelBudget = .memory
     ) async throws(RenderingError) -> [SIMD4<Float>] {
-        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in destination.store(in: colorSpace, alpha: alphaMode) }
+        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf, within: memory) { destination in destination.store(in: colorSpace, alpha: alphaMode) }
     }
 
     package func cgImage(
@@ -85,20 +169,6 @@ extension CIContext {
             let rendered = createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats)
             return try RenderingError.require(rendered, or: .renderFailed(nil))
         }
-    }
-
-    func rows(upTo most: Int, of image: CIImage, format: CIFormat, within memory: PixelBudget = .memory, configure: (CIRenderDestination) throws(RenderingError) -> Void) throws(RenderingError) -> Int
-    {
-        let (region, width, height) = try image.extent.finitePixelExtent()
-        let stride = try memory.admit(width: width, height: 1, bytesPerPixel: RenderingError.require(format.bytesPerPixel, or: .unmet(.parameters)))
-        let rows = max(1, min(most, height, memory.bytes / stride))
-        let bytes = UnsafeMutableRawPointer.allocate(byteCount: rows * stride, alignment: MemoryLayout<SIMD4<Float>>.alignment)
-        defer { unsafe bytes.deallocate() }
-        let destination = unsafe CIRenderDestination(bitmapData: bytes, width: width, height: rows, bytesPerRow: stride, format: format)
-        try configure(destination)
-        let strip = CGRect(x: region.minX, y: region.maxY - CGFloat(rows), width: region.width, height: CGFloat(rows))
-        let megabytes = (try? estimateRender(image, from: strip, to: destination, at: .zero))?.plannedPeakMemory ?? 0
-        return max(1, min(rows, Int(clamping: Int128(rows) * Int128(memory.bytes) / max(1, Int128(megabytes) * 1_000_000))))
     }
 
     func samples<Sample: BitwiseCopyable & Sendable>(

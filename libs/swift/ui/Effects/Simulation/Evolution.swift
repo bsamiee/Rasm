@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Concurrency
 internal import Containers
 internal import CoreGraphics
 internal import Encoding
@@ -104,6 +105,16 @@ struct SolverTurn: Sendable {
 }
 
 final class SolverSchedule: Sendable {
+    final class Recording: Sendable {
+        let revision: UInt64
+        let turn: Mutex<SolverTurn>
+
+        init(_ initial: SolverTurn) {
+            revision = initial.revision
+            turn = Mutex(initial)
+        }
+    }
+
     private struct Pursuit {
         let screen: Double
         var seen: Set<[SolverCourse.Mark]> = []
@@ -111,9 +122,9 @@ final class SolverSchedule: Sendable {
     }
 
     private struct State {
-        var generation = 0
         var submitted = SolverTurn(revision: 0)
-        var recorded = SolverTurn(revision: 0)
+        weak var recording: Recording?
+        var removed: Set<ComputeEffectSession.Identity> = []
         var pursuit: Pursuit?
     }
 
@@ -123,42 +134,50 @@ final class SolverSchedule: Sendable {
 
     func bind(to revision: UInt64) {
         held.withLock { held in
-            let fresh = SolverTurn(revision: revision)
-            held = held.submitted.revision == revision ? held : State(generation: held.generation + 1, submitted: fresh, recorded: held.recorded.revision == revision ? held.recorded : fresh)
+            held = held.submitted.revision == revision ? held : State(submitted: SolverTurn(revision: revision), recording: held.recording?.revision == revision ? held.recording : nil)
         }
     }
 
     func evict(_ scope: ComputeEffectSession.Identity) {
         held.withLock { held in
-            (held.submitted, held.recorded, held.pursuit) = (held.submitted.without(scope), held.recorded.without(scope), nil)
-            held.generation += 1
+            held.submitted = held.submitted.without(scope)
+            held.pursuit = nil
+            held.recording = scope.isEmpty ? nil : held.recording
+            held.removed = held.recording == nil ? [] : held.removed.union([scope])
         }
     }
 
-    func turn(in graph: borrowing PassGraph) -> SolverTurn {
-        let (isOpen, revision) = (graph.isPrepared(self), graph.historyRevision)
-        return held.withLock { held in
-            isOpen && held.recorded.revision == revision ? held.recorded : SolverTurn(revision: revision, seats: held.submitted.revision == revision ? held.submitted.seats : [:])
+    func recording(in graph: inout PassGraph) throws(RenderingError) -> Recording {
+        let revision = graph.historyRevision
+        return try held.withLock { held throws(RenderingError) in
+            switch held.recording {
+            case let recording?:
+                try RenderingError.require(graph.isPrepared(recording), .exclusiveFrame)
+                return recording
+            case nil:
+                let recording = Recording(SolverTurn(revision: revision, seats: held.submitted.revision == revision ? held.submitted.seats : [:]))
+                held.recording = recording
+                held.removed.removeAll()
+                graph.onSubmission(of: recording) { [self] in publish(recording) }
+                return recording
+            }
         }
     }
 
-    func record(in graph: inout PassGraph, _ change: (inout SolverTurn) -> Void) {
-        var turn = turn(in: graph)
-        change(&turn)
-        let generation = held.withLock { held in
-            held.recorded = turn
-            return held.generation
+    private func publish(_ recording: Recording) {
+        let turn = recording.turn.withLock(\.self)
+        let previous = held.withLock { held -> SolverTurn? in
+            switch held.recording {
+            case let current? where current === recording && held.submitted.revision == turn.revision:
+                held.recording = nil
+                let submitted = held.removed.reduce(turn) { turn, scope in turn.without(scope) }
+                held.removed.removeAll()
+                submitted.active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
+                return exchange(&held.submitted, with: submitted)
+            case .some, nil: return nil
+            }
         }
-        graph.onSubmission(of: self) { [self, turn] in publish(turn, at: generation) }
-    }
-
-    private func publish(_ turn: SolverTurn, at generation: Int) {
-        let active: [SolverTurn.Active] = held.withLock { held in
-            let current = turn.revision == held.submitted.revision
-            held.submitted = current && held.generation == generation ? turn : held.submitted
-            return current ? turn.active : []
-        }
-        active.forEach { entry in entry.run.submitted.withLock { course in course = entry.course } }
+        extendLifetime(previous)
     }
 
     func isStalled(toward screen: Double) -> Bool { held.withLock { held in held.pursuit?.screen == screen && held.pursuit?.isStalled == true } }
@@ -175,19 +194,22 @@ final class SolverSchedule: Sendable {
 }
 
 final class SolverReader: Sendable {
+    enum Action { case seek, start, advance }
+
     @TaskLocal static var current: SolverReader?
 
     let schedule: SolverSchedule
     let slot: ComputeEffectSession.Slot
     let time: Double
-    let takes: Bool
+    let action: Action
     private let within: SolverReader?
     private let exact = Atomic(true)
 
-    init(of schedule: SolverSchedule, in slot: ComputeEffectSession.Slot, at time: Double, taking takes: Bool, within: SolverReader?) {
-        (self.schedule, self.slot, self.time, self.takes, self.within) = (schedule, slot, time, takes, within)
+    init(of schedule: SolverSchedule, in slot: ComputeEffectSession.Slot, at time: Double, for action: Action, within: SolverReader?) {
+        (self.schedule, self.slot, self.time, self.action, self.within) = (schedule, slot, time, action, within)
     }
 
+    var takes: Bool { action == .advance }
     var isExact: Bool { exact.load(ordering: .relaxed) }
 
     func combine(_ isExact: Bool) { exact.logicalAnd(isExact, ordering: .relaxed) }
@@ -234,11 +256,12 @@ extension ComputeEffectSession {
     func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: inout PassGraph) throws(RenderingError) -> ComputeEffectSession {
         let own = shared.instance(id)
         let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
-        let known = storage.solvers.turn(in: graph).settings[slot]
+        let recording = try storage.solvers.recording(in: &graph)
+        let known = recording.turn.withLock { $0.settings[slot] }
         try RenderingError.require(
             known.map { known in known == settings } ?? true, .repeated, at: "id",
             stating: "Two solvers of the type \(owner) differ and would share the state of id \(id). Give one of them an id of its own")
-        storage.solvers.record(in: &graph) { turn in turn.settings[slot] = settings }
+        recording.turn.withLock { turn in turn.settings[slot] = settings }
         return own
     }
 
@@ -247,6 +270,7 @@ extension ComputeEffectSession {
         decidedBy past: (@Sendable (SimulationStep) throws(RenderingError) -> Pass.Plan.Past)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
+        try RenderingError.checkCancellation()
         let schedule = storage.solvers
         let reader = SolverReader.current.flatMap { reader in reader.schedule === schedule ? reader : nil }
         let sought = SoughtScreen.current.flatMap { screen in screen.schedule === schedule ? screen.time : nil }
@@ -259,7 +283,8 @@ extension ComputeEffectSession {
             sought.map(schedule.isStalled) != true, .unfit, at: "time", stating: "The solvers of this picture ask for the same moments again without coming closer to \(sought ?? time) s")
 
         let seat = SolverSeat(slot: slot, place: stage.place, reader: reader?.slot)
-        let turn = schedule.turn(in: graph)
+        let recording = try schedule.recording(in: &graph)
+        let turn = recording.turn.withLock(\.self)
         let taken = turn.seats[seat]
         let track = taken?.track ?? 0
         let own = sought == nil || track == 0 ? self : instance(SolverTrack(index: track))
@@ -273,10 +298,10 @@ extension ComputeEffectSession {
         let beside = turn.seats.lazy.compactMap { other, position in other.slot == slot && other != seat ? position.track : nil }
         switch beside.max() {
         case let last? where isPassed && beside.contains(track):
-            schedule.record(in: &graph) { turn in turn.seats[seat] = (track: max(last, track) + 1, moment: moment) }
+            recording.turn.withLock { turn in turn.seats[seat] = (track: max(last, track) + 1, moment: moment) }
             return try evolve(owner, for: key, over: extent, keeping: parts, clock: clock, to: time, retakes: retakes, decidedBy: past, into: &graph, make: make, step: step)
         case .some, nil:
-            schedule.record(in: &graph) { turn in
+            recording.turn.withLock { turn in
                 turn.seats[seat] = (track: track, moment: moment)
                 turn.keep(course, of: run, in: own.scope)
             }
@@ -288,13 +313,14 @@ extension ComputeEffectSession {
             case (true, false, _): max(time, goal)
             case (false, _, false): nil
             }
-        func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
-            let asking = SolverReader(of: schedule, in: slot, at: shown, taking: takes, within: reader)
+        func passes(of next: SimulationStep, for action: SolverReader.Action = .advance) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
+            try RenderingError.checkCancellation()
+            let asking = SolverReader(of: schedule, in: slot, at: shown, for: action, within: reader)
             let passes = try SolverReader.$current.withValue(asking) { Result { () throws(RenderingError) in try step(state, next, &graph) } }.get()
             return (passes, asking.isExact)
         }
         func taking(_ next: SimulationStep, along way: SolverCourse.Way? = nil, in course: inout SolverCourse) throws(RenderingError) {
-            let read = try passes(of: next, takes: way?.counts ?? true)
+            let read = try passes(of: next, for: way?.action ?? .advance)
             try EffectLibrary.encode(read.passes, into: &graph, label: String(describing: owner))
             course.take(next, along: way, isExact: read.isExact)
         }
@@ -332,14 +358,14 @@ extension ComputeEffectSession {
             }
             let isWaiting: Bool = sought != nil && !course.isExact(at: time) && !course.isAhead(of: time, by: clock)
             switch (steps?.isEmpty ?? true, isWaiting, course.reached) {
-            case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
+            case (true, true, _): _ = try passes(of: clock.step(reaching: time), for: .seek)
             case (true, false, let reached?) where retakes && again == nil && held.aim == goal: try taking(reached.step, in: &course)
             case _: break
             }
             return course
         }
         let settled = try advanced(course)
-        schedule.record(in: &graph) { turn in turn.keep(settled, of: run, in: own.scope) }
+        recording.turn.withLock { turn in turn.keep(settled, of: run, in: own.scope) }
         reader?.combine(settled.isExact(at: time))
         return Evolved(state: state, last: settled.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: settled.share(at: time))
     }
@@ -357,6 +383,7 @@ extension ComputeEffectSession {
             let allocations = memory.allocations
             let bytes = allocations.reduce(0) { total, allocation in total + allocation.allocatedSize }
             let kept = try (0..<(bytes > 0 ? min(history / bytes, snapshots) : 0)).map { _ throws(RenderingError) in
+                try RenderingError.checkCancellation()
                 let copy = Allocator(on: device)
                 _ = try make(copy)
                 return copy.memory
@@ -386,7 +413,7 @@ extension ComputeEffectSession {
             while let next = try await following(shown.time) { shown = next }
             return shown.value
         }
-        schedule.settle()
+        defer { schedule.settle() }
         return try await SoughtScreen.$current.withValue(SoughtScreen(time: time, schedule: schedule)) { await Result(catching: rendered) }.get()
     }
 }
@@ -413,7 +440,7 @@ extension EffectFrame {
         switch (clock, context.loop) {
         case (let clock?, let seconds?) where context.overlap == nil && seconds > 0:
             let overlap = min(max(clock.loopOverlap, 0), seconds)
-            let turn = (context.time / seconds).rounded(.down)
+            let turn = EffectClock.periods(through: context.time, every: seconds)
             func start(of turn: Double) -> Double { seconds * turn - overlap }
             func part(_ turn: Double) throws(RenderingError) -> (textures: EffectTextures, frame: Self) {
                 let index = try RenderingError.require(Int(exactly: turn), or: .unmet(.parameters))

@@ -16,14 +16,14 @@ internal import MemberwiseInit
 
     public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
 
-    package var opposite: Self {
+    public var opposite: Self {
         func reflected(_ count: Int, _ index: Int, _ span: Int) -> Int { Int(clamping: Int128(count) - Int128(index) - Int128(span)) }
         return Self(columns: columns, rows: rows, column: reflected(columns, column, columnSpan), row: reflected(rows, row, rowSpan), columnSpan: columnSpan, rowSpan: rowSpan)
     }
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    @MemberwiseInit(.public) public struct CatalogEntry: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct CatalogEntry: Hashable, Identifiable, Sendable {
         public let id: String
         public let title: String
         public let preset: PlacementPreset

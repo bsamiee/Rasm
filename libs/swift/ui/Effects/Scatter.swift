@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import EffectsLayout
 internal import Encoding
 internal import Foundation
@@ -109,25 +110,14 @@ internal import SwiftUI
             let span = exp2(stops * Float(levels))
             return stops == 0 ? .fixed : .power(exponent: 2 / stops, within: min(1, span)...max(1, span))
         }
-        var elements = shading_scatter_settings()
-        (elements.density, elements.size, elements.gain, elements.attractor) = (Float(numbers.density.value), Float(numbers.size.value), Float(numbers.gain.value), 1)
-        (elements.spacing, elements.levels) = (Float(cell), UInt32(levels))
-        elements.size_spread = (sizes ?? graded(Float(growth))).record
-        elements.gain_spread = (gains ?? graded(Float(rise))).record
-        elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
-        elements.variation = variation
-        elements.attitude = attitude.record
-        elements.seed = shading_random_seed(seed: seed, stream: stream).use(use)
-        elements.travel = travel
-        elements.fall = motion.fall
-        (elements.evenness, elements.separation) = (Float(evenness), Float(min(max(separation ?? evenness, 0), 1) * cell))
-        elements.attraction = attractor == nil ? 0 : Float(attraction)
-        (elements.launch, elements.wander, elements.wander_rate) = (Float(motion.launch), Float(motion.wander), Float(motion.wanderRate))
-        (elements.lifetime, elements.onset, elements.time, elements.zoom) = (Float(life), Float(onset), Float(time), Float(zoom ?? 0))
-        (elements.parallax, elements.recession, elements.layers) = (Float(parallax), Float(recession), UInt32(clamping: layers))
-        elements.fade = density.isMoving ? fade : 0
-        elements.flying = zoom == nil ? 0 : 1
-        return elements
+        return shading_scatter_settings(
+            density: Float(numbers.density.value), size: Float(numbers.size.value), gain: Float(numbers.gain.value), attractor: 1, size_spread: (sizes ?? graded(Float(growth))).record,
+            gain_spread: (gains ?? graded(Float(rise))).record, sites: .init(), stream: .init(), attitude: attitude.record, ranks: SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0),
+            seed: shading_random_seed(seed: seed, stream: stream).use(use), variation: variation, travel: travel, fall: motion.fall, spacing: Float(cell),
+            separation: Float(min(max(separation ?? evenness, 0), 1) * cell), evenness: Float(evenness), attraction: attractor == nil ? 0 : Float(attraction), alignment: 0,
+            launch: Float(motion.launch), wander: Float(motion.wander), wander_rate: Float(motion.wanderRate), lifetime: Float(life), onset: Float(onset), time: Float(time),
+            fade: density.isMoving ? fade : 0, zoom: Float(zoom ?? 0), parallax: Float(parallax), recession: Float(recession), levels: UInt32(levels), layers: UInt32(clamping: layers),
+            flying: zoom == nil ? 0 : 1)
     }
 }
 
@@ -137,7 +127,7 @@ extension Scatter? {
     func lowered(
         at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture?, stream: String, on device: any MTLDevice, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (LoweredRecord, [any MTLTexture]) {
-        let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? shading_scatter_settings(), map { starts in starts.members(at: \.self) } ?? [])
+        let stated = map { starts in AuthoredRecord(starts.record(at: time, stream: stream), starts.members(at: \.self)) } ?? AuthoredRecord(shading_scatter_settings())
         let conditions = FieldConditions(extent: extent, time: time, content: content)
         let lowered = try stated.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
@@ -150,11 +140,14 @@ extension Scatter? {
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> [Pass.Argument] {
         let (lowered, pictures) = try self.lowered(at: time, over: extent, reading: content, stream: stream, on: device, made: made)
-        let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain
+        let fields = lowered.chain.isEmpty ? Data(count: MemoryLayout<field_chain_header>.stride) : lowered.chain
+        let arguments = pictures.map(\.gpuResourceID).withUnsafeBytes { ids in unsafe Array(chain(fields, ids)) }
         let usages = pictures.map { picture in PassResourceUsage(resource: picture, access: .read(stages: .dispatch)) }
-        return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + RecordRows(pictures.map(\.gpuResourceID)).bytes), accesses: usages), .value(extent)]
+        return [.bytes(Array(lowered.bytes)), .bytes(arguments, accesses: usages), .value(extent)]
     }
 }
+
+extension RecordArena { @unsafe func fields(_ chain: Data?) -> UnsafeRawPointer? { unsafe chain.flatMap { bytes in unsafe bytes.isEmpty ? nil : UnsafeRawPointer(copy(bytes)) } } }
 
 extension shading_random_distribution {
     fileprivate init(law: shading_random_law, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {

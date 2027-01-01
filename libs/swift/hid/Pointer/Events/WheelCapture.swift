@@ -11,11 +11,12 @@ internal import MemberwiseInit
 
     public func map<Other>(_ transform: (Owner) -> Other) -> WheelCapture<Other> { WheelCapture<Other>(owner: transform(owner), phase: phase, timestamp: timestamp) }
 
-    package func handoffDeadline(policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Duration {
+    public func handoffDeadline(policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Duration {
         let (deadline, overflow) = timestamp.attoseconds.addingReportingOverflow(policy.momentumHandoff.attoseconds)
         return Duration(attoseconds: overflow ? .max : deadline)
     }
-    package func isExpired(at time: Duration, policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Bool { phase == .handoff && time > handoffDeadline(policy: policy) }
+
+    public func isExpired(at time: Duration, policy: WheelRoutingPolicy = WheelRoutingPolicy()) -> Bool { phase == .handoff && time > handoffDeadline(policy: policy) }
 }
 
 extension WheelCapture: Equatable where Owner: Equatable {}

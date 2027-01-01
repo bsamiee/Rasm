@@ -24,8 +24,7 @@ public enum GraphRouteFailure: Error, Hashable, Sendable {
     public var label: LocalizedStringResource {
         switch self {
         case .invalidEndpoints: .init("Invalid connection endpoints", bundle: .module)
-        case .endpointObstructed(true): .init("Source port obstructed", bundle: .module)
-        case .endpointObstructed(false): .init("Destination port obstructed", bundle: .module)
+        case .endpointObstructed(let source): source ? .init("Source port obstructed", bundle: .module) : .init("Destination port obstructed", bundle: .module)
         case .noFeasiblePath: .init("No unobstructed route available", bundle: .module)
         case .stepLimitReached: .init("Too many obstacles between the ports", bundle: .module)
         }
@@ -85,7 +84,7 @@ public struct GraphRouteRequest: Hashable, Sendable {
     public var end: CGPoint { target.center }
 
     private var anchors: [CGPoint] { ([start] + relays + [end]).chunked(by: ==).compactMap(\.first) }
-    var extent: CGRect { Self.bounds(of: anchors) }
+    var extent: CGRect { Self.bounds(of: chain([start, end], relays)) }
 
     private var lead: CGFloat? {
         switch style {
@@ -125,10 +124,12 @@ public struct GraphRouteRequest: Hashable, Sendable {
 
     var reach: CGRect {
         switch style {
-        case .straight: extent
-        case .orthogonal: Self.bounds(of: routeOrthogonalThroughRelays())
-        case .bezier: Self.bounds(of: chain([start], cubics(through: anchors, curvature: curvature).lazy.flatMap { [$0.control1, $0.control2, $0.end] }))
-        case .obstacleAware(_, _, let smooth): Self.corridor(along: anchors, clearance: lead, smooth: smooth, edgeStyle: edgeStyle).union(Self.bounds(of: routeOrthogonalThroughRelays()))
+        case .straight: return extent
+        case .orthogonal: return Self.bounds(of: routeOrthogonalThroughRelays())
+        case .bezier: return Self.bounds(of: chain([start], cubics(through: anchors, curvature: curvature).lazy.flatMap { [$0.control1, $0.control2, $0.end] }))
+        case .obstacleAware(_, _, let smooth):
+            let search = Self.corridor(around: extent, clearance: lead, smooth: smooth, edgeStyle: edgeStyle)
+            return followsNormals ? search.union(Self.bounds(of: orthogonalVertices())) : search
         }
     }
 
@@ -181,9 +182,9 @@ public struct GraphRouteRequest: Hashable, Sendable {
         return [start, exit] + middle + [entry, end]
     }
 
-    static func corridor(along points: [CGPoint], clearance requested: CGFloat?, smooth: Bool, edgeStyle: GraphStyle.Edge) -> CGRect {
+    static func corridor(around extent: CGRect, clearance requested: CGFloat?, smooth: Bool, edgeStyle: GraphStyle.Edge) -> CGRect {
         let support = edgeStyle.searchMargin + (validClearance(requested) ?? edgeStyle.portClearance) * 1.5
-        let search = bounds(of: points).insetBy(dx: -support, dy: -support)
+        let search = extent.insetBy(dx: -support, dy: -support)
         let handle = smooth ? max(search.width, search.height) * Self.splineScale : 0
         return search.insetBy(dx: -handle, dy: -handle)
     }
@@ -271,8 +272,9 @@ extension GraphRouteRequest {
         }
     }
 
+    private var followsNormals: Bool { relays.isEmpty && source.tangent == source.edge.outwardNormal && target.tangent == target.edge.outwardNormal }
+
     private func routeOrthogonalThroughRelays() -> [CGPoint] {
-        let usesEdgeNormals = source.tangent == source.edge.outwardNormal && target.tangent == target.edge.outwardNormal
         var throughAnchors: [CGPoint] {
             let clearance = constraints.clearance
             let entry = target.lead(clearance)
@@ -280,12 +282,7 @@ extension GraphRouteRequest {
             let stitched: [CGPoint] = anchors.adjacentPairs().flatMap { from, to -> [CGPoint] in [from, CGPoint(x: to.x, y: from.y)] }
             return [start] + stitched + [entry, end]
         }
-        let vertices =
-            switch (relays.isEmpty, usesEdgeNormals) {
-            case (true, true): orthogonalVertices()
-            default: throughAnchors
-            }
-        return Self.collapseCollinear(vertices, preserving: Set(relays))
+        return Self.collapseCollinear(followsNormals ? orthogonalVertices() : throughAnchors, preserving: Set(relays))
     }
 
     private func routeObstacleAware(previous: GraphEdgeRoute?, isCancelled: @escaping () -> Bool) -> Result<GraphEdgeRoute, GraphRouteFailure>? {
@@ -301,11 +298,11 @@ extension GraphRouteRequest {
                 return valid && !Self.intersects(prior.path, obstacles: obstacles, clearance: clearanceBand) ? prior : nil
             }
         }
-        switch (exit.isFinite && entry.isFinite, Self.segmentBlocked(start, exit, by: inflated), Self.segmentBlocked(entry, end, by: inflated)) {
-        case (false, _, _): return .failure(.invalidEndpoints)
-        case (_, true, _): return .failure(.endpointObstructed(isSource: true))
-        case (_, _, true): return .failure(.endpointObstructed(isSource: false))
-        case (true, false, false):
+        switch (exit, entry) {
+        case _ where !exit.isFinite || !entry.isFinite: return .failure(.invalidEndpoints)
+        case _ where Self.segmentBlocked(start, exit, by: inflated): return .failure(.endpointObstructed(isSource: true))
+        case _ where Self.segmentBlocked(entry, end, by: inflated): return .failure(.endpointObstructed(isSource: false))
+        default:
             do throws(Interruption) {
                 let last = legs.count - 1
                 let first = Direction(from: start, to: exit)
@@ -351,8 +348,8 @@ extension GraphRouteRequest {
         lazy var region = line.copy(strokingWithWidth: clearance * 2, lineCap: .round, lineJoin: .round, miterLimit: 0)
         return obstacles.contains { obstacle in
             switch clearance {
-            case 0: !line.lineIntersection(Path(obstacle).cgPath).isEmpty
-            default: obstacle.intersects(overlap) && region.intersects(Path(obstacle).cgPath)
+            case 0: overlap.overlaps(obstacle) && !line.lineIntersection(Path(obstacle).cgPath).isEmpty
+            default: overlap.intersects(obstacle) && region.intersects(Path(obstacle).cgPath)
             }
         }
     }
@@ -373,15 +370,14 @@ extension GraphRouteRequest {
         let goal = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
         let origin = GridState(ix: source.0, iy: source.1, direction: incoming)
         var open = Heap([FrontierNode(state: origin, gCost: 0, fCost: manhattan(start, end), bends: 0)])
-        var best = [origin: CGFloat.zero]
-        var parents: [GridState: GridState] = [:]
+        var best: [GridState: (cost: CGFloat, parent: GridState?)] = [origin: (0, nil)]
         return (0..<steps).firstNonNil { visit -> Result<([CGPoint], Int), Interruption>? in
             switch open.popMin() {
             case _ where isCancelled(): return .failure(.cancelled)
             case nil: return .failure(.failed(.noFeasiblePath))
-            case let current? where current.gCost != best[current.state]: return nil
+            case let current? where current.gCost != best[current.state]?.cost: return nil
             case let current? where current.state.ix == goal.0 && current.state.iy == goal.1:
-                let points = sequence(first: current.state) { parents[$0] }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) }
+                let points = sequence(first: current.state) { best[$0]?.parent }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) }
                 return .success((points, visit + 1))
             case let current?:
                 let point = CGPoint(x: xs[current.state.ix], y: ys[current.state.iy])
@@ -389,23 +385,19 @@ extension GraphRouteRequest {
                     (current.state.ix - 1, current.state.iy, .left), (current.state.ix + 1, current.state.iy, .right), (current.state.ix, current.state.iy - 1, .up),
                     (current.state.ix, current.state.iy + 1, .down)
                 ]
-                neighbors.filter { x, y, _ in xs.indices.contains(x) && ys.indices.contains(y) }.forEach { x, y, direction in
+                let adjacent = neighbors.lazy.filter { x, y, _ in xs.indices.contains(x) && ys.indices.contains(y) }
+                let candidates: [FrontierNode] = adjacent.compactMap { x, y, direction in
                     let next = GridState(ix: x, iy: y, direction: direction)
                     let target = CGPoint(x: xs[x], y: ys[y])
                     let initialBend = current.state.direction.bends(toward: direction) ? 1 : 0
                     let finalBend = x == goal.0 && y == goal.1 && direction.bends(toward: outgoing) ? 1 : 0
                     let bends = initialBend + finalBend
-                    let distance = manhattan(point, target)
-                    let cost = current.gCost + distance + CGFloat(bends) * constraints.bendPenalty
-                    switch cost {
-                    case ..<best[next, default: .infinity] where !Self.segmentBlocked(point, target, by: nearby):
-                        best[next] = cost
-                        parents[next] = current.state
-                        let estimate = cost + manhattan(target, end)
-                        open.insert(FrontierNode(state: next, gCost: cost, fCost: estimate, bends: current.bends + bends))
-                    default: ()
-                    }
+                    let cost = current.gCost + manhattan(point, target) + CGFloat(bends) * constraints.bendPenalty
+                    let improves = cost < (best[next]?.cost ?? .infinity) && !Self.segmentBlocked(point, target, by: nearby)
+                    return improves ? FrontierNode(state: next, gCost: cost, fCost: cost + manhattan(target, end), bends: current.bends + bends) : nil
                 }
+                best.merge(candidates.lazy.map { ($0.state, (cost: $0.gCost, parent: Optional(current.state))) }) { _, improved in improved }
+                open.insert(contentsOf: candidates)
                 return nil
             }
         } ?? .failure(isCancelled() ? .cancelled : .failed(.stepLimitReached))

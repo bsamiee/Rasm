@@ -28,7 +28,7 @@ final class TapDouble: Sendable {
     struct Installed: Sendable {
         let mask: CGEventMask
         let options: CGEventTapOptions
-        let handler: @Sendable (CGEventType, CGEvent) -> Bool
+        let handler: @Sendable (CGEventType, CGEvent) -> CGEvent?
         var isEnabled = false
         var isStopped = false
 
@@ -110,7 +110,7 @@ final class TapDouble: Sendable {
         event.timestamp = CGEventTimestamp((time ?? now) / .nanoseconds(1))
         hold.withLock { hold in hold = length }
         let kind = kind ?? event.type
-        return installed(options).map { tap in tap.receives(kind) && tap.handler(kind, event) } == true
+        return installed(options).map { tap in tap.receives(kind) && tap.handler(kind, event) == nil } == true
     }
 }
 

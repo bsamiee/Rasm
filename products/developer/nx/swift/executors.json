@@ -8,7 +8,7 @@
         "install": {
             "implementation": "./dist/executors/install/executor#installExecutor",
             "schema": "./executors/install/schema.json",
-            "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch"
+            "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled agents and enabled daemons, and reports applications awaiting relaunch"
         },
         "pack": {
             "implementation": "./dist/executors/pack/executor#packExecutor",

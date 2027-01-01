@@ -36,8 +36,10 @@ internal import MemberwiseInit
         case onlineDisplays = "CGGetOnlineDisplayList"
         case displaysAtPoint = "CGGetDisplaysWithPoint"
         case displaysInRect = "CGGetDisplaysWithRect"
+        case displayModes = "CGDisplayCopyAllDisplayModes"
         case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
         case beginConfiguration = "CGBeginDisplayConfiguration"
+        case configureFade = "CGConfigureDisplayFadeEffect"
         case configureMode = "CGConfigureDisplayWithDisplayMode"
         case configureOrigin = "CGConfigureDisplayOrigin"
         case configureMirror = "CGConfigureDisplayMirrorOfDisplay"
@@ -46,6 +48,7 @@ internal import MemberwiseInit
 
     case graphics(Call, GraphicsStatus)
     case size(Call, expected: Int, read: Int)
+    case invalidDisplay(Display.ID)
     case unsupported(Display.Mode, on: Display.ID)
     indirect case cancellationFailed(DesktopError, GraphicsStatus)
     case notOnConsole
@@ -54,3 +57,7 @@ internal import MemberwiseInit
     case host(HostError)
     case cancelled
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGError { func checked(_ call: DesktopError.Call) throws(DesktopError) { try DesktopError.require(self == .success, .graphics(call, GraphicsStatus(self))) } }

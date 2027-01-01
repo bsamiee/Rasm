@@ -1,5 +1,5 @@
-internal import AppKit
-internal import SwiftUI
+public import AppKit
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,7 +62,7 @@ private struct WindowAnchor: NSViewRepresentable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    func windowAnchor(followsLayout: Bool = true, _ changed: @escaping @MainActor (NSView, NSWindow?) -> Void) -> some View {
+    public func windowAnchor(followsLayout: Bool = true, _ changed: @escaping @MainActor (NSView, NSWindow?) -> Void) -> some View {
         background { WindowAnchor(followsLayout: followsLayout, changed: changed).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }

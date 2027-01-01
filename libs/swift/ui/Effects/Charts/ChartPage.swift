@@ -1,6 +1,5 @@
 internal import Algorithms
 public import ChartsLayout
-internal import Color
 internal import Concurrency
 internal import CoreGraphics
 public import Imaging
@@ -75,6 +74,7 @@ extension ChartPointer {
             try RenderingError.checkCancellation()
             return rows.reversed().lazy.compactMap(measure).filter { $0.away <= reach }.min { one, other in one.away < other.away }
         }
+        try RenderingError.checkCancellation()
         return found.reversed().compacted().min { one, other in one.away < other.away }
     }
 
@@ -96,6 +96,7 @@ extension ChartPointer {
     }
 
     func filled<Row: BitwiseCopyable>(_ count: Int, of _: Row.Type, _ fill: (any MTLBuffer, inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> any MTLBuffer {
+        try RenderingError.checkCancellation()
         let rows = try renderer.device.buffer(of: Row.self, count: count, options: .storageModeShared, label: "Chart.Read")
         let ticket = try await ring.submit(label: "Chart.Read") { graph throws(RenderingError) in try fill(rows, &graph) }
         _ = try await ticket.completion()
@@ -163,11 +164,6 @@ extension ChartPage {
         var placement = chart_page(width: Float(size.width), height: Float(size.height), encoding: space.displayEncoding)
         placement.extent = SIMD2(Float(target.width), Float(target.height))
         self.placement = placement
-    }
-
-    func ink(_ color: SIMD4<Float>) -> SIMD4<Float> {
-        let linear = Gamut.sRGB.convert(SIMD3(Double(color.x), Double(color.y), Double(color.z)), to: space.gamut)
-        return SIMD4(SIMD3<Float>(space == space.linear ? linear : space.gamut.encode(linear)), color.w)
     }
 
     @safe func drawn<Record: BitwiseCopyable & Sendable>(

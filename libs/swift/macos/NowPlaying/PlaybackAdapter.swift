@@ -44,11 +44,7 @@ extension Playback.Adapter {
             case .finished: return nil
             case .idle(let adapter):
                 let departure = Deferred<AsyncStream<Playback?>.Continuation.Termination, Never>()
-                let (answer, cursor) = await withTaskCancellationHandler(
-                    operation: {
-                        let (first, updates) = await adapter.subscribe(departure: departure)
-                        return (await first.wait(), updates)
-                    }, onCancel: adapter.withdrawal(for: departure))
+                let (answer, cursor) = await adapter.subscribe(departure: departure) { await $0.wait() }
                 return accept(try answer.get(), from: cursor, departure: departure)
             case .live(var updates, let departure, let cancel):
                 let value = try await withTaskCancellationHandler(
@@ -59,12 +55,9 @@ extension Playback.Adapter {
         }
 
         private mutating func accept(_ value: Playback??, from cursor: Self, departure: Deferred<AsyncStream<Playback?>.Continuation.Termination, Never>) -> Playback?? {
-            switch (value, departure.result) {
-            case (_, .success(.cancelled)?), (nil, _): return nil
-            case (.some, _):
-                self = cursor
-                return value
-            }
+            let reading = departure.result?.get() == .cancelled ? nil : value
+            self = reading == nil ? .finished : cursor
+            return reading
         }
     }
 
@@ -82,8 +75,9 @@ extension Playback.Adapter {
 
         func finish(_ failure: ProcessError? = nil) {
             let error = departure.resolve(.finished) ? failure : nil
-            first?.resolve(with: error.map(Result.failure) ?? .success(nil))
-            updates.finish(throwing: first == nil ? error : nil)
+            let opening = first.take()
+            opening?.resolve(with: error.map(Result.failure) ?? .success(nil))
+            updates.finish(throwing: opening == nil ? error : nil)
         }
     }
 
@@ -95,22 +89,22 @@ extension Playback.Adapter {
         private var report: Playback.Report?
         private var lastSeek: UInt64 = 0
 
-        @discardableResult private func apply(_ event: Playback.Report.Event?, from source: Deferred<Void, Never>?, opening: Playback.Report? = nil) -> Bool {
+        private func receive(_ message: Playback.Report.Message, from source: Deferred<Void, Never>, options: Options) throws(ProcessError) {
             prune()
-            switch (event, source, report ?? opening) {
-            case (nil, _, _): return true
-            case (.sent(let id)?, _, let prior?) where !prior.canDispatch(id): return false
-            case (let event?, let source?, let prior?) where reader?.ended === source && !source.isResolved:
-                let next = prior.applying(event, at: .init())
-                report = next
-                let value = next.playback
-                current.forEach { $0.send(value) }
-                return true
-            default: return false
-            }
+            try ProcessError.require(reader?.ended === source && !source.isResolved, .cancelled)
+            apply(.message(message), opening: options)
         }
 
-        // --- [OBSERVATION]
+        @discardableResult private func apply(_ event: Playback.Report.Event, at now: Playback.Report.Moment = .init(), opening: Options? = nil) -> Bool {
+            let previous = report.map(\.playback)
+            report = report ?? opening.map(Playback.Report.init(options:))
+            let accepted = report?.apply(event, at: now) == true
+            switch report.map(\.playback) {
+            case let value? where previous != .some(value): current.forEach { $0.send(value) }
+            default: break
+            }
+            return accepted
+        }
 
         func subscribe(_ observer: sending Observer, to adapter: Playback.Adapter) {
             prune()
@@ -134,12 +128,13 @@ extension Playback.Adapter {
                 members[departed].forEach { $0.finish() }
                 members.removeSubranges(departed)
             }
+            let observed = !current.isEmpty
             removeDepartures(from: &current)
             removeDepartures(from: &waiting)
-            let retiring = current.isEmpty ? reader : nil
+            let retiring = observed && current.isEmpty ? reader : nil
             retiring?.ended.resolve()
-            retiring?.task.cancel()
             report = reader?.ended.isResolved == true ? nil : report
+            retiring?.task.cancel()
         }
 
         private func read(_ command: Configuration, options: Options) -> (task: Task<Void, Never>, ended: Deferred<Void, Never>) {
@@ -162,49 +157,56 @@ extension Playback.Adapter {
         @concurrent private static func read(_ command: Configuration, options: Options, into writer: Writer, ending ended: Deferred<Void, Never>) async throws(ProcessError) {
             defer { ended.resolve() }
             try ProcessError.checkCancellation()
-            let (decoder, silence) = (JSONDecoder(), Playback.Report(options: options))
+            let decoder = JSONDecoder()
             try await command.lines(maxLineBytes: options.messageByteLimit) { lines async throws(ProcessError) in
                 defer { ended.resolve() }
                 try await lines.forEach { line async throws(ProcessError) in
                     try ProcessError.checkCancellation()
                     let message = try ProcessError.catching { try decoder.decode(Playback.Report.Message.self, from: Data(line.utf8)) }
-                    try ProcessError.require(await writer.apply(.message(message), from: ended, opening: silence), .cancelled)
+                    try await writer.receive(message, from: ended, options: options)
                 }
             }
         }
 
-        // --- [SEEKING]
-
-        func seek(within timeout: Duration, through adapter: Playback.Adapter, to destination: @Sendable (Playback?) -> TimeInterval?) async throws(ProcessError) -> Bool {
+        func seek(within timeout: Duration, through adapter: Playback.Adapter, to destination: @Sendable (Playback?, Date) throws(ProcessError) -> TimeInterval?) async throws(ProcessError) -> Bool {
             try ProcessError.checkCancellation()
             try ProcessError.require(timeout > .zero, .timedOut(timeout))
             prune()
-            let source = reader?.ended
+            let now = Playback.Report.Moment()
             let playback = report?.playback
-            switch destination(playback) {
+            switch try destination(playback, now.date) {
             case nil: return false
             case let target?:
                 let micros = try ProcessError.require(Int64(exactly: (target * Double(USEC_PER_SEC)).rounded(.toNearestOrEven)), or: .system(.invalidArgument))
                 let command = adapter.command(["seek", String(micros)])
-                lastSeek += 1
-                let id = playback == nil ? nil : lastSeek
-                apply(id.map { .seek(id: $0, to: target) }, from: source)
-                let reply = try? await turns.withLock {
-                    let result = await Result { () async throws(ProcessError) in
-                        try ProcessError.checkCancellation()
-                        let sent = apply(id.map(Playback.Report.Event.sent), from: source)
-                        _ = try await sent ? command.output(.discarded, within: timeout) : nil
-                        return sent
-                    }
-                    apply(id.map { result.success == true ? .seekSucceeded(id: $0) : .seekRefused(id: $0) }, from: source)
+                func submit() async throws(ProcessError) -> Bool {
+                    try await command.output(.discarded, within: timeout)
+                    return true
+                }
+                switch playback {
+                case nil: return try await turns.withLock(submit)
+                case .some:
+                    lastSeek += 1
+                    let id = lastSeek
+                    let queued = apply(.seek(id: id, to: Double(micros) / Double(USEC_PER_SEC)), at: now)
+                    return queued ? try await dispatch(id, submit: submit).get() : false
+                }
+            }
+        }
+
+        private func dispatch(_ id: UInt64, submit: () async throws(ProcessError) -> Bool) async -> Result<Bool, ProcessError> {
+            do throws(CancellationError) {
+                return try await turns.withLock {
+                    prune()
+                    let result = apply(.sent(id: id)) ? await Result(catching: submit) : .success(false)
+                    prune()
+                    apply(result.success == true ? .seekSucceeded(id: id) : .seekRefused(id: id))
                     return result
                 }
-                switch reply {
-                case let result?: return try result.get()
-                case nil:
-                    apply(id.map(Playback.Report.Event.seekRefused), from: source)
-                    throw .cancelled
-                }
+            } catch {
+                prune()
+                apply(.seekRefused(id: id))
+                return .failure(.cancelled)
             }
         }
     }
@@ -213,30 +215,30 @@ extension Playback.Adapter {
 extension Playback.Adapter {
     public func states() -> some AsyncSequence<Playback?, ProcessError> & Sendable { States(adapter: self).removeDuplicates() }
 
-    func subscribe(departure: Deferred<AsyncStream<Playback?>.Continuation.Termination, Never> = .init()) async -> (first: Deferred<Playback??, ProcessError>, updates: Iterator) {
+    func subscribe<Opening>(
+        departure: Deferred<AsyncStream<Playback?>.Continuation.Termination, Never> = .init(),
+        opening: (Deferred<Playback??, ProcessError>) async -> Opening = { (first: Deferred<Playback??, ProcessError>) async in first }
+    ) async -> (first: Opening, updates: Iterator) {
         let first = Deferred<Playback??, ProcessError>()
         let (stream, updates) = ThrowingStream<Playback?, ProcessError>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let cancel = withdrawal(for: departure)
+        let cancel: @Sendable () -> Void = { [weak writer] in (departure.resolve(.cancelled) ? writer : nil)?.withdraw() }
         updates.onTermination = { _ in cancel() }
-        await withTaskCancellationHandler(operation: { await writer.subscribe(Observer(first: first, updates: updates, departure: departure), to: self) }, onCancel: cancel)
-        return (first, .live(stream.makeAsyncIterator(), departure, cancel))
-    }
-
-    private func withdrawal(for departure: Deferred<AsyncStream<Playback?>.Continuation.Termination, Never>) -> @Sendable () -> Void {
-        { [weak writer] in (departure.resolve(.cancelled) ? writer : nil)?.withdraw() }
+        return await withTaskCancellationHandler(
+            operation: {
+                await writer.subscribe(Observer(first: first, updates: updates, departure: departure), to: self)
+                return (await opening(first), .live(stream.makeAsyncIterator(), departure, cancel))
+            }, onCancel: cancel)
     }
 
     public func seek(to seconds: TimeInterval, within timeout: Duration = .seconds(5)) async throws(ProcessError) {
-        let isAccepted = try await writer.seek(within: timeout, through: self) { _ in seconds.flooredAtZero }
+        let isAccepted = try await writer.seek(within: timeout, through: self) { _, _ throws(ProcessError) in
+            try ProcessError.require(Playback.bounded(seconds, duration: nil), or: .system(.invalidArgument))
+        }
         try ProcessError.require(isAccepted, .cancelled)
     }
 
     public func seek(by offset: Duration, within timeout: Duration = .seconds(5)) async throws(ProcessError) -> Bool {
-        try await writer.seek(within: timeout, through: self) { playback in
-            let now = Date.now
-            let target = playback?.seekTarget(by: offset, at: now)
-            return target == playback?.elapsed(at: now) ? nil : target
-        }
+        try await writer.seek(within: timeout, through: self) { playback, now in playback?.seek(by: offset, at: now).flatMap { $0.current == $0.target ? nil : $0.target } }
     }
 
     private func command(_ arguments: [String]) -> Configuration {

@@ -24,8 +24,7 @@ internal import OrderedCollections
 
     public var outcome: Outcome {
         switch achieved {
-        case requested where achieved == previous: .unchanged
-        case requested: .applied
+        case requested: achieved == previous ? .unchanged : .applied
         default: .constrained
         }
     }
@@ -39,10 +38,8 @@ public struct WindowFrameCapabilities: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    @discardableResult func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
-        let window = try WindowServerError.require(window(id: previous.id, reading: []), or: .absent)
-        try WindowServerError.require(previous.sameOwner(as: window), .absent)
-        return window
+    @discardableResult func currentWindow(matching previous: WindowRecord, or failure: WindowServerError = .absent) throws(WindowServerError) -> WindowRecord {
+        try WindowServerError.require(window(id: previous.id, reading: []).flatMap { previous.sameOwner(as: $0) ? $0 : nil }, or: failure)
     }
 
     // --- [CAPABILITIES]
@@ -62,7 +59,7 @@ extension ServerConnection {
         onSettled: (FrameWriteReport) async -> Void = { _ in }
     ) async -> FrameWriteReport {
         let ordered = OrderedDictionary(requests.lazy.map { ($0.windowID, $0) }) { _, last in last }
-        return await submit(Array(ordered.keys), motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled) { ordered[$0.id] }
+        return await submit(ordered.keys, motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled) { ordered[$0.id] }
     }
 
     @discardableResult public func setFrames(
@@ -75,28 +72,29 @@ extension ServerConnection {
     }
 
     package func submit(
-        _ requested: [CGWindowID], motion: FrameMotion, policy: FrameWritePolicy, displays: [Display]?, clock: some Clock<Duration>, onSettled: (FrameWriteReport) async -> Void,
+        _ requested: some Sequence<CGWindowID>, motion: FrameMotion, policy: FrameWritePolicy, displays: [Display]?, clock: some Clock<Duration>, onSettled: (FrameWriteReport) async -> Void,
         request: (WindowRecord) throws(WindowServerError) -> FrameWriteRequest?
     ) async -> FrameWriteReport {
-        let ids = OrderedSet(requested).elements
-        let listed = Result { () throws(WindowServerError) in
+        let ids = OrderedSet(requested)
+        let listed = Result { () throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in
             try WindowServerError.checkCancellation()
-            return try windows(.ids(ids), reading: [])
+            return try ids.isEmpty ? [] : windows(.ids(ids.elements), reading: [])
         }
-        let decisions = ids.map { id in
-            let accepted = Result { () throws(WindowServerError) -> FrameWriteRequest in
+        let batch = ids.map { id in
+            let result = Result { () throws(WindowServerError) -> (request: FrameWriteRequest, start: CGRect) in
                 let current = try WindowServerError.require(listed.get()[id: id], or: .absent)
                 let change = try WindowServerError.require(request(current), or: .absent)
                 try WindowServerError.require(change.windowID == id && current.isOwned(by: change.pid, connection: change.ownerConnection), .absent)
-                return try change.validated()
+                return (try change.validated(), current.bounds)
             }
-            return (id: id, request: accepted)
+            return (id: id, result: result)
         }
-        let refused = decisions.compactMap { id, request in request.failure.map { (id, FrameWriteOutcome.failure($0)) } }
-        let frames = Dictionary(uniqueKeysWithValues: (listed.success ?? []).map { ($0.id, $0.bounds) })
+        let accepted = batch.lazy.compactMap(\.result.success)
+        let starts = Dictionary(uniqueKeysWithValues: accepted.map { ($0.request.windowID, $0.start) })
+        let failures = batch.lazy.compactMap { id, result in result.failure.map { (id, FrameWriteOutcome.failure($0)) } }
         return await frameWriter.write(
-            decisions.compactMap { $0.request.success }, from: frames, motion: motion, policy: policy, displays: displays, clock: clock,
-            refused: FrameWriteReport(outcomes: Dictionary(uniqueKeysWithValues: refused)), onSettled: onSettled)
+            accepted.map(\.request), from: starts, motion: motion, policy: policy, displays: displays, clock: clock, refused: FrameWriteReport(outcomes: Dictionary(uniqueKeysWithValues: failures)),
+            onSettled: onSettled)
     }
 
     // --- [SINGLE_WRITES]
@@ -109,9 +107,10 @@ extension ServerConnection {
         let request = try FrameWriteRequest(target, to: requested).validated()
         let (outcome, restoration) = await write(request, from: target.bounds, motion: motion, policy: policy, clock: clock)
         let achieved: CGRect =
-            switch outcome.result {
-            case .success(let frame), .failure(.readBack(.rect(let frame)?)): frame
+            switch outcome {
+            case .applied(let frame), .failure(.readBack(.rect(let frame)?)): frame
             case .failure(let error): throw error.adding([restoration])
+            case .superseded: throw WindowServerError.cancelled.adding([restoration])
             }
         return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restoration)
     }
@@ -157,17 +156,11 @@ extension ServerConnection {
     private func write(
         _ request: FrameWriteRequest, from before: CGRect, motion: FrameMotion, policy: FrameWritePolicy, through access: WindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration>
     ) async -> (FrameWriteOutcome, WindowServerError?) {
-        let report =
-            await request.targetFrame == before
-            ? nil : frameWriter.write([request], from: [request.windowID: before], motion: motion, policy: policy, through: access, displays: displays, clock: clock)
-        let outcome: FrameWriteOutcome = report.map { $0.outcomes[request.windowID] ?? .superseded } ?? .applied(before)
-        return (outcome, report?.restorationFailures[request.pid])
-    }
-}
-
-extension FrameWriteRequest {
-    fileprivate func validated() throws(WindowServerError) -> Self {
-        try WindowServerError.require(targetFrame.isFiniteNonEmpty && targetFrame.size.isPositiveFinite, .invalidValue(.rect(targetFrame)))
-        return self
+        switch request.targetFrame {
+        case before: return (.applied(before), nil)
+        default:
+            let report = await frameWriter.write([request], from: [request.windowID: before], motion: motion, policy: policy, through: access, displays: displays, clock: clock)
+            return (report.outcomes[request.windowID] ?? .superseded, report.restorationFailures[request.pid])
+        }
     }
 }

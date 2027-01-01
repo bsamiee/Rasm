@@ -17,6 +17,9 @@ internal import simd
     @DefaultedCodable public struct Pattern: Hashable, Sendable {
         private enum CodingKeys: CodingKey { case field }
 
+        public static let grid = unsafe Self(.grid)
+        public static let dots = unsafe Self(.dots)
+
         public let field: Field
 
         public init(from decoder: any Decoder) throws(any Error) {
@@ -39,6 +42,11 @@ internal import simd
         private init(_ field: Field) { self.field = field }
 
         public var strap: shading_ornament_strap { unsafe field.record.stated(as: field_ornament.self).strap }
+
+        public var strapWidth: Float {
+            get { strap.width }
+            set { self = unsafe setting(\.strap.width, to: newValue) }
+        }
 
         public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
     }

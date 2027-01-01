@@ -319,7 +319,7 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let answers: [Result<String, Errno>] = [.success("A"), .success("A"), .failure(.ioError), .failure(.ioError), .success("A"), .success("B")]
         let reads = Atomic(0)
         let values = FileEvent.values(
-            of: [file.url], registering: { _ in deliveries.watcher },
+            of: [file.url], registering: { _, _ in deliveries.watcher },
             { () throws(Errno) in
                 let index = reads.add(1, ordering: .relaxed).oldValue
                 switch index + 1 {
@@ -340,13 +340,13 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         try targets.enumerated().forEach { index, target in try target.url.writeAtomically(Data([UInt8(index)])) }
         try retarget(link, to: targets[0])
         let sessions = targets.map { _ in Deliveries() }
-        let registered = Mutex<[URL]>([])
+        let registered = Mutex<[Set<FilePath>]>([])
         let reads = Atomic(0)
         let values = FileEvent.values(
             of: [link.url],
-            registering: { roots in
+            registering: { roots, _ in
                 let index = registered.withLock { registered in
-                    registered.append(contentsOf: roots.suffix(1))
+                    registered.append(Set(roots))
                     return registered.count - 1
                 }
                 #expect(throws: Never.self) { try targets.dropFirst(index + 1).prefix(1).forEach { target in try retarget(link, to: target) } }
@@ -367,7 +367,7 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
             })
         let received = try await Array(values.prefix(2).map { try $0.get() })
         expectNoDifference(received, [Data([2]), Data([7])])
-        expectNoDifference(registered.withLock(\.self), targets.map { target in target.removingLastComponent().url })
+        expectNoDifference(registered.withLock(\.self), targets.map { Set([folder, $0.removingLastComponent()]) })
         try await sessions.async.forEach { session in try await session.retired.value() }
     }
 
@@ -381,7 +381,7 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let registrations = Atomic(0)
         let values = FileEvent.values(
             of: [link.url],
-            registering: { _ in
+            registering: { _, _ in
                 let index = registrations.add(1, ordering: .relaxed).oldValue
                 (index == 1 ? replaced : nil)?.resolve()
                 return sessions[index].watcher
@@ -404,7 +404,7 @@ private func retarget(_ link: FilePath, to target: FilePath) throws {
         let deliveries = Deliveries()
         let (reading, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
         let values = FileEvent.values(
-            of: [URL(filePath: "/a/settings")], registering: { _ in deliveries.watcher },
+            of: [URL(filePath: "/a/settings")], registering: { _, _ in deliveries.watcher },
             {
                 reading.resolve()
                 _ = await release.wait()

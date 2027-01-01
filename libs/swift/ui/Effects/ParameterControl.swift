@@ -7,40 +7,39 @@ public import SwiftUI
 
 public struct ParameterControl: View {
     private let parameter: RecordParameter
-    private let title: String
+    private let title: String?
 
     @Edited private var value: Double
 
-    public init(_ parameter: RecordParameter, titled title: String? = nil, value: some EditSource<Double>) {
-        (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value))
-    }
+    public init(_ parameter: RecordParameter, titled title: String? = nil, value: some EditSource<Double>) { (self.parameter, self.title, _value) = (parameter, title, Edited(value)) }
 
     public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void) {
-        (self.parameter, self.title, _value) = (parameter, title ?? parameter.title, Edited(value, onEditingChanged: onEditingChanged))
+        (self.parameter, self.title, _value) = (parameter, title, Edited(value, onEditingChanged: onEditingChanged))
     }
 
     public var body: some View {
-        let title = LocalizedStringResource(String.LocalizationValue(title))
-        let step = parameter.shownStep
-        let shown = $value.map(parameter.shown) { number, _ in
+        let title = LocalizedStringResource(String.LocalizationValue(title ?? parameter.title))
+        let shown = $value.map(parameter.shown) { [parameter] number, _ in
             let stored = parameter.stored(number)
             return parameter.isWhole ? stored.rounded() : stored
         }
-        let (track, limits) = (NumericScale(in: parameter.shown(parameter.usual), step: step), parameter.shown(parameter.limits))
+        let (usual, limits) = (parameter.shown(parameter.usual), parameter.shown(parameter.limits))
+        let slides = !parameter.isSeed && usual.lowerBound.isFinite && usual.upperBound.isFinite
+        let scale = NumericScale(in: slides ? usual : limits, step: parameter.shownStep)
         let unit = Text(verbatim: parameter.symbol)
+        let hint = Text(verbatim: parameter.meaning)
         Group {
-            if track.isBounded, !parameter.isSeed {
-                ValueSlider(title, value: shown, scale: track, limits: limits, unit: unit)
+            if slides {
+                ValueSlider(title, value: shown, scale: scale, limits: limits, unit: unit)
             } else {
                 LabeledContent {
-                    NumberField(title, value: shown, scale: NumericScale(in: limits, step: step), unit: unit)
+                    NumberField(title, value: shown, scale: scale, unit: unit)
                 } label: {
                     Text(title)
                 }
             }
-        }.help(Text(verbatim: parameter.meaning)).accessibilityHint(Text(verbatim: parameter.meaning))
+        }.help(hint).accessibilityHint(hint)
     }
-
 }
 
 extension ParameterControl {

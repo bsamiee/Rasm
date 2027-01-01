@@ -11,6 +11,7 @@ internal import Desktop
 public import Encoding
 internal import Files
 internal import Foundation
+internal import Host
 internal import Hosting
 internal import IdentifiedCollections
 internal import Logging
@@ -45,6 +46,7 @@ public actor SessionRegistry {
         var isEmpty: Bool { events.isEmpty && observations.isEmpty }
 
         mutating func append(_ message: ApplicationSession.Message, referenceScope: UUID) -> Bool {
+            let first = isEmpty
             switch message {
             case .event(let event): events.append((referenceScope, .success(event)))
             case .failure(let failure): events.append((referenceScope, .failure(failure)))
@@ -58,7 +60,7 @@ public actor SessionRegistry {
                 next += 1
             case .state, .signal: return false
             }
-            return true
+            return first
         }
     }
 
@@ -76,7 +78,7 @@ public actor SessionRegistry {
         case responded(pid_t, isResponsive: Bool)
         case refused(AutomationError)
         case watched(instance: RunningApplication, state: TrackedState)
-        case released(RunningApplication)
+        case released(RunningApplication, referenceScope: UUID)
     }
 
     enum Owner: Hashable, Sendable {
@@ -109,9 +111,9 @@ public actor SessionRegistry {
             }
         }
 
-        static func detach(_ owner: Owner, for process: ProcessInstance, matching session: Session?, from held: inout OrderedDictionary<ProcessInstance, Self>?) -> Self? {
+        static func detach(_ owner: Owner, for process: ProcessInstance, matching session: Session, from held: inout OrderedDictionary<ProcessInstance, Self>?) -> Self? {
             switch held?[process] {
-            case let entry? where session == nil || entry.session === session:
+            case let entry? where entry.session === session:
                 held?[process]?.owners.remove(owner)
                 return held?[process]
             case .some, nil: return nil
@@ -126,18 +128,17 @@ public actor SessionRegistry {
 
         func finish(for process: ProcessInstance, in held: inout OrderedDictionary<ProcessInstance, Self>?) {
             ready.resolve(with: .failure(held == nil ? .cancelled : .system(.noSuchProcess)))
-            let kept = held?[process].flatMap { slot in slot.session === session ? nil : slot }
-            held?[process] = kept
+            switch held?[process]?.session {
+            case let current? where current === session: held?[process] = nil
+            default: break
+            }
             ended.resolve()
         }
 
         func retireIfUnused() async {
-            switch owners.count {
-            case 0:
-                stop.continuation.finish()
-                _ = await ended.wait()
-            default: ()
-            }
+            let retiring = owners.isEmpty ? self : nil
+            retiring?.stop.continuation.finish()
+            _ = await retiring?.ended.wait()
         }
     }
 
@@ -189,7 +190,7 @@ public actor SessionRegistry {
                     case nil where !Task.isCancelled: await body(&inventory, output)
                     case .some, nil: ()
                     }
-                    await inventory.retire()
+                    await withTaskCancellationShield { await inventory.retire() }
                 } against: {
                     await stop.outcome()
                 }
@@ -208,7 +209,7 @@ public actor SessionRegistry {
         ) async {
             var iterator = chain(CollectionOfOne(Change.recount).async, changes).makeAsyncIterator()
             var delivered: Result<OrderedDictionary<RunningApplication, TrackedState>, AutomationError>?
-            while let change = await iterator.next(isolation: #isolation) {
+            while let change = await iterator.next(isolation: #isolation), !Task.isCancelled {
                 let next = await apply(&self, change)
                 switch exchange(&delivered, with: next) == next ? nil : output.yield(next) {
                 case .terminated?: return
@@ -225,8 +226,11 @@ public actor SessionRegistry {
             case .watched(let instance, let state):
                 watched[instance] = state
                 return tracked
-            case .released(let instance):
-                watched[instance] = watched[instance].flatMap { $0.state.exited == nil ? nil : $0 }
+            case .released(let instance, let scope):
+                switch watched[instance] {
+                case let tracked? where tracked.referenceScope == scope && tracked.state.exited == nil: watched[instance] = nil
+                default: break
+                }
                 return tracked
             case .responded(let pid, let isResponsive): inputs.keys.filter { process in process.pid == pid && !process.hasExited }.forEach { inputs[$0]?.isPending = .success(!isResponsive) }
             case .refused(let failure): watchFailure = failure
@@ -244,12 +248,12 @@ public actor SessionRegistry {
                         AutomationError.failure { () throws(AutomationError) in try AutomationError.catching { try events.watch(Set(listed.records.ids)) } }
                     case (.success, .failure): nil
                     }
-                counts =
-                    switch catalog {
-                    case .success(let listed) where change == .recount || counts == nil || listed.records.menuBarWindows != menuBarWindows:
-                        await recount(listed.records.menuBarWindows, using: listed.server, changed: changed)
-                    case .success, .failure: counts
-                    }
+                switch catalog {
+                case .success(let listed):
+                    let bars = listed.records.menuBarWindows
+                    counts = change == .recount || counts == nil || bars != menuBarWindows ? await recount(bars, using: listed.server, changed: changed) : counts
+                case .failure: break
+                }
                 let rows = catalog.flatMap { listed in Result { () throws(AutomationError) in try InstanceState.Window.listed(in: listed.server, among: listed.records) } }
                 updateWindows(rows.success, for: instances.map(\.process))
                 let statusItemAvailability = AutomationError([rows.failure, counts?.failure])
@@ -369,7 +373,7 @@ public actor SessionRegistry {
             try AutomationError.catching {
                 try (FileError.ifPresent { try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil) } ?? []).filter { table in
                     ProcessInstance(rawValue: table.lastPathComponent).map(\.hasExited) ?? true
-                }.forEach(FileManager.default.removeItem(at:))
+                }.forEach { try $0.remove() }
             }
         }
         let logger = Logger(label: String(reflecting: SessionRegistry.self))
@@ -424,7 +428,7 @@ public actor SessionRegistry {
     }
 
     private func observe(_ entry: HeldSession<ApplicationSession>) async {
-        await entry.session.observe(until: entry.stop.stream, receiving: Self.applicationChanges) { entry.ready.resolve() }
+        await entry.session.observe(until: entry.stop.stream, receiving: Self.applicationChanges, ready: entry.ready)
         entry.finish(for: entry.session.instance.process, in: &held)
     }
 
@@ -470,13 +474,13 @@ public actor SessionRegistry {
         try admission()
         let owner = Owner.borrower(UUID())
         let session = try await attach(app, for: retaining ? [.retained, owner] : [owner], requiring: admission)
-        defer { await detach(app.process, owner: owner, matching: session) }
+        defer { await detach(session, owner: owner) }
         try admission()
         return try await body(session)
     }
 
     private nonisolated func matchingBundle(_ identifier: String) async throws(AutomationError) -> RunningApplication? {
-        let matches = try await AutomationError.catching { try await RunningApplication.all { application in application.bundleIdentifier == identifier } }
+        let matches = try await AutomationError.catching { try await RunningApplication.all(bundleIdentifier: identifier) }
         return switch matches.count {
         case 0...1: matches.first
         default: throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted()))
@@ -554,11 +558,17 @@ public actor SessionRegistry {
         return entry
     }
 
-    public nonisolated func release(_ session: ApplicationSession) async { await detach(session.instance.process, owner: .retained, matching: session) }
+    public nonisolated func release(_ session: ApplicationSession) async { await detach(session, owner: .retained) }
 
-    nonisolated func release(_ process: ProcessInstance) async { await detach(process, owner: .retained, matching: nil) }
+    nonisolated func release(_ process: ProcessInstance) async {
+        switch await held?[process]?.session {
+        case let session?: await release(session)
+        case nil: break
+        }
+    }
 
-    private func detach(_ process: ProcessInstance, owner: Owner, matching session: ApplicationSession?) async {
+    private func detach(_ session: ApplicationSession, owner: Owner) async {
+        let process = session.instance.process
         await withTaskCancellationShield {
             _ = try? await admissions.withLock(for: process) {
                 let entry = HeldSession.detach(owner, for: process, matching: session, from: &held)
@@ -641,36 +651,32 @@ public actor SessionRegistry {
     nonisolated func subscribe(
         to matching: @escaping @Sendable (NSRunningApplication) -> Bool
     ) -> (states: AsyncStream<Result<OrderedDictionary<RunningApplication, TrackedState>, AutomationError>>, reports: some AsyncSequence<Reports, Never> & Sendable) {
-        let reports = Mutex(Reports())
+        let reports = Mutex<Reports?>(Reports())
         let (pulls, pull) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        pull.onTermination = { reason in
+            switch reason {
+            case .cancelled: reports.withLock { $0 = nil }
+            default: break
+            }
+        }
         let states = Inventory.states(on: pending.continuation, reports: pull) { [self] inventory, output in
             let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let (geometry, moved) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let (updates, update) = AsyncStream<Change>.makeStream()
-            let invalidate = await MainActor.run { () -> @MainActor @Sendable () -> Void in
-                let workspace = NSWorkspace.shared
-                let center = workspace.notificationCenter
-                let running = workspace.observe(\.runningApplications) { _, _ in recount.yield() }
-                let tokens = [
-                    center.addObserver(of: workspace, for: NSWorkspace.DidLaunchApplicationMessage.self) { _ in recount.yield() },
-                    center.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in relist.yield() },
-                    center.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() }
-                ]
-                return {
-                    running.invalidate()
-                    tokens.forEach { token in center.removeObserver(token) }
-                }
-            }
+            let center = NSWorkspace.shared.notificationCenter
+            let launches = center.signals(of: NSWorkspace.self, for: .didLaunchApplication)
+            let focused = merge(center.signals(of: NSWorkspace.self, for: .didActivateApplication), center.signals(of: NSWorkspace.self, for: .didDeactivateApplication))
+            let visibility = merge(center.signals(of: NSWorkspace.self, for: .didHideApplication), center.signals(of: NSWorkspace.self, for: .didUnhideApplication))
+            let desktop = merge(focused, visibility, center.signals(of: NSWorkspace.self, for: .activeSpaceDidChange))
+            let running = await RunningApplication.listingChanges()
             let registration = notifications(for: Self.applicationChanges)
-            let events = [registration.success].compactMap(\.self)
             defer {
-                await invalidate()
-                events.forEach { $0.cancel() }
+                registration.success?.cancel()
                 [recount, relist, moved].forEach { $0.finish() }
                 update.finish()
             }
-            let responses = events.async.flatMap { source in source.results() }.compactMap { event -> Change? in
+            let responses = [registration.success].compactMap(\.self).async.flatMap { $0.results() }.compactMap { event -> Change? in
                 switch event {
                 case .success(.application(let pid, let isResponsive)): return .responded(pid, isResponsive: isResponsive)
                 case .success(.window(_, .moved)), .success(.window(_, .resized)), .success(.window(_, .addedToSpace)), .success(.window(_, .removedFromSpace)): moved.yield()
@@ -679,53 +685,48 @@ public actor SessionRegistry {
                 }
                 return nil
             }
-            let changes = merge(recounts.map { _ in Change.recount }, merge(relists, geometry.debounce(for: policy.timing.geometryDebounce)).map { _ in Change.relist }, merge(responses, updates))
+            let refreshes = merge(desktop, relists, geometry.debounce(for: policy.timing.geometryDebounce))
+            let changes = merge(merge(recounts, launches).map { _ in Change.recount }, refreshes.map { _ in Change.relist }, merge(responses, updates))
+            let following = await sessions()
+            let publish = { @Sendable (message: ApplicationSession.Message, scope: UUID) -> Void in
+                let wake = reports.withLock { $0?.append(message, referenceScope: scope) == true ? pull : nil }
+                wake?.yield()
+            }
             await withDiscardingTaskGroup { group in
+                defer { group.cancelAll() }
+                group.addTask { await running.forEach { _ in recount.yield() } }
                 group.addTask { [self] in
-                    await follow(matching, to: update) { message, scope in
-                        _ = reports.withLock { $0.append(message, referenceScope: scope) }
-                        pull.yield()
+                    await withDiscardingTaskGroup { followers in
+                        await following.filter { matching($0.instance.application) }.forEach { session in followers.addTask { [self] in await follow(session, to: update, reporting: publish) } }
                     }
                 }
+                _ = await recounts.first { _ in true }
                 await inventory.produce(changes, to: output) { [connection] inventory, change in
                     await inventory.apply(change, using: connection, observing: registration, changed: { recount.yield() }, matching: matching)
                 }
-                group.cancelAll()
             }
         }
-        return (states, pulls.map { _ in reports.withLock { batch in exchange(&batch, with: Reports()) } }.filter { !$0.isEmpty })
+        let batches = pulls.compactMap { _ in reports.withLock { batch in batch == nil ? nil : exchange(&batch, with: Reports()) } }
+        return (states, batches.singleReader())
     }
 
-    private nonisolated func follow(
-        _ matching: @escaping @Sendable (NSRunningApplication) -> Bool, to output: AsyncStream<Change>.Continuation, reporting report: @escaping @Sendable (ApplicationSession.Message, UUID) -> Void
-    ) async {
-        let followed = Mutex<[ProcessInstance: UUID]>([:])
-        await withDiscardingTaskGroup { group in
-            await sessions().filter { matching($0.instance.application) }.forEach { session in
-                let (instance, scope) = (session.instance, session.referenceScope)
-                followed.withLock { $0[instance.process] = scope }
-                group.addTask {
-                    let publish = { @Sendable (state: TrackedState?) in
-                        followed.withLock { active in
-                            switch active[instance.process] {
-                            case scope?:
-                                active[instance.process] = state.map { _ in scope }
-                                output.yield(state.map { .watched(instance: instance, state: $0) } ?? .released(instance))
-                            default: break
-                            }
-                        }
-                    }
-                    await session.messages().forEach { message in
-                        switch message {
-                        case .state(let state): publish(TrackedState(state: state, language: await session.language, referenceScope: scope))
-                        case .event, .failure, .observation: report(message, scope)
-                        case .signal: break
-                        }
-                    }
-                    publish(nil)
-                }
+    private func follow(_ session: ApplicationSession, to output: AsyncStream<Change>.Continuation, reporting report: @Sendable (ApplicationSession.Message, UUID) -> Void) async {
+        let (instance, scope) = (session.instance, session.referenceScope)
+        await session.messages().prefix { _ in !Task.isCancelled }.forEach { message in
+            let language = message.state == nil ? nil : await session.language
+            switch held?[instance.process] {
+            case let entry? where entry.session !== session: return
+            case let entry? where !entry.owners.isEmpty: break
+            case _ where message.state?.exited != nil || message.event?.change.exited != nil: break
+            default: return
+            }
+            switch message {
+            case .state(let state): output.yield(.watched(instance: instance, state: TrackedState(state: state, language: language, referenceScope: scope)))
+            case .event, .failure, .observation: report(message, scope)
+            case .signal: break
             }
         }
+        output.yield(.released(instance, referenceScope: scope))
     }
 
     fileprivate nonisolated func notifications(for kinds: Set<WindowServerNotification>) -> Result<ServerConnection.Notifications, AutomationError> {
@@ -765,11 +766,11 @@ extension LoginSession {
         let refused: [Result<Void, AutomationError>] = [system.failure, secure.failure].compactMap(\.self).map(Result.failure)
         let transitions = [system.success].compactMap(\.self).async.flatMap { events in events.map { _ in Result<Void, AutomationError>.success(()) } }
         let secured = [secure.success].compactMap(\.self).async.flatMap { events in events.results().map { event in event.map { _ in () }.mapError(AutomationError.init) } }
-        return chain((refused + [.success(())]).async, merge(transitions, secured)).map { invalidation -> Result<Self, AutomationError> in
+        return chain((refused + [.success(())]).async, merge(transitions, secured)).prefix { _ in !Task.isCancelled }.map { invalidation -> Result<Self, AutomationError> in
             switch invalidation {
             case .success: await Result { () async throws(AutomationError) in try await AutomationError.catching { try await current() } }
             case .failure(let failure): .failure(failure)
             }
-        }.removeDuplicates { previous, next in previous.failure == nil && previous == next }
+        }.removeDuplicates { previous, next in previous.failure == nil && previous == next }.singleReader()
     }
 }

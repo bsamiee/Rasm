@@ -169,50 +169,55 @@ extension simulation_particle_emission {
         (self.on, self.off, self.most) = (on, off, most)
     }
 
-    var isUnderway: Bool { start == 0 && length == .infinity && burst == 0 && most == 0 }
-
-    var end: Double? {
-        let opens = Double(start)
-        let last: Double =
-            switch (isPulsed, most > 0) {
-            case (true, true): opens + period * ((Double(most) / max(each, 1)).rounded(.up) - 1) + (rate > 0 ? Double(on) : 0)
-            case (true, false): .infinity
-            case (false, _) where rate <= 0: opens
-            case (false, true): opens + Double(max(0, Int(most) - Int(burst))) / Double(rate)
-            case (false, false): .infinity
-            }
-        let end = min(opens + Double(length), last)
-        return end.isFinite ? end : nil
+    private var pulse: (period: Double, count: Double)? {
+        let streamed = max(0, (Double(rate) * Double(on) - 0.5).rounded(.up))
+        return on > 0 && off > 0 ? (Double(on) + Double(off), Double(burst) + streamed) : nil
     }
 
-    private var isPulsed: Bool { on > 0 && off > 0 }
-    private var period: Double { Double(on) + Double(off) }
-    private var each: Double { Double(burst) + (rate > 0 ? max(0, (Double(rate) * Double(isPulsed ? on : length) - 0.5).rounded(.up)) : 0) }
+    private var end: Double {
+        let opens = Double(start)
+        let last: Double =
+            switch (pulse, most) {
+            case (nil, _) where rate <= 0: opens
+            case (_, 0): .infinity
+            case (let pulse?, _): opens + pulse.period * ((Double(most) / max(pulse.count, 1)).rounded(.up) - 1) + (rate > 0 ? Double(on) : 0)
+            case (nil, _): opens + max(0, Double(most) - Double(burst)) / Double(rate)
+            }
+        return min(opens + Double(length), last)
+    }
+
+    func window(living life: Double) -> Range<Double>? {
+        let (opens, closes) = (Double(start), end)
+        return opens.isFinite && closes.isFinite && life.isFinite ? opens..<(life > 0 ? max(opens, closes) + life : opens) : nil
+    }
 
     func births(within span: Double) -> Double {
-        let pulses = min((span / period).rounded(.up) + 1, (Double(length) / period).rounded(.up))
-        let streamed = rate > 0 ? (Double(rate) * min(span, Double(length))).rounded(.up) : 0
-        let given = isPulsed ? each > 0 ? each * pulses : 0 : Double(burst) + streamed
+        let given: Double =
+            switch pulse {
+            case let pulse? where pulse.count > 0: pulse.count * min((span / pulse.period).rounded(.up) + 1, (Double(length) / pulse.period).rounded(.up))
+            case .some: 0
+            case nil: Double(burst) + (rate > 0 ? (Double(rate) * min(span, Double(length))).rounded(.up) : 0)
+            }
         return most > 0 ? min(given, Double(most)) : given
     }
 
     func begun(after lead: Double, in context: EffectContext) -> Self {
         var again = self
         switch (context.loop, context.overlap) {
-        case (_, _) where isUnderway: ()
+        case (_, _) where start == 0 && length == .infinity && burst == 0 && most == 0: return self
         case (let seconds?, let overlap?):
             let first = lead + overlap + Double(start)
             let shortest = 1e-3
-            switch (isPulsed, Double(start) < seconds) {
-            case (true, true) where start == 0 && length == .infinity:
-                let fitted = seconds / max(1, (seconds / period).rounded())
-                (again.on, again.off) = (on * Float(fitted / period), off * Float(fitted / period))
+            switch pulse {
+            case let pulse? where start == 0 && length == .infinity && seconds > 0:
+                let fitted = seconds / max(1, (seconds / pulse.period).rounded())
+                (again.on, again.off) = (on * Float(fitted / pulse.period), off * Float(fitted / pulse.period))
                 again.start = Float(first + seconds - fitted * ((overlap + seconds) / fitted).rounded(.down))
-            case (true, _): again.start = Float(first + seconds)
-            case (false, true):
-                let lasting = min(max(min(end ?? .infinity, seconds) - Double(start), shortest), seconds - shortest)
+            case .some: again.start = Float(first + seconds)
+            case nil where Double(start) < seconds:
+                let lasting = min(max(min(end, seconds) - Double(start), shortest), seconds - shortest)
                 (again.start, again.length, again.on, again.off, again.most) = (Float(first), .infinity, Float(lasting), Float(seconds - lasting), 0)
-            case (false, false): (again.rate, again.burst) = (0, 0)
+            case nil: (again.rate, again.burst) = (0, 0)
             }
         case (nil, _), (_, nil): again.start = Float(Double(start) + lead)
         }

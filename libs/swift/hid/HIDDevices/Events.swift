@@ -18,13 +18,23 @@ extension HIDConnection {
 
             static let timebase = mach_timebase_info_data_t.current.map { (numerator: $0.numer, denominator: $0.denom) }
 
+            public func uptime() -> Duration? { uptime(timebase: Self.timebase) }
+
+            public func uptime(timebase: (numerator: UInt32, denominator: UInt32)?) -> Duration? {
+                switch (self, timebase) {
+                case (.coreHID(let instant), _): SuspendingClock().systemEpoch.duration(to: instant)
+                case (.ioKit(let ticks), let ratio?) where ticks != 0: mach_timebase_info_data_t(numer: ratio.numerator, denom: ratio.denominator).duration(to: ticks)
+                default: nil
+                }
+            }
+
             public func duration(to end: Self) -> Duration? { duration(to: end, timebase: Self.timebase) }
 
             public func duration(to end: Self, timebase: (numerator: UInt32, denominator: UInt32)?) -> Duration? {
                 switch (self, end, timebase) {
                 case (.coreHID(let start), .coreHID(let finish), _): start.duration(to: finish)
-                case (.ioKit(let start), .ioKit(let finish), let timebase?) where start != 0 && finish != 0:
-                    mach_timebase_info_data_t(numer: timebase.numerator, denom: timebase.denominator).nonzero?.duration(forTicks: Int128(finish) - Int128(start))
+                case (.ioKit(let start), .ioKit(let finish), let ratio?) where start != 0 && finish != 0:
+                    mach_timebase_info_data_t(numer: ratio.numerator, denom: ratio.denominator).duration(from: start, to: finish)
                 default: nil
                 }
             }
@@ -66,7 +76,9 @@ extension HIDConnection {
         public let receivedAt: ContinuousClock.Instant
         public let receivedID: HIDReportID?
         public let target: Target?
+        @Init(default: []) public let expiredTargets: Set<Target>
         public let input: Input
+        public let unmatchedReply: HIDPP.Reply?
         public let timebase: (numerator: UInt32, denominator: UInt32)?
         let timing: Timing?
 
@@ -82,12 +94,18 @@ extension HIDConnection {
 
     struct Receipt: Sendable {
         let ordinal: UInt64
-        fileprivate let position: Int
+        fileprivate let position: Int?
         let receivedAt: ContinuousClock.Instant
+        fileprivate let origin: Origin
         fileprivate let replies: [Route: [UUID: Reservation]]
     }
 
     struct Capture: Sendable {
+        enum Arrival: Sendable {
+            case report(HIDReport, HIDReportID?, Event.Timestamp, (numerator: UInt32, denominator: UInt32)?)
+            case elements([Value])
+        }
+
         var selection: Selection?
         var buffer = Deque<Event>()
         var claimed = false
@@ -95,20 +113,36 @@ extension HIDConnection {
         var lastAccessChange: Event?
         private(set) var ordinal: UInt64 = 0
         var timing: [Event.Source: Event.Timing] = [:]
-        var arrivals = SerialQueue<@Sendable (HIDConnection) -> Void>()
+        var arrivals = SerialQueue<(Receipt, Result<Arrival, DeviceError>)>()
+        fileprivate var pending = 0
         var waiting: Deferred<Void, DeviceError>?
 
-        func observes(_ id: UInt8) -> Bool { claimed && HIDReportID(rawValue: id).map { selection?.contains($0) == true } == true }
+        mutating func discardReceipts() { (arrivals, pending, waiting, timing) = (SerialQueue(), 0, nil, [:]) }
 
         mutating func next() -> UInt64 {
             ordinal += 1
             return ordinal
         }
-
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension HIDConnection.State {
+    fileprivate func current(_ receipt: HIDConnection.Receipt) -> HIDConnection.Receipt? {
+        transport != nil && suspended == nil && receipt.position != nil && receipt.ordinal > (capture.lastAccessChange?.ordinal ?? 0) ? receipt : nil
+    }
+
+    mutating func revoke(_ targets: Set<HIDConnection.Target>) {
+        switch targets.first {
+        case nil: return
+        case .some:
+            endpoint = targets.contains(endpoint) ? HIDConnection.Target(endpoint: endpoint.connectionID) : endpoint
+            capture.timing = capture.timing.filter { !targets.contains($0.key.target) }
+            claims.revoke(.staleTarget, where: targets.contains)
+        }
+    }
+}
 
 extension HIDConnection {
 
@@ -127,9 +161,18 @@ extension HIDConnection {
     private func read() -> Reader<Event, DeviceError>.Read { state.withLock { .init(&$0.capture.buffer, ended: $0.stopped != nil, failure: &$0.interruption, signal: &$0.capture.signal) } }
 
     func beginReceipt() -> Receipt {
-        watch.registry.state.withLock { registry in
-            state.withLock { state in Receipt(ordinal: state.capture.next(), position: state.capture.arrivals.reserve(), receivedAt: watch.now(), replies: registry.replies) }
+        let (receipt, overflow) = watch.registry.state.withLock { registry in
+            state.withLock { state -> (Receipt, (@Sendable () -> Void)?) in
+                let now = watch.now()
+                let blocked = state.capture.selection.map { state.capture.pending > $0.capacity } == true
+                let position = blocked || state.suspended != nil || state.transport == nil ? nil : state.capture.arrivals.reserve()
+                state.capture.pending += position == nil ? 0 : 1
+                let receipt = Receipt(ordinal: state.capture.next(), position: position, receivedAt: now, origin: Origin(self, state.descriptor), replies: registry.replies)
+                return (receipt, blocked ? stop(&state, .inputLost, at: now) : nil)
+            }
         }
+        overflow?()
+        return receipt
     }
 
     func receive(bytes: Data, id: HIDReportID?, timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)? = nil, receipt: Receipt? = nil) {
@@ -143,63 +186,80 @@ extension HIDConnection {
     }
 
     func receive(timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)?, receipt: Receipt? = nil, _ decode: () throws(DeviceError) -> (HIDReport, HIDReportID?)) {
-        let receipt = receipt ?? beginReceipt()
-        let result = Result<(HIDReport, HIDReportID?), DeviceError>(catching: decode)
-        let commit: @Sendable (HIDConnection) -> Void = { connection in
-            switch result {
-            case .success(let pair): connection.commit(pair.0, receivedID: pair.1, timestamp: timestamp, timebase: timebase, receipt: receipt)
-            case .failure(let error): connection.stop(error)
-            }
+        publish(at: receipt ?? beginReceipt()) { () throws(DeviceError) in
+            let (report, id) = try decode()
+            return .report(report, id, timestamp, timebase)
         }
-        var arrival: (Int, @Sendable (HIDConnection) -> Void)? = (receipt.position, commit)
+    }
+
+    func receive(values: [Value]) { publish(at: beginReceipt()) { .elements(values) } }
+
+    private func publish(at first: Receipt, _ decode: () throws(DeviceError) -> Capture.Arrival) {
+        var arrival = first.position.map { ($0, (first, Result(catching: decode))) }
         var owns = false
         var waiting: Deferred<Void, DeviceError>?
-        while let publish = state.withLock({ state in
-            let publish = state.capture.arrivals.next(&owns, completing: arrival.take())
+        while let (receipt, input) = state.withLock({ state -> (Receipt, Result<Capture.Arrival, DeviceError>)? in
+            let next = state.current(first) == nil ? nil : state.capture.arrivals.next(&owns, completing: arrival.take())
+            state.capture.pending -= next == nil ? 0 : 1
             waiting = state.capture.arrivals.isIdle ? state.capture.waiting.take() : nil
-            return publish
-        }) { publish(self) }
+            return next
+        }) {
+            switch input {
+            case .success(.report(let report, let id, let timestamp, let timebase)): commit(report, receivedID: id, timestamp: timestamp, timebase: timebase, receipt: receipt)
+            case .success(.elements(let values)):
+                let event = Event(connectionID: id, ordinal: receipt.ordinal, receivedAt: receipt.receivedAt, input: .elements(values))
+                deliver(event) { _ in !values.isEmpty }
+            case .failure(let error): state.withLock { state in state.current(receipt).flatMap { stop(&state, error, at: $0.receivedAt) } }?()
+            }
+        }
         waiting?.resolve()
     }
 
     private func commit(_ report: HIDReport, receivedID: HIDReportID?, timestamp: Event.Timestamp, timebase: (numerator: UInt32, denominator: UInt32)?, receipt: Receipt) {
-        let descriptor = self.descriptor
-        let origin = Origin(self, descriptor)
-        let candidate = receipt.replies.candidate(for: report, on: .interrupt, from: origin)
+        let candidate = receipt.replies.candidate(for: report, on: .interrupt, from: receipt.origin)
         let frame = Route.frame(.interrupt, report.id, report.wireBytes.count)
         let sample: Reservation? = receipt.replies[frame]?.values.first { record in record.expectation.isSample && record.origin.connection == id && record.expectation.accepts(report) }
-        let (event, expired, answered): (Event, Set<Target>, Reservation?) = watch.registry.state.withLock { registry in
-            state.withLock { state -> (Event, Set<Target>, Reservation?) in
-                let found = state.session?.receive(report, at: state.endpoint) ?? Classification(target: state.endpoint)
-                let settled = found.notification == nil ? registry.replies.settle(candidate) : nil
-                let target = settled?.target ?? found.target
-                let source =
-                    state.stopped != nil || found.isReply || settled != nil
-                    ? nil : target.flatMap { target in descriptor.application(of: report).map { Event.Source(target: target, application: $0, id: report.id, channel: found.channel) } }
-                let timing = source.map { source in
-                    let value = Event.Timing(source, timestamp, timebase: timebase, ordinal: receipt.ordinal, after: state.capture.timing[source])
-                    state.capture.timing[source] = value
-                    return value
+        let unreserved = candidate == nil && sample == nil
+        func classify(_ settle: (Bool) -> (Reservation?, Reservation?)) -> (Classification, HIDPP.Directory?, Event.Timing?, Reservation?)? {
+            state.withLock { state in
+                state.current(receipt).map { receipt in
+                    var found = state.session?.receive(report, at: state.endpoint) ?? Classification(target: state.endpoint)
+                    let (settled, answer) = settle(found.channel == nil || found.isReply)
+                    found.target = settled?.target ?? found.target
+                    let directory = found.isReply && unreserved ? found.target.flatMap { (state.session as? HIDPP.Session)?.devices[$0] } : nil
+                    let source =
+                        state.stopped != nil || found.isReply || settled != nil
+                        ? nil : found.target.flatMap { target in state.descriptor.application(of: report).map { Event.Source(target: target, application: $0, id: report.id, channel: found.channel) } }
+                    let timing = source.map { source in
+                        let value = Event.Timing(source, timestamp, timebase: timebase, ordinal: receipt.ordinal, after: state.capture.timing[source])
+                        state.capture.timing[source] = value
+                        return value
+                    }
+                    state.revoke(found.expired)
+                    return (found, directory, timing, answer)
                 }
-                let event = Event(
-                    connectionID: id, ordinal: receipt.ordinal, receivedAt: receipt.receivedAt, receivedID: receivedID, target: target,
-                    input: .report(report, timestamp: timestamp, decoded: found.notification), timebase: timebase, timing: timing)
-                return (event, found.expired, settled?.expectation.isRequired == true ? settled : sample)
             }
         }
-        answered?.receive(report, in: event)
-        revoke(expired)
-        deliver(event) { $0.contains(report.id) }
-    }
-
-    func receive(values: [Value]) {
-        let event = occurrence(.elements(values))
-        deliver(event) { _ in !values.isEmpty }
-    }
-
-    private func occurrence(_ input: Event.Input) -> Event {
-        let receivedAt = watch.now()
-        return state.withLock { state in Event(connectionID: id, ordinal: state.capture.next(), receivedAt: receivedAt, input: input) }
+        let delivery =
+            unreserved
+            ? classify { _ in (nil, nil) }
+            : watch.registry.state.withLock { registry in
+                classify { acceptsReply in
+                    let settled = acceptsReply ? registry.replies.settle(candidate) : nil
+                    return (settled, settled?.expectation.isRequired == true ? settled : sample.flatMap { registry.replies[frame]?[$0.id] })
+                }
+            }
+        switch delivery {
+        case nil: break
+        case (let found, let directory, let timing, let answer)?:
+            let unmatched = receipt.replies.unmatchedReply(report, from: receipt.origin, target: found.target, directory: directory)
+            let event = Event(
+                connectionID: id, ordinal: receipt.ordinal, receivedAt: receipt.receivedAt, receivedID: receivedID, target: found.target, expiredTargets: found.expired,
+                input: .report(report, timestamp: timestamp, decoded: found.notification), unmatchedReply: unmatched, timebase: timebase, timing: timing)
+            answer?.receive(report, in: event)
+            interrupt(event.expiredTargets)
+            deliver(event) { $0.contains(report.id) }
+        }
     }
 
     private func deliver(_ event: Event, when isSelected: (Selection) -> Bool) {
@@ -223,39 +283,32 @@ extension HIDConnection {
     func unseized(descriptor: Descriptor, elements: [Element], transport: Transport) { changeAccess(.unseized, replacement: (descriptor, elements, transport)) }
 
     private func changeAccess(_ input: Event.Input, replacement: (descriptor: Descriptor, elements: [Element], transport: Transport)?) {
-        let event = occurrence(input)
-        let reason = DeviceError.accessChanged(event)
         let notify = state.withLock { state -> (@Sendable () -> Void)? in
+            let expired: Set<Target> = state.suspended == nil ? state.session?.targets.union([state.endpoint]) ?? [state.endpoint] : []
+            let event = Event(connectionID: id, ordinal: state.capture.next(), receivedAt: watch.now(), expiredTargets: expired, input: input)
+            let reason = DeviceError.accessChanged(event)
             switch (state.stopped, state.capture.selection) {
-            case (.some, _): return nil
+            case (.some, _): return state.suspended == nil ? stop(&state, reason, at: event.receivedAt) : nil
             case (nil, .some):
                 state.capture.lastAccessChange = event
                 state.suspended = reason
                 return stop(&state, reason, at: event.receivedAt)
             case (nil, nil):
                 state.capture.lastAccessChange = event
-                state.capture.timing = [:]
+                state.capture.discardReceipts()
                 state.suspended = replacement == nil ? reason : nil
                 (state.descriptor, state.transport) = (replacement?.descriptor ?? state.descriptor, replacement?.transport ?? state.transport)
                 (state.elements, state.endpoint, state.session) = (replacement?.elements ?? [], Target(endpoint: id), Self.session(for: state.descriptor))
-                return { [queue] in queue.fail(reason) { _ in true } }
+                return queue.interrupt(reason) { _ in true }
             }
         }
         notify?()
     }
 
-    func revoke(_ targets: Set<Target>) {
+    func interrupt(_ targets: Set<Target>) {
         switch targets.first {
         case nil: ()
-        case .some:
-            let now = watch.now()
-            let restorations = state.withLock { state in
-                state.endpoint = targets.contains(state.endpoint) ? Target(endpoint: id) : state.endpoint
-                state.capture.timing = state.capture.timing.filter { !targets.contains($0.key.target) }
-                return targets.map { state.claims.release(nil, target: $0, error: .staleTarget, now: now) }
-            }
-            queue.fail(.staleTarget) { wait in wait.target.map(targets.contains) == true }
-            restore(restorations)
+        case .some: queue.interrupt(.staleTarget) { wait in wait.target.map(targets.contains) == true || wait.subject.map(targets.contains) == true }()
         }
     }
 }

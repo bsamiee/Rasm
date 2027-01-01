@@ -12,7 +12,7 @@ public import Pointer
         case pinch = 3
     }
 
-    public static let eventType = CGEventType(rawValue: kCGSEventDockControl)
+    public static let eventType: CGEventType = .dockControl
 
     public let senderID: UInt64
     public let motion: Motion
@@ -21,10 +21,10 @@ public import Pointer
     public init?(_ event: CGEvent) { self.init(event, senderID: HIDEventReference.isAvailable() ? copyHIDEvent(of: event)?.senderID : nil) }
 
     init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
-        func value(of field: UInt32) -> Int64? { CGEventField(rawValue: field).map(event.getIntegerValueField) }
-        let isHardware = event.type == Self.eventType && value(of: kCGEventGestureHIDType) == kIOHIDEventTypeDockSwipe && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        let motion = isHardware ? value(of: kCGEventGestureSwipeMotion).flatMap(Motion.init(rawValue:)) : nil
-        let phase = motion.flatMap { _ in value(of: kCGEventGesturePhase) }.flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:)).flatMap(GesturePhase.init(gesture:))
+        let hardware = event.type == Self.eventType && event.getIntegerValueField(.gestureHIDType) == kIOHIDEventTypeDockSwipe && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        let motion = hardware ? Motion(rawValue: event.getIntegerValueField(.gestureSwipeMotion)) : nil
+        let raw = motion.flatMap { _ in CGGesturePhase.RawValue(exactly: event.getIntegerValueField(.gesturePhase)) }
+        let phase = raw.flatMap(CGGesturePhase.init(rawValue:)).flatMap(GesturePhase.init(gesture:))
         switch (motion, phase, phase.flatMap { _ in senderID() }) {
         case (let motion?, let phase?, let sender?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil

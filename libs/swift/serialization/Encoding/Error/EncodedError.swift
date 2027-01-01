@@ -103,6 +103,8 @@ extension Error {
     public var underlyingErrors: [any Error] {
         switch self {
         case let failure as any DomainError: return failure.underlyingErrors
+        case let failure as DecodingError: return failure.context?.underlyingError.map { [$0] } ?? []
+        case let failure as EncodingError: return failure.context?.underlyingError.map { [$0] } ?? []
         case let failure as any CustomNSError:
             let info = failure.errorUserInfo
             let first = info[NSUnderlyingErrorKey] as? any Error

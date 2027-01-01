@@ -5,79 +5,98 @@ internal import ShadingLayout
 
 struct SurfaceGraph: Sendable {
     enum Port: String, Sendable {
-        case float, integer, boolean, color3, vector2, vector3, vector4, normal3, string, filename
+        case float, integer, boolean, color3, vector2, vector3, vector4, normal3, string, token, filename
         case surface = "surfaceshader"
         case displacement = "displacementshader"
     }
 
-    struct Link: Sendable {
-        let node: String
-        let type: Port
-        let outlet: String?
+    enum Shader: String, Sendable {
+        case preview = "UsdPreviewSurface"
+        case coordinates = "UsdPrimvarReader_float2"
+        case texture = "UsdUVTexture"
+        case openPbr = "open_pbr_surface"
+        case image, tiledimage, constant, normalmap, displacement, mix, remap, multiply, add, divide, clamp, invert, sqrt, extract, magnitude, atan2, rotate3d
     }
 
+    enum Unit: String, Sendable {
+        case meter, centimeter, micron
+        case luminance = "candela_per_square_meter"
+    }
+
+    enum Outlet: String, Sendable { case out, surface, displacement, result, rgb, r, g, b, a }
+
     enum Value: Sendable {
-        case number(Float)
+        case number(Float, unit: Unit? = nil)
         case integer(Int)
         case flag(Bool)
-        case color(SIMD3<Float>)
+        case color(SIMD3<Float>, unit: Unit? = nil)
         case vector(SIMD3<Float>)
+        case normal(SIMD3<Float>)
         case pair(SIMD2<Float>)
         case lanes(SIMD4<Float>)
-        case length(Float)
         case size(SIMD2<Float>)
         case text(String)
+        case token(String)
         case file(String, colorSpace: String? = nil)
-        case link(Link)
+        case link(String, Port, Outlet = .out, unit: Unit? = nil)
+
+        var unit: Unit? {
+            switch self {
+            case .number(_, let unit), .color(_, let unit), .link(_, _, _, let unit): unit
+            case .size: .meter
+            default: nil
+            }
+        }
 
         var type: Port {
             switch self {
-            case .number, .length: .float
+            case .number: .float
             case .integer: .integer
             case .flag: .boolean
             case .color: .color3
             case .vector: .vector3
+            case .normal: .normal3
             case .pair, .size: .vector2
             case .lanes: .vector4
             case .text: .string
+            case .token: .token
             case .file: .filename
-            case .link(let link): link.type
+            case .link(_, let type, _, _): type
             }
         }
-
-        var link: Link? {
-            switch self {
-            case .link(let link): link
-            case .number, .integer, .flag, .color, .vector, .pair, .lanes, .length, .size, .text, .file: nil
-            }
-        }
-
-        func outlet(_ name: String, _ type: Port) -> Self { link.map { link in .link(Link(node: link.node, type: type, outlet: name)) } ?? self }
     }
 
     struct Node: Sendable {
-        let category: String
+        let category: Shader
         let type: Port
         let inputs: OrderedDictionary<String, Value>
+
+        var definition: String {
+            let name = category.rawValue
+            return switch category {
+            case .preview, .coordinates, .texture: name
+            case .displacement, .normalmap: "ND_\(name)_float"
+            case .extract, .magnitude: "ND_\(name)_\((inputs["in"]?.type ?? type).rawValue)"
+            case .multiply, .remap: "ND_\(name)_\(type.rawValue)\(type != .float && inputs.values.contains { value in value.type == .float } ? "FA" : "")"
+            default: "ND_\(name)_\(type.rawValue)"
+            }
+        }
     }
 
+    static let version = "1.39"
     let name: String
+    let statement: String?
     var nodes: OrderedDictionary<String, Node> = [:]
     var surface: Value?
     var displacement: Value?
     var occlusion: Value?
-    let statement: String?
 
     init(_ name: String, stating statement: String? = nil) { (self.name, self.statement) = (name, statement) }
-}
 
-extension SurfaceGraph {
-    @discardableResult mutating func add(_ name: String, _ category: String, _ type: Port, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
+    @discardableResult mutating func add(_ name: String, _ category: Shader, _ type: Port, _ inputs: OrderedDictionary<String, Value>, outlet: Outlet = .out, unit: Unit? = nil) -> Value {
         nodes[name] = Node(category: category, type: type, inputs: inputs)
-        return .link(Link(node: name, type: type, outlet: nil))
+        return .link(name, type, outlet, unit: unit)
     }
-
-    mutating func scaled(_ name: String, _ picture: Value, by factor: Float) -> Value { add("\(name)_scaled", "multiply", picture.type, ["in1": picture, "in2": .number(factor)]) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

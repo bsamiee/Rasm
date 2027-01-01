@@ -1,6 +1,5 @@
 internal import AccessibilityControl
 internal import AppKit
-internal import ApplicationServices.HIServices
 internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
@@ -28,52 +27,86 @@ extension WindowSnapshot {
 }
 
 private struct HitPath {
-    private let controls: Set<NSAccessibility.Role>
-    private let client: AccessibilityClient
-    private let deadline: ContinuousClock.Instant?
-    private var ancestors: Set<Element> = []
+    let session: WindowServerSession
+    let originPID: pid_t?
+    let window: WindowSnapshot?
 
-    init(_ client: AccessibilityClient, controls: Set<NSAccessibility.Role>) {
-        (self.client, self.controls) = (client, controls)
-        let budget = client.policy.messagingTimeout
-        deadline = budget > .zero ? client.currentInstant().advanced(by: budget) : nil
-    }
-
-    func remaining() throws(WindowServerError) -> Duration? {
-        try WindowServerError.checkCancellation()
-        return try deadline.map { limit throws(WindowServerError) in
-            let remaining = client.currentInstant().duration(to: limit)
-            try WindowServerError.require(remaining > .zero, .unanswered)
-            return remaining
-        }
-    }
-
-    mutating func resolve(_ element: Element, owner: ProcessInstance, window: WindowSnapshot?, isControl: Bool = false) async throws(WindowServerError) -> (hit: WindowController.Hit?, dockURL: URL?) {
-        let role = ancestors.insert(element).inserted && element.applicationProcess == owner ? try await value(element.role) : .application
-        switch (role, window) {
-        case (.menuBar?, _), (.menuBarItem?, _): return (.menuBar, nil)
-        case (.some(NSAccessibility.Role(rawValue: kAXDockItemRole)), _) where owner == Dock.process:
-            let isApplication = try await value(element.subrole) == NSAccessibility.Subrole(rawValue: kAXApplicationDockItemSubrole)
-            return (.dockItem(application: nil, windows: []), isApplication ? try await value(element.url) : nil)
-        case (.window?, let window?) where isControl: return (.control(window), nil)
-        case (.window?, let window?) where try await value(element.titleUIElement).map(ancestors.contains) == true: return (.titleBar(window, application: try? RunningApplication(owner)), nil)
-        case (.window?, let window?) where try await value(element.contents)?.contains(where: ancestors.contains) == true: return (.content(window), nil)
-        case (.window?, _), (.application?, _): return (window.map(WindowController.Hit.window), nil)
-        default:
-            switch try await value(element.parent) {
-            case let parent?: return try await resolve(parent, owner: owner, window: window, isControl: isControl || role.map(controls.contains) == true)
-            case nil: return (window.map(WindowController.Hit.window), nil)
+    func resolve(_ element: Element, owner: ProcessInstance, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit? {
+        var ancestors: Set<Element> = [element]
+        func ascend(_ element: Element, isControl: Bool) async throws(WindowServerError) -> WindowController.Hit? {
+            let role = try await value(element.role)
+            return switch (role, window) {
+            case (.menuBar?, _), (.menuBarItem?, _): .menuBar
+            case (.dockItem?, _) where owner == Dock.process: try await originPID == nil || originPID == owner.pid ? dockItem(element, owner: owner, in: state) : nil
+            case (.window?, let window?) where isControl: .control(window)
+            case (.window?, let window?) where try await value(element.titleUIElement).map(ancestors.contains) == true: .titleBar(window, application: try? RunningApplication(owner))
+            case (.window?, let window?) where try await value(element.contents)?.contains(where: ancestors.contains) == true: .content(window)
+            case (.window?, _), (.application?, _): window.map(WindowController.Hit.window)
+            default:
+                switch try await value(element.parent) {
+                case let parent? where parent.applicationProcess == owner && ancestors.insert(parent).inserted:
+                    try await ascend(parent, isControl: isControl || role.map(session.controlRoles.contains) == true)
+                default: window.map(WindowController.Hit.window)
+                }
             }
         }
+        return try await ascend(element, isControl: false)
     }
 
     private func value<Value, Access>(_ binding: Attribute<Value, Access>.Binding) async throws(WindowServerError) -> Value? {
-        let timeout = try remaining()
+        let timeout = try session.connection.accessibility.remaining()
         do throws(AccessibilityError) { return try await binding(priority: .high, timeout: timeout) } catch where error.isAbsent { return nil } catch { throw WindowServerError(error) }
+    }
+
+    private func dockItem(_ element: Element, owner: ProcessInstance, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit {
+        let url = try await value(element.subrole) == .applicationDockItem ? value(element.url) : nil
+        let deadline = try session.connection.accessibility.remaining().map { ContinuousClock.now.advanced(by: $0) }
+        let selection = await Result { () async throws(ApplicationError) -> RunningApplication? in
+            switch url {
+            case let url? where url.isFileURL:
+                let instances = try await Installation.read(at: url).runningInstances(by: deadline)
+                return instances.count == 1 ? instances.first : nil
+            default: return nil
+            }
+        }
+        switch selection {
+        case .success(let application?) where application.process != owner:
+            let windows = try session.observationRecords(in: state, pending: nil).enumerated().compactMap { rank, record -> WindowSnapshot? in
+                switch state.windows[.init(rawValue: record.id)] {
+                case let member?
+                where member.process == application.process && member.hasIdentity && member.matches(record) && !state.isSetAside(member.id) && !member.isFullscreen
+                    && !record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: member.tabGroupID):
+                    member.with { window in (window.stackingOrder, window.isMinimized) = (rank, record.isMinimized ?? window.isMinimized) }
+                default: nil
+                }
+            }
+            try WindowServerError.catching { try application.requireLive() }
+            return .dockItem(application: application, windows: windows)
+        case .success, .failure(.absent), .failure(.notRunning): return .dockItem(application: nil, windows: [])
+        case .failure(.cancelled): throw .cancelled
+        case .failure(.deadlineExpired): throw .unanswered
+        case .failure(let error): throw WindowServerError(error)
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AccessibilityClient {
+    fileprivate func observing<Value, Failure: Error>(_ operation: () async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let timeout = policy.messagingTimeout
+        return try await timeout > .zero ? withDeadline(in: timeout, operation) : operation()
+    }
+
+    fileprivate func remaining() throws(WindowServerError) -> Duration? {
+        try WindowServerError.checkCancellation()
+        return try ProcessRequests.deadline.map { limit throws(WindowServerError) in
+            let remaining = currentInstant().duration(to: limit)
+            try WindowServerError.require(remaining > .zero, .unanswered)
+            return remaining
+        }
+    }
+}
 
 // --- [APPLICATIONS]
 
@@ -106,7 +139,7 @@ extension WindowServerSession {
             await Result { () async throws(WindowControlError) in
                 try await WindowControlError.catching {
                     try application.requireLive()
-                    let focused = try await connection.focusedWindow(of: application.process.pid)
+                    let focused = try await connection.accessibility.observing { () async throws(WindowServerError) in try await connection.focusedWindow(of: application.process.pid) }
                     try application.requireLive()
                     return focused
                 }
@@ -119,61 +152,40 @@ extension WindowServerSession {
 
 extension WindowServerSession {
     func hit(at point: CGPoint, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit? {
-        var path = HitPath(connection.accessibility, controls: controlRoles)
-        let initial = try connection.window(at: point, reading: [])
-        let selected = initial.flatMap(state.pointedWindow)
-        let limit = try path.remaining()
-        let element = try await WindowServerError.catching {
-            let source = try selected?.process.map { process in try connection.accessibility.application(process) } ?? connection.accessibility.systemWide
-            return try await source.withMessagingTimeout(limit).element(at: point, fallingBackToSystem: true, priority: .high)
-        }
-        let owner = element?.applicationProcess
-        let result: (hit: WindowController.Hit?, dockURL: URL?)
-        switch (element, owner) {
-        case (let element?, let owner?) where selected == nil || selected?.process == owner:
-            let parent = selected == nil ? nil : try await connection.window(for: element.withMessagingTimeout(path.remaining()), reading: [])
-            let isContained = selected.map { row in parent.map(row.matches) == true } ?? true
-            result = isContained ? try await path.resolve(element, owner: owner, window: selected) : (nil, nil)
-        case (nil, _): result = (selected.map(WindowController.Hit.window), nil)
-        case (_?, _): result = (nil, nil)
-        }
-        _ = try path.remaining()
-        let confirmed = try connection.window(at: point, reading: [])
-        let isUnmoved =
-            initial.map { origin in confirmed.map { current in origin.ownerConnection != 0 && origin.sameOwner(as: current) && current.acceptsPointerInput && origin.bounds == current.bounds } == true
-            } ?? (confirmed == nil)
-        switch isUnmoved ? result.hit : nil {
-        case nil: return nil
-        case .dockItem? where initial != nil && initial?.ownerPID != owner?.pid: return nil
-        case let hit?:
-            switch (selected, owner) {
-            case (let window?, _): _ = try Self.confirm(window, in: confirmed)
-            case (nil, let owner?): try WindowServerError.require(Self.isLiving(owner), .noSuchProcess)
-            case (nil, nil): ()
+        let client = connection.accessibility
+        return try await client.observing { () async throws(WindowServerError) in
+            let initial = try connection.window(at: point, reading: [])
+            let selected = initial.flatMap(state.pointedWindow)
+            let element = try await WindowServerError.catching {
+                let source = try selected?.process.map { process in try client.application(process) } ?? client.systemWide
+                return try await source.element(at: point, fallingBackToSystem: true, priority: .high, timeout: client.remaining())
             }
-            return switch result.dockURL {
-            case let url?: try await dockItem(at: url, in: state)
-            case nil: hit
-            }
-        }
-    }
-
-    private func dockItem(at url: URL, in state: DesktopState) async throws(WindowServerError) -> WindowController.Hit {
-        let installation = url.isFileURL ? try? Installation(at: url) : nil
-        let instances = try await WindowServerError.catching { try await installation?.runningInstances ?? [] }
-        let application = instances.count == 1 ? instances.first.flatMap { application in application.process == Dock.process ? nil : application } : nil
-        let windows = try application.map { application throws(WindowServerError) -> [WindowSnapshot] in
-            let windows = try observationRecords(in: state, pending: nil).enumerated().compactMap { rank, record -> WindowSnapshot? in
-                let member = state.windows[.init(rawValue: record.id)].flatMap { member in
-                    member.process == application.process && member.hasIdentity && member.matches(record) && !state.isSetAside(member.id) && !member.isFullscreen
-                        && !record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: member.tabGroupID) ? member : nil
+            let owner = element?.applicationProcess
+            let target: WindowController.Hit? =
+                switch (element, owner, selected) {
+                case (nil, _, _): selected.map(WindowController.Hit.window)
+                case (_, nil, _): nil
+                case (_, let owner?, let window?) where window.process != owner: nil
+                case (let element?, _, let window?) where try await connection.window(for: element, reading: []).map(window.matches) != true: nil
+                case (let element?, let owner?, _): try await HitPath(session: self, originPID: initial?.ownerPID, window: selected).resolve(element, owner: owner, in: state)
                 }
-                return member?.with { window in (window.stackingOrder, window.isMinimized) = (rank, record.isMinimized ?? window.isMinimized) }
+            _ = try client.remaining()
+            return try target.flatMap { hit throws(WindowServerError) in
+                let confirmed = try connection.window(at: point, reading: [])
+                let isUnmoved =
+                    switch (initial, confirmed) {
+                    case (let origin?, let current?): origin.ownerConnection != 0 && origin.sameOwner(as: current) && current.acceptsPointerInput && origin.bounds == current.bounds
+                    case (nil, nil): true
+                    default: false
+                    }
+                switch selected {
+                case _ where !isUnmoved: return nil
+                case let window?: _ = try Self.confirm(window, in: confirmed)
+                case nil: try WindowServerError.require(Self.isLiving(owner), .noSuchProcess)
+                }
+                return hit
             }
-            try WindowServerError.catching { try application.requireLive() }
-            return windows
         }
-        return .dockItem(application: application, windows: windows ?? [])
     }
 }
 
@@ -220,16 +232,18 @@ extension WindowServerSession {
     }
 
     func observations(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState) async -> [DesktopEvent] {
-        async let observed = snapshots(records, in: state, ranked: true)
-        let application = state.focusFailure == nil ? state.frontmost : nil
-        async let reading = readFocus(of: application)
-        let (rows, focus) = await (observed, reading)
-        let result = focus.flatMap { number -> Result<WindowSnapshot.ID?, WindowControlError> in
-            let row = number.flatMap { number in rows.first { row in row.id.rawValue == number } }
-            let isKnown = row.map { row in row.process == application?.process && records[id: row.id.rawValue].map(row.matches) == true } ?? (number == nil)
-            return isKnown ? .success(row?.id) : .failure(.windowServer(.unanswered))
+        await connection.accessibility.observing {
+            async let observed = snapshots(records, in: state, ranked: true)
+            let application = state.focusFailure == nil ? state.frontmost : nil
+            async let reading = readFocus(of: application)
+            let (rows, focus) = await (observed, reading)
+            let result = focus.flatMap { number -> Result<WindowSnapshot.ID?, WindowControlError> in
+                let row = number.flatMap { number in rows.first { row in row.id.rawValue == number } }
+                let isKnown = row.map { row in row.process == application?.process && records[id: row.id.rawValue].map(row.matches) == true } ?? (number == nil)
+                return isKnown ? .success(row?.id) : .failure(.windowServer(.unanswered))
+            }
+            return rows.events + [.focusObserved(state.focusFailure.map(Result.failure) ?? result)]
         }
-        return rows.events + [.focusObserved(state.focusFailure.map(Result.failure) ?? result)]
     }
 
     func snapshots(_ records: IdentifiedArrayOf<WindowRecord>, in state: DesktopState, ranked: Bool = false) async -> [WindowSnapshot] {
@@ -237,7 +251,9 @@ extension WindowServerSession {
         let previous = state.windows.values.lazy.filter { window in
             records[id: window.id.rawValue].map { record in record.ownerConnectionID == nil || window.matches(record) } ?? owners.contains(window.pid)
         }
-        let (identities, failures) = await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: previous.map { window in (window.id.rawValue, window.identity) }))
+        let (identities, failures) = await connection.accessibility.observing {
+            await connection.identities(of: records, retaining: Dictionary(uniqueKeysWithValues: previous.map { window in (window.id.rawValue, window.identity) }))
+        }
         failures.forEach { pid, failure in logger.debug("Window identity read failed for pid \(pid): \(String(describing: failure), privacy: .public)") }
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
         let peers = identities.lazy.filter { id, _ in records[id: id] == nil }.sorted { lhs, rhs in lhs.key < rhs.key }.compactMap { id, identity -> WindowSnapshot? in
@@ -336,14 +352,15 @@ extension WindowSnapshot {
 
 extension ServerConnection {
     func isHovering(_ window: WindowSnapshot, from front: pid_t?) async throws(WindowServerError) -> Bool {
-        switch try pointed(at: window) {
-        case (let point, let target)?:
-            let located = try await accessibilityWindow(at: point, of: window)
-            let focused = try await focusedRecord(of: front)
-            let isDistinct = focused.map { focused in focused.ownerPID == front && root(of: focused).flatMap { origin in root(of: target).map { target in origin != target } } == true } ?? true
-            let isTargeted = isDistinct && located.map(target.sameOwner(as:)) == true
-            return try isTargeted ? pointed(at: window) != nil : false
-        case nil: return false
+        try await accessibility.observing { () async throws(WindowServerError) in
+            switch try pointed(at: window) {
+            case (let point, let target)? where try await accessibilityWindow(at: point, of: window).map(target.sameOwner(as:)) == true:
+                let focused = try await focusedRecord(of: front)
+                let isDistinct = focused.map { focused in focused.ownerPID == front && root(of: focused).flatMap { origin in root(of: target).map { target in origin != target } } == true } ?? true
+                _ = try accessibility.remaining()
+                return try isDistinct ? pointed(at: window) != nil : false
+            default: return false
+            }
         }
     }
 

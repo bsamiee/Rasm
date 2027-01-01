@@ -13,7 +13,9 @@ public enum CanvasPlacement: Equatable, Sendable {
     case point(CGPoint, anchor: UnitPoint = .topLeading)
 }
 
-struct CanvasPlacementLayout: Layout {
+struct CanvasPlacementLayout: Layout, LayoutValueKey {
+    static let defaultValue = CanvasPlacement.point(.zero)
+
     let viewport: CanvasViewport
 
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
@@ -23,19 +25,18 @@ struct CanvasPlacementLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let transform = viewport.worldToViewport.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
-        subviews.lazy.compactMap { subview -> (subview: LayoutSubview, point: CGPoint, anchor: UnitPoint, proposal: ProposedViewSize)? in
+        let placements = subviews.lazy.compactMap { subview -> (LayoutSubview, CGPoint, UnitPoint, ProposedViewSize)? in
             let (world, anchor, size): (CGPoint, UnitPoint, CGSize?) =
-                switch subview[CanvasPlacementKey.self] {
+                switch subview[Self.self] {
                 case .bounds(let rect): (CGPoint(x: rect.midX, y: rect.midY), .center, CGSize(width: rect.width * viewport.scale, height: rect.height * viewport.scale))
                 case .point(let point, let anchor): (point, anchor, nil)
                 }
             let point = world.applying(transform)
             return point.isFinite && size?.isFinite != false ? (subview, point, anchor, size.map(ProposedViewSize.init) ?? .unspecified) : nil
-        }.forEach { placed in placed.subview.place(at: placed.point, anchor: placed.anchor, proposal: placed.proposal) }
+        }
+        placements.forEach { subview, point, anchor, proposal in subview.place(at: point, anchor: anchor, proposal: proposal) }
     }
 }
-
-private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
 
 @CasePathable @dynamicMemberLookup enum CanvasHold<Value> {
     case idle
@@ -107,7 +108,7 @@ private struct CanvasPlacementModifier: ViewModifier {
             case .bounds: canvasRotation
             case .point: .zero
             }
-        return content.rotationEffect(rotation).layoutValue(key: CanvasPlacementKey.self, value: placement)
+        return content.rotationEffect(rotation).layoutValue(key: CanvasPlacementLayout.self, value: placement)
     }
 }
 
@@ -212,7 +213,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         let step = resolvedKeyboardStep * multiplier
         let direction = edge.outwardNormal
         let displayed = canNudge ? projection?.viewport : nil
-        let delta = displayed.map { viewport in CGSize(width: direction.dx * step, height: direction.dy * step).applying(viewport.viewportToWorld) } ?? .zero
+        let delta = displayed.map { viewport in CGSize(width: direction.dx * step, height: direction.dy * step).applying(viewport.inverseLinearTransform) } ?? .zero
         let destination = CGPoint(x: position.x + delta.width, y: position.y + delta.height)
         let moves = destination.isFinite && destination != position
         $position.commit(moves ? destination : position)

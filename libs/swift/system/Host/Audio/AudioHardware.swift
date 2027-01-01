@@ -1,5 +1,4 @@
 internal import AudioToolbox
-internal import Concurrency
 internal import CoreAudio
 internal import Dispatch
 public import Encoding
@@ -34,54 +33,113 @@ struct AudioHardware: Sendable {
             (self.objectID, property) = (objectID, PropertyAddress(selector, scope: scope, element: element))
         }
 
-        var query: HostQuery { AudioDevice.Route.allCases.first { $0.address == self }.map(HostQuery.audioRoute) ?? (self == .processes ? .audioProcesses : .audioDevices) }
+        fileprivate var route: AudioDevice.Route? { AudioDevice.Route.allCases.first { $0.address == self } }
+        var query: HostQuery {
+            switch property.mSelector {
+            case kAudioHardwarePropertyProcessObjectList, kAudioProcessPropertyDevices, kAudioProcessPropertyIsRunning, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput:
+                .audioProcesses
+            default: route.map(HostQuery.audioRoute) ?? .audioDevices
+            }
+        }
+
+        fileprivate var accessorySize: Int? {
+            switch self {
+            case AudioDevice.ListeningMode.address(on: objectID), AudioDevice.ListeningMode.capabilities(on: objectID), AudioDevice.EarPlacement.detection(on: objectID),
+                AudioDevice.EarPlacement.side(on: objectID):
+                MemoryLayout<UInt32>.size
+            case AudioDevice.EarPlacement.status(on: objectID): MemoryLayout<SIMD2<UInt32>>.size
+            default: nil
+            }
+        }
+
+        var changesConfiguration: Bool {
+            switch property.mSelector {
+            case kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioLevelControlPropertyScalarValue,
+                kAudioBooleanControlPropertyValue, kAudioProcessPropertyIsRunning, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput:
+                false
+            default: accessorySize == nil
+            }
+        }
+
+        fileprivate var mainVolume: Self { property.mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume ? Self(kAudioDevicePropertyVolumeScalar, of: objectID, .output) : self }
 
         fileprivate var object: AudioHardwareObject { AudioHardwareObject(id: objectID) }
 
-        fileprivate var resolved: Self {
-            get throws(any Error) {
-                let kind: (id: AudioClassID, selector: AudioObjectPropertySelector)
-                switch property.mSelector {
-                case kAudioDevicePropertyVolumeScalar: kind = (kAudioVolumeControlClassID, kAudioLevelControlPropertyScalarValue)
-                case kAudioDevicePropertyVolumeRangeDecibels: kind = (kAudioVolumeControlClassID, kAudioLevelControlPropertyDecibelRange)
-                case kAudioDevicePropertyMute: kind = (kAudioMuteControlClassID, kAudioBooleanControlPropertyValue)
-                default: return self
-                }
-                let controls: [AudioHardwareControl] = try object.hasProperty(address: property) ? [] : AudioHardwareDevice(id: objectID).controls
-                let matching = try controls.filter { control in
-                    try (control.classID == kind.id || control.baseClassID == kind.id) && control.scope == property.mScope && control.element == property.mElement
-                }
-                try HostError.require(matching.count <= 1, .unsupported(.audioDevices))
-                return matching.first.map { control in Self(kind.selector, of: control.id) } ?? self
+        fileprivate var control: (kind: AudioClassID, selector: AudioObjectPropertySelector)? {
+            switch property.mSelector {
+            case kAudioDevicePropertyVolumeScalar: (kAudioVolumeControlClassID, kAudioLevelControlPropertyScalarValue)
+            case kAudioDevicePropertyVolumeRangeDecibels: (kAudioVolumeControlClassID, kAudioLevelControlPropertyDecibelRange)
+            case kAudioDevicePropertyMute: (kAudioMuteControlClassID, kAudioBooleanControlPropertyValue)
+            default: nil
+            }
+        }
+
+        fileprivate func resolving(_ controls: (AudioObjectID) throws(HostError) -> [Control: [AudioObjectID]]) throws(HostError) -> Self {
+            switch control {
+            case (let kind, let selector)? where !object.hasProperty(address: property):
+                let key = Control(kind: kind, scope: property.mScope, element: property.mElement)
+                let matches = try controls(objectID)[key] ?? []
+                try HostError.require(matches.count <= 1, .unsupported(.audioDevices))
+                return matches.first.map { Self(selector, of: $0) } ?? self
+            default: return self
             }
         }
     }
 
-    var contains: @Sendable (Address) -> Bool = { address in (try? address.resolved).map { target in target.object.hasProperty(address: target.property) } ?? false }
-    var isSettable: @Sendable (Address) throws(any Error) -> Bool = { address in
-        let target = try address.resolved
-        return try target.object.isPropertySettable(address: target.property)
-    }
-    var read: @Sendable (Address) throws(any Error) -> Data = { address in
-        let address = try address.resolved
-        let object = address.object
-        switch address {
-        case AudioDevice.ListeningMode.address(on: address.objectID), AudioDevice.ListeningMode.capabilities(on: address.objectID):
-            try HostError.require(object.classID != kAudioAggregateDeviceClassID, .unsupported(.audioDevices))
-            try HostQuery.audioDevices.check(size: object.propertyDataSize(address: address.property), expected: MemoryLayout<UInt32>.size)
-        default: break
+    fileprivate struct Control: Hashable, Sendable {
+        let kind: AudioClassID
+        let scope: AudioObjectPropertyScope
+        let element: AudioObjectPropertyElement
+
+        static func index(_ id: AudioObjectID) throws(HostError) -> [Self: [AudioObjectID]] {
+            try HostQuery.audioDevices.readAudio {
+                let entries = try AudioHardwareDevice(id: id).controls.flatMap { control in
+                    let kinds = try Set([control.classID, control.baseClassID]).intersection([kAudioVolumeControlClassID, kAudioMuteControlClassID])
+                    return try kinds.map { kind in (try Self(kind: kind, scope: control.scope, element: control.element), control.id) }
+                }
+                return Dictionary(grouping: entries, by: { $0.0 }).mapValues { $0.map { $0.1 } }
+            }
         }
+    }
+
+    struct Property: Hashable, Sendable {
+        let requested: Address
+        let resolved: Address
+
+        var address: Address { isVirtual ? requested : requested.mainVolume }
+        var isVirtual: Bool { resolved.property.mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume }
+    }
+
+    func property(_ address: Address) throws(HostError) -> Property? {
+        let fallback = address.property.mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume && !contains(address)
+        let selected = fallback ? address.mainVolume : address
+        let resolved =
+            switch resolveProperty {
+            case let lookup?: try lookup(selected)
+            case nil: try selected.resolving(Control.index)
+            }
+        return contains(resolved) ? Property(requested: address, resolved: resolved) : nil
+    }
+
+    func mainOutput(_ id: AudioObjectID, includingGain: Bool = true) throws(HostError) -> [Property] {
+        let selectors = includingGain ? [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyMute] : [kAudioDevicePropertyMute]
+        return try selectors.map { selector throws(HostError) in try property(Address(selector, of: id, .output)) }.compactMap(\.self)
+    }
+
+    var contains: @Sendable (Address) -> Bool = { address in address.object.hasProperty(address: address.property) }
+    var isSettable: @Sendable (Address) throws(any Error) -> Bool = { address in try address.object.isPropertySettable(address: address.property) }
+    var read: @Sendable (Address) throws(any Error) -> Data = { address in
+        let object = address.object
+        let size = try address.accessorySize.map { expected in (expected, try object.propertyDataSize(address: address.property)) }
+        try size.flatMap { expected, count in count == expected ? nil : HostError.size(.audioDevices, expected: expected, read: count) }?.raise()
         return try object.propertyData(address: address.property)
     }
 
     var write: @Sendable (Address, Data) async throws(any Error) -> Data = { address, data in
-        let address = try address.resolved
-        switch address {
-        case AudioDevice.ListeningMode.address(on: address.objectID):
-            return try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated)) {
-                try address.object.setPropertyData(address: address.property, data: data)
-                return data
-            }
+        switch (address.route, address) {
+        case (.some, _), (_, AudioDevice.ListeningMode.address(on: address.objectID)):
+            try address.object.setPropertyData(address: address.property, data: data)
+            return data
         default:
             var data = data
             try await address.object.setPropertyData(address: address.property, data: &data)
@@ -89,7 +147,32 @@ struct AudioHardware: Sendable {
         }
     }
 
-    var resolveProperty: @Sendable (Address) throws(HostError) -> Address = { address throws(HostError) in try HostQuery.audioDevices.readAudio { try address.resolved } }
+    var resolveProperty: (@Sendable (Address) throws(HostError) -> Address)?
+
+    func snapshot() -> Self {
+        func shared<Key: Hashable & Sendable, Value: Sendable, Failure: Error>(_ read: @escaping @Sendable (Key) throws(Failure) -> Value) -> @Sendable (Key) throws(Failure) -> Value {
+            let values = Mutex<[Key: Result<Value, Failure>]>([:])
+            return { key throws(Failure) in
+                switch values.withLock({ $0[key] }) {
+                case let cached?: return try cached.get()
+                case nil:
+                    let result = Result { () throws(Failure) in try read(key) }
+                    values.withLock { $0[key] = result }
+                    return try result.get()
+                }
+            }
+        }
+        var source = self
+        let controls = shared(Control.index)
+        let lookup: @Sendable (Address) throws(HostError) -> Address = resolveProperty ?? { address throws(HostError) in try address.resolving(controls) }
+        source.resolveProperty = shared(lookup)
+        source.contains = shared(contains)
+        source.read = shared(read)
+        source.resolve = shared(resolve)
+        source.process = shared(process)
+        source.isSettable = shared(isSettable)
+        return source
+    }
 
     var dependencies: @Sendable (AudioObjectID, [AudioHardwareDirection]) throws(HostError) -> [Address] = { id, directions throws(HostError) in
         try HostQuery.audioDevices.readAudio {
@@ -103,7 +186,7 @@ struct AudioHardware: Sendable {
 
     var listen: @Sendable (Address, DispatchQueue, @escaping @Sendable () -> Void) throws(any Error) -> @Sendable () throws(any Error) -> Void = { address, queue, changed in
         let object = address.object
-        object.delegates = [ChangeObserver(property: address.property, changed: changed)]
+        object.delegates = [ChangeObserver(callbacks: [address.property: changed])]
         try object.addListener(forProperties: [address.property], dispatchQueue: queue)
         return {
             try object.removeListener(forProperties: [address.property], dispatchQueue: queue)
@@ -113,10 +196,11 @@ struct AudioHardware: Sendable {
 
     var resolve: @Sendable (String) throws(HostError) -> AudioObjectID? = { uid throws(HostError) in try HostQuery.audioDevices.readAudio { try AudioHardwareSystem.shared.device(forUID: uid)?.id } }
 
-    var identify: @Sendable (AudioObjectID) throws(HostError) -> (uid: String, name: String) = { objectID throws(HostError) in
-        let device = AudioHardwareDevice(id: objectID)
-        return try HostQuery.audioDevices.readAudio { try (device.uid, device.name) }
-    }
+    var identify: (@Sendable (AudioObjectID) throws(HostError) -> (uid: String, name: String))?
+
+    func uid(_ id: AudioObjectID) throws(HostError) -> String { try HostQuery.audioDevices.readAudio { try identify?(id).uid ?? AudioHardwareDevice(id: id).uid } }
+
+    func name(_ id: AudioObjectID) throws(HostError) -> String { try HostQuery.audioDevices.readAudio { try identify?(id).name ?? AudioHardwareDevice(id: id).name } }
 
     var channels: @Sendable (AudioObjectID, AudioHardwareDirection) throws(HostError) -> [UInt32] = { objectID, direction throws(HostError) in
         try HostQuery.audioDevices.readAudio {
@@ -135,264 +219,70 @@ struct AudioHardware: Sendable {
 
     func elements(of objectID: AudioObjectID, _ direction: AudioHardwareDirection) throws(HostError) -> [UInt32] { try [kAudioObjectPropertyElementMain] + channels(objectID, direction) }
 
-    var describe: @Sendable (AudioObjectID, Result<[AudioDevice.Control], HostError>) throws(HostError) -> AudioDevice = { objectID, controls throws(HostError) in
-        try HostQuery.audioDevices.readAudio { try AudioDevice(objectID, controls: controls) }
+    func contributors(to id: AudioObjectID) throws(HostError) -> ([Property], [Address: Data]) {
+        func scalar(_ element: UInt32) throws(HostError) -> Property? { try property(Address(kAudioDevicePropertyVolumeScalar, of: id, .output, element: element)) }
+        switch try scalar(kAudioObjectPropertyElementMain) {
+        case let main?: return ([main], [:])
+        case nil:
+            let layout = Address(kAudioDevicePropertyPreferredChannelLayout, of: id, .output)
+            let stereo = Address(kAudioDevicePropertyPreferredChannelsForStereo, of: id, .output)
+            let query = HostQuery.audioOutput
+            let data = try contains(layout) ? query.readAudio { try read(layout) } : nil
+            let count = try data.map { data throws(HostError) in
+                let size = try HostError.require(UInt32(exactly: data.count), or: .unsupported(query))
+                var bytes = UInt32(MemoryLayout<UInt32>.size)
+                var channels = UInt32.zero
+                let status = unsafe data.withUnsafeBytes { buffer in unsafe AudioFormatGetProperty(kAudioFormatProperty_NumberOfChannelsForLayout, size, buffer.baseAddress, &bytes, &channels) }
+                try HostError.require(status == noErr, .audio(query, AudioStatus(status)))
+                try HostError.require(channels > 0, .unsupported(query))
+                return Int(channels)
+            }
+            let pair = try count.map { $0 == SIMD2<UInt32>.scalarCount } != false && contains(stereo) ? query.readAudio { try read(stereo) } : nil
+            let elements: [UInt32]
+            switch (pair, count) {
+            case (let pair?, _):
+                let sides: SIMD2<UInt32> = try query.word(pair)
+                try HostError.require(sides.x != sides.y, .unsupported(query))
+                elements = [sides.x, sides.y]
+            case (nil, let count?):
+                elements = try channels(id, .output)
+                try HostError.require(elements.count == count, .unsupported(query))
+            case (nil, nil): throw .unsupported(query)
+            }
+            let properties = try elements.map { element throws(HostError) in
+                try HostError.require(element != kAudioObjectPropertyElementMain && element != kAudioObjectPropertyElementWildcard, .unsupported(query))
+                return try HostError.require(scalar(element), or: .unsupported(query))
+            }
+            return (properties, [layout: data, stereo: pair].compactMapValues { $0 })
+        }
+    }
+
+    var describe: (@Sendable (AudioObjectID, Result<[AudioDevice.Control], HostError>) throws(HostError) -> AudioDevice)?
+
+    func device(_ id: AudioObjectID) throws(HostError) -> AudioDevice { try HostQuery.audioDevices.readAudio { try describe?(id, .success([])) ?? AudioDevice(id) } }
+
+    func supports(_ target: AudioSystem.Target, in directions: [AudioHardwareDirection], bluetooth: Bool) throws(HostError) -> Bool {
+        let summary = try describe?(target.objectID, .success([]))
+        return try HostQuery.audioDevices.readAudio {
+            lazy var device = AudioHardwareDevice(id: target.objectID)
+            try HostError.require((summary?.uid ?? device.uid) == target.uid, .superseded(.audioDevices))
+            try HostError.require(summary?.isAlive ?? device.isAlive, .absent(.audioDevices))
+            let supported =
+                try !bluetooth || ((summary?.transportType ?? device.transportType) == kAudioDeviceTransportTypeBluetooth && (summary?.classID ?? device.classID) != kAudioAggregateDeviceClassID)
+            func channelCount(_ direction: AudioHardwareDirection) throws(any Error) -> Int {
+                try unsafe AudioDevice.channels(direction == .input ? device.inputStreamConfiguration : device.outputStreamConfiguration)
+            }
+            return try supported && directions.contains { direction in try (summary?.channelCount(in: direction).get() ?? channelCount(direction)) > 0 }
+        }
     }
 
     var process: @Sendable (AudioObjectID) throws(HostError) -> AudioProcess = { objectID throws(HostError) in try HostQuery.audioProcesses.readAudio { try AudioProcess(objectID) } }
 }
 
-@safe actor AudioListeners {
-    enum Reading: Equatable, Sendable {
-        case device
-        case output
-        case listening(AudioObjectID)
-        case process
-    }
-
-    final class Claim: Sendable {
-        let wakes: AsyncStream<Void>
-        fileprivate let wake: AsyncStream<Void>.Continuation
-        fileprivate let id = UUID()
-        private let owner: AudioListeners
-
-        init(_ owner: AudioListeners, observing: Bool = false) {
-            self.owner = owner
-            (wakes, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-            wake.onTermination = observing ? { @Sendable [id, weak owner] _ in owner?.withdraw(id) } : nil
-        }
-
-        deinit { owner.withdraw(id) }
-
-        func close() async throws(HostError) { try await owner.release(id)?.raise() }
-    }
-
-    nonisolated let hardware: AudioHardware
-    nonisolated let devices = AsyncLock(keyedBy: String.self)
-    nonisolated let routes = AsyncLock(keyedBy: AudioDevice.Route.self)
-    nonisolated let choices = Mutex<[AudioHardware.Address: Deferred<Void, Never>]>([:])
-    nonisolated let edits = Mutex<[String: (owner: ObjectIdentifier, values: [AudioHardware.Address: AudioDevice.Change], claim: Claim)]>([:])
-    private let queue = DispatchSerialQueue(label: String(reflecting: AudioListeners.self))
-    private nonisolated let pending = Mutex<[UUID: (address: AudioHardware.Address, count: UInt64)]>([:])
-    private var claims: [UUID: (addresses: Set<AudioHardware.Address>, wake: AsyncStream<Void>.Continuation)] = [:]
-    private var installed: [AudioHardware.Address: (id: UUID?, revision: UInt64, remove: @Sendable () throws(any Error) -> Void)] = [:]
-    private var generation = UUID()
-    private var readers: [UUID: @Sendable (isolated AudioListeners, AudioSystem, Bool) -> Void] = [:]
-
-    init(_ hardware: AudioHardware) { self.hardware = hardware }
-
-    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
-    private var restarting: Bool { installed[.restarts]?.id.map { id in pending.withLock { $0[id] != nil } } ?? false }
-
-    func require(_ claim: Claim, for query: HostQuery) throws(HostError) { try HostError.require(claims[claim.id] != nil && !restarting, .superseded(query)) }
-
-    func revision(of address: AudioHardware.Address) -> UInt64? { installed[address].flatMap { entry in entry.id.map { id in entry.revision &+ pending.withLock { $0[id]?.count ?? 0 } } } }
-
-    private nonisolated func enqueue(_ work: @escaping @Sendable (isolated AudioListeners) -> Void) { queue.async { [self] in assumeIsolated(work) } }
-
-    nonisolated func subscribe<Value: Sendable>(
-        _ claim: Claim, to root: AudioHardware.Address, reading: Reading, _ read: @escaping @Sendable (AudioSystem) throws(HostError) -> Value,
-        publish: @escaping @Sendable (UUID, Result<Value, HostError>) -> Void
-    ) {
-        enqueue { [claim] owner in
-            owner.readers[claim.id] = { [weak claim, opened = owner.generation] listeners, system, discover in
-                claim.map { claim in
-                    let outcome = Result { () throws(HostError) -> Value? in
-                        let changed = try discover ? listeners.expand(claim, root, reading, opened, system) : false
-                        let value = try changed ? nil : read(system)
-                        try listeners.require(claim, for: root.query)
-                        return value
-                    }
-                    switch outcome {
-                    case .success(nil):
-                        listeners.enqueue { [id = claim.id] in $0.project([id]) }
-                        return
-                    case .success(let value?): publish(listeners.generation, .success(value))
-                    case .failure(let error): publish(listeners.generation, .failure(error))
-                    }
-                    claim.wake.yield()
-                    (listeners.claims[claim.id] == nil ? claim.wake : nil)?.finish()
-                }
-            }
-            owner.project([claim.id])
-        }
-    }
-
-    private func expand(_ claim: Claim, _ root: AudioHardware.Address, _ reading: Reading, _ opened: UUID, _ system: AudioSystem) throws(HostError) -> Bool {
-        switch reading {
-        case .listening(let object):
-            try HostError.require(opened == generation, .superseded(.audioDevices))
-            return try observe(claim, root, objects: [object], reading: reading)
-        default:
-            try follow(claim, root)
-            return try observe(claim, root, objects: system.objects(at: root).filter { $0 != kAudioObjectUnknown }, reading: reading)
-        }
-    }
-
-    private func project(_ ids: [UUID], discover: Bool = true) {
-        func shared<Key: Hashable & Sendable, Value: Sendable, Failure: Error>(_ read: @escaping @Sendable (Key) throws(Failure) -> Value) -> @Sendable (Key) throws(Failure) -> Value {
-            let values = Mutex<[Key: Result<Value, Failure>]>([:])
-            return { key throws(Failure) in
-                switch values.withLock({ $0[key] }) {
-                case let cached?: return try cached.get()
-                case nil:
-                    let result = Result { () throws(Failure) in try read(key) }
-                    values.withLock { $0[key] = result }
-                    return try result.get()
-                }
-            }
-        }
-        var source = hardware
-        source.contains = shared(hardware.contains)
-        source.read = shared(hardware.read)
-        source.identify = shared(hardware.identify)
-        source.process = shared(hardware.process)
-        source.isSettable = shared(hardware.isSettable)
-        let system = AudioSystem(source, listeners: self)
-        ids.forEach { readers[$0]?(self, system, discover) }
-    }
-
-    func observe(_ claim: Claim, _ root: AudioHardware.Address, objects: [AudioObjectID], reading: Reading) throws(HostError) -> Bool {
-        let members = try objects.map { id throws(HostError) in try properties(of: id, for: reading) }.flatMap(\.self)
-        return try follow(claim, root, members: members)
-    }
-
-    private func properties(of id: AudioObjectID, for reading: Reading) throws(HostError) -> [AudioHardware.Address] {
-        let common = [
-            kAudioObjectPropertyName, kAudioObjectPropertyControlList, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceHasChanged,
-            kAudioDevicePropertyTransportType
-        ].map { AudioHardware.Address($0, of: id) }
-        switch reading {
-        case .process: return [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput].map { AudioHardware.Address($0, of: id) }.filter(hardware.contains)
-        case .listening:
-            return
-                (common + [
-                    .devices, AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: id, .output), AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)
-                ]).filter(hardware.contains)
-        case .output, .device:
-            let directions: [AudioHardwareDirection] = reading == .output ? [.output] : [.output, .input]
-            let identity = [kAudioDevicePropertyIsHidden, kAudioDevicePropertyModelUID].map { AudioHardware.Address($0, of: id) }
-            let selectors = [
-                kAudioDevicePropertyStreams, kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyPreferredChannelLayout,
-                kAudioDevicePropertyPreferredChannelsForStereo
-            ]
-            let channels = try directions.map { direction throws(HostError) in
-                let elements = try hardware.elements(of: id, direction)
-                return selectors.map { AudioHardware.Address($0, of: id, direction) }
-                    + elements.flatMap { element in
-                        [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeRangeDecibels].map { AudioHardware.Address($0, of: id, direction, element: element) }
-                    }
-            }.flatMap(\.self)
-            let main = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice].map { AudioHardware.Address($0, of: id, .output) }
-            return try (common + identity + channels + main).filter(hardware.contains) + hardware.dependencies(id, directions)
-        }
-    }
-
-    @discardableResult func follow(_ claim: Claim, _ root: AudioHardware.Address, members: [AudioHardware.Address]? = nil) throws(HostError) -> Bool {
-        try HostError.checkCancellation()
-        let current = claims[claim.id]?.addresses ?? []
-        let requested = try [AudioHardware.Address.restarts, root] + (members?.map(hardware.resolveProperty) ?? [])
-        let required = members == nil ? current.union(requested) : Set(requested)
-        switch required {
-        case current: return false
-        default: break
-        }
-        let additions = required.subtracting(current)
-        let retries = (claims.isEmpty ? Set(installed.keys) : additions).filter { installed[$0].map { $0.id == nil } == true }
-        let failures = retries.compactMap { address in remove(address).flatMap { required.contains(address) ? $0 : nil } }
-        try HostError(failures)?.raise()
-        do throws(HostError) {
-            try requested.lazy.filter({ self.installed[$0] == nil }).forEach { address throws(HostError) in
-                let id = UUID()
-                let remove = try address.query.readAudio { try hardware.listen(address, queue) { [weak self] in self?.signal(address, id) } }
-                installed[address] = (id, 0, remove)
-            }
-        } catch { throw error.adding([retire(additions)]) }
-        claims[claim.id] = (required, claim.wake)
-        try retire(current.subtracting(required))?.raise()
-        return !additions.isEmpty
-    }
-
-    private func remove(_ address: AudioHardware.Address) -> HostError? {
-        installed[address]?.id = nil
-        return HostError.failure { () throws(HostError) in
-            try address.query.readAudio { try installed[address]?.remove() }
-            installed[address] = nil
-        }
-    }
-
-    private func retire(_ keys: Set<AudioHardware.Address>) -> HostError? { HostError(keys.compactMap { key in claims.values.contains { $0.addresses.contains(key) } ? nil : remove(key) }) }
-
-    private func release(_ id: UUID) -> HostError? {
-        readers[id] = nil
-        return claims.removeValue(forKey: id).flatMap { claim in
-            claim.wake.finish()
-            return retire(claim.addresses)
-        }
-    }
-
-    private nonisolated func withdraw(_ id: UUID) { enqueue { _ = $0.release(id) } }
-
-    private nonisolated func signal(_ address: AudioHardware.Address, _ id: UUID) {
-        let delivery = pending.withLock { signals in
-            let queue = signals.isEmpty ? self.queue : nil
-            signals[id] = (address, (signals[id]?.count ?? 0) &+ 1)
-            return queue
-        }
-        delivery?.async { [weak self] in self?.assumeIsolated { owner in owner.deliver() } }
-    }
-
-    private func deliver() {
-        let signals = pending.withLock { exchange(&$0, with: [:]) }
-        let changed = Set(
-            signals.compactMap { id, report -> AudioHardware.Address? in
-                switch installed[report.address]?.id {
-                case id?:
-                    installed[report.address]?.revision &+= report.count
-                    return report.address
-                default: return nil
-                }
-            })
-        let affected = claims.filter { !$0.value.addresses.isDisjoint(with: changed) }
-        switch installed[.restarts]?.id.flatMap({ signals[$0] }) {
-        case .some:
-            generation = UUID()
-            claims.removeAll()
-            let retired = exchange(&installed, with: [:])
-            retired.values.forEach { _ = try? $0.remove() }
-        case nil: break
-        }
-        let observations = affected.compactMap { id, claim -> UUID? in
-            switch readers[id] {
-            case nil:
-                claim.wake.yield()
-                return nil
-            case .some: return id
-            }
-        }
-        let discover =
-            !observations.isEmpty
-            && changed.contains { address in
-                switch address.property.mSelector {
-                case kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioLevelControlPropertyScalarValue,
-                    kAudioBooleanControlPropertyValue, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput:
-                    false
-                default: true
-                }
-            }
-        switch observations {
-        case []: break
-        default: project(observations, discover: discover)
-        }
-    }
-}
-
 @MemberwiseInit(.fileprivate) private struct ChangeObserver: PropertyListenerDelegate, Sendable {
-    fileprivate let property: AudioObjectPropertyAddress
-    fileprivate let changed: @Sendable () -> Void
+    fileprivate let callbacks: [AudioObjectPropertyAddress: @Sendable () -> Void]
 
-    func propertiesChanged(properties: [AudioObjectPropertyAddress]) { properties.firstIndex(of: property).map { _ in changed() } }
+    func propertiesChanged(properties: [AudioObjectPropertyAddress]) { properties.lazy.compactMap { callbacks[$0] }.first?() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -400,6 +290,14 @@ struct AudioHardware: Sendable {
 extension AudioDevice.ListeningMode {
     static func address(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6C73_746D, of: objectID) }
     static func capabilities(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6C73_6D73, of: objectID) }
+}
+
+extension AudioDevice.EarPlacement {
+    static let directions: [AudioHardwareDirection] = [.output, .input]
+
+    static func detection(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6965_6465, of: objectID) }
+    static func side(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x7072_6973, of: objectID) }
+    static func status(on objectID: AudioObjectID) -> AudioHardware.Address { AudioHardware.Address(0x6965_7362, of: objectID) }
 }
 
 extension HostQuery {
@@ -413,6 +311,7 @@ extension HostQuery {
 
     private func refusal(_ error: any Error) -> HostError {
         switch error {
+        case HostError.size(.audioDevices, let expected, let read): .size(self, expected: expected, read: read)
         case let failure as HostError: failure
         case is CancellationError: .cancelled
         default: .audio(self, AudioStatus((error as? AudioHardwareError)?.error ?? kAudioHardwareUnspecifiedError))

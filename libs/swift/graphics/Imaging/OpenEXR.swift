@@ -1,10 +1,13 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Encoding
+internal import Files
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
 public import Rendering
+internal import System
 internal import zlib
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,12 +31,10 @@ internal import zlib
         }
     }
 
-    fileprivate struct Plane {
+    private struct Plane {
         let name: String
         let layer: Int
         let lane: Int
-
-        static func name(of channel: String, in layer: String) -> String { layer.isEmpty ? channel : "\(layer).\(channel)" }
     }
 
     public var width: Int
@@ -42,52 +43,52 @@ internal import zlib
     public var attributes: OrderedDictionary<String, String> = [:]
     public var compression: Compression = .block
 
-    fileprivate var planes: [Plane] {
-        layers.enumerated().flatMap { index, layer in layer.channels.enumerated().map { lane, channel in Plane(name: Plane.name(of: channel, in: layer.name), layer: index, lane: lane) } }.sorted {
-            one, other in one.name.utf8.lexicographicallyPrecedes(other.name.utf8)
-        }
+    private var planes: [Plane] {
+        layers.enumerated().flatMap { index, layer in
+            layer.channels.enumerated().map { lane, channel in Plane(name: layer.name.isEmpty ? channel : "\(layer.name).\(channel)", layer: index, lane: lane) }
+        }.sorted { one, other in one.name.utf8.lexicographicallyPrecedes(other.name.utf8) }
     }
 }
 
 extension OpenEXR {
     public func write(to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
-        try await writeFile(at: url) { file async throws(RenderingError) in try await store(at: file, linesAtOnce: linesAtOnce, values) }
+        try await [url].withSecurityScope { () async throws(RenderingError) in
+            try await writeFile(at: url) { file async throws(RenderingError) in try await store(at: file, linesAtOnce: linesAtOnce, values) }
+        }
     }
 
     func store(at url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
+        try RenderingError.checkCancellation()
         let (planes, lines, sides) = (planes, compression.lines, 1...Int(Int32.max))
         try RenderingError.require(
             linesAtOnce > 0 && sides.contains(width) && sides.contains(height) && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }, .parameters)
         try RenderingError.require(planes.count <= sides.upperBound / (width * lines * MemoryLayout<Float>.size), .parameters)
         let header = try header(of: planes)
-        let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
-        let file = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try (header + Data(count: table)).write(to: url)
-            let file = try FileHandle(forWritingTo: url)
-            _ = try file.seekToEnd()
-            return file
-        }
-        defer { try? file.close() }
-        var (offsets, end) = (Data(capacity: table), UInt64(header.count + table))
+        let entry = MemoryLayout<Int64>.size
+        let owner = try OwnedFileDescriptor(writing: header, to: url)
+        let file = owner.descriptor
+        var end = Int64(header.count + (height + lines - 1) / lines * entry)
         let step = max(1, min(linesAtOnce, height) / lines) * lines
-        try await stride(from: 0, to: height, by: step).async.forEach { start async throws(RenderingError) in
-            let rows = start..<min(height, start + step)
+        let groupSize = ProcessInfo.processInfo.activeProcessorCount * lines
+        try await (0..<height).chunks(ofCount: step).async.forEach { rows async throws(RenderingError) in
+            try RenderingError.checkCancellation()
             let held = try await values(rows)
+            try RenderingError.checkCancellation()
             try RenderingError.require(held.count == layers.count && held.allSatisfy { layer in layer.count == rows.count * width }, .parameters)
-            let blocks = try await Array(stride(from: rows.lowerBound, to: rows.upperBound, by: lines)).concurrentMap { first throws(RenderingError) in
-                try block(first..<min(rows.upperBound, first + lines), of: planes, in: held, from: rows.lowerBound)
+            try await rows.chunks(ofCount: groupSize).async.forEach { group async throws(RenderingError) in
+                let blocks = try await group.chunks(ofCount: lines).concurrentMap { range throws(RenderingError) in try block(range, of: planes, in: held, from: rows.lowerBound) }
+                var offsets = Data(capacity: blocks.count * entry)
+                try blocks.forEach { block throws(RenderingError) in
+                    try RenderingError.checkCancellation()
+                    withUnsafeBytes(of: end.littleEndian) { bytes in unsafe offsets.append(contentsOf: bytes) }
+                    let written = try RenderingError.bridging(as: RenderingError.unwritten) { try file.writeAll(toAbsoluteOffset: end, block) }
+                    end += Int64(written)
+                }
+                _ = try RenderingError.bridging(as: RenderingError.unwritten) { try file.writeAll(toAbsoluteOffset: Int64(header.count + group.lowerBound / lines * entry), offsets) }
             }
-            blocks.forEach { block in
-                offsets.append(end.stored)
-                end += UInt64(block.count)
-            }
-            try RenderingError.bridging(as: RenderingError.unwritten) { try blocks.forEach { block in try file.write(contentsOf: block) } }
         }
-        try RenderingError.bridging(as: RenderingError.unwritten) {
-            try file.seek(toOffset: UInt64(header.count))
-            try file.write(contentsOf: offsets)
-            try file.close()
-        }
+        try RenderingError.checkCancellation()
+        do throws(Errno) { try owner.close() } catch { throw .unwritten(error as NSError) }
     }
 
     private func header(of planes: [Plane]) throws(RenderingError) -> Data {
@@ -110,37 +111,57 @@ extension OpenEXR {
     }
 
     private func block(_ lines: Range<Int>, of planes: [Plane], in values: [[SIMD4<Float>]], from origin: Int) throws(RenderingError) -> Data {
-        var samples: [Float] = []
+        var samples: [UInt32] = []
         samples.reserveCapacity(lines.count * planes.count * width)
-        lines.forEach { line in
+        try lines.forEach { line throws(RenderingError) in
+            try RenderingError.checkCancellation()
             let row = ((line - origin) * width)..<((line - origin + 1) * width)
-            planes.forEach { plane in samples.append(contentsOf: values[plane.layer][row].lazy.map { texel in texel[plane.lane] }) }
+            planes.forEach { plane in samples.append(contentsOf: values[plane.layer][row].lazy.map { texel in texel[plane.lane].bitPattern.littleEndian }) }
         }
         let packed = try compression == .uncompressed ? nil : samples.packed()
-        let kept = packed ?? samples.withUnsafeBytes { bytes in unsafe Data(bytes) }
-        return Int32(lines.lowerBound).stored + Int32(kept.count).stored + kept
+        let length = packed?.count ?? samples.span.bytes.byteCount
+        var result = Data(capacity: 2 * MemoryLayout<Int32>.size + length)
+        result.append(Int32(lines.lowerBound).stored)
+        result.append(Int32(length).stored)
+        switch packed {
+        case .some(let bytes): result.append(contentsOf: bytes)
+        case nil: samples.withUnsafeBytes { bytes in unsafe result.append(contentsOf: bytes) }
+        }
+        return result
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [Float] {
-    fileprivate func packed() throws(RenderingError) -> Data? {
-        let half = count * MemoryLayout<Float>.size / 2
-        var changes = [UInt8](repeating: 0, count: 2 * half)
-        indices.forEach { index in
-            let (bits, place) = (self[index].bitPattern, 2 * index)
-            changes[place] = UInt8(truncatingIfNeeded: bits)
-            changes[place + 1] = UInt8(truncatingIfNeeded: bits >> 16)
-            changes[half + place] = UInt8(truncatingIfNeeded: bits >> 8)
-            changes[half + place + 1] = UInt8(truncatingIfNeeded: bits >> 24)
+extension OwnedFileDescriptor {
+    init(writing header: Data, to url: URL) throws(RenderingError) {
+        self = try RenderingError.bridging(as: RenderingError.unwritten) {
+            let file = try FileDescriptor.open(url.localPath, .writeOnly, options: [.create, .truncate, .closeOnExec], permissions: [.ownerReadWrite, .groupReadWrite, .otherReadWrite])
+            let owner = Self(file)
+            _ = try file.writeAll(header)
+            return owner
         }
-        (1..<changes.count).reversed().forEach { index in changes[index] = changes[index] &- changes[index - 1] &+ 128 }
+    }
+}
+
+extension [UInt32] {
+    fileprivate func packed() throws(RenderingError) -> ArraySlice<UInt8>? {
+        let bytes = span.bytes
+        let half = bytes.byteCount / 2
+        var changes = [UInt8](repeating: 0, count: bytes.byteCount)
+        changes[0] = bytes[0]
+        changes[half] = bytes[1] &- bytes[bytes.byteCount - 2] &+ 128
+        (1..<half).forEach { index in
+            let even = 2 * index
+            changes[index] = bytes[even] &- bytes[even - 2] &+ 128
+            changes[half + index] = bytes[even + 1] &- bytes[even - 1] &+ 128
+        }
+        try RenderingError.checkCancellation()
         var length = compressBound(uLong(changes.count))
         var packed = [UInt8](repeating: 0, count: Int(length))
         let status = unsafe compress2(&packed, &length, changes, uLong(changes.count), 4)
         try RenderingError.require(status == Z_OK, .unwritten(nil))
-        return Int(length) < changes.count ? Data(packed.prefix(Int(length))) : nil
+        return Int(length) < changes.count ? packed.prefix(Int(length)) : nil
     }
 }
 

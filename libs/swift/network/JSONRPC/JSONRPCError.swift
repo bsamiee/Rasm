@@ -42,6 +42,12 @@ public import System
             public static let requestCancelled = Self(rawValue: -32_800)
 
             public let rawValue: Int
+
+            public init(from decoder: any Decoder) throws(any Error) {
+                let scalar = try decoder.singleValueContainer()
+                rawValue = try DecodingError.require(
+                    JSONValue.number(in: scalar)?.whole(as: Int.self), or: .dataCorruptedError(in: scalar, debugDescription: "Expected an integer JSON-RPC error code"))
+            }
         }
 
         public let code: Code
@@ -65,20 +71,13 @@ public import System
     public init(classifying error: any Error) {
         self =
             switch error {
-            case is CancellationError: .cancelled
-            case let code as Errno: .system(code)
-            case let error as POSIXError: .system(Errno(rawValue: error.code.rawValue))
-            case let failure as DecodingError: .decoding(failure)
-            case let failure as EncodingError: .encoding(failure)
-            case let failure as SubprocessError: .process(failure)
-            case ProcessError.subprocess(let failure): .process(failure)
-            case ProcessError.system(let code): .system(code)
-            case ProcessError.cancelled: .cancelled
-            case let failure as CodingError:
-                switch failure {
-                case .encoding, .decoding, .source: Self(failure.originalError)
-                case .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: .transport(failure)
-                }
+            case _ where error.isCancellation: .cancelled
+            case let code as Errno, ProcessError.system(let code): .system(code)
+            case let failure as POSIXError: CInt(exactly: failure.errorCode).map { .system(Errno(rawValue: $0)) } ?? .transport(error)
+            case let failure as DecodingError, CodingError.decoding(let failure): .decoding(failure)
+            case let failure as EncodingError, CodingError.encoding(let failure): .encoding(failure)
+            case let failure as SubprocessError, ProcessError.subprocess(let failure): .process(failure)
+            case CodingError.source(let failure): Self(failure)
             case let failure as IOError: .system(Errno(rawValue: failure.errnoCode))
             case ChannelError.ioOnClosedChannel, ChannelError.alreadyClosed, ChannelError.inputClosed, ChannelError.outputClosed, ChannelError.eof, is NIOAsyncWriterError: .closed
             default: .transport(error)
@@ -86,4 +85,15 @@ public import System
     }
 
     public static func methodNotFound(_ method: String) -> Self { .refused(ErrorObject(code: .methodNotFound, message: "Method not found: \(method)")) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Error {
+    var isCancellation: Bool {
+        switch self as any Error {
+        case is CancellationError, JSONRPCError.cancelled, ProcessError.cancelled, CocoaError.userCancelled: true
+        default: false
+        }
+    }
 }

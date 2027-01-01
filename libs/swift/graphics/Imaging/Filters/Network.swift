@@ -16,28 +16,28 @@ public import Rendering
 
 extension ImageNetwork {
     public func plan(from guides: [any MTLTexture], into targets: [any MTLTexture]) throws(RenderingError) -> Pass.Plan {
-        try plan(reading: Self.roles(.guide, guides), writing: Self.roles(.target, targets), grade: nil)
+        try plan(from: guides, writing: imaging_neural_role.target.resources(following: targets, limit: Int(imaging_neural_pictures)))
     }
 
     public func plan(grading picture: any MTLTexture, from guides: [any MTLTexture], by grade: imaging_neural_grade, into graded: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        try plan(reading: Self.roles(.guide, guides).merging([.picture: .texture(picture)]) { _, own in own }, writing: [.graded: .texture(graded)], grade: grade)
+        try plan(from: guides, writing: [.graded: .texture(graded)], grading: (picture, grade))
     }
 
-    private static func roles(_ first: imaging_neural_role, _ textures: [any MTLTexture]) throws(RenderingError) -> [imaging_neural_role: Pass.Plan.Resource] {
-        try first.resources(following: textures, limit: Int(imaging_neural_pictures))
-    }
-
-    private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) throws(RenderingError) -> Pass.Plan {
-        try requireStated(grading: grade != nil)
-        let (shapes, weights) = (layers.map(\.shape), layers.flatMap(\.weights))
-        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { request, storage, size, refusal in
-            @unsafe func plan(_ layers: UnsafePointer<imaging_neural_layer>, _ values: UnsafePointer<Float>, _ grading: UnsafePointer<imaging_neural_grade>?) -> Int {
-                var network = unsafe imaging_neural_network(layers: layers, layer_count: shapes.count, weights: values, weight_count: weights.count, grade: grading)
+    private func plan(
+        from guides: [any MTLTexture], writing: [imaging_neural_role: Pass.Plan.Resource], grading: (picture: any MTLTexture, grade: imaging_neural_grade)? = nil
+    ) throws(RenderingError) -> Pass.Plan {
+        let reading = try imaging_neural_role.guide.resources(following: guides, beside: [.picture: grading?.picture], limit: Int(imaging_neural_pictures))
+        try requireStated(grading: grading != nil)
+        let shapes = layers.map(\.shape)
+        let weights = layers.count == 1 ? layers[0].weights : layers.flatMap(\.weights)
+        return Pass.Plan(reading: reading, writing: writing, library: .imaging) { [grade = grading?.grade] request, storage, size, refusal in
+            @unsafe func evaluate(_ layers: UnsafePointer<imaging_neural_layer>, _ values: UnsafePointer<Float>, _ grade: UnsafePointer<imaging_neural_grade>?) -> Int {
+                var network = unsafe imaging_neural_network(layers: layers, layer_count: shapes.count, weights: values, weight_count: weights.count, grade: grade)
                 return unsafe imaging_neural_plan(&network, request, storage, size, refusal)
             }
             return switch grade {
-            case var grade?: unsafe plan(shapes, weights, &grade)
-            case nil: unsafe plan(shapes, weights, nil)
+            case var grade?: unsafe evaluate(shapes, weights, &grade)
+            case nil: unsafe evaluate(shapes, weights, nil)
             }
         }
     }

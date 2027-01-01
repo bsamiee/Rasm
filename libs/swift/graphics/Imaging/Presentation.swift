@@ -53,8 +53,6 @@ internal import simd
         color: ColorMapping? = nil, load: MTLLoadAction = .clear
     ) throws(RenderingError) -> [Pass] {
         var record = projection
-        let (x, y, z, w) = projection.world_to_clip.rows
-        try RenderingError.require([x, y, z, w].allSatisfy(\.isFinite), .parameters)
         let cuts = try Self.cuts(planes, through: projection.world_to_clip)
         record.presentation = try uniforms(for: source, into: target, color: color, sections: cuts.count)
         switch depth {
@@ -97,8 +95,9 @@ internal import simd
     }
 
     private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: packed_float4x4) throws(RenderingError) -> [SIMD4<Float>] {
-        try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
         let (x, y, z, w) = worldToClip.rows
+        try RenderingError.require(x.isFinite && y.isFinite && z.isFinite && w.isFinite, .parameters)
+        try RenderingError.require(planes.count <= maximumPlanes, .capacity(planes.count, limit: maximumPlanes))
         lazy var fromWorld = simd_double4x4(SIMD4<Double>(x), SIMD4<Double>(y), SIMD4<Double>(z), SIMD4<Double>(w)).transpose.inverse
         let clipped = planes.map { plane in SIMD4<Float>(fromWorld * SIMD4<Double>(plane)) }
         try RenderingError.require(clipped.allSatisfy(\.isFinite), .parameters)

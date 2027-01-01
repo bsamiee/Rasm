@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Encoding
@@ -152,28 +153,36 @@ public struct MaterialUnits: Sendable {
 
 extension MaterialUnits {
     @unsafe fileprivate init(_ list: material_unit_list, on walls: [MaterialWall]) {
-        let given = Self.numbered(walls.flatMap(\.zones).compactMap(\.name).filter { name in name.text != nil })
+        let given = walls.lazy.flatMap(\.zones).compactMap(\.name)
+        var names = Dictionary(given.map { name in (name.number, name) }) { first, _ in first }
+        @unsafe func named(_ number: UInt32, _ text: UnsafePointer<CChar>?) -> MaterialName? {
+            switch names[number] {
+            case let found? where found.text != nil: return found
+            default:
+                let made = unsafe MaterialName(number, text)
+                names[number] = made
+                return made
+            }
+        }
         units = unsafe Array(UnsafeBufferPointer(start: list.units, count: list.unit_count))
         corners = unsafe Array(UnsafeBufferPointer(start: list.corners, count: list.corner_count))
         joints = unsafe UnsafeBufferPointer(start: list.joints, count: list.joint_count).map { joint in
             unsafe Joint(
-                name: MaterialName(joint.joint, joint.joint_name), start: SIMD2(joint.from.x, joint.from.y), end: SIMD2(joint.to.x, joint.to.y), bulge: joint.bulge, width: joint.width,
+                name: named(joint.joint, joint.joint_name), start: SIMD2(joint.from.x, joint.from.y), end: SIMD2(joint.to.x, joint.to.y), bulge: joint.bulge, width: joint.width,
                 region: Int(joint.region), units: (Int(joint.units.0), Int(joint.units.1)))
         }
         zones = unsafe UnsafeBufferPointer(start: list.zones, count: list.zone_count).map { zone in
-            unsafe Zone(name: MaterialName(zone.named, zone.name).map { name in given[name.number] ?? name }, number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
+            unsafe Zone(name: named(zone.named, zone.name), number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
         }
         tallies = unsafe UnsafeBufferPointer(start: list.tallies, count: list.tally_count).map { tally in
-            unsafe Tally(kind: MaterialName(tally.kind, tally.kind_name), lot: MaterialName(tally.lot, tally.lot_name), whole: Int(tally.whole), cut: Int(tally.cut), area: tally.area)
+            unsafe Tally(kind: named(tally.kind, tally.kind_name), lot: named(tally.lot, tally.lot_name), whole: Int(tally.whole), cut: Int(tally.cut), area: tally.area)
         }
         orders = unsafe UnsafeBufferPointer(start: list.orders, count: list.order_count).map { order in
-            unsafe Order(kind: MaterialName(order.kind, order.kind_name), lot: MaterialName(order.lot, order.lot_name), size: SIMD3(order.size), count: Int(order.count))
+            unsafe Order(kind: named(order.kind, order.kind_name), lot: named(order.lot, order.lot_name), size: SIMD3(order.size), count: Int(order.count))
         }
         (unplaced, period) = unsafe (list.unplaced, SIMD2(list.`repeat`.x, list.`repeat`.y))
-        names = Self.numbered(tallies.flatMap { tally in [tally.kind, tally.lot].compactMap(\.self) })
+        self.names = names
     }
-
-    private static func numbered(_ names: [MaterialName]) -> [UInt32: MaterialName] { Dictionary(names.map { name in (name.number, name) }) { first, _ in first } }
 }
 
 extension MaterialUnits.Request {
@@ -215,11 +224,7 @@ extension material_unit_list {
 
 extension MaterialBake.Instance.Given {
     public static func marks(columns: UInt32, rows: UInt32, reading letter: (SIMD2<Float>) -> UInt32) -> Self {
-        let marks = (0..<rows).flatMap { row in
-            let y = material_cell_middle(row, rows)
-            return (0..<columns).map { column in material_bond_mark(letter: letter(SIMD2(material_cell_middle(column, columns), y))) }
-        }
-        return Self(marks)
+        Self(product(0..<rows, 0..<columns).map { row, column in material_bond_mark(letter: letter(SIMD2(material_cell_middle(column, columns), material_cell_middle(row, rows)))) })
     }
 
     public static func marks<Pixel>(columns: UInt32, rows: UInt32, picture: [Pixel], width: Int, letter: (Pixel) -> UInt32) throws(RenderingError) -> Self {
@@ -256,7 +261,9 @@ extension MaterialDesign {
                 try RenderingError.checkCancellation()
                 return try RecordArena.with { rows throws(RenderingError) in
                     unsafe list.reserve(in: rows)
-                    try unsafe library.runtime.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
+                    defer { unsafe (list.units, list.corners, list.joints, list.zones, list.tallies, list.orders) = (nil, nil, nil, nil, nil, nil) }
+                    try unsafe library.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
+                    try RenderingError.checkCancellation()
                     return unsafe list.fits ? MaterialUnits(list, on: walls) : nil
                 }
             }
@@ -272,18 +279,23 @@ extension MaterialDesign {
         return try unsafe asked(request, as: instance) { given, asked throws(RenderingError) in
             try RenderingError.checkCancellation()
             let room = landings * landings
-            var (starts, count) = ([material_unit_start](repeating: material_unit_start(), count: room), 0)
-            try unsafe library.runtime.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, &starts, room, &count, error) }
-            try RenderingError.require((0...room).contains(count), .capacity(count, limit: room))
-            return Array(starts.prefix(count))
+            return try unsafe [material_unit_start](unsafeUninitializedCapacity: room) { starts, filled throws(RenderingError) in
+                var count = 0
+                try unsafe library.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, starts.baseAddress, room, &count, error) }
+                try RenderingError.require((0...room).contains(count), .capacity(count, limit: room))
+                filled = count
+            }
         }
     }
 
     private func asked<Answer>(
         _ request: MaterialUnits.Request, as instance: MaterialBake.Instance?, _ read: (UnsafePointer<material_instance>?, UnsafePointer<material_unit_request>) throws(RenderingError) -> Answer
     ) throws(RenderingError) -> Answer {
+        try RenderingError.checkCancellation()
         _ = try library.requiredDevice
         defer { extendLifetime((self, request, instance)) }
-        return try RecordArena.with { arena throws(RenderingError) in try unsafe read(arena.lowered(instance, in: library), arena.value(request.record(in: arena))) }
+        let answer = try RecordArena.with { arena throws(RenderingError) in try unsafe read(arena.lowered(instance, in: library), arena.value(request.record(in: arena))) }
+        try RenderingError.checkCancellation()
+        return answer
     }
 }

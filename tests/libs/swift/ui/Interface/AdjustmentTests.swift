@@ -525,15 +525,15 @@ struct AdjustmentTests {
         let axis = AdjustableAxis("Value", on: NumericScale(in: 0...10, step: 1))
         var revision = 1
         let invocation = RadialMenu<Int>.Invocation { _ in (revision, value, axis) }
-        let changed = [0, 1].map { slot in invocation.adjust(slot) { current, part in part.admitted.neighbor(of: current, by: 1) } }
+        let changed = [0, 1].map { slot in invocation.adjust(slot) { current, scale in scale.neighbor(of: current, by: 1) } }
         #expect(changed == [true, true])
         #expect(writes.isEmpty)
         #expect(value.value == 6)
         revision = replaced ? 2 : 1
         let first = invocation.end(reverting: cancelled)
         let repeated = invocation.end(reverting: !cancelled)
-        #expect(first)
-        #expect(!repeated)
+        #expect(first == (cancelled || replaced ? .cancelled : .accepted))
+        #expect(repeated == .alreadyEnded)
         #expect(!value.isActive)
         #expect(writes == expected)
     }

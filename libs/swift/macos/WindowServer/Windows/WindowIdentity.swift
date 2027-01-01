@@ -47,88 +47,93 @@ struct TabGroups<Element: Hashable & Sendable>: Sendable {
         let previous = bars(of: listed)
         let changed = Set(read.lazy.compactMap { previous[$0.key] != $0.value ? $0.key : nil })
         bars = (listed, read)
-        let showing = Dictionary(grouping: read.compactMapValues { $0[case: \.shown] }, by: \.value).mapValues { Set($0.lazy.map(\.key)) }
-        let left = members.removeAll { group, held in showing[group] != nil || !held.isDisjoint(with: changed) }.map { group, held in (group, held.subtracting(read.keys)) }
-        let settled = Dictionary(uniqueKeysWithValues: left).merging(showing) { held, shown in held.union(shown) }.filter { _, held in !held.isEmpty }
-        settled.forEach { group, held in members.insert(held, forKey: group) }
+        let shown = read.lazy.compactMap { id, bar in bar[case: \.shown].map { (id: id, group: $0) } }
+        let showing = Dictionary(grouping: shown, by: \.group).mapValues { Set($0.lazy.map(\.id)) }
+        let displaced = members.removeAll { group, held in showing[group] != nil || !held.isDisjoint(with: changed) }
+        let remaining = displaced.lazy.map { group, held in (group, held.subtracting(read.keys)) }
+        let settled = showing.merging(remaining) { visible, hidden in visible.union(hidden) }
+        settled.lazy.filter { !$0.value.isEmpty }.forEach { group, held in members.insert(held, forKey: group) }
         return showing.keys.compactMap { group in settled[group] }
     }
 
     mutating func forget(_ id: CGWindowID) {
         bars.read[id] = nil
         bars.listed.remove(id)
-        let affected = members.removeAll { _, held in held.contains(id) }
-        affected.lazy.filter { $0.value.count > 1 }.forEach { group, held in members[group] = held.subtracting(CollectionOfOne(id)) }
+        switch members.elements.first(where: { $0.value.contains(id) }) {
+        case (let group, let held)?: members[group] = held.count == 1 ? nil : held.subtracting(CollectionOfOne(id))
+        case nil: break
+        }
     }
 
     static func keys(of shown: [Set<CGWindowID>], apart separate: Set<CGWindowID>, in desired: Set<CGWindowID>, retaining prior: [CGWindowID: String]) -> [CGWindowID: String] {
-        let prior = prior.filter { desired.contains($0.key) }
-        let shown = shown.map { group in group.intersection(desired) }.filter { group in !group.isEmpty }
-        let visible = Dictionary(shown.enumerated().lazy.flatMap { index, group in group.lazy.map { ($0, index) } }) { first, _ in first }
-        let free = Dictionary(grouping: prior, by: \.value).values.compactMap { entries -> (group: Int?, members: Set<CGWindowID>)? in
-            let members = Set(entries.lazy.map(\.key).filter { visible[$0] == nil && !separate.contains($0) })
-            let holders = Set(entries.compactMap { visible[$0.key] })
-            return members.isEmpty ? nil : (holders.count == 1 ? holders.first : nil, members)
+        let listed = shown.compactMap { group -> Set<CGWindowID>? in group.isDisjoint(with: desired) ? nil : group.intersection(desired) }
+        let visible = Dictionary(listed.enumerated().lazy.flatMap { index, group in group.lazy.map { ($0, index) } }) { first, _ in first }
+        let remembered = Dictionary(grouping: prior.lazy.filter { desired.contains($0.key) }, by: \.value)
+        let free = remembered.values.lazy.compactMap { entries -> (group: Int?, members: [CGWindowID])? in
+            let members = entries.compactMap { visible[$0.key] == nil && !separate.contains($0.key) ? $0.key : nil }
+            let holders: (min: Int, max: Int)? = members.isEmpty ? nil : entries.lazy.compactMap { visible[$0.key] }.minAndMax()
+            let holder = holders?.min == holders?.max ? holders?.min : nil
+            return members.isEmpty ? nil : (holder, members)
         }
         let additions = Dictionary(grouping: free, by: \.group)
-        let joined = shown.enumerated().map { index, group in group.union((additions[index] ?? []).lazy.flatMap(\.members)) }
-        let hidden = additions[nil]?.map(\.members) ?? []
-        let ordered: [[CGWindowID]] = (joined + hidden).map { members in members.sorted() }.sorted { (lhs: [CGWindowID], rhs: [CGWindowID]) -> Bool in
-            lhs.count > rhs.count || (lhs.count == rhs.count && lhs.lexicographicallyPrecedes(rhs))
+        let joined = listed.enumerated().lazy.map { index, group -> [CGWindowID] in
+            let extra = (additions[index] ?? []).lazy.flatMap(\.members)
+            return Algorithms.chain(group, extra).sorted()
         }
-        let reserved = Set(prior.values)
-        let assigned = sequence(state: (groups: ordered.makeIterator(), used: Set<String>())) { state -> [(CGWindowID, String)]? in
+        let hidden = (additions[nil] ?? []).lazy.map { $0.members.sorted() }
+        let groups = Algorithms.chain(joined, hidden)
+        let ordered = groups.sorted { (lhs: [CGWindowID], rhs: [CGWindowID]) -> Bool in lhs.count == rhs.count ? lhs.lexicographicallyPrecedes(rhs) : lhs.count > rhs.count }
+        let assigned = sequence(state: (groups: ordered.makeIterator(), used: Set<String>())) { state -> ([CGWindowID], String)? in
             state.groups.next().map { members in
-                let claims = Dictionary(members.lazy.compactMap { prior[$0].map { ($0, 1) } }, uniquingKeysWith: +)
-                let winner = claims.filter { !state.used.contains($0.key) }.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key
+                let claims = members.lazy.compactMap { prior[$0] }.filter { [used = state.used] in !used.contains($0) }
+                let votes: [String: Int] = Dictionary(claims.map { ($0, 1) }, uniquingKeysWith: +)
+                let winner = votes.min { lhs, rhs in lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value }?.key
                 func fresh() -> String {
-                    let base = members.map { String($0) }.joined(separator: "-")
-                    return sequence(first: base) { $0 + "'" }.first { !reserved.contains($0) && !state.used.contains($0) } ?? base
+                    let base = members.lazy.map { String($0) }.joined(separator: "-")
+                    return sequence(first: base) { $0 + "'" }.first { remembered[$0] == nil && !state.used.contains($0) } ?? base
                 }
                 let key = winner ?? fresh()
                 state.used.insert(key)
-                return members.map { ($0, key) }
+                return (members, key)
             }
         }
-        return Dictionary(assigned.joined()) { _, assigned in assigned }
+        let memberships = assigned.lazy.flatMap { members, key in members.lazy.map { ($0, key) } }
+        return Dictionary(memberships) { _, assigned in assigned }
     }
 }
 
 final class ProcessWindows: Sendable {
     private struct State {
-        var windows: BoundedCache<CGWindowID, UUID>
+        let capacity: Int
+        lazy var windows = BoundedCache<CGWindowID, UUID>(capacity: capacity)
+        var tabs: TabGroups<AXElementHandle>?
+        var hidden: HiddenWindows?
         var observations: [UUID: (task: Task<Void, Never>, handle: AXElementHandle, observer: AXObserverSession?)] = [:]
-        var tabs: TabGroups<AXElementHandle>
-        var hidden: HiddenWindows
         var lookups: [UUID: Set<CGWindowID>] = [:]
 
-        init(capacity: Int) { (windows, tabs, hidden) = (BoundedCache(capacity: capacity), TabGroups(capacity: capacity), HiddenWindows(capacity: capacity)) }
-
-        mutating func reserve(_ handle: AXElementHandle, for id: CGWindowID, during lookup: UUID, observing: () -> Task<Void, Never>) -> [Task<Void, Never>] {
+        mutating func reserve(_ handle: AXElementHandle, for id: CGWindowID, during lookup: UUID, observing: () -> Task<Void, Never>) -> Task<Void, Never>? {
             switch windows.peek(id) {
-            case let existing? where observations[existing]?.handle == handle: return []
-            case _ where lookups[lookup]?.contains(id) != true: return []
-            case _ where windows.capacity.map({ limit in observations.count >= limit && observations.values.count(where: { $0.observer == nil }) >= limit }) == true:
-                return windows.removeValue(forKey: id).flatMap { observations[$0]?.task }.map { [$0] } ?? []
+            case let existing? where observations[existing]?.handle == handle: return nil
+            case _ where lookups[lookup]?.contains(id) != true: return nil
+            case _ where observations.count >= capacity && observations.values.count(where: { $0.observer == nil }) >= capacity:
+                return windows.removeValue(forKey: id).flatMap { observations[$0]?.task }
             default:
                 observations[lookup] = (observing(), handle, nil)
-                return windows.insert(lookup, forKey: id).displaced.compactMap { observations[$0.value]?.task }
+                let displaced = windows.insert(lookup, forKey: id).displaced.first
+                return displaced.flatMap { observations[$0.value]?.task }
             }
         }
 
-        mutating func publish(_ observer: AXObserverSession, for id: CGWindowID, during lookup: UUID) throws(AccessibilityError) {
-            try AccessibilityError.require(windows.peek(id) == lookup && observer.receives(.uiElementDestroyed), .notOpen)
-            observations[lookup]?.observer = observer
+        mutating func invalidate(_ id: CGWindowID, heldBy lookup: UUID? = nil) -> Task<Void, Never>? {
+            switch lookup {
+            case let key? where windows.peek(id) != key: return nil
+            default:
+                lookups = lookups.mapValues { $0.subtracting(CollectionOfOne(id)) }
+                hidden?.forget(id)
+                tabs?.forget(id)
+                return observations.isEmpty ? nil : windows.removeValue(forKey: id).flatMap { observations[$0]?.task }
+            }
         }
-
-        mutating func invalidate(_ id: CGWindowID) -> Task<Void, Never>? {
-            lookups = lookups.mapValues { $0.subtracting(CollectionOfOne(id)) }
-            hidden.forget(id)
-            tabs.forget(id)
-            return windows.removeValue(forKey: id).flatMap { observations[$0]?.task }
-        }
-
-        mutating func invalidate(_ id: CGWindowID, heldBy lookup: UUID) -> Task<Void, Never>? { windows.peek(id) == lookup ? invalidate(id) : nil }
 
         mutating func unwatch(_ id: CGWindowID, heldBy lookup: UUID) -> Task<Void, Never>? { windows.peek(id) == lookup ? windows.removeValue(forKey: id).flatMap { observations[$0]?.task } : nil }
 
@@ -165,12 +170,6 @@ final class ProcessWindows: Sendable {
         }
     }
 
-    private func associate(_ handle: AXElementHandle, with id: CGWindowID, during lookup: UUID) -> AXUIElement {
-        let displaced = state.withLock { held in held?.reserve(handle, for: id, during: lookup) { Task.detached { [self] in await observe(handle, as: id, during: lookup) } } }
-        displaced?.forEach { $0.cancel() }
-        return handle.element
-    }
-
     private func observe(_ handle: AXElementHandle, as id: CGWindowID, during lookup: UUID) async {
         let started = worker.currentInstant()
         var watching: AXObserverSession?
@@ -186,7 +185,8 @@ final class ProcessWindows: Sendable {
                 try AccessibilityError.require(association(raw, worker.pid) == id, .notOpen)
                 try state.withLock { held throws(AccessibilityError) in
                     try AccessibilityError.require(held != nil, .cancelled)
-                    try held?.publish(observer, for: id, during: lookup)
+                    try AccessibilityError.require(held?.windows.peek(id) == lookup && observer.receives(.uiElementDestroyed), .notOpen)
+                    held?.observations[lookup]?.observer = observer
                 }
             }
             try await Task.waitForCancellation()
@@ -206,7 +206,8 @@ final class ProcessWindows: Sendable {
             let target = try element(id, during: lookup)
             let reservation = try state.withLock { held throws(AccessibilityError) -> UUID? in
                 try held.required(or: .cancelled).requireLookup(lookup, of: id)
-                return held?.windows.peek(id).flatMap { key in held?.observations[key]?.handle.element == target ? key : nil }
+                let key = held?.windows.peek(id)
+                return key.flatMap { key in held?.observations[key]?.handle.element == target ? key : nil }
             }
             do throws(AccessibilityError) { return try target.map(operation) } catch where error.cause == .notOpen {
                 reservation.flatMap { key in state.withLock { $0?.invalidate(id, heldBy: key) } }?.cancel()
@@ -251,7 +252,10 @@ final class ProcessWindows: Sendable {
                 }
             let failure: AccessibilityError? = found == nil ? unresolved : nil
             try failure?.raise()
-            return found.map { handle in associate(handle, with: id, during: lookup) }
+            return found.map { handle in
+                state.withLock { held in held?.reserve(handle, for: id, during: lookup) { Task.detached { [self] in await observe(handle, as: id, during: lookup) } } }?.cancel()
+                return handle.element
+            }
         }
     }
 
@@ -270,51 +274,58 @@ final class ProcessWindows: Sendable {
     private func hidden(_ id: CGWindowID, during lookup: UUID) throws(AccessibilityError) -> AXElementHandle? {
         let create = try unsafe _AXUIElementCreateWithRemoteToken.required(or: .absent)
         var token = InlineArray<20, UInt8>(repeating: 0)
-        token.store(worker.pid, at: 0)
-        token.store(UInt32(0x636F_636F), at: 8)
+        var header = MutableRawSpan(bytesOf: &token)
+        header.storeBytes(of: worker.pid, toByteOffset: 0, as: pid_t.self)
+        header.storeBytes(of: 0x636F_636F, toByteOffset: 8, as: UInt32.self)
         let (search, started) = (policy.hiddenWindowSearch, worker.currentInstant())
         let end = started.advanced(by: search.duration)
         let deadline = ProcessRequests.deadline.map { min($0, end) } ?? end
         func probe(_ number: UInt64, _ found: [CGWindowID: UInt64]) throws(AccessibilityError) -> HiddenWindows.Answer {
             try AccessibilityError.checkCancellation()
             try AccessibilityError.require(worker.currentInstant() < deadline, .system(.timedOut))
-            token.store(number, at: 12)
-            let created = withUnsafeBytes(of: token) { bytes in unsafe create(Data(bytes) as CFData)?.takeRetainedValue() }
-            let element = try created.required(or: .unanswered)
+            var bytes = MutableRawSpan(bytesOf: &token)
+            bytes.storeBytes(of: number, toByteOffset: 12, as: UInt64.self)
+            let data: CFData? = token.span.withUnsafeBufferPointer { bytes in unsafe CFDataCreate(nil, bytes.baseAddress, bytes.count) }
+            let element = try data.flatMap { token in unsafe create(token)?.takeRetainedValue() }.required(or: .unanswered)
             do throws(AccessibilityError) {
                 let probed = try worker.timed(element, until: deadline)
                 let matches = (probed.actualProcess ?? probed.process) == worker.pid
                 try AccessibilityError.require(worker.currentInstant() < deadline, .system(.timedOut))
                 let window = try matches ? probed.associatedWindow(until: deadline) : nil
                 let isNew = window.map { found[$0] == nil } == true
-                let role = try isNew ? worker.timed(probed, until: deadline).value(.role)?.text : nil
+                let role = try isNew ? worker.timed(probed, until: deadline).value(.role)?.text.map(NSAccessibility.Role.init(rawValue:)) : nil
                 try AccessibilityError.require(worker.currentInstant() < deadline, .system(.timedOut))
-                return window.map { window -> HiddenWindows.Answer in role == NSAccessibility.Role.window.rawValue ? .window(window, AXElementHandle(element)) : .part } ?? .nothing
+                return window.map { window -> HiddenWindows.Answer in role == .window ? .window(window, AXElementHandle(element)) : .part } ?? .nothing
             } catch where error.cause == .notOpen { return .nothing }
         }
-        func walk(from first: UInt64, limit: Int) throws(AccessibilityError) -> AXElementHandle? {
-            let walked = HiddenWindows.walk(for: id, from: first, limit: limit, asking: probe)
-            let retry = worker.currentInstant().advanced(by: search.rest)
-            try state.withLock { held throws(AccessibilityError) in
-                try held?.requireLookup(lookup, of: id)
-                held?.hidden.record(walked, for: id, retryingAt: retry)
+        let cached = state.withLock { held in
+            switch held?.hidden {
+            case nil: held?.hidden = HiddenWindows(capacity: policy.windowCacheCapacity)
+            case .some: break
             }
-            return try walked.match.get()
+            return held?.hidden?.lookup(id, at: started)
         }
-        switch state.withLock({ $0?.hidden.lookup(id, at: started) }) {
+        let first: UInt64
+        switch cached {
         case .known(let number)?:
-            switch try HiddenWindows.walk(for: id, from: number, limit: 1, asking: probe).match.get() {
-            case let match?: return match
-            case nil:
-                let first = state.withLock { held in
-                    held?.hidden.forget(id)
-                    return held?.hidden.firstUncached ?? 0
+            switch try probe(number, [:]) {
+            case .window(id, let match?): return match
+            default:
+                first = state.withLock { held in
+                    held?.hidden?.forget(id)
+                    return held?.hidden?.firstUncached ?? 0
                 }
-                return try walk(from: first, limit: search.limit)
             }
-        case .unknown(let first)?: return try walk(from: first, limit: search.limit)
+        case .unknown(let number)?: first = number
         case .resting?, nil: return nil
         }
+        let walked = HiddenWindows.walk(for: id, from: first, limit: search.limit, asking: probe)
+        let retry = worker.currentInstant().advanced(by: search.rest)
+        try state.withLock { held throws(AccessibilityError) in
+            try held?.requireLookup(lookup, of: id)
+            held?.hidden?.record(walked, for: id, retryingAt: retry)
+        }
+        return try walked.match.get()
     }
 
     // --- [TABS]
@@ -322,34 +333,52 @@ final class ProcessWindows: Sendable {
     fileprivate func inspect(_ desired: Set<CGWindowID>) throws(AccessibilityError) -> WindowReads {
         try resolving(desired) { lookup throws(AccessibilityError) in
             let (candidates, listing) = try worker.application.windows().windowCandidates
-            let associations = candidates.map { handle in (handle: handle, window: Result { () throws(AccessibilityError) in try association(handle.element, worker.pid) }) }
-            let windows = OrderedDictionary(associations.lazy.compactMap { entry in entry.window.success.flatMap(\.self).map { ($0, entry.handle) } }) { first, _ in first }
+            var unresolved = listing.first
+            let associations = candidates.lazy.compactMap { [self] handle -> (CGWindowID, AXElementHandle)? in
+                do throws(AccessibilityError) { return try association(handle.element, worker.pid).map { ($0, handle) } } catch {
+                    unresolved = unresolved ?? error
+                    return nil
+                }
+            }
+            let windows = OrderedDictionary(associations) { first, _ in first }
             let reads = windows.compactMap { id, handle in
                 desired.contains(id)
                     ? (id: id, attributes: handle.element.attributes([.role, .subrole, .document, .title]), bar: Result { () throws(AccessibilityError) in try tabBar(of: handle.element) }) : nil
             }
             try AccessibilityError.checkCancellation()
             let failure =
-                listing.first ?? associations.firstNonNil { $0.window.failure }
+                unresolved
                 ?? reads.firstNonNil { read in
                     read.attributes.fields.firstNonNil { field in AccessibilityError.failure { () throws(AccessibilityError) in _ = try read.attributes.value(field.name) } } ?? read.bar.failure
                 }
-            let bars = Dictionary(uniqueKeysWithValues: reads.compactMap { read in read.bar.success.map { (read.id, $0) } })
-            let (groups, live) = try state.withLock { held throws(AccessibilityError) in
+            let bars = Dictionary(uniqueKeysWithValues: reads.lazy.compactMap { read in read.bar.success.map { (read.id, $0) } })
+            let listed = Set(windows.keys)
+            let (groups, invalidated) = try state.withLock { held throws(AccessibilityError) in
                 let live = try (held?.lookups[lookup]).required(or: .cancelled)
-                return (held?.tabs.settle(bars.filter { live.contains($0.key) }, of: Set(windows.keys).subtracting(desired.subtracting(live))) ?? [], live)
+                let invalidated = desired.subtracting(live)
+                let visible = invalidated.isEmpty ? bars : bars.filter { live.contains($0.key) }
+                var tabs = held?.tabs.take() ?? TabGroups<AXElementHandle>(capacity: policy.windowCacheCapacity)
+                defer { held?.tabs = tabs }
+                return (tabs.settle(visible, of: listed.subtracting(invalidated)), invalidated)
             }
             return WindowReads(
-                attributes: Dictionary(uniqueKeysWithValues: reads.map { ($0.id, $0.attributes) }), shown: groups, separate: Set(bars.filter { $0.value == .absent }.keys),
-                invalidated: desired.subtracting(live), failure: failure.map(WindowServerError.init))
+                attributes: Dictionary(uniqueKeysWithValues: reads.lazy.map { ($0.id, $0.attributes) }), shown: groups, separate: Set(bars.lazy.compactMap { $0.value == .absent ? $0.key : nil }),
+                invalidated: invalidated, failure: failure.map(WindowServerError.init))
         }
     }
 
     private func tabBar(of window: AXUIElement) throws(AccessibilityError) -> TabGroups<AXElementHandle>.Bar {
-        let children = try worker.visit(window.elements(.children)) { child throws(AccessibilityError) in (AXElementHandle(child), try child.value(.role)?.text) }
-        let group = children.first { $0.1 == NSAccessibility.Role.tabGroup.rawValue }
-        try AccessibilityError.require(group != nil || children.allSatisfy { $0.1 != nil }, .missing)
-        return group.map { .shown($0.0) } ?? .absent
+        let initial: TabGroups<AXElementHandle>.Bar? = .absent
+        let bar = try window.elements(.children).folded(from: initial) { found, child throws(AccessibilityError) in
+            let role = try worker.timed(child).value(.role)?.text.map(NSAccessibility.Role.init(rawValue:))
+            return switch (found, role) {
+            case (.shown?, _): found
+            case (_, nil): nil
+            case (_, .tabGroup?): .shown(AXElementHandle(child))
+            default: found
+            }
+        }
+        return try bar.required(or: .missing)
     }
 }
 
@@ -369,12 +398,14 @@ extension ServerConnection {
     ) async -> (identities: [CGWindowID: WindowIdentity], failures: [pid_t: WindowServerError]) {
         let retained = previous.lazy.filter { id, known in windows[id: id].map { $0.ownerPID == known.ownerPID } ?? true }
         let prior = Dictionary(grouping: retained, by: \.value.ownerPID)
-        let batches: [(pid_t, [CGWindowID: WindowIdentity], WindowServerError?)] = await Dictionary(grouping: windows, by: \.ownerPID).concurrentMap { [self] entry in
+        let owners = Dictionary(grouping: windows.lazy.map { (pid: $0.ownerPID, id: $0.id) }, by: \.pid)
+        let batches: [(pid_t, [CGWindowID: WindowIdentity], WindowServerError?)] = await owners.concurrentMap { [self] entry in
             let (pid, owned) = (entry.key, entry.value)
             let (identities, failure) = await identities(in: Set(owned.lazy.map(\.id)), owner: pid, retaining: prior[pid] ?? [])
             return (pid, identities, failure)
         }
-        return (Dictionary(batches.flatMap { $0.1 }) { first, _ in first }, Dictionary(uniqueKeysWithValues: batches.compactMap { pid, _, failure in failure.map { failure in (pid, failure) } }))
+        let identities = Dictionary(batches.lazy.flatMap { batch in batch.1.lazy.map { ($0.key, $0.value) } }) { first, _ in first }
+        return (identities, Dictionary(uniqueKeysWithValues: batches.lazy.compactMap { pid, _, failure in failure.map { failure in (pid, failure) } }))
     }
 
     private func identities(
@@ -393,18 +424,20 @@ extension ServerConnection {
         let reads = outcome.success.flatMap(\.self) ?? WindowReads(failure: outcome.failure)
         let live = desired.subtracting(reads.invalidated)
         let tabs = TabGroups<AXElementHandle>.keys(of: reads.shown, apart: reads.separate, in: live, retaining: prior.compactMapValues(\.tabGroupID))
-        let identities = live.map { id -> (CGWindowID, WindowIdentity) in
-            func field<Value>(_ name: NSAccessibility.Attribute, _ held: KeyPath<WindowIdentity, Value?>, _ decode: (AttributeValue<AXElementHandle>) -> Value?) -> Value? {
-                switch reads.attributes[id]?[name]?.observation {
+        let identities = live.lazy.map { id -> (CGWindowID, WindowIdentity) in
+            let attributes = reads.attributes[id]
+            let held = prior[id]
+            func field<Value>(_ name: NSAccessibility.Attribute, _ previous: Value?, _ decode: (AttributeValue<AXElementHandle>) -> Value?) -> Value? {
+                switch attributes?[name]?.observation {
                 case .value(let value): decode(value)
-                case nil, .unanswered, .refused(.cannotComplete): prior[id]?[keyPath: held]
+                case nil, .unanswered, .refused(.cannotComplete): previous
                 default: nil
                 }
             }
-            let title = field(.title, \.title) { $0.text }
-            let role = field(.role, \.role) { $0.text.map(NSAccessibility.Role.init(rawValue:)) }
-            let subrole = field(.subrole, \.subrole) { $0.text.map(NSAccessibility.Subrole.init(rawValue:)) }
-            let document = field(.document, \.documentURL) { value in value.documentURL.flatMap { url in url.scheme == nil ? nil : url } }
+            let title = field(.title, held?.title) { $0.text }
+            let role = field(.role, held?.role) { $0.text.map(NSAccessibility.Role.init(rawValue:)) }
+            let subrole = field(.subrole, held?.subrole) { $0.text.map(NSAccessibility.Subrole.init(rawValue:)) }
+            let document = field(.document, held?.documentURL) { value in value.documentURL.flatMap { url in url.scheme == nil ? nil : url } }
             return (id, WindowIdentity(ownerPID: pid, process: process, title: title, role: role, subrole: subrole, tabGroupID: tabs[id], documentURL: document))
         }
         return (Dictionary(uniqueKeysWithValues: identities), reads.failure)
@@ -419,7 +452,7 @@ extension ServerConnection {
     ) async throws(WindowServerError) -> WindowRecord? {
         let start = start ?? accessibility.currentInstant()
         try requireOpen()
-        let (source, number) = try await WindowServerError.catching { () async throws(any Error) -> (Element, CGWindowID?) in
+        let (linked, number) = try await WindowServerError.catching { () async throws(any Error) -> (Element?, CGWindowID?) in
             _ = try element.handle(in: accessibility)
             let (direct, link, deadline) = try await element.access(priority: priority, timeout: timeout, startingAt: start) {
                 raw throws(AccessibilityError) -> (CGWindowID?, AXElementHandle?, ContinuousClock.Instant?) in
@@ -427,24 +460,24 @@ extension ServerConnection {
                 return (direct, try direct == nil ? raw.element(.window).map(AXElementHandle.init) : nil, ProcessRequests.deadline)
             }
             switch link {
-            case nil: return (element, direct)
+            case nil: return (nil, direct)
             case let link?:
                 let linked = try accessibility.element(link.element)
                 let limit = deadline.map { start.duration(to: $0) } ?? .zero
                 return (linked, try await linked.access(priority: priority, timeout: limit, startingAt: start) { raw throws(AccessibilityError) in try raw.associatedWindow() })
             }
         }
-        let reported = number.flatMap { id in source.process.map { process in (id: id, receiver: process.pid, owner: (source.applicationProcess ?? process).pid) } }
-        let isDirect = source.owner == nil
-        let rows = try reported.map { window throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in
-            let selection: WindowSelection = isDirect ? .ids([window.id]) : .all
-            return try windows(selection, reading: isDirect ? fields : fields.union(.title))
-        }
+        let source = linked ?? element
+        var record: WindowRecord? =
+            switch (number, source.process, source.owner) {
+            case (let id?, let process?, nil): try window(id: id, reading: fields).flatMap { $0.ownerPID == process.pid ? $0 : nil }
+            case (let id?, let receiver?, let owner?): try windows(.all, reading: fields.union(.title)).projected(id, receiver: receiver.pid, owner: owner.pid)
+            default: nil
+            }
         try WindowServerError.catching {
             try element.receiver()
-            try source.receiver()
+            try linked?.receiver()
         }
-        var record = reported.flatMap { window in rows?.projected(window.id, receiver: window.receiver, owner: window.owner) }
         let title = fields.read(.title, record?.title)
         record?.title = title
         return record
@@ -456,8 +489,9 @@ extension IdentifiedArray where ID == CGWindowID, Element == WindowRecord {
         switch self[id: id] {
         case let drawing? where drawing.ownerPID == owner: return drawing
         case let drawing? where drawing.ownerPID == receiver && drawing.title?.isEmpty == false && (try? ProcessInstance.responsible(for: receiver)) == owner:
-            let matching = filter { [receiver, owner].contains($0.ownerPID) && $0.bounds == drawing.bounds && $0.title == drawing.title }
-            return matching.count == 2 ? matching.first { $0.ownerPID == owner } : nil
+            var matching = lazy.filter { $0.id != id && ($0.ownerPID == receiver || $0.ownerPID == owner) && $0.bounds == drawing.bounds && $0.title == drawing.title }.makeIterator()
+            let candidate = matching.next()
+            return candidate?.ownerPID == owner && matching.next() == nil ? candidate : nil
         default: return nil
         }
     }

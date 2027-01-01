@@ -1,21 +1,21 @@
+internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ShaderBundle: Hashable, Sendable {
+@MemberwiseInit(.public) public struct ShaderBundle: Hashable, Sendable {
     static let rendering = Self(.module, digest: shaderInterfaceDigest)
 
-    public let resources: Bundle
-    public let digest: UInt64?
+    @Init(label: "_") public let resources: Bundle
+    @Init(default: nil) public let digest: UInt64?
 
-    public init(_ resources: Bundle, digest: UInt64? = nil) {
-        self.resources = resources
-        self.digest = digest
-    }
+    var archive: URL? { PipelineArchives.validatesShaders ? nil : resources.url(forResource: "default", withExtension: "mtl4archive") }
 
-    static func refusal(of functionNames: some Sequence<String>, for digest: UInt64?) -> RenderingError.Requirement? {
-        let host = digest.map { digest in "layout_" + String(repeating: "0", count: min(digest.leadingZeroBitCount / 4, 15)) + String(digest, radix: 16) }
-        let library = functionNames.filter { $0.hasPrefix("layout_") }.sorted()
-        return (host.map(library.contains) ?? library.isEmpty) ? nil : .shaderLayout(host: host, library: library)
+    static func refusal(of functionNames: some Collection<String>, for digest: UInt64?) -> RenderingError.Requirement? {
+        let prefix = "layout_"
+        let host = digest.map { prefix + Span(ofOne: $0.bigEndian).bytes.hexEncodedString() }
+        let layouts = functionNames.lazy.filter { $0.hasPrefix(prefix) }
+        return (host.map(functionNames.contains) ?? layouts.isEmpty) ? nil : .shaderLayout(host: host, library: layouts.sorted())
     }
 }

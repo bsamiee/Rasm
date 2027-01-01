@@ -1,8 +1,10 @@
 internal import Algorithms
 public import ChartsLayout
+internal import Concurrency
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,6 +37,13 @@ extension ChartNumber where Self: BinaryInteger {
     }
 }
 
+extension ChartNumber {
+    fileprivate var parts: (Double, Double) {
+        let whole = number
+        return (whole, whole.ulp > 1 ? offset(from: whole) : 0)
+    }
+}
+
 public struct ChartColumn: Sendable {
     fileprivate enum Source: Hashable, Sendable {
         case borrowed(revision: UInt64)
@@ -43,33 +52,37 @@ public struct ChartColumn: Sendable {
     }
 
     fileprivate struct Order: Sendable {
-        var range: ClosedRange<Double>?
+        var bounds: (low: (Double, Double), high: (Double, Double))?
         var rise = -1
         private(set) var fall = -1
         private(set) var tie = -1
         private(set) var invalid = -1
         private(set) var subnormal = -1
         private(set) var fractional = -1
-        private var last: (row: Int, number: Double)?
+        private var last: (row: Int, parts: (Double, Double))?
 
-        init(over range: ClosedRange<Double>? = nil, rise: Int = -1) { (self.range, self.rise) = (range, rise) }
+        init(through end: Double? = nil) {
+            bounds = end.map { ((0, 0), ($0, 0)) }
+            rise = (end ?? 0) == 0 ? -1 : 0
+        }
 
         init<Number: ChartNumber>(_ values: [Number], startingAt first: Int = 0) { values.enumerated().forEach { index, value in observe(value, at: first + index) } }
 
         mutating func observe<Number: ChartNumber>(_ value: Number, at row: Int, retaining retain: (Number) -> Void = { _ in }) {
-            let number = value.number
-            switch last ?? (row: -1, number: number) {
-            case _ where !number.isFinite: invalid = row
+            let parts = value.parts
+            switch last ?? (row: -1, parts: parts) {
+            case _ where !parts.0.isFinite: invalid = row
             case let former:
+                let number = parts.0
                 let normal = Number.scalar == .float16 ? Double(Float16.leastNormalMagnitude) : Double(Float.leastNormalMagnitude)
-                let isUnclear = former.number == number && abs(number) >= 0x1p53
-                rise = former.number < number || isUnclear ? former.row : rise
-                fall = former.number > number || isUnclear ? former.row : fall
-                tie = former.number == number ? max(former.row, tie) : tie
+                rise = former.parts < parts ? former.row : rise
+                fall = former.parts > parts ? former.row : fall
+                tie = former.parts == parts ? former.row : tie
                 fractional = number.rounded() == number ? fractional : row
                 subnormal = number != 0 && abs(number) < normal ? row : subnormal
-                range = min(range?.lowerBound ?? number, number)...max(range?.upperBound ?? number, number)
-                last = (row, number)
+                let (low, high) = bounds ?? (parts, parts)
+                bounds = (parts < low ? parts : low, parts > high ? parts : high)
+                last = (row, parts)
                 retain(value)
             }
         }
@@ -95,6 +108,41 @@ public struct ChartColumn: Sendable {
         var order: Order?
 
         var buffers: [any MTLBuffer] { present.map { bits in bits.buffer === numbers ? [numbers] : [numbers, bits.buffer] } ?? [numbers] }
+
+        func staged(_ record: chart_column, split: Int, using ring: FrameRing) async throws(RenderingError) -> (Self, Self?) {
+            try RenderingError.require(numbers.device === ring.device, .sameDevice)
+            let (first, wrapped, stride) = (Int(record.first), Int(record.count) - split, Int(record.stride))
+            var copies: [Pass] = []
+            func stage(_ source: any MTLBuffer, at offset: Int, bytes: Range<Int>, prefix: Int) throws(RenderingError) -> (buffer: any MTLBuffer, head: Int, tail: Int) {
+                switch source.storageMode {
+                case .private:
+                    let gap = max(0, bytes.lowerBound - prefix)
+                    let copy = try ring.device.buffer(of: UInt8.self, count: bytes.upperBound - gap, options: .storageModeShared, label: "Chart.Numbers")
+                    let spans = gap == 0 ? [0..<bytes.upperBound] : [0..<prefix, bytes]
+                    copies += spans.compactMap { span in
+                        span.isEmpty ? nil : Pass.copy(from: source, to: copy, size: span.count, sourceOffset: offset + span.lowerBound, targetOffset: span.lowerBound == 0 ? 0 : prefix)
+                    }
+                    return (copy, -gap, 0)
+                default: return (source, offset, offset)
+                }
+            }
+            func end(_ rows: Int) -> Int { rows == 0 ? 0 : (rows - 1) * stride + record.scalar.size }
+            let values = try stage(numbers, at: offset, bytes: (first * stride)..<end(first + split), prefix: end(wrapped))
+            let mask = try present.map { bits throws(RenderingError) in try stage(bits.buffer, at: bits.offset, bytes: (first / 8)..<((first + split + 7) / 8), prefix: (wrapped + 7) / 8) }
+            let ticket = try await ring.submit(label: "Chart.Numbers") { [copies] graph throws(RenderingError) in try graph.encode(copies, label: "Chart.Numbers") }
+            _ = try await ticket.completion()
+            try RenderingError.checkCancellation()
+            let head = Self(numbers: values.buffer, offset: values.head, present: mask.map { ($0.buffer, $0.head) }, read: read, source: source)
+            let tail = wrapped == 0 ? nil : Self(numbers: values.buffer, offset: values.tail, present: mask.map { ($0.buffer, $0.tail) }, read: read, source: source)
+            return (head, tail)
+        }
+
+        func value(at slot: Int, stride: Int, from origin: Double) -> Double? {
+            withExtendedLifetime(self) {
+                let isPresent = present.map { bits in unsafe bits.buffer.contents().load(fromByteOffset: bits.offset + slot / 8, as: UInt8.self) >> (slot % 8) & 1 == 1 } ?? true
+                return isPresent ? read(numbers, offset + slot * stride, origin) : nil
+            }
+        }
     }
 
     public static let rows = Self(.row)
@@ -136,7 +184,7 @@ public struct ChartColumn: Sendable {
         let buffer = try device.buffer(of: Number.self, count: max(1, count), options: .storageModeShared, label: "Chart.Column")
         let source = Source.copied(UUID())
         return try zip(groups, offsets).map { group, first throws(RenderingError) in
-            buffer.store(group[...], at: first)
+            buffer.store(group.span, at: first)
             return try Self(buffer, of: Number.self, count: group.count, first: first).tracked(as: source, in: Order(group, startingAt: first))
         }
     }
@@ -205,17 +253,18 @@ public struct ChartColumn: Sendable {
         return measured
     }
 
-    func projection(over count: Int, from origin: Double) -> Projection? {
+    func projection(over count: Int, from origin: Double, on scale: shading_value_scale? = nil) -> Projection? {
         let ((base, rest), first, last) = (reference(origin), Int(record.first), Double(record.scalar == .row ? max(0, count - 1) : 0))
         let isSingle = record.scalar == .float32 || record.scalar == .float16
-        let order = memory == nil ? Order(over: 0...last, rise: last == 0 ? -1 : 0) : memory?.order
+        let order = memory == nil ? Order(through: last) : memory?.order
         return order.flatMap { order in
-            order.range.flatMap { range in
-                let (low, high) = ((range.lowerBound - base) - rest, (range.upperBound - base) - rest)
+            order.bounds.flatMap { lower, upper in
+                let (low, high) = ((lower.0 - base) + (lower.1 - rest), (upper.0 - base) + (upper.1 - rest))
+                let fits = scale.map { scale in scale.period == 0 && chart_frame.share(on: scale, of: Float(low)).isFinite && chart_frame.share(on: scale, of: Float(high)).isFinite } ?? true
                 let isWhole = base.rounded() == base && rest == 0 && max(abs(low), abs(high)) <= 0x1p24
-                let integral = isWhole && order.fractional < first && max(abs(range.lowerBound), abs(range.upperBound), abs(base)) < 0x1p53
+                let integral = isWhole && order.fractional < first && max(abs(lower.0), abs(upper.0), abs(base)).ulp <= 1
                 let isExact = order.tie < first && (integral || isSingle && base == 0 && rest == 0 && order.subnormal < first)
-                return low <= high && low.isFinite && high.isFinite
+                return fits && low <= high && low.isFinite && high.isFinite
                     ? Projection(range: low...high, isContinuous: order.invalid < first, rises: order.fall < first, falls: order.rise < first, isStrict: isExact) : nil
             }
         }
@@ -250,9 +299,23 @@ extension ChartColumn: Equatable {
 }
 
 extension ChartColumn {
-    public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await reader(using: renderer.offscreenRing())(row, 0) }
+    public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await offset(at: row, from: 0, on: renderer) }
+
+    public func offset(at row: Int, from origin: Double, on renderer: Renderer) async throws(RenderingError) -> Double? { try await offset(at: row, from: origin, using: renderer.offscreenRing()) }
+
+    func offset(at row: Int, from origin: Double, using ring: @autoclosure () throws(RenderingError) -> FrameRing) async throws(RenderingError) -> Double? {
+        try RenderingError.checkCancellation()
+        switch count {
+        case nil: return try await reader(using: ring())(row, origin)
+        case let count? where (0..<count).contains(row):
+            let start = firstRow + row
+            return try await sliced(to: start..<(start + 1)).reader(using: ring())(0, origin)
+        case .some: return nil
+        }
+    }
 
     func reader(using ring: @autoclosure () throws(RenderingError) -> FrameRing) async throws(RenderingError) -> @Sendable (Int, Double) -> Double? {
+        try RenderingError.checkCancellation()
         switch memory {
         case nil:
             return { [reference, scalar = record.scalar] row, origin in
@@ -260,19 +323,22 @@ extension ChartColumn {
                 let value = (scalar == .row ? Int64(row).offset(from: base) : -base) - rest
                 return value.isFinite ? value : nil
             }
+        case .some where record.count == 0: return { _, _ in nil }
         case let memory?:
-            let buffers = memory.buffers
-            let held = buffers.contains { $0.storageMode == .private } ? try await ring().readable(buffers) : buffers
-            let (first, capacity, stride, rows) = (Int(record.first), Int(record.capacity), Int(record.stride), 0..<Int(record.count))
-            return { [reference, read = memory.read, offset = memory.offset, mask = memory.present?.offset] row, origin in
-                rows.contains(row)
-                    ? withExtendedLifetime(held) {
-                        let (base, rest) = reference(origin)
-                        let slot = capacity == 0 ? first + row : (first + row) % capacity
-                        let isPresent = mask.map { start in unsafe held[held.count - 1].contents().load(fromByteOffset: start + slot / 8, as: UInt8.self) >> (slot % 8) & 1 == 1 } ?? true
-                        let number = isPresent ? read(held[0], offset + slot * stride, base) - rest : .nan
-                        return number.isFinite ? number : nil
-                    } : nil
+            let (first, capacity, stride, count) = (Int(record.first), Int(record.capacity), Int(record.stride), Int(record.count))
+            let split = capacity == 0 ? count : min(count, capacity - first)
+            let staging = memory.numbers.storageMode == .private || memory.present?.buffer.storageMode == .private
+            let (head, tail) = staging ? try await memory.staged(record, split: split, using: ring()) : (memory, nil)
+            return { [reference] row, origin in
+                let (base, rest) = reference(origin)
+                let raw: Double? =
+                    switch row {
+                    case 0..<split: head.value(at: first + row, stride: stride, from: base)
+                    case split..<count: (tail ?? head).value(at: row - split, stride: stride, from: base)
+                    default: nil
+                    }
+                let value = (raw ?? .nan) - rest
+                return value.isFinite ? value : nil
             }
         }
     }
@@ -280,30 +346,34 @@ extension ChartColumn {
 
 public final class ChartSignal<Number: ChartNumber>: Sendable {
     private struct State {
-        var storage: any MTLBuffer
-        var firstRow = 0
+        let storage: any MTLBuffer
+        var end = 0
         var written = 0
         var order = ChartColumn.Order()
         var lows: ArraySlice<Int> = []
         var highs: ArraySlice<Int> = []
 
-        mutating func observe(from start: Int, to end: Int, keeping first: Int) {
-            let (storage, stride) = (storage, MemoryLayout<Number>.stride)
-            func value(_ slot: Int) -> Number { unsafe storage.contents().loadUnaligned(fromByteOffset: slot * stride, as: Number.self) }
+        func column(keeping kept: Int, id: UUID) throws(RenderingError) -> ChartColumn {
+            let count = min(written, kept)
+            return try ChartColumn(storage, of: Number.self, count: count, first: end - count, firstRow: written - count).tracked(as: .signal(id), in: order)
+        }
+
+        mutating func observe(_ values: Span<Number>, from start: Int, keeping first: Int) {
             func retain(_ indices: inout ArraySlice<Int>, _ index: Int, before: (Number, Number) -> Bool, _ number: Number) {
-                let end = indices.partitioningIndex { !before(value($0), number) }
+                let end = indices.partitioningIndex { !before(values[$0], number) }
                 indices.removeLast(indices.endIndex - end)
                 indices.append(index)
             }
             lows.removeFirst(lows.partitioningIndex { $0 >= first } - lows.startIndex)
             highs.removeFirst(highs.partitioningIndex { $0 >= first } - highs.startIndex)
-            (start..<end).forEach { slot in
-                order.observe(value(slot), at: slot) { number in
+            (start..<values.count).forEach { slot in
+                order.observe(values[slot], at: slot) { number in
                     retain(&lows, slot, before: <, number)
                     retain(&highs, slot, before: >, number)
                 }
             }
-            order.range = lows.first.flatMap { low in highs.first.map { high in value(low).number...value(high).number } }
+            order.bounds = lows.first.flatMap { low in highs.first.map { high in (values[low].parts, values[high].parts) } }
+            end = values.count
         }
     }
 
@@ -312,34 +382,38 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
     private let state: Mutex<State>
 
     public init(keeping count: Int, on device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require(Number.scalar.size == MemoryLayout<Number>.size && Number.scalar.size > 0, .parameters)
         try RenderingError.require(count: count, within: 1...Int(UInt32.max) / 2, at: "keeping", of: "rows a signal keeps")
         kept = count
         state = Mutex(State(storage: try Self.storage(for: count, on: device)))
     }
 
-    public var column: ChartColumn { get throws(RenderingError) { try append([]) } }
+    public var column: ChartColumn { get throws(RenderingError) { try state.withLock { state throws(RenderingError) in try state.column(keeping: kept, id: id) } } }
 
-    @discardableResult public func append(_ values: [Number]) throws(RenderingError) -> ChartColumn {
-        try state.withLock { state throws(RenderingError) in
-            let (written, overflow) = state.written.addingReportingOverflow(values.count)
-            try RenderingError.require(!overflow, .parameters)
-            let rows = max(written - kept, 0)..<written
-            let rollover = written - state.firstRow > 2 * kept ? try Self.storage(for: kept, on: state.storage.device) : nil
-            let storage = rollover ?? state.storage
-            let (first, stride, count) = (rollover == nil ? state.firstRow : rows.lowerBound, MemoryLayout<Number>.stride, min(kept, values.count))
-            let (start, end) = (written - first - count, written - first)
-            let column = try ChartColumn(storage, of: Number.self, count: rows.count, first: rows.lowerBound - first, firstRow: rows.lowerBound)
-            switch rollover {
-            case let replacement?:
-                unsafe replacement.contents().copyMemory(from: state.storage.contents() + (start > 0 ? first - state.firstRow : 0) * stride, byteCount: start * stride)
-                state = State(storage: replacement, firstRow: first)
-            case nil: ()
+    @discardableResult public func append(_ values: [Number]) throws(RenderingError) -> ChartColumn { try append(values.span) }
+
+    @discardableResult public func append(_ values: Span<Number>) throws(RenderingError) -> ChartColumn {
+        let count = values.count
+        let incoming = values.extracting(last: kept)
+        return try incoming.isEmpty
+            ? column
+            : state.withLock { state throws(RenderingError) in
+                let (written, overflow) = state.written.addingReportingOverflow(count)
+                try RenderingError.require(!overflow, .parameters)
+                let start = state.end + incoming.count <= 2 * kept ? state.end : kept - incoming.count
+                switch start {
+                case state.end: break
+                case let retained:
+                    let storage = try Self.storage(for: kept, on: state.storage.device)
+                    try unsafe state.storage.withRows(of: Number.self, count: state.end) { rows in storage.store(rows.extracting(last: retained), at: 0) }
+                    state = State(storage: storage)
+                }
+                let (storage, end) = (state.storage, start + incoming.count)
+                storage.store(incoming, at: start)
+                try unsafe storage.withRows(of: Number.self, count: end) { rows in state.observe(rows, from: state.end, keeping: max(0, end - kept)) }
+                state.written = written
+                return try state.column(keeping: kept, id: id)
             }
-            storage.store(values.suffix(count), at: start)
-            state.observe(from: rollover == nil ? start : 0, to: end, keeping: rows.lowerBound - first)
-            state.written = written
-            return column.tracked(as: .signal(id), in: state.order)
-        }
     }
 
     private static func storage(for count: Int, on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
@@ -350,21 +424,10 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLBuffer {
-    fileprivate func store<Number: ChartNumber>(_ values: ArraySlice<Number>, at row: Int) {
-        values.withUnsafeBytes { bytes in unsafe UnsafeMutableRawBufferPointer(start: contents() + row * MemoryLayout<Number>.stride, count: bytes.count).copyMemory(from: bytes) }
-    }
-}
-
-extension FrameRing {
-    fileprivate func readable(_ buffers: [any MTLBuffer]) async throws(RenderingError) -> [any MTLBuffer] {
-        try RenderingError.require(buffers.allSatisfy { $0.device === device }, .sameDevice)
-        let copies = try buffers.map { source throws(RenderingError) -> any MTLBuffer in
-            source.storageMode == .private ? try device.buffer(of: UInt8.self, count: source.length, options: .storageModeShared, label: "Chart.Numbers") : source
+    fileprivate func store<Number: ChartNumber>(_ values: Span<Number>, at row: Int) {
+        withExtendedLifetime(self) {
+            values.withUnsafeBytes { bytes in unsafe UnsafeMutableRawBufferPointer(start: contents() + row * MemoryLayout<Number>.stride, count: bytes.count).copyMemory(from: bytes) }
         }
-        let passes = zip(buffers, copies).filter { source, copy in source !== copy }.map { source, copy in Pass.copy(from: source, to: copy, size: source.length) }
-        let ticket = try await submit(label: "Chart.Numbers") { graph throws(RenderingError) in try graph.encode(passes, label: "Chart.Numbers") }
-        _ = try await ticket.completion()
-        return copies
     }
 }
 

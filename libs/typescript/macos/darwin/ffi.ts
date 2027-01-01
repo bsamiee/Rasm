@@ -105,22 +105,20 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             const length = Number(functions.CFDataGetLength(data));
             return length === 0 ? Buffer.alloc(0) : ffi.toBuffer(functions.CFDataGetBytePtr(data), length, copy);
         };
+        const utf8 = new TextDecoder('utf-8', { fatal: true });
         const readData = (data: bigint) => bytes(data, true);
         const readString = (text: bigint) => readCopied(functions.CFStringCreateExternalRepresentation(null, text, kCFStringEncodingUTF16LE, 0), (data) => Option.some(bytes(data, false).toString('utf16le')));
+        const readFloat = (number: bigint, storage: Float64Array) => (functions.CFNumberIsFloatType(number) !== 0 && functions.CFNumberGetValue(number, kCFNumberFloat64Type, storage) !== 0 ? Option.filter(Option.fromUndefinedOr(storage[0]), Number.isFinite) : Option.none());
         const readNumber = (number: bigint) => {
-            const integer = new BigUint64Array(1);
-            return Match.value(functions.darwin_cf_number_read_integer(number, integer)).pipe(
-                Match.when(darwin_cf_integer_representation_signed, () => Option.fromUndefinedOr(new BigInt64Array(integer.buffer)[0])),
-                Match.when(darwin_cf_integer_representation_unsigned, () => Option.fromUndefinedOr(integer[0])),
-                Match.orElse(() => {
-                    const float = new Float64Array(1);
-                    return functions.CFNumberGetValue(number, kCFNumberFloat64Type, float) === 0 ? Option.none() : Option.filter(Option.fromUndefinedOr(float[0]), Number.isFinite);
-                }),
-                Option.map((value) => {
-                    const converted = Number(value);
-                    return Number.isSafeInteger(converted) ? converted : value;
-                }),
-            );
+            const bits = new BigUint64Array(1);
+            const representation = functions.darwin_cf_number_read_integer(number, bits);
+            return representation === darwin_cf_integer_representation_signed || representation === darwin_cf_integer_representation_unsigned
+                ? Option.map(Option.fromUndefinedOr(bits[0]), (pattern) => {
+                      const value = representation === darwin_cf_integer_representation_signed ? BigInt.asIntN(bits.byteLength * sdk.constants.CHAR_BIT, pattern) : pattern;
+                      const converted = Number(value);
+                      return Number.isSafeInteger(converted) ? converted : value;
+                  })
+                : readFloat(number, new Float64Array(bits.buffer));
         };
         const readElements = <A>(array: bigint, read: (element: bigint) => A) => globalThis.Array.from({ length: Number(functions.CFArrayGetCount(array)) }, (_, index) => read(functions.CFArrayGetValueAtIndex(array, index)));
         const reader = <Leaf>(leaves: readonly Reader<Leaf>[]) => {
@@ -247,6 +245,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             readElements,
             readPropertyList,
             readString,
+            readUtf8: Option.liftThrowable((data: bigint) => utf8.decode(bytes(data, false))),
             readValue,
             readDictionary: <const Names extends Record.ReadonlyRecord<string, string>>(ref: bigint, keys: Names, call: Call): Effect.Effect<{ readonly [Name in keyof Names]?: Decoded } & Record.ReadonlyRecord<string, Decoded>, PlatformError.PlatformError> =>
                 readValue(ref).pipe(

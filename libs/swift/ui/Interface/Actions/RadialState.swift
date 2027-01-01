@@ -51,19 +51,26 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     }
 
     public func sector(at index: Int, count: Int) -> (angle: Double, halfWidth: Double) {
-        let width = 360 / Double(count)
+        let width = count > 0 ? 360 / Double(count) : 0
+        let center = Double(index) * width
+        let bias = min(cardinalBiasDegrees, width * 0.4)
         let stride = count / 4
-        let bias = count > 4 && count.isMultiple(of: 4) ? min(cardinalBiasDegrees, width * 0.4) : 0
-        let offset =
-            switch bias {
-            case 0: (start: 0.0, end: 0.0)
-            default:
-                switch index % stride {
-                case 0: (start: -bias, end: bias)
-                case let position: (start: position == 1 ? bias : 0, end: position == stride - 1 ? -bias : 0)
-                }
-            }
-        return (Double(index) * width + (offset.start + offset.end) / 2, (width + offset.end - offset.start) / 2)
+        let position = count > 4 && count.isMultiple(of: 4) ? index % stride : nil
+        let start = position == 1 ? bias : 0
+        let end = position == stride - 1 ? bias : 0
+        return switch position {
+        case nil: (center, width / 2)
+        case 0?: (center, width / 2 + bias)
+        case .some: (center + (start - end) / 2, (width - start - end) / 2)
+        }
+    }
+
+    fileprivate func slot(at degrees: Double, count: Int) -> Int {
+        let nominal = (Int(exactly: (degrees / (360 / Double(count))).rounded()) ?? 0) % count
+        let cardinal = (Int(exactly: (degrees / 90).rounded()) ?? 0) % 4 * (count / 4)
+        let sector = sector(at: cardinal, count: count)
+        let biased = cardinalBiasDegrees > 0 && count.isMultiple(of: 4)
+        return biased && abs((degrees - sector.angle).remainder(dividingBy: 360)) <= sector.halfWidth ? cardinal : nominal
     }
 }
 
@@ -128,7 +135,8 @@ public struct RadialState: Hashable, Sendable {
         let travel = CGVector(dx: accumulatedDelta.dx + step.dx, dy: accumulatedDelta.dy + step.dy)
         let length = Double(hypot(travel.dx, travel.dy))
         let distance = min(length, max(0, limit))
-        let displacement = distance < length ? CGVector(dx: travel.dx * distance / length, dy: travel.dy * distance / length) : travel
+        let fraction = distance < length ? distance / length : 1
+        let displacement = CGVector(dx: travel.dx * fraction, dy: travel.dy * fraction)
         let angle = Self.degrees(of: displacement)
         let turn = lastAngleDegrees.map { last in (angle - last).remainder(dividingBy: 360) } ?? 0
         let ring = Int(exactly: (max(0, distance - metrics.innerRadius) / metrics.ringStepWidth).rounded(.towardZero)) ?? ringIndex
@@ -140,7 +148,7 @@ public struct RadialState: Hashable, Sendable {
             case (..<metrics.commitRadius, nil, _): .center
             case (..<metrics.commitRadius, _?, _): .resumeCurrent
             case (_, _?, false) where ring < maxVisitedRing && !crossed: .resumeCurrent
-            case (_, _, _): .slot(index: slotIndex(at: angle, metrics: metrics), ring: ring)
+            case (_, _, _): .slot(index: metrics.slot(at: angle, count: slotCount), ring: ring)
             }
         var next = self
         next.hasMoved = hasMoved || step != .zero
@@ -164,7 +172,7 @@ public struct RadialState: Hashable, Sendable {
         next.hasMoved = hasMoved || delta != .zero
         (next.lastAngleDegrees, next.currentSlot, next.cancelled, next.accumulatedDelta) =
             Double(hypot(delta.dx, delta.dy)) >= metrics.swipeStepThreshold
-            ? (angle, slotIndex(at: angle, metrics: metrics), false, delta) : (lastAngleDegrees, currentSlot, cancelled, accumulatedDelta)
+            ? (angle, metrics.slot(at: angle, count: slotCount), false, delta) : (lastAngleDegrees, currentSlot, cancelled, accumulatedDelta)
         return next
     }
 
@@ -200,12 +208,12 @@ public struct RadialState: Hashable, Sendable {
         among roots: [(id: ID, center: CGPoint)], children: [(id: ID, center: CGPoint)], of folder: ID?, within reach: CGFloat, rootPreference: CGFloat, metrics: RadialMetrics
     ) -> ID? {
         let pointer = virtualPointer
-        let admitted = hypot(accumulatedDelta.dx, accumulatedDelta.dy) >= metrics.deadzoneRadius ? reach : -1
+        let active = hypot(accumulatedDelta.dx, accumulatedDelta.dy) >= metrics.deadzoneRadius
         func closest(in entries: [(id: ID, center: CGPoint)]) -> (id: ID, center: CGPoint, distance: CGFloat)? {
-            entries.lazy.map { entry in (entry.id, entry.center, hypot(entry.center.x - pointer.x, entry.center.y - pointer.y)) }.filter { $0.2 <= admitted }.min { first, second in first.2 < second.2
-            }
+            let candidates = entries.lazy.map { entry in (id: entry.id, center: entry.center, distance: hypot(entry.center.x - pointer.x, entry.center.y - pointer.y)) }
+            return candidates.filter { $0.distance <= reach }.min { first, next in first.distance < next.distance }
         }
-        return switch (closest(in: roots), closest(in: children)) {
+        return switch (closest(in: active ? roots : []), closest(in: active ? children : [])) {
         case (let root?, let child?) where root.id != folder && root.distance <= rootPreference * hypot(root.center.x - child.center.x, root.center.y - child.center.y): root.id
         case (_, let child?): child.id
         case (let root?, nil): root.id
@@ -231,14 +239,5 @@ public struct RadialState: Hashable, Sendable {
         (state.lastAngleDegrees, state.unwrappedAngleDegrees) = (angle, angle ?? unwrappedAngleDegrees)
         (state.currentSlot, state.ringIndex, state.maxVisitedRing, state.cancelled) = (slot, ring, reach, false)
         return state
-    }
-
-    private func slotIndex(at degrees: Double, metrics: RadialMetrics) -> Int {
-        let width = 360 / Double(slotCount)
-        let nominal = (degrees + width / 2).truncatingRemainder(dividingBy: 360) / width
-        let index = (Int(exactly: nominal.rounded(.towardZero)) ?? 0) % slotCount
-        let cardinal = (Int(exactly: (degrees / 90).rounded()) ?? 0) % 4 * (slotCount / 4)
-        let sector = metrics.sector(at: cardinal, count: slotCount)
-        return metrics.cardinalBiasDegrees > 0 && slotCount.isMultiple(of: 4) && abs((degrees - sector.angle).remainder(dividingBy: 360)) <= sector.halfWidth ? cardinal : index
     }
 }

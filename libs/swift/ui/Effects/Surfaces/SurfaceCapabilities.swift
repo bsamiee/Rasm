@@ -7,6 +7,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,7 +53,7 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     public var supportsExtendedDynamicRange: Bool { potentialHeadroom > 1 }
 
     public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false, toneMapping: MetalSurfaceConfiguration.ToneMapping = .off) -> PixelContract {
-        let extended = requested.dynamicRange.isExtended && supportsExtendedDynamicRange
+        let extended = requested.dynamicRange.effectiveHeadroom > 1 && supportsExtendedDynamicRange
         let peak = extended ? min(requested.dynamicRange.effectiveHeadroom, potentialHeadroom) : 1
         let range: DynamicRangeMode = extended ? .edr(headroom: peak) : .sdr
         let space = requested.drawableColorSpace
@@ -61,7 +62,7 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
         let (storage, tag): (MTLPixelFormat, PixelColorSpace) =
             switch format {
             case .rgba16Float where requested.dynamicRange.isExtended && !extended && isOpaque && toneMapping == .off: (.bgr10a2Unorm, requested.prefersDisplayP3 ? .displayP3 : .sRGB)
-            case .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr, .bgra10_xr_srgb: format.xrPixels(peak: peak, space: space, linear: linear, isOpaque: isOpaque)
+            case .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr, .bgra10_xr_srgb: format.layout.xrPixels(peak: peak, space: space, linear: linear, isOpaque: isOpaque)
             case .bgra8Unorm_srgb where !extended && linear: (.bgra8Unorm, space)
             case .bgra8Unorm, .bgra8Unorm_srgb, .rgb10a2Unorm, .bgr10a2Unorm: extended ? (.rgba16Float, space.linear) : (format, space)
             default: (.rgba16Float, extended ? space.linear : space)
@@ -70,11 +71,8 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     }
 
     public func preferredDynamicRange(for requested: PixelContract, preference: CALayer.DynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> CALayer.DynamicRange {
-        switch (requested.dynamicRange.isExtended && supportsExtendedDynamicRange && budget.permitsShaders, preference) {
-        case (false, _): .standard
-        case (true, let explicit?): explicit
-        case (true, nil): budget.sampleScale < 1.0 || !isFocused ? .constrainedHigh : .high
-        }
+        let extended = requested.dynamicRange.effectiveHeadroom > 1 && supportsExtendedDynamicRange && budget.permitsShaders
+        return extended ? preference ?? (budget.sampleScale < 1 || !isFocused ? .constrainedHigh : .high) : .standard
     }
 
     public func resolvedHeadroom(for requested: PixelContract, dynamicRange: CALayer.DynamicRange, usesReferenceHeadroom: Bool = true) -> CGFloat {
@@ -89,7 +87,7 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
         let requested = configuration.pixels
-        let pixels = resolvedPixels(for: requested, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
+        let pixels = resolvedColor(configuration).pixels
         let standard = requested.dynamicRange.isExtended && !pixels.dynamicRange.isExtended
         let substitution: SurfaceFallback? =
             switch requested.drawablePixelFormat {
@@ -104,29 +102,37 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     }
 
     func resolved(_ configuration: MetalSurfaceConfiguration, budget: EffectBudget, isFocused: Bool, enlarges: Bool) -> MetalSurfaceConfiguration {
+        var shown = configuration
+        shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
+        shown.upscaling = enlarges ? configuration.upscaling : .compositor
+        shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
+        return resolvedColor(shown)
+    }
+
+    private func resolvedColor(_ configuration: MetalSurfaceConfiguration) -> MetalSurfaceConfiguration {
         configuration.with { shown in
-            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
-            shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
-            shown.usesReferenceHeadroom = configuration.usesReferenceHeadroom && referenceHeadroom > 0
-            shown.toneMapping = shown.dynamicRangePreference == .standard || shown.usesReferenceHeadroom || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
-            shown.upscaling = enlarges ? configuration.upscaling : .compositor
-            shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
+            let standard = shown.dynamicRangePreference == .standard || !supportsExtendedDynamicRange || shown.pixels.dynamicRange.effectiveHeadroom <= 1
+            shown.usesReferenceHeadroom = !standard && configuration.usesReferenceHeadroom && referenceHeadroom > 0
+            shown.toneMapping = standard || shown.usesReferenceHeadroom || !CAEDRMetadata.isAvailable ? .off : configuration.toneMapping
+            var display = self
+            display.potentialHeadroom = standard ? 1 : potentialHeadroom
+            shown.pixels = display.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque, toneMapping: shown.toneMapping)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLPixelFormat {
+extension imaging_pixel_layout {
     fileprivate func xrPixels(peak: Float, space: PixelColorSpace, linear: Bool, isOpaque: Bool) -> (MTLPixelFormat, PixelColorSpace) {
-        let encoded = appliesSRGBTransfer && !linear && space.linear == .extendedLinearSRGB
+        let encoded = srgb && !linear && space.linear == .extendedLinearSRGB
         let ceiling = (1023.0 - 384) / 510
         let limit = encoded ? Gamut.sRGB.decode(SIMD3(repeating: ceiling)).x : ceiling
-        let opaque = isOpaque && !hasAlpha
+        let needsAlpha = !isOpaque || has_alpha
         return switch (Double(peak) <= limit, encoded) {
         case (false, _): (.rgba16Float, space.linear)
-        case (true, true): (opaque ? .bgr10_xr_srgb : .bgra10_xr_srgb, .extendedSRGB)
-        case (true, false): (opaque ? .bgr10_xr : .bgra10_xr, space.linear)
+        case (true, true): (needsAlpha ? .bgra10_xr_srgb : .bgr10_xr_srgb, .extendedSRGB)
+        case (true, false): (needsAlpha ? .bgra10_xr : .bgr10_xr, space.linear)
         }
     }
 }

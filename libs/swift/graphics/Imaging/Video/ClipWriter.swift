@@ -1,5 +1,4 @@
 internal import AVFoundation
-internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
@@ -13,6 +12,7 @@ internal import Host
 public import Rendering
 public import SchedulingLayout
 internal import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,29 +25,33 @@ private protocol PictureReceiver {
 
 private actor ClipWriter {
     nonisolated let ending = Deferred<Void, RenderingError>()
-    nonisolated let bytesPerGroup: Int
+    private(set) var bytesPerGroup: Int
     private nonisolated let format: ClipEncoding.Format
-    private nonisolated let queue: ImagingQueue
-    private nonisolated let memory: PixelBudget
-    private nonisolated let pool: CVMutablePixelBuffer.Pool
+    private let memory: PixelBudget
+    private let pool: CVMutablePixelBuffer.Pool
     private let writer: AVAssetWriter
     private let pictures: any PictureReceiver
     private let sound: (samples: ClipSamples, receiver: AVAssetWriterInput.SampleBufferReceiver)?
     private var finishing = false
     private var levels: SIMD2<Float>?
 
-    init(_ format: ClipEncoding.Format, to file: URL, over timeline: ImageTimeline, sounds: [ClipSound], by queue: ImagingQueue, within memory: PixelBudget) async throws(RenderingError) {
+    init(_ format: ClipEncoding.Format, to file: URL, over timeline: ImageTimeline, sounds: [ClipSound], within memory: PixelBudget, drawing slot: Int) async throws(RenderingError) {
+        try RenderingError.checkCancellation()
         let encoding = format.encoding
+        var buffers = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: encoding.pixelFormat), size: format.size, compatibility: .metalTexture, attachments: format.tags)
+        buffers.backing = .ioSurface
+        let count = Int128(encoding.eyes.count)
+        let minimum = buffers.estimatedBytes * count
+        try RenderingError.require(minimum <= memory.bytes - slot, .capacity(Int(clamping: Int128(slot) + minimum), limit: memory.bytes))
         let settings = try format.settings(over: timeline)
         let mix = try await ClipSound.mix(sounds, over: timeline, in: file.deletingLastPathComponent())
+        try RenderingError.checkCancellation()
         let writer = try RenderingError.bridging(as: RenderingError.unwritten) { try AVAssetWriter(outputURL: file, fileType: format.file) }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         (input.mediaTimeScale, writer.movieTimeScale) = (ImageTimeline.ticksPerSecond, ImageTimeline.ticksPerSecond)
         try RenderingError.require(
             writer.canApply(outputSettings: settings, forMediaType: .video) && writer.canAdd(input), .unfit, at: "codec",
             stating: "A \(file.pathExtension) file holds no \(encoding.codec) with these settings")
-        var buffers = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: encoding.pixelFormat), size: format.size, compatibility: .metalTexture)
-        buffers.backing = .ioSurface
         let pictures: any PictureReceiver =
             switch encoding.stereo {
             case nil: writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: buffers)
@@ -60,14 +64,13 @@ private actor ClipWriter {
                 writer.canApply(outputSettings: hearing, forMediaType: .audio) && writer.canAdd(input), .unfit, at: "sound", stating: "A \(file.pathExtension) file holds no sound with these settings")
             return (mix, writer.inputReceiver(for: input))
         }
-        let (pool, bytes, sound) = try RenderingError.bridging(as: RenderingError.unwritten) {
+        let (pool, sound) = try RenderingError.bridging(as: RenderingError.unwritten) {
             try writer.start()
             do {
                 let pool = try RenderingError.require(pictures.pixelBufferPool, or: .unwritten(writer.error as NSError?))
-                let bytes = try pool.makeMutablePixelBuffer().planeProperties.byteCount
                 try RenderingError.checkCancellation()
                 let sound = try audio.map { mix, receiver in (try mix.samples(until: timeline.shown(timeline.count)), receiver) }
-                return (pool, bytes, sound)
+                return (pool, sound)
             } catch {
                 writer.cancelWriting()
                 throw error
@@ -75,74 +78,84 @@ private actor ClipWriter {
         }
         writer.startSession(atSourceTime: .zero)
         self.sound = sound
-        (self.format, self.queue, self.memory, self.pool, self.writer, self.pictures) = (format, queue, memory, pool, writer, pictures)
-        let coded = CMVideoDimensions(width: Int32(format.size.width), height: Int32(format.size.height))
-        bytesPerGroup = max(Int(clamping: bytes * Int128(encoding.eyes.count)), encoding.decodedBytes(at: coded))
+        (self.format, self.memory, self.pool, self.writer, self.pictures) = (format, memory, pool, writer, pictures)
+        bytesPerGroup = Int(clamping: max(minimum, pool.pixelBufferAttributes.estimatedBytes * count))
     }
 
-    // --- [SAMPLES]
+    // --- [SAMPLES] ---------------------------------------------------------------------
 
     func append(_ frames: [ImageFrame], within remaining: Int) async throws(RenderingError) {
         let eyes = format.encoding.eyes
-        let isGroup = frames.count == eyes.count && Set(frames.map(\.eye)) == Set(eyes) && frames.allSatisfy { frame in frame.index == frames[0].index && frame.timeline == frames[0].timeline }
+        let isGroup = frames.elementsEqual(eyes) { frame, eye in frame.eye == eye && frame.index == frames[0].index && frame.timeline == frames[0].timeline }
         try RenderingError.require(isGroup, .parameters)
         try ending.requireWriting()
-        let (views, grant) = try await converted(frames, within: remaining)
-        defer { extendLifetime(grant) }
-        try ending.requireWriting()
-        try await answering { try await pictures.append(views, at: frames[0].timeline.shown(frames[0].index)) }
-        levels = views.compactMap(\.levels).reduce(levels) { brightest, levels in pointwiseMax(brightest ?? levels, levels) }
+        while let needed = try await append(frames, reserving: bytesPerGroup, within: remaining) { bytesPerGroup = needed }
     }
 
-    private func converted(_ frames: [ImageFrame], within remaining: Int) async throws(RenderingError) -> ([CodedView], Reservation) {
-        func group(charging bytes: Int) async throws(RenderingError) -> ([CodedView], Reservation) {
-            let grant = try await memory.reserve(bytes)
+    private func append(_ frames: [ImageFrame], reserving estimate: Int, within remaining: Int) async throws(RenderingError) -> Int? {
+        let grant = try await memory.reserve(estimate)
+        var buffers = UniqueArray<CVMutablePixelBuffer>()
+        let perView = Int128(estimate / frames.count)
+        let total = try frames.indices.folded(from: Int128.zero) { total, index throws(RenderingError) in
             try ending.requireWriting()
-            let views = try await frames.concurrentMap { [self] frame async throws(RenderingError) in try await coded(frame, within: bytes / frames.count, holding: grant) }
-            return (views, grant)
+            let buffer = try RenderingError.bridging(as: RenderingError.renderFailed) { try pool.makeMutablePixelBuffer() }
+            let bytes = buffer.allocatedBytes
+            let needed = total + bytes + Int128(frames.count - index - 1) * perView
+            try RenderingError.require(needed <= remaining, .capacity(Int(clamping: needed), limit: remaining))
+            buffers.append(buffer)
+            return total + bytes
         }
-        do throws(RenderingError) { return try await group(charging: bytesPerGroup) } catch .unmet(.capacity(let required, let allowed))
-            where allowed == bytesPerGroup / frames.count && required > allowed
-        {
-            let bytes = Int(clamping: Int128(required) * Int128(frames.count))
-            try RenderingError.require(bytes <= remaining, .capacity(bytes, limit: remaining))
-            return try await group(charging: bytes)
+        let extra = Int(total) - estimate
+        let adjustment = extra > 0 ? memory.reserveIfAvailable(extra) : nil
+        switch (extra, adjustment) {
+        case (1..., nil): return Int(total)
+        default: bytesPerGroup = max(estimate, Int(total))
         }
-    }
-
-    private nonisolated func coded(_ frame: ImageFrame, within bytes: Int, holding grant: Reservation) async throws(RenderingError) -> CodedView {
-        let picture = try queue.picture(rendered: frame.texture).image()
-        let mapped = try format.encoding.highlights.map { mapping throws(RenderingError) in try queue.colorContract.mapHighlights(picture, using: mapping) } ?? picture
+        let targets = Mutex(consume buffers)
+        defer { extendLifetime((grant, adjustment)) }
         let area = CGRect(origin: .zero, size: CGSize(format.size))
-        let image = mapped.placed(in: area, fit: .stretched)
         let alpha: CIRenderDestinationAlphaMode =
             switch format.encoding.alpha {
             case .premultiplied: .premultiplied
             case .straight: .unpremultiplied
             case .opaque: .none
             }
-        return try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { [format, pool, context = queue.ciContext] () throws(RenderingError) -> CodedView in
-            defer { extendLifetime(grant) }
-            return try RenderingError.bridging(as: RenderingError.renderFailed) {
-                var buffer = try pool.makeMutablePixelBuffer()
-                let actual = Int(clamping: buffer.planeProperties.byteCount)
-                try RenderingError.require(actual <= bytes, .capacity(actual, limit: bytes))
+        let views = try await frames.concurrentMap { [format, ending] frame async throws(RenderingError) in
+            try await ImageResources.bitmaps.run(on: .global(qos: .userInitiated)) { () throws(RenderingError) -> CodedView in
+                defer { extendLifetime((grant, adjustment)) }
+                try ending.requireWriting()
+                let queue = frame.queue
+                let context = queue.ciContext
+                let picture = try queue.picture(rendered: frame.texture).image()
+                let mapped = try format.encoding.highlights.map { mapping throws(RenderingError) in try queue.colorContract.mapHighlights(picture, using: mapping) } ?? picture
+                let image = mapped.placed(in: area, fit: .stretched)
+                var buffer = try RenderingError.require(targets.withLock { available in available.popLast() }, or: .unmet(.parameters))
                 buffer.attachments.removeAll()
                 buffer.attachments.update(from: format.tags)
-                let levels = try buffer.withUnsafeBuffer { pixels -> SIMD2<Float>? in
-                    let destination = CIRenderDestination(pixelBuffer: pixels)
-                    (destination.isFlipped, destination.alphaMode, destination.isDithered) = (true, alpha, !format.encoding.codec.isDeep)
-                    _ = try context.startTask(toRender: image, from: area, to: destination, at: .zero).waitUntilCompleted()
-                    return try (format.range.isMeasured ? pixels : nil).map { pixels throws(RenderingError) in
-                        context.calculateHDRStats(for: pixels)
-                        let picture = CIImage(cvPixelBuffer: pixels)
-                        try RenderingError.require(picture.contentHeadroom >= 1, .renderFailed(nil))
-                        return SIMD2(picture.contentHeadroom, picture.contentAverageLightLevel) * referenceWhite
+                let levels = try RenderingError.bridging(as: RenderingError.renderFailed) {
+                    try buffer.withUnsafeBuffer { pixels -> SIMD2<Float>? in
+                        let destination = CIRenderDestination(pixelBuffer: pixels)
+                        (destination.isFlipped, destination.alphaMode, destination.isDithered) = (true, alpha, !format.encoding.codec.isDeep)
+                        _ = try context.startTask(toRender: image, from: area, to: destination, at: .zero).waitUntilCompleted()
+                        try ending.requireWriting()
+                        switch format.range {
+                        case let range where range.isMeasured:
+                            context.calculateHDRStats(for: pixels)
+                            let measured = CIImage(cvPixelBuffer: pixels)
+                            let light = SIMD2(measured.contentHeadroom, measured.contentAverageLightLevel)
+                            try RenderingError.require(light.x >= 1 && light.x.isFinite && light.y >= 0 && light.y.isFinite, .renderFailed(nil))
+                            return light * referenceWhite
+                        default: return nil
+                        }
                     }
                 }
-                return CodedView(eye: frame.eye, pixels: CVReadOnlyPixelBuffer(buffer), levels: levels)
+                return CodedView(pixels: CVReadOnlyPixelBuffer(buffer), levels: levels)
             }
         }
+        try ending.requireWriting()
+        try await answering { try await pictures.append(views, at: frames[0].timeline.shown(frames[0].index)) }
+        levels = views.lazy.compactMap(\.levels).reduce(levels) { brightest, levels in pointwiseMax(brightest ?? levels, levels) }
+        return nil
     }
 
     func play() async {
@@ -166,7 +179,7 @@ private actor ClipWriter {
         try ending.requireWriting()
     }
 
-    // --- [ENDING]
+    // --- [ENDING] ----------------------------------------------------------------------
 
     func close(after drawn: Result<Void, RenderingError>) {
         switch drawn {
@@ -215,6 +228,7 @@ private actor ClipWriter {
                     track.replaceFormatDescription(description, with: try CMFormatDescription(videoCodecType: type, width: Int(size.width), height: Int(size.height), extensions: stated))
                 }
             }
+            try ending.requireWriting()
             try movie.writeHeader(to: url, fileType: type, options: .addMovieHeaderToDestination)
             let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
             let kept = try await tracks.async.allSatisfy { track in
@@ -228,7 +242,6 @@ private actor ClipWriter {
 }
 
 private struct CodedView: Sendable {
-    let eye: ImageFrame.Eye?
     let pixels: CVReadOnlyPixelBuffer
     let levels: SIMD2<Float>?
 }
@@ -236,15 +249,13 @@ private struct CodedView: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AVAssetWriterInput.PixelBufferReceiver: PictureReceiver {
-    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
-        try await views.async.forEach { view async throws(any Error) in try await append(view.pixels, with: time) }
-    }
+    fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) { try await append(views[0].pixels, with: time) }
 }
 
 extension AVAssetWriterInput.TaggedPixelBufferGroupReceiver: PictureReceiver {
     fileprivate func append(_ views: [CodedView], at time: CMTime) async throws(any Error) {
-        let eyes = views.compactMap { view in
-            view.eye.map { eye in CMTaggedDynamicBuffer(tags: [.videoLayerID(Int64(eye.rawValue)), .stereoView(eye == .left ? .leftEye : .rightEye)], content: view.pixels) }
+        let eyes = zip(ImageFrame.Eye.allCases, views).map { eye, view in
+            CMTaggedDynamicBuffer(tags: [.videoLayerID(Int64(eye.rawValue)), .stereoView(eye == .left ? .leftEye : .rightEye)], content: view.pixels)
         }
         try await append(eyes, with: time)
     }
@@ -258,15 +269,16 @@ extension ImagingQueue {
     ) async throws(RenderingError) {
         try timeline.requireWritable()
         let format = try encoding.format(of: url, width: width, height: height, in: colorContract.covering(headroom: headroom))
+        let slot = try memory.admit(width: width, height: height, bytesPerPixel: colorContract.workingLayout.bytesPerPixel * encoding.eyes.count)
         try await ProcessInfo.processInfo.withActivity(options: .userInitiated, reason: url.lastPathComponent) { () async throws(RenderingError) in
             try await writeFile(at: url) { file async throws(RenderingError) in
-                let writer = try await ClipWriter(format, to: file, over: timeline, sounds: sounds, by: self, within: memory)
+                let writer = try await ClipWriter(format, to: file, over: timeline, sounds: sounds, within: memory, drawing: slot)
                 async let watching: Void = writer.watch()
                 let result = await Result { () async throws(RenderingError) in
                     async let played: Void = writer.play()
                     let drawn = await Result { () async throws(RenderingError) in
                         try await write(
-                            timeline, width: width, height: height, eyes: encoding.eyes, converting: writer.bytesPerGroup, within: memory, pace: pace, progress: progress, ending: writer.ending,
+                            timeline, width: width, height: height, eyes: encoding.eyes, converting: await writer.bytesPerGroup, within: memory, pace: pace, progress: progress, ending: writer.ending,
                             draw: draw
                         ) { frames, remaining async throws(RenderingError) in try await writer.append(frames, within: remaining) }
                     }

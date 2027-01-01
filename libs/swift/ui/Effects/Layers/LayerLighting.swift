@@ -90,7 +90,7 @@ internal import simd
     public var color: EffectColor = .white
     public var focus: Float = 0
 
-    var drivers: EffectDriver { position?.drivers ?? [] }
+    var drivers: EffectDriver { intensity > 0 ? position?.drivers ?? [] : [] }
 
     fileprivate var position: LayerPosition? {
         switch placement {
@@ -224,13 +224,16 @@ extension LayerLamp: SharedPart {
             room: LayerRoom(sky: .light(SIMD4(room, 1)), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
     }
 
-    func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
+    func records(in frame: EffectFrame, over stage: CGSize? = nil, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light], excess: RenderingError.Refusal?) {
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
-        let lit: [shading_light] = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps) + 1).map { lamp in lamp.record(in: scene).lamp }
+        let active = lamps.lazy.filter { lamp in lamp.intensity > 0 }
+        let limit = Int(effect_layer_most_lamps)
+        let excess = lamps.count > limit ? RenderingError.Refusal.count(active.count, within: 0...limit, at: "lighting.lamps") : nil
+        let lit: [shading_light] = excess == nil ? active.map { lamp in lamp.record(in: scene).lamp } : []
         let light = effect_layer_light(
             room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unitClamped, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
             lamps: 0)
-        return (light, lit)
+        return (light, lit, excess)
     }
 
     fileprivate func lamp(nearest point: CGPoint, within reach: CGFloat, in size: CGSize) -> Int? {
@@ -248,7 +251,8 @@ extension LayerLighting: Codable {
         let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
         let listed: [JSONValue]? = try stated.decodeIfPresent([JSONValue].self, forKey: .lamps)
         self.init()
-        lamps = try listed?.map { lamp throws(RenderingError) -> LayerLamp in try parts.part(lamp) } ?? lamps
+        let path = DesignParts.path(for: decoder.codingPath + [CodingKeys.lamps])
+        lamps = try listed?.enumerated().map { index, lamp throws(RenderingError) -> LayerLamp in try parts.part(lamp, at: "\(path)[\(index)]") } ?? lamps
         room = try stated.decode(forKey: .room, default: room)
         white = try stated.decode(forKey: .white, default: white)
     }
@@ -292,7 +296,10 @@ private struct SurfaceLighting: ViewModifier {
                     return started.lamp.flatMap { index, last in lighting.lamps.indices.contains(index) && lighting.lamps[index] == last ? (index: index, last: last.moved { _ in place }) : nil }
                 }
                 grab = transition.phase == .active ? Grab(lamp: next) : nil
-                next.map { index, lamp in lighting.lamps[index] = lamp }
+                switch next {
+                case (let index, let lamp)?: lighting.lamps[index] = lamp
+                case nil: break
+                }
             })
     }
 }

@@ -139,9 +139,7 @@ extension InterfaceQuery {
 extension InterfaceQuery.Match {
     fileprivate func bindReferences(_ references: [Element: ElementReference], inspecting node: Hierarchy<Element>.Node) -> InterfaceQuery.Inspection.Result.Node? {
         references[target].map { reference in
-            let origin = attributes.first { $0.name == .position }?.observation.value?.geometry.point
-            let size = attributes.first { $0.name == .size }?.observation.value?.geometry.size
-            let frame = origin.flatMap { point in size.map { CGRect(origin: point, size: $0) } }.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+            let frame = node.snapshot.frame.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
             let (values, edges) = attributes.partitioned { node.relationships.contains($0.name) }
             let match = InterfaceQuery.Results.Match(reference: reference, attributes: values.map { $0.bind(references) }, metadata: metadata)
             return .init(

@@ -1,5 +1,5 @@
 internal import Algorithms
-@unsafe @preconcurrency public import CoreGraphics
+public import CoreGraphics
 internal import CoreText
 internal import Desktop
 internal import Encoding
@@ -64,7 +64,7 @@ extension CGImage {
 
     func annotated(with annotations: [Capture.Annotation], in area: CGRect, windows: [CGWindowID] = [], style: Capture.AnnotationStyle = .standard) throws(AutomationError) -> CGImage {
         let shown = annotations.isEmpty ? [] : Set(windows)
-        let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.window.map(shown.contains) != false && annotation.frame.intersects(area) } : []
+        let meeting = area.isFiniteNonEmpty ? annotations.filter { $0.window.map(shown.contains) != false && $0.frame.intersection(area).isFiniteNonEmpty } : []
         return try meeting.isEmpty ? self : marked(with: meeting, in: area, style: style)
     }
 
@@ -83,12 +83,12 @@ extension CGImage {
             let size = CGSize(width: bounds.width + 2 * padding, height: bounds.height)
             let frame = annotation.frame
             let corner = CGPoint(x: min(max(frame.minX, area.minX), area.maxX - size.width), y: min(max(frame.minY, area.minY), area.maxY - size.height))
-            func isFree(_ spot: CGRect) -> Bool { area.contains(spot) && placed.allSatisfy { !spot.intersects($0.box) } }
+            func isFree(_ spot: CGRect) -> Bool { area.contains(spot) && !placed.contains { spot.intersection($0.box).isFiniteNonEmpty } }
             let beside = [
                 CGPoint(x: frame.minX, y: frame.minY - size.height), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX - size.width, y: frame.minY)
             ]
             let adjoining = beside.lazy.map { origin in CGRect(origin: origin, size: size) }.first { spot in
-                isFree(spot) && frames.allSatisfy { other in other.contains(frame) || !spot.intersects(other) }
+                isFree(spot) && !frames.contains { other in !other.contains(frame) && spot.intersection(other).isFiniteNonEmpty }
             }
             let clamped = CGRect(origin: corner, size: size)
             func fallback() -> CGRect {
@@ -98,10 +98,7 @@ extension CGImage {
             let box = adjoining ?? (isFree(clamped) ? clamped : fallback())
             placed.append((box: box, line: line, position: CGPoint(x: box.minX + padding, y: box.minY + bounds.maxY)))
         }
-        let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
-        let context = try AutomationError.require(
-            space.flatMap { space in unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
-            }, or: .absent)
+        let context = try AutomationError.require(CGContext(width: width, height: height), or: .absent)
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
         context.setLineWidth(style.lineWidth * point)

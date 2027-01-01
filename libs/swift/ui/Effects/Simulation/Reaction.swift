@@ -120,7 +120,8 @@ public import SimulationLayout
     private func begins(at step: SimulationStep, every seconds: Double) -> Bool {
         let (from, period) = (step.time - step.seconds, Double(parameters.period))
         func falls(_ start: Double) -> Bool { start > from && start <= step.time }
-        return step.index == 0 || starts.contains { start in falls(start) || falls(start + seconds) } || (period > 0 && (step.time / period).rounded(.down) > (from / period).rounded(.down))
+        return step.index == 0 || starts.contains { start in falls(start) || falls(start + seconds) }
+            || (period > 0 && EffectClock.periods(through: step.time, every: period) > EffectClock.periods(through: from, every: period))
     }
 
     private func scattered(over grid: SimulationSpace.Grid) -> Field {

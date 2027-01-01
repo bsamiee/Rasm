@@ -34,23 +34,27 @@ internal import simd
             _ styles: [LayerStyle], in size: CGSize, along outline: some InsettableShape, over region: CGRect, context: EffectContext, frameRate: ClosedRange<Float>? = nil,
             activity: RenderActivity = .active, sampling: Sampling = .init()
         ) {
+            let moves = !activity.isPaused && !context.reduceHighlightingEffects && styles.contains { style in style.drivers.contains(.clock) }
             let rate: CAFrameRateRange? =
                 switch frameRate {
-                case let range? where !activity.isPaused && !context.reduceHighlightingEffects && range.upperBound.isFinite && range.upperBound > 0:
+                case let range? where moves && range.upperBound.isFinite && range.upperBound > 0:
                     CAFrameRateRange(minimum: max(0, range.lowerBound), maximum: range.upperBound, preferred: range.upperBound).limited(
                         to: activity.effectiveHz.map { hz in Float(hz) } ?? range.upperBound)
                 case .some, nil: nil
                 }
             let rows = styles.lowered(in: rate == nil ? context : context.still)
-            let transform = outline.layoutDirectionBehavior.transform(in: region, for: context.isRTL ? .rightToLeft : .leftToRight)
-            let drawn =
-                rows.refusals.isEmpty
-                ? zip(styles, rows.styles).compactMap { style, row in
-                    RegionStrand(style, row, of: rows, over: region, in: size, sampling: sampling) { inset in outline.inset(by: inset).path(in: region).applying(transform) }
-                } : []
-            (self.size, self.region, scale, self.frameRate) = (size, region, 1 / context.pixelLength, rate)
-            switch drawn.count {
-            case styles.count: strands = drawn
+            let scale = 1 / context.pixelLength
+            switch (rows.failures.first, rows.limits.first) {
+            case (nil, nil) where region.isFiniteNonEmpty && size.isPositiveFinite && scale.isFinite && scale > 0:
+                let transform = outline.layoutDirectionBehavior.transform(in: region, for: context.isRTL ? .rightToLeft : .leftToRight)
+                let visible = zip(styles, rows.styles).filter { _, row in row.color.w > 0 }
+                let drawn = visible.compactMap { style, row in
+                    RegionStrand(style, row, of: rows, over: region, in: size, context: context, sampling: sampling) { inset in outline.inset(by: inset).path(in: region).applying(transform) }
+                }
+                switch drawn.count {
+                case visible.count: (self.size, self.region, self.scale, self.frameRate, strands) = (size, region, scale, rate, drawn)
+                default: return nil
+                }
             default: return nil
             }
         }
@@ -64,14 +68,24 @@ internal import simd
     public init() { layer.isGeometryFlipped = true }
 
     public func show(_ drawing: Drawing?) {
-        switch drawing {
-        case shown: break
-        default:
-            shown = drawing
+        switch (shown, drawing) {
+        case (nil, nil): break
+        case (.some, nil):
+            CATransaction.withoutActions { layer.sublayers = nil }
+            shown = nil
+        case (let previous, let drawing?) where previous != drawing:
             CATransaction.withoutActions {
                 let epoch = layer.convertTime(Self.epoch, from: nil)
-                layer.sublayers = drawing.map { drawing in drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) } }
+                let sameGeometry = previous?.size == drawing.size && previous?.scale == drawing.scale && previous?.region == drawing.region
+                var held = sameGeometry ? Array(zip(previous?.strands ?? [], layer.sublayers ?? [])) : []
+                layer.sublayers = drawing.strands.map { strand in
+                    let sameRate = strand.cyclesPerSecond == 0 || previous?.frameRate == drawing.frameRate
+                    let index = sameRate ? held.firstIndex { item in item.0 == strand } : nil
+                    return index.map { held.remove(at: $0).1 } ?? strand.layer(of: drawing, since: epoch)
+                }
             }
+            shown = drawing
+        case (_, .some): break
         }
     }
 }
@@ -91,7 +105,8 @@ private struct RegionStrand: Equatable, Sendable {
     let ink: [SIMD4<Float>]
     let gamut: Gamut
 
-    init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, over region: CGRect, in size: CGSize, sampling: RegionLineLayer.Sampling, path: (CGFloat) -> Path) {
+    init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, over region: CGRect, in size: CGSize, context: EffectContext, sampling: RegionLineLayer.Sampling, path: (CGFloat) -> Path)
+    {
         let isPlain = row.side == .over && row.ink == .even && row.offset == .zero && row.spread == 0 && row.noise == 0 && style.curve.isEmpty && style.mode == .normal
         let drawn = row.line > 0 ? rows.lines[Int(row.line) - 1] : nil
         let samples = style.line?.samplesPerCycle ?? 0
@@ -99,7 +114,8 @@ private struct RegionStrand: Equatable, Sendable {
         case (let line?, let stated?, let course?) where isPlain:
             let own = rows.colors.dropFirst(Int(line.first_color)).prefix(Int(line.color_count))
             self.path = path(-CGFloat(line.place + line.side * line.width.y / 2))
-            (self.line, cyclesPerSecond, self.course, gamut) = (line, stated.cyclesPerSecond, course, own.isEmpty ? .sRGB : .displayP3)
+            (self.line, self.course, gamut) = (line.with { $0.first_color = 0 }, course, own.isEmpty ? .sRGB : .displayP3)
+            cyclesPerSecond = style.drivers.contains(.clock) ? context.paced(stated.cyclesPerSecond) : 0
             self.samples = samples
             ink = own.isEmpty ? [row.color * SIMD4(SIMD3(repeating: row.color.w), 1)] : own.map { color in color.premultiplied(in: .extendedLinearDisplayP3) }
         default: return nil
@@ -127,7 +143,7 @@ private struct RegionStrand: Equatable, Sendable {
         }
         let mask = CALayer(framed: bounds, scale: scale)
         mask.sublayers = glow + [stroke(in: bounds, scale: scale)]
-        (mask.shouldRasterize, mask.rasterizationScale) = (true, scale)
+        (mask.shouldRasterize, mask.rasterizationScale) = (!glow.isEmpty, scale)
         return mask
     }
 
@@ -145,11 +161,13 @@ private struct RegionStrand: Equatable, Sendable {
         let start = wave.drift * line.phase - wave.offset
         let rate = cyclesPerSecond != 0 && cyclesPerSecond.isFinite && wave.drift != 0 ? drawing.frameRate : nil
         func play(on layer: CALayer, _ make: () -> CAPropertyAnimation) {
-            rate.map { rate in
+            switch rate {
+            case let rate?:
                 let motion = make()
                 (motion.duration, motion.repeatCount, motion.beginTime, motion.isRemovedOnCompletion) = (1 / abs(cyclesPerSecond), .infinity, epoch, false)
                 motion.preferredFrameRateRange = rate
                 layer.add(motion, forKey: motion.keyPath)
+            case nil: break
             }
         }
         func animate(_ keyPath: String, _ value: Any, _ layer: CALayer) {
@@ -192,9 +210,10 @@ private struct RegionStrand: Equatable, Sendable {
         case .running(let tolerance):
             let pieces = VectorSegment.contours(of: path.cgPath.flattened(threshold: tolerance / drawing.scale)).joined().lazy.filter(\.isFinite).map(\.endpoints)
             let length = pieces.reduce(0.0) { length, piece in length + Double(simd_distance(piece.start, piece.end)) }
-            let count = wave.period > 0 ? max(1, (length / Double(wave.period * line.width.y)).rounded()) : max(abs(Double(wave.turns.y)), 1)
+            let period = max(Double(wave.period) * Double(line.width.y), 1 / Double(drawing.scale))
+            let count = wave.period > 0 ? max(1, (length / period).rounded()) : max(abs(Double(wave.turns.y)), 1)
             let (turn, laps) = (length / count, wave.period > 0 ? Double(way) : Double(way) / count)
-            let tones = colors { ink, count, share in unsafe effect_layer_line_tone(ink, count, share) * SIMD4(SIMD3(repeating: line.light.y), 1) }
+            let tones = colors { share in effect_layer_line_tone(ink.span, share) * SIMD4(SIMD3(repeating: line.light.y), 1) }
             let paint = CAGradientLayer(around: middle, over: bounds, colors: tones)
             let lit = CALayer(framed: bounds.offsetBy(dx: paint.bounds.midX - middle.x, dy: paint.bounds.midY - middle.y), scale: drawing.scale)
             let from = Double(wave.drift * line.phase) * (wave.period > 0 ? count : 1) - Double(wave.offset)
@@ -214,19 +233,15 @@ private struct RegionStrand: Equatable, Sendable {
         }
     }
 
-    @safe private func colors(cycles: Int = 1, _ color: (_ ink: UnsafePointer<SIMD4<Float>>?, _ count: UInt32, _ share: Float) -> SIMD4<Float>) -> [CGColor] {
+    private func colors(cycles: Int = 1, _ color: (Float) -> SIMD4<Float>) -> [CGColor] {
         let steps = cycles * samples
-        return ink.withUnsafeBufferPointer { ink in
-            (0...steps).map { step in
-                let color = unsafe color(ink.baseAddress, UInt32(ink.count), Float(step) / Float(max(1, steps)))
-                return PerceptualColor(gamut: gamut, linear: SIMD3(Double(color.x), Double(color.y), Double(color.z)), alpha: Double(color.w)).cgColor
-            }
+        return (0...steps).map { step in
+            let color = color(Float(step) / Float(max(1, steps)))
+            return PerceptualColor(gamut: gamut, linear: SIMD3(Double(color.x), Double(color.y), Double(color.z)), alpha: Double(color.w)).cgColor
         }
     }
 
-    private func colors(from first: Float, by span: Float, cycles: Int = 1) -> [CGColor] {
-        colors(cycles: cycles) { ink, count, share in unsafe effect_layer_line_shown(line, ink, count, first + span * share) }
-    }
+    private func colors(from first: Float, by span: Float, cycles: Int = 1) -> [CGColor] { colors(cycles: cycles) { share in effect_layer_line_shown(line, ink.span, first + span * share) } }
 }
 
 private struct LineLayerView: NSViewRepresentable {
@@ -266,14 +281,15 @@ private struct OutlinedLines<Outline: InsettableShape>: ViewModifier {
 
     @ContentBuilder private func lines(over bounds: CGRect) -> some View {
         let activity = policy.budget.activity
-        let held = policy.heldTime ?? (environment.accessibilityDimFlashingLights || environment.accessibilityReduceHighlightingEffects ? 0 : nil)
+        let moves = policy.motion.permitsMotion && environment.accessibilityPlayAnimatedImages && !environment.accessibilityDimFlashingLights && !environment.accessibilityReduceHighlightingEffects
+        let held = policy.heldTime ?? (moves ? nil : 0)
         let context = EffectContext(resolving: environment, authoredColors: styles.flatMap(\.colors), time: held ?? 0).with { context in context.headroom = policy.headroom }
         switch RegionLineLayer.Drawing(styles, in: bounds.size, along: outline, over: bounds, context: context, frameRate: held == nil ? frameRate : nil, activity: activity, sampling: sampling) {
         case let drawing?: LineLayerView(drawing: drawing)
         case nil:
             let transform = outline.layoutDirectionBehavior.transform(in: bounds, for: environment.layoutDirection)
             let path = outline.path(in: bounds).applying(transform)
-            let cadence = Int(exactly: frameRate.upperBound.rounded(.down)).map { hz in RenderActivity.throttled(hz: hz) } ?? .active
+            let cadence = Int(exactly: frameRate.upperBound.rounded(.down)).map { hz in hz > 0 ? RenderActivity.throttled(hz: hz) : .paused } ?? .paused
             Color.clear.surfaceEffect(LayerBody(outline: .path(path), surface: nil, styles: styles)).environment(\.effectTime, held).renderActivity(cadence)
         }
     }
@@ -292,7 +308,7 @@ extension effect_layer_line {
     fileprivate func course(over region: CGRect, in size: CGSize, sampling: RegionLineLayer.Sampling, samples: Int) -> RegionStrand.Course? {
         let isWhole = part.y <= 0 || part.y >= 1
         let isEven = wave.bend == 0 && wave.turns.w == 0 && wave.turns.y >= 0
-        let isDrawn = isEven && tube == 0 && corner.x == 0 && width.x == width.y && across.z <= 0 && isWhole && samples > 0 && samples < sampling.maximumStops
+        let isDrawn = isEven && tube == 0 && corner.x == 0 && width.x == width.y && width.y.isFinite && width.y > 0 && across.z <= 0 && isWhole && samples > 0 && samples < sampling.maximumStops
         let brightens = wave.split == 0 && light.x == light.y && opacity.x <= opacity.y && (standing == 1 || color_count <= 1)
         switch (isDrawn, wave.turns.x != 0, wave.turns.y != 0 || wave.period > 0, wave.turns.z != 0) {
         case (true, false, false, false) where standing == 0: return .even

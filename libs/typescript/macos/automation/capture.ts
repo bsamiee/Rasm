@@ -8,6 +8,8 @@ import { InterfaceQuery } from '#/interface/query';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+const Spacing = Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)));
 const Component = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Color = Schema.Struct({ ...Struct.Record(['red', 'green', 'blue'], Component), alpha: Schema.optionalKey(Component) });
 const TableCell = Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame, ...Struct.Record(['rowRange', 'columnRange'], Schema.optionalKey(Schema.Tuple([Schema.Natural, Schema.Natural]).check(Schema.makeFilter(([start, end]) => start <= end)))) });
@@ -36,12 +38,11 @@ class Capture extends Schema.Opaque<Capture>()(
         mode: Schema.TaggedUnion({
             still: {
                 annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String, window: Schema.optionalKey(InterfaceElement.WindowNumber) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-                annotationStyle: Schema.optionalKey(Schema.Struct({ ...Struct.Record(['fillColor', 'textColor'], Schema.optionalKey(Color)), fontSize: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) })),
-                text: Schema.optionalKey(Schema.Boolean),
-                names: Schema.optionalKey(Schema.Boolean),
-                labelPolicy: Schema.optionalKey(Schema.Struct({ margin: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))), maxConcurrent: Schema.optionalKey(PositiveInteger), instructions: Schema.optionalKey(Schema.String) })),
+                annotationStyle: Schema.optionalKey(Schema.Struct({ ...Struct.Record(['fillColor', 'textColor'], Schema.optionalKey(Color)), ...Struct.Record(['fontSize', 'lineWidth'], Schema.optionalKey(Positive)), horizontalPadding: Spacing })),
+                ...Struct.Record(['text', 'names'], Schema.optionalKey(Schema.Boolean)),
+                labelPolicy: Schema.optionalKey(Schema.Struct({ margin: Spacing, maxConcurrent: Schema.optionalKey(PositiveInteger), instructions: Schema.optionalKey(Schema.String) })),
             },
-            recording: { keyFrameLimit: PositiveInteger, duration: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL) },
+            recording: { keyFrameLimit: PositiveInteger, duration: Positive.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL), ...Struct.Record(['showsCursor', 'showMouseClicks'], Schema.optionalKey(Schema.Boolean)) },
         }),
     }),
 ) {

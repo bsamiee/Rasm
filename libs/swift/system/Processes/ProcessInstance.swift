@@ -5,6 +5,7 @@ internal import Files
 public import Foundation
 internal import MachO.dyld.utils
 internal import MemberwiseInit
+public import Subprocess
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,6 +14,16 @@ public import System
     public struct BackgroundRequest: Equatable, Sendable {
         public let byProcess: Bool
         public let byOthers: Bool
+    }
+
+    public struct OpenFile: Hashable, Sendable {
+        public let descriptor: Int32
+        public let path: FilePath?
+        public let device: DeviceID
+        public let inode: Inode
+        public let mode: FileMode
+        public let offset: off_t
+        public let size: off_t
     }
 
     public enum Scope: Sendable {
@@ -63,7 +74,7 @@ extension ProcessInstance.Record {
 
 extension ProcessInstance: RawRepresentable, CustomStringConvertible {
     public init?(rawValue: String) {
-        let parts = rawValue.split(separator: "@")
+        let parts = rawValue.split(separator: "@", maxSplits: 1)
         switch (parts.first.flatMap { part in pid_t(part) }, parts.last.flatMap { part in UInt64(part) }) {
         case (let pid?, let started?) where pid > 0 && "\(pid)@\(started)" == rawValue: self.init(pid: pid, started: started)
         default: return nil
@@ -94,7 +105,7 @@ extension ProcessInstance {
     }
 
     private static func entry(of pid: pid_t) throws(Errno) -> Record? {
-        do throws(Errno) { return try Record(information(of: pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self, argument: 1)) } catch where error == .notPermitted {
+        do throws(Errno) { return try Record(information(of: pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self, argument: 1)) } catch .notPermitted {
             return try unsafe entries(KERN_PROC_PID, pid).first.map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }
         }
     }
@@ -112,7 +123,7 @@ extension ProcessInstance {
         do throws(Errno) {
             let record = try Self.record(of: pid, includingEnded: true)
             return record.instance != self ? .replaced : record.hasEnded ? .zombie : .living
-        } catch where error == .noSuchProcess { return .gone }
+        } catch .noSuchProcess { return .gone }
     }
 
     package func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(mapping: { $0 }, body) }
@@ -128,7 +139,11 @@ extension ProcessInstance {
         }
     }
 
-    func requireLive() throws(Errno) { try Errno.require(Self.record(of: pid).instance == self, .noSuchProcess) }
+    @discardableResult func requireLive() throws(Errno) -> Record {
+        let record = try Self.record(of: pid)
+        try Errno.require(record.instance == self, .noSuchProcess)
+        return record
+    }
 
     func sample<Value>(_ body: () throws(Errno) -> (Value, proc_bsdinfo)) throws(Errno) -> Value {
         try Errno.require(pid > 0, .noSuchProcess)
@@ -146,31 +161,33 @@ extension ProcessInstance {
             switch scope {
             case .everyone: try unsafe entries(KERN_PROC_ALL, 0).compactMap { entry in unsafe Record(entry).living() }
             case .user(let user): try unsafe entries(KERN_PROC_UID, Int32(bitPattern: user)).compactMap { entry in unsafe Record(entry).living(as: user) }
-            case .children(let parent): try parent.read { () throws(Errno) in try listed { () throws(Errno) in try pids(PROC_PPID_ONLY, of: UInt32(bitPattern: parent.pid)) } }
+            case .children(let parent):
+                try parent.read { () throws(Errno) in
+                    try listed { () throws(Errno) in
+                        try unsafe listKernel(of: pid_t.self) { buffer, size throws(Errno) in
+                            try processByteCount { unsafe proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(bitPattern: parent.pid), buffer, size) }
+                        }
+                    }
+                }
             case .group(let member):
                 try member.read { () throws(Errno) in
-                    let group = try information(of: member.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid
-                    return try listed { () throws(Errno) in try pids(PROC_PGRP_ONLY, of: group) }
+                    let members = try living(inGroup: fileCall { getpgid(member.pid) })
+                    try Errno.require(members.contains(member), .resourceTemporarilyUnavailable)
+                    return members
                 }
             case .opening(let path, let isVolume, let countsWatchers):
                 try listed { () throws(Errno) in
                     let options = (isVolume ? PROC_LISTPIDSPATH_PATH_IS_VOLUME : 0) | (countsWatchers ? 0 : PROC_LISTPIDSPATH_EXCLUDE_EVTONLY)
                     return try unsafe listKernel(of: pid_t.self) { buffer, size throws(Errno) in
-                        try unsafe path.withPlatformString { path in
-                            Result { () throws(Errno) in
-                                try processByteCount(allowingEmpty: unsafe buffer != nil) { unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, UInt32(options), buffer, size) }
-                            }
-                        }.get()
+                        try processByteCount(allowingEmpty: unsafe buffer != nil) {
+                            unsafe path.withPlatformString { path in unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, UInt32(options), buffer, size) }
+                        }
                     }
                 }
             }
         return try matches.map { matches throws(Errno) in
             try present(instances) { instance throws(Errno) in
-                switch Result(catching: instance.executable) {
-                case .success(let path): try instance.read { matches(path) ? instance : nil }
-                case .failure(.noSuchFileOrDirectory): nil
-                case .failure(let error): throw error
-                }
+                do throws(Errno) { return try matches(instance.executable()) ? instance.requireLive().instance : nil } catch .noSuchFileOrDirectory { return nil }
             }
         } ?? instances
     }
@@ -178,20 +195,15 @@ extension ProcessInstance {
     static func listed(_ pids: () throws(Errno) -> [pid_t]) throws(Errno) -> [Self] {
         let found = try present(pids().lazy.filter { $0 > 0 }.uniqued()) { pid throws(Errno) in try Self(of: pid) }
         let remaining = Set(found.isEmpty ? [] : try pids())
-        return try present(found.lazy.filter { remaining.contains($0.pid) }) { instance throws(Errno) in
-            try instance.requireLive()
-            return instance
-        }
+        return try present(found.lazy.filter { remaining.contains($0.pid) }) { instance throws(Errno) in try instance.requireLive().instance }
     }
 
-    static func living(inGroup group: pid_t) throws(Errno) -> [Self] { try unsafe entries(KERN_PROC_PGRP, group).compactMap { entry in unsafe Record(entry).living() } }
+    static func living(inGroup group: pid_t) throws(Errno) -> [Self] {
+        try unsafe entries(KERN_PROC_PGRP, group).compactMap { entry in unsafe entry.kp_eproc.e_pgid == group ? Record(entry).living() : nil }
+    }
 
     private static func present<Element>(_ elements: some Sequence<Element>, _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
         try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch .noSuchProcess { return nil } }.compactMap(\.self)
-    }
-
-    private static func pids(_ filter: Int32, of id: UInt32) throws(Errno) -> [pid_t] {
-        try unsafe listKernel(of: pid_t.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_listpids(UInt32(filter), id, buffer, size) } }
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
@@ -202,10 +214,13 @@ extension ProcessInstance {
 
     // --- [EXECUTION]
 
-    public static func name(of pid: pid_t) -> String? {
-        do throws(Errno) { return try executable(of: pid).lastComponent?.string } catch {
-            let process = try? information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self)
-            return process.map { process in withUnsafeBytes(of: process.pbsi_comm) { name in unsafe String(decoding: name.prefix { byte in byte != 0 }, as: UTF8.self) } }
+    public func name() throws(Errno) -> String? { try read { () throws(Errno) in try Self.processName(of: pid) } }
+
+    public static func name(of pid: pid_t) -> String? { try? processName(of: pid) }
+
+    private static func processName(of pid: pid_t) throws(Errno) -> String? {
+        do throws(Errno) { return try executable(of: pid).lastComponent?.string } catch where error != .noSuchProcess {
+            return try kernelName(information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_comm)
         }
     }
 
@@ -217,22 +232,19 @@ extension ProcessInstance {
     }
 
     public func workingDirectory() throws(Errno) -> FilePath {
-        let directory = try read { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir.vip_path
-        let path = try withUnsafeBytes(of: directory) { bytes throws(Errno) in
-            try unsafe Errno.require(bytes.contains(0), .fileNameTooLong)
-            return unsafe FilePath(platformString: Array(bytes.bindMemory(to: CChar.self)))
-        }
-        try Errno.require(!path.isEmpty, .noSuchFileOrDirectory)
-        return path
+        let directory = try read { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir
+        return try Errno.require(Self.path(of: directory), or: .noSuchFileOrDirectory)
     }
 
-    public func controllingTerminal() throws(Errno) -> String? {
-        let record = try Self.record(of: pid)
-        return switch record.instance {
-        case self: Self.terminalName(of: record.terminal)
-        default: throw .noSuchProcess
+    private static func path(of node: borrowing vnode_info_path) throws(Errno) -> FilePath? {
+        try withUnsafeBytes(of: node.vip_path) { bytes throws(Errno) in
+            try unsafe Errno.require(bytes.contains(0), .fileNameTooLong)
+            let name = try unsafe Errno.require(bytes.bindMemory(to: CChar.self).baseAddress, or: .ioError)
+            return unsafe name.pointee == 0 ? nil : FilePath(platformString: name)
         }
     }
+
+    public func controllingTerminal() throws(Errno) -> String? { try Self.terminalName(of: requireLive().terminal) }
 
     public func architecture() throws(Errno) -> String? {
         let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
@@ -262,24 +274,44 @@ extension ProcessInstance {
     // --- [RESOURCES]
 
     public func listeningPorts() throws(Errno) -> [in_port_t] {
-        try read { () throws(Errno) in
-            let size = Int32(MemoryLayout<socket_fdinfo>.size)
-            let sockets = try fileDescriptors(of: pid).lazy.filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) }
-            let ports = try sockets.map { descriptor throws(Errno) -> in_port_t? in
-                var socket = socket_fdinfo()
-                do throws(Errno) {
-                    let bytes = try processByteCount { unsafe proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &socket, size) }
-                    try Errno.require(bytes == size, .ioError)
-                } catch .badFileDescriptor { return nil }
-                switch Int(socket.psi.soi_kind) {
-                case SOCKINFO_TCP:
-                    let connection = unsafe socket.psi.soi_proto.pri_tcp
-                    return connection.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: connection.tcpsi_ini.insi_lport)) : nil
-                default: return nil
-                }
+        let ports = try descriptors(of: PROX_FDTYPE_SOCKET, reading: PROC_PIDFDSOCKETINFO, record: socket_fdinfo()) { _, socket -> in_port_t? in
+            switch Int(socket.psi.soi_kind) {
+            case SOCKINFO_TCP:
+                let connection = unsafe socket.psi.soi_proto.pri_tcp
+                return connection.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: connection.tcpsi_ini.insi_lport)) : nil
+            default: return nil
             }
-            return Set(ports.compactMap(\.self)).sorted()
         }
+        return Set(ports).sorted()
+    }
+
+    public func openFiles() throws(Errno) -> [OpenFile] {
+        try descriptors(of: PROX_FDTYPE_VNODE, reading: PROC_PIDFDVNODEPATHINFO, record: vnode_fdinfowithpath()) { descriptor, file throws(Errno) -> OpenFile? in
+            let status = file.pvip.vip_vi.vi_stat
+            return try OpenFile(
+                descriptor: descriptor, path: Self.path(of: file.pvip), device: DeviceID(rawValue: dev_t(bitPattern: status.vst_dev)), inode: Inode(rawValue: status.vst_ino),
+                mode: FileMode(rawValue: status.vst_mode), offset: file.pfi.fi_offset, size: status.vst_size)
+        }
+    }
+
+    private func descriptors<Info, Value>(of type: Int32, reading flavor: Int32, record: Info, _ project: (Int32, borrowing Info) throws(Errno) -> Value?) throws(Errno) -> [Value] {
+        try read { () throws(Errno) in
+            let files = try fileDescriptors(of: pid).lazy.filter { $0.proc_fdtype == UInt32(type) }
+            return try files.map { file throws(Errno) -> Value? in
+                var info = record
+                do throws(Errno) {
+                    try withUnsafeMutableBytes(of: &info) { buffer throws(Errno) in
+                        let bytes = try processByteCount { unsafe proc_pidfdinfo(pid, file.proc_fd, flavor, buffer.baseAddress, Int32(buffer.count)) }
+                        try Errno.require(Int(bytes) == buffer.count, .ioError)
+                    }
+                } catch .badFileDescriptor { return nil } catch .notSocket where flavor == PROC_PIDFDSOCKETINFO { return nil }
+                return try project(file.proc_fd, info)
+            }.compactMap(\.self)
+        }
+    }
+
+    public func workQueue() throws(Errno) -> proc_workqueueinfo? {
+        try read { () throws(Errno) in do throws(Errno) { return try information(of: pid, PROC_PIDWORKQUEUEINFO, as: proc_workqueueinfo.self) } catch .noSuchProcess { return nil } }
     }
 
     public static func openFileLimit() throws(Errno) -> rlimit {
@@ -296,7 +328,7 @@ extension ProcessInstance {
     // --- [POLICY]
 
     public func background() throws(Errno) -> BackgroundRequest {
-        let flags: UInt32 = try read { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_flags }
+        let flags = try read { () throws(Errno) in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_flags }
         return BackgroundRequest(byProcess: flags & UInt32(PROC_FLAG_DARWINBG) != 0, byOthers: flags & UInt32(PROC_FLAG_EXT_DARWINBG) != 0)
     }
 
@@ -321,26 +353,40 @@ extension ProcessInstance {
 
     public func auditToken() throws(ProcessError) -> audit_token_t {
         try read(mapping: ProcessError.system) { () throws(ProcessError) in
-            var name = mach_port_name_t()
-            let acquired = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-            try ProcessError.require(acquired == KERN_SUCCESS, .mach(MachStatus(acquired)))
-            let port = Mach.Port<Mach.SendRight>(name: name)
             var token = audit_token_t()
             let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
             var count = mach_msg_type_number_t(words)
-            let copied: kern_return_t = port.withBorrowedName { name in
+            func copyToken(from name: mach_port_name_t) -> kern_return_t {
                 withUnsafeMutablePointer(to: &token) { pointer in
                     unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
                 }
             }
+            func copyRemoteToken() throws(ProcessError) -> kern_return_t {
+                var name = mach_port_name_t()
+                let acquired = unsafe task_name_for_pid(mach_task_self_, pid, &name)
+                try ProcessError.require(acquired == KERN_SUCCESS, .mach(MachStatus(acquired)))
+                return Mach.Port<Mach.SendRight>(name: name).withBorrowedName(body: copyToken)
+            }
+            let copied = pid == getpid() ? unsafe copyToken(from: mach_task_self_) : try copyRemoteToken()
             try ProcessError.require(copied == KERN_SUCCESS, .mach(MachStatus(copied)))
             try ProcessError.require(Int(count) == words, .system(.ioError))
             return token
         }
     }
 
+    public func auditSessionID() throws(ProcessError) -> au_asid_t { audit_token_to_asid(try auditToken()) }
+
+    public func signal(_ signal: Signal) throws(ProcessError) { try self.signal(signal.rawValue) }
+
     public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
-        try ProcessError.catching { try checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)) }
+        try ProcessError.catching(checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)), as: ProcessError.system)
+    }
+
+    @discardableResult public func requestTermination() throws(ProcessError) -> Signal {
+        var token = try auditToken()
+        var signal: Int32 = 0
+        try ProcessError.catching(checkPOSIX(unsafe proc_terminate_with_audittoken(&token, &signal)), as: ProcessError.system)
+        return Signal(rawValue: signal)
     }
 }

@@ -1,15 +1,27 @@
 public import CoreGraphics
+internal import DequeModule
 internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowHistory: Hashable, Codable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case initialFrame, initialBounds, depth, appliedFrame
+        case undoFrames = "undoStack"
+        case redoFrames = "redoStack"
+    }
+
     public let initialFrame: CGRect
     public let initialBounds: CGRect
     public let depth: Int
     public var appliedFrame: CGRect
-    public private(set) var undoStack: [CGRect] = []
-    public private(set) var redoStack: [CGRect] = []
+    private var undoFrames: Deque<CGRect> = []
+    private var redoFrames: Deque<CGRect> = []
+
+    public var undoStack: [CGRect] { Array(undoFrames) }
+    public var redoStack: [CGRect] { Array(redoFrames) }
+    public var undoFrame: CGRect? { undoFrames.last }
+    public var redoFrame: CGRect? { redoFrames.last }
 
     public init(from frame: CGRect, in bounds: CGRect, depth: Int = 128) { (initialFrame, initialBounds, self.depth, appliedFrame) = (frame, bounds, max(0, depth), frame) }
 
@@ -19,7 +31,13 @@ public struct WindowHistory: Hashable, Codable, Sendable {
         try DecodingError.require(depth >= 0, .dataCorruptedError(forKey: .depth, in: fields, debugDescription: "History depth cannot be negative"))
         try self.init(from: fields.decode(forKey: .initialFrame), in: fields.decode(forKey: .initialBounds), depth: depth)
         appliedFrame = try fields.decode(forKey: .appliedFrame)
-        (undoStack, redoStack) = try (fields.decode([CGRect].self, forKey: .undoStack).suffix(depth), fields.decode([CGRect].self, forKey: .redoStack).suffix(depth))
+        func stack(_ key: CodingKeys) throws(any Error) -> Deque<CGRect> {
+            var frames = try fields.decode(Deque<CGRect>.self, forKey: key)
+            frames.removeFirst(max(0, frames.count - depth))
+            return frames
+        }
+        undoFrames = try stack(.undoFrames)
+        redoFrames = try stack(.redoFrames)
     }
 
     public mutating func record(_ frame: CGRect, after previous: CGRect? = nil) {
@@ -29,26 +47,29 @@ public struct WindowHistory: Hashable, Codable, Sendable {
         case departed: return
         case _ where depth == 0: return
         default:
-            redoStack.removeAll()
-            push(departed, onto: \.undoStack)
+            redoFrames.removeAll(keepingCapacity: true)
+            undoFrames.push(departed, depth: depth)
         }
     }
 
-    public mutating func undo() -> CGRect? { step(from: \.undoStack, to: \.redoStack) }
-    public mutating func redo() -> CGRect? { step(from: \.redoStack, to: \.undoStack) }
+    public mutating func undo() -> CGRect? { redoFrames.step(to: undoFrames.popLast(), current: &appliedFrame, depth: depth) }
+    public mutating func redo() -> CGRect? { undoFrames.step(to: redoFrames.popLast(), current: &appliedFrame, depth: depth) }
 
-    public func initialFrame(in bounds: CGRect) -> CGRect? { initialBounds.isFiniteNonEmpty && bounds.isFiniteNonEmpty ? initialFrame.normalized(in: initialBounds).denormalized(in: bounds) : nil }
+    public func initialFrame(in bounds: CGRect) -> CGRect? { initialFrame.mapped(from: initialBounds, to: bounds) }
+}
 
-    private mutating func step(from source: WritableKeyPath<Self, [CGRect]>, to destination: WritableKeyPath<Self, [CGRect]>) -> CGRect? {
-        self[keyPath: source].popLast().map { frame in
-            push(appliedFrame, onto: destination)
-            appliedFrame = frame
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Deque<CGRect> {
+    fileprivate mutating func push(_ frame: CGRect, depth: Int) {
+        removeFirst(Swift.max(0, count + 1 - depth))
+        append(frame)
+    }
+
+    fileprivate mutating func step(to next: CGRect?, current: inout CGRect, depth: Int) -> CGRect? {
+        next.map { frame in
+            push(exchange(&current, with: frame), depth: depth)
             return frame
         }
-    }
-
-    private mutating func push(_ frame: CGRect, onto stack: WritableKeyPath<Self, [CGRect]>) {
-        self[keyPath: stack].append(frame)
-        self[keyPath: stack].removeFirst(max(0, self[keyPath: stack].count - depth))
     }
 }

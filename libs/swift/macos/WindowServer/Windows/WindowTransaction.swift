@@ -18,22 +18,6 @@ public enum WindowTransactionOperation: Sendable {
     case shape(CGWindowID, CGRect)
     case cornerRadius(CGWindowID, Double)
     case level(CGWindowID, Int32)
-
-    fileprivate func stage(in transaction: SLSTransaction) throws(WindowServerError) -> Void? {
-        switch self {
-        case .alpha(_, let alpha) where !(0...1).contains(alpha): throw .invalidValue(.number(Double(alpha)))
-        case .alpha(let window, let alpha): SLSTransactionSetWindowAlpha?(transaction, window, alpha)
-        case .transform(_, let matrix, _) where ![matrix.a, matrix.b, matrix.c, matrix.d, matrix.tx, matrix.ty].allSatisfy(\.isFinite): throw .refused
-        case .move(_, let point) where !point.isFinite: throw .invalidValue(.rect(CGRect(origin: point, size: .zero)))
-        case .cornerRadius(_, let radius) where !radius.isFinite || radius < 0: throw .invalidValue(.number(radius))
-        case .transform(let window, let transform, let flags): withUnsafePointer(to: transform) { matrix in unsafe SLSTransactionSetWindowTransform?(transaction, window, 0, flags, matrix) }
-        case .order(let window, let other, let placement): SLSTransactionOrderWindow?(transaction, window, Int32(placement.rawValue), other)
-        case .move(let window, let origin): SLSTransactionMoveWindowWithGroup?(transaction, window, origin)
-        case .shape(let window, let bounds): try SLSTransactionSetWindowShape?(transaction, window, WindowTransaction.region(bounds))
-        case .cornerRadius(let window, let radius): SLSTransactionSetWindowCornerRadius?(transaction, window, radius)
-        case .level(let window, let level): SLSTransactionSetWindowLevel?(transaction, window, level)
-        }
-    }
 }
 
 final class WindowTransaction: Sendable {
@@ -43,10 +27,9 @@ final class WindowTransaction: Sendable {
 
     func stage(_ operations: [WindowTransactionOperation], synchronous: Bool) throws(WindowServerError) {
         try staged.withLock { held throws(WindowServerError) in
-            try WindowServerError.require(held != nil, .notOpen)
-            held?.operations.append(contentsOf: operations)
-            let waits = synchronous || held?.synchronous == true
-            held?.synchronous = waits
+            var batch = try WindowServerError.require(held.take(), or: .notOpen)
+            batch.operations.append(contentsOf: operations)
+            held = (batch.operations, batch.synchronous || synchronous)
         }
     }
 
@@ -61,25 +44,43 @@ final class WindowTransaction: Sendable {
         return try WindowServerError.require(created, or: .init(CGError.failure))
     }
 
-    static func commit(_ operations: [WindowTransactionOperation], on connection: Int32, synchronous: Bool) throws(WindowServerError) {
-        let commit = try WindowServerError.require(SLSTransactionCommit, or: .init(CGError.notImplemented))
-        let transaction = try WindowServerError.require(unsafe SLSTransactionCreate?(connection)?.takeRetainedValue(), or: .init(CGError.notImplemented))
-        try operations.forEach { operation throws(WindowServerError) in try WindowServerError.require(operation.stage(in: transaction), or: .init(CGError.notImplemented)) }
+    static func commit(_ operations: some BidirectionalCollection<WindowTransactionOperation>, on connection: Int32, synchronous: Bool) throws(WindowServerError) {
+        let missing = WindowServerError(CGError.notImplemented)
+        let commit = try WindowServerError.require(SLSTransactionCommit, or: missing)
+        let transaction = try WindowServerError.require(unsafe SLSTransactionCreate?(connection)?.takeRetainedValue(), or: missing)
+        try operations.forEach { operation throws(WindowServerError) in
+            switch operation {
+            case .alpha(let window, let alpha):
+                try WindowServerError.require((0...1).contains(alpha), .invalidValue(.number(Double(alpha))))
+                try WindowServerError.require(SLSTransactionSetWindowAlpha, or: missing)(transaction, window, alpha)
+            case .transform(let window, let matrix, let flags):
+                try WindowServerError.require(matrix.a.isFinite && matrix.b.isFinite && matrix.c.isFinite && matrix.d.isFinite && matrix.tx.isFinite && matrix.ty.isFinite, .refused)
+                let transform = try unsafe WindowServerError.require(SLSTransactionSetWindowTransform, or: missing)
+                withUnsafePointer(to: matrix) { pointer in unsafe transform(transaction, window, 0, flags, pointer) }
+            case .order(let window, let other, let placement): try WindowServerError.require(SLSTransactionOrderWindow, or: missing)(transaction, window, Int32(placement.rawValue), other)
+            case .move(let window, let origin):
+                try WindowServerError.require(origin.isFinite, .invalidValue(.rect(CGRect(origin: origin, size: .zero))))
+                try WindowServerError.require(SLSTransactionMoveWindowWithGroup, or: missing)(transaction, window, origin)
+            case .shape(let window, let bounds): try WindowServerError.require(SLSTransactionSetWindowShape, or: missing)(transaction, window, region(bounds))
+            case .cornerRadius(let window, let radius):
+                try WindowServerError.require(radius.isFinite && radius >= 0, .invalidValue(.number(radius)))
+                try WindowServerError.require(SLSTransactionSetWindowCornerRadius, or: missing)(transaction, window, radius)
+            case .level(let window, let level): try WindowServerError.require(SLSTransactionSetWindowLevel, or: missing)(transaction, window, level)
+            }
+        }
         let alphas = operations.reversed().lazy.compactMap { operation -> (window: CGWindowID, alpha: Float)? in
             switch operation {
             case .alpha(let window, let alpha): (window, alpha)
             case .transform, .order, .move, .shape, .cornerRadius, .level: nil
             }
         }
-        let faded: [CGWindowID] = alphas.uniqued(on: \.window).compactMap { window, alpha in
-            alpha < 1 && WindowRecord.owner(of: window, on: connection) == connection && isOpaque(window, on: connection) ? window : nil
+        let opacity = alphas.uniqued(on: \.window).compactMap { window, alpha -> CGError? in
+            alpha < 1 && WindowRecord.owner(of: window, on: connection) == connection && isOpaque(window, on: connection) ? SLSSetWindowOpacity?(connection, window, false) ?? .notImplemented : nil
         }
-        try faded.enumerated().forEach { count, window throws(WindowServerError) in
-            let status = SLSSetWindowOpacity?(connection, window, false) ?? .notImplemented
-            try WindowServerError.require(status == .success, .submission(status, after: count))
+        let submission = CollectionOfOne(transaction).lazy.map { commit($0, synchronous ? 1 : 0) }
+        try chain(opacity, submission).enumerated().forEach { applied, status throws(WindowServerError) in
+            try WindowServerError.catching(try WindowServerError.checkSubmission(status)) { (error: WindowServerError) in applied == 0 ? error : error.afterSubmission }
         }
-        let status = commit(transaction, synchronous ? 1 : 0)
-        try WindowServerError.require(status == .success, .submission(status, after: faded.count))
     }
 
     private static func isOpaque(_ window: CGWindowID, on connection: Int32) -> Bool {
@@ -94,15 +95,5 @@ extension ServerConnection {
     public func setAlpha(_ alpha: Float, for window: WindowRecord, synchronous: Bool = false) throws(WindowServerError) {
         try WindowServerError.require((0...1).contains(alpha), .invalidValue(.number(Double(alpha))))
         try performTransaction([.alpha(currentWindow(matching: window).id, alpha)], synchronous: synchronous)
-    }
-}
-
-extension WindowServerError {
-    fileprivate static func submission(_ status: CGError, after changes: Int) -> Self {
-        switch (status, changes) {
-        case (.cannotComplete, _): .unansweredMayHaveRun
-        case (_, 0): Self(status)
-        default: Self.unansweredMayHaveRun.adding([Self(status)])
-        }
     }
 }

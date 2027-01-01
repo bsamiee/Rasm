@@ -36,7 +36,7 @@ public struct GraphEdge<Label: View>: View {
         self.transform = transform
         self.isSelected = isSelected
         requestedLineWidth = lineWidth
-        self.dash = dash.visible
+        self.dash = dash
         self.color = color
         name = accessibilityLabel ?? Text("Connection", bundle: .module)
         self.action = action
@@ -44,14 +44,14 @@ public struct GraphEdge<Label: View>: View {
     }
 
     public var body: some View {
-        let request = request.styled(by: edgeStyle.routing)
         switch (request.style, outcome) {
-        case (.obstacleAware, nil): GraphRouteResolver(request: request) { outcome in drawing(outcome, of: request) }
-        case (_, let outcome): drawing(outcome ?? request.preview(), of: request)
+        case (_, let supplied?): drawing(supplied)
+        case (.obstacleAware, nil): GraphRouteResolver(request: request.styled(by: edgeStyle.routing), content: drawing)
+        default: drawing(request.styled(by: edgeStyle.routing).preview())
         }
     }
 
-    private func drawing(_ outcome: Result<GraphEdgeRoute, GraphRouteFailure>, of request: GraphRouteRequest) -> some View {
+    private func drawing(_ outcome: Result<GraphEdgeRoute, GraphRouteFailure>) -> some View {
         let (start, end) = (request.start, request.end)
         let drawn: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
             switch outcome {
@@ -62,12 +62,11 @@ public struct GraphEdge<Label: View>: View {
         let path = drawn.path.applying(transform)
         let strokeWidth = edgeStyle.strokeWidth(requestedLineWidth, isSelected: isSelected, focusRing: theme.controls.focusRingWidth)
         let hitWidth = edgeStyle.hitWidth(of: strokeWidth) / (transform.isIdentity ? canvasScale : 1)
-        let (adaptive, strokeDash): (AdaptiveColor, [CGFloat]) =
-            switch (drawn.failure, isSelected) {
-            case (.some, _): (theme.colors.warning, [theme.spacing.xs, theme.spacing.xs])
-            case (nil, true): (theme.colors.accent, usesNonColorCue && dash.isEmpty ? edgeStyle.selectedDash(at: strokeWidth) : dash)
-            case (nil, false): (isHovered ? theme.colors.accent : theme.colors.border, dash)
-            }
+        let interactive = isSelected || isHovered ? theme.colors.accent : theme.colors.border
+        let adaptive = drawn.failure == nil ? interactive : theme.colors.warning
+        let requested = dash.roundCapped(at: strokeWidth)
+        let pattern = isSelected && usesNonColorCue && requested.isEmpty ? edgeStyle.selectedDash(at: strokeWidth) : requested
+        let strokeDash = drawn.failure == nil ? pattern : [theme.spacing.xs, theme.spacing.xs]
         let ink = color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(adaptive)
         let interactivePath = path.stroke(ink, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(
             path.stroke(style: StrokeStyle(lineWidth: hitWidth, lineCap: .round))
@@ -95,7 +94,10 @@ private struct GraphRouteResolver<Content: View>: View {
         let answer = resolved.flatMap { $0.request == request ? $0.outcome : nil }
         content(answer ?? request.preview()).task(id: request) {
             let found = answer == nil ? await request.resolving(previous: resolved?.outcome.success) : nil
-            (Task.isCancelled ? nil : found).map { resolved = (request, $0) }
+            switch found {
+            case let outcome? where !Task.isCancelled: resolved = (request, outcome)
+            default: ()
+            }
         }
     }
 }

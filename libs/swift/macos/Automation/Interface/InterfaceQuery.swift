@@ -576,7 +576,7 @@ extension ApplicationSession {
     private func placement(of target: SessionElement?) async throws(AutomationError) -> (window: CGWindowID?, point: CGPoint?)? {
         try await AutomationError.catching {
             try await target?.read(in: instance.process, via: accessibility) { element throws(AccessibilityError) -> (window: CGWindowID?, point: CGPoint?) in
-                let placed = try element.attributes([.window, .activationPoint, .position, .size]).answered()
+                let placed = try element.attributes([.window, .activationPoint, .position, .size, Element.Names().frame.name]).answered()
                 let point = placed.values[.activationPoint]?.point ?? placed.values.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
                 let window: CGWindowID? =
                     switch try element.associatedWindow(for: target?.receiver.pid) {
@@ -802,28 +802,46 @@ extension ApplicationSession {
         let maximum = policy.limits.textRangeLength
         let illegal = AutomationError(AccessibilityError(.illegalArgument, process: target.receiver))
         func observe<Input: Sendable, Value: Sendable>(
-            _ attribute: ParameterizedAttribute<Input, Value>, passing input: Input, projecting: @escaping @Sendable (Value) -> AttributeValue<Element>?
+            _ attribute: ParameterizedAttribute<Input, Value>, passing input: Input, fallback: (@Sendable (AXUIElement) throws(AccessibilityError) -> AttributeObservation<Element>?)? = nil,
+            projecting: @escaping @Sendable (Value) -> AttributeValue<Element>?
         ) async throws(AutomationError) -> InterfaceQuery.Results.Observation<Element> {
             try await AutomationError.catching {
                 try await target.read(in: process, via: client, timeout: timeout) { raw throws(AccessibilityError) in
                     do throws(AccessibilityError) {
-                        let observed = try raw.unprotected { () throws(AccessibilityError) in try attribute.observation(passing: input, on: element, projecting: projecting) }
-                        return observed.map { native in .read(native == .value(.malformed) ? .malformed : native) } ?? .protected
+                        let direct = try raw.unprotected { () throws(AccessibilityError) in try attribute.observation(passing: input, on: element, projecting: projecting) }
+                        let observed: AttributeObservation<Element>? =
+                            switch (direct, fallback) {
+                            case (.refused(let status)?, let recover?) where [.attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains(status):
+                                try raw.unprotected { () throws(AccessibilityError) in try recover(raw) ?? .refused(status) }
+                            default: direct
+                            }
+                        return switch observed {
+                        case nil: .protected
+                        case .value(.malformed)?: .read(.malformed)
+                        case let native?: .read(native)
+                        }
                     } catch where [.malformed, .missing, .null].contains(error.cause) { return .read(AttributeObservation(error)) }
                 }
             }
         }
         func read<Value: Sendable>(
-            _ attribute: ParameterizedAttribute<Range<Int>, Value>, _ start: Int, _ end: Int, projecting: @escaping @Sendable (Value) -> AttributeValue<Element>
+            _ attribute: ParameterizedAttribute<Range<Int>, Value>, _ start: Int, _ end: Int, markers: ParameterizedAttribute<TextMarkerRange, Value>? = nil,
+            projecting: @escaping @Sendable (Value) -> AttributeValue<Element>
         ) async throws(AutomationError) -> InterfaceQuery.Results.Observation<Element> {
-            switch (start, end) {
-            case (0..., ..<NSNotFound) where end >= start && end - start <= maximum:
-                try await observe(attribute, passing: start..<end) { output in
-                    let value = projecting(output)
-                    return (value.string?.utf16.count ?? 0) <= end - start ? value : .malformed
-                }
-            default: throw illegal
+            try AutomationError.require(start >= 0 && end >= start && end < NSNotFound && end - start <= maximum, illegal)
+            let offsets = start..<end
+            @Sendable func project(_ output: Value) -> AttributeValue<Element>? {
+                let value = projecting(output)
+                return (value.string?.utf16.count ?? 0) <= offsets.count ? value : .malformed
             }
+            let fallback = markers.map { marker in
+                { @Sendable (raw: AXUIElement) throws(AccessibilityError) -> AttributeObservation<Element>? in
+                    do throws(AccessibilityError) {
+                        return try element.textMarkerRange(for: offsets, on: raw).map { range throws(AccessibilityError) in try marker.observation(passing: range, on: element, projecting: project) }
+                    } catch .accessibility(let status) where [.illegalArgument, .notEnoughPrecision].contains(status.code) { return .refused(status.code) }
+                }
+            }
+            return try await observe(attribute, passing: offsets, fallback: fallback, projecting: project)
         }
         func index(_ attribute: ParameterizedAttribute<Element, Int?>, of reference: ElementReference) async throws(AutomationError) -> InterfaceQuery.Results.Observation<Element> {
             try await observe(attribute, passing: scopedElement(reference).bound(to: client)) { $0.map(AttributeValue<Element>.integer(value:)) }
@@ -831,9 +849,10 @@ extension ApplicationSession {
         @Sendable func range(_ value: Range<Int>) -> AttributeValue<Element>? { value.count <= maximum ? .characterRange(value) : .truncated }
         let observation: InterfaceQuery.Results.Observation<Element> =
             switch request {
-            case .stringForRange(let start, let end): try await read(names.stringForRange, start, end, projecting: AttributeValue.text(value:))
-            case .boundsForRange(let start, let end): try await read(names.boundsForRange, start, end, projecting: AttributeValue.rect(value:))
-            case .attributedStringForRange(let start, let end): try await read(names.attributedStringForRange, start, end, projecting: AttributeValue.attributedText(value:))
+            case .stringForRange(let start, let end): try await read(names.stringForRange, start, end, markers: names.stringForMarkerRange, projecting: AttributeValue.text(value:))
+            case .boundsForRange(let start, let end): try await read(names.boundsForRange, start, end, markers: names.boundsForMarkerRange, projecting: AttributeValue.rect(value:))
+            case .attributedStringForRange(let start, let end):
+                try await read(names.attributedStringForRange, start, end, markers: names.attributedStringForMarkerRange, projecting: AttributeValue.attributedText(value:))
             case .rtfForRange(let start, let end): try await read(names.rtfForRange, start, end, projecting: AttributeValue.data(value:))
             case .lineForIndex(let index): try await observe(names.lineForIndex, passing: index) { .integer(value: $0) }
             case .rangeForLine(let line): try await observe(names.rangeForLine, passing: line, projecting: range)

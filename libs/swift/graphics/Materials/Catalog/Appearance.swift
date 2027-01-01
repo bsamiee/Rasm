@@ -1,5 +1,8 @@
+internal import Algorithms
+internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+internal import Encoding
 internal import Files
 public import Foundation
 public import Imaging
@@ -15,16 +18,15 @@ internal import ShadingLayout
 public struct MaterialAppearance: Equatable, Sendable {
     public let record: imaging_appearance_measurement
 
-    public var colors: [imaging_appearance_color] { withUnsafeBytes(of: record.colors) { bytes in unsafe Array(bytes.bindMemory(to: imaging_appearance_color.self).prefix(Int(record.color_count))) } }
-
-    public static func == (one: Self, other: Self) -> Bool { identical(one.record, other.record) }
+    public var colors: [imaging_appearance_color] { unsafe RecordLayout.read(record.colors, count: Int(record.color_count), as: imaging_appearance_color.self) }
+    public var octaves: [imaging_appearance_octave] { unsafe RecordLayout.read(record.octaves, count: Int(record.octave_count), as: imaging_appearance_octave.self) }
 }
 
 extension MaterialAppearance {
     public init(colors swatches: [ImagePalette.Swatch]) {
-        let held = swatches.sorted { one, other in one.weight > other.weight }.prefix(Int(imaging_appearance_most_colors))
-        let whole = max(held.reduce(0) { sum, swatch in sum + swatch.weight }, .leastNormalMagnitude)
-        let rows = held.map { swatch in imaging_appearance_color(lab: shading_rgb_to_oklab(packed_float3(swatch.linearRGB)), share: swatch.weight / whole) }
+        let held = swatches.min(count: Int(imaging_appearance_most_colors)) { one, other in one.weight > other.weight }
+        let whole = max(held.reduce(0) { sum, swatch in sum + Double(swatch.weight) }, .leastNormalMagnitude)
+        let rows = held.map { swatch in imaging_appearance_color(lab: shading_rgb_to_oklab(packed_float3(swatch.linearRGB)), share: Float(Double(swatch.weight) / whole)) }
         var record = imaging_appearance_measurement()
         record.finest = 1
         record.color_count = UInt32(rows.count)
@@ -38,13 +40,13 @@ extension MaterialAppearance: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        func filled<Row, Rows>(_ rows: inout Rows, by key: CodingKeys, holding _: Row.Type) throws(any Error) -> UInt32 {
-            let lanes = try fields.decode([Float].self, forKey: key)
-            let size = lanes.count * MemoryLayout<Float>.stride
-            let isWhole = size <= MemoryLayout<Rows>.size && size.isMultiple(of: MemoryLayout<Row>.stride)
-            try RenderingError.require(isWhole, .malformed, at: key.stringValue, stating: "\(lanes.count) numbers fill no whole rows of an appearance")
-            withUnsafeMutableBytes(of: &rows) { rows in lanes.withUnsafeBytes { bytes in unsafe rows.copyMemory(from: bytes) } }
-            return UInt32(size / MemoryLayout<Row>.stride)
+        func filled<Row, Rows: BitwiseCopyable>(_ rows: inout Rows, by key: CodingKeys, holding _: Row.Type) throws(any Error) -> UInt32 {
+            var numbers = try fields.nestedUnkeyedContainer(forKey: key)
+            let limit = MemoryLayout<Rows>.size / MemoryLayout<Float>.stride
+            let width = MemoryLayout<Row>.stride / MemoryLayout<Float>.stride
+            let lanes = try (0..<min(limit, numbers.count ?? limit)).compactMap { _ in try numbers.isAtEnd ? nil : numbers.decode(Float.self) }
+            try RenderingError.require(numbers.isAtEnd && lanes.count.isMultiple(of: width), .malformed, at: key.stringValue, stating: "Expected whole rows of at most \(limit) numbers")
+            return try unsafe RecordLayout.copying(lanes.span, into: &rows) / UInt32(width)
         }
         var record = imaging_appearance_measurement()
         let counts = try (filled(&record.colors, by: .colors, holding: imaging_appearance_color.self), filled(&record.octaves, by: .octaves, holding: imaging_appearance_octave.self))
@@ -54,8 +56,8 @@ extension MaterialAppearance: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        func lanes<Row, Rows>(of rows: Rows, _ count: UInt32, holding _: Row.Type) -> [Float] {
-            withUnsafeBytes(of: rows) { bytes in unsafe Array(bytes.bindMemory(to: Float.self).prefix(Int(count) * MemoryLayout<Row>.stride / MemoryLayout<Float>.stride)) }
+        func lanes<Row, Rows: BitwiseCopyable>(of rows: borrowing Rows, _ count: UInt32, holding _: Row.Type) -> [Float] {
+            unsafe RecordLayout.read(rows, count: Int(count) * MemoryLayout<Row>.stride / MemoryLayout<Float>.stride, as: Float.self)
         }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(lanes(of: record.colors, record.color_count, holding: imaging_appearance_color.self), forKey: .colors)
@@ -83,14 +85,19 @@ extension MaterialLook {
         let chains: [String: Row]
     }
 
-    static func listed(at file: URL) throws(RenderingError) -> [MaterialSearch.Origin: Self] {
+    static func listed(at file: URL) throws(RenderingError) -> [(MaterialSearch.Origin, Self)] {
+        try RenderingError.checkCancellation()
         let listing = try [file].withSecurityScope { () throws(RenderingError) in
-            try RenderingError.bridging(as: { error in .libraryNotFound(file, error) }) { try JSONDecoder().decode(Listing.self, from: Data(contentsOf: file)) }
+            let data = try RenderingError.bridging(as: { error in .libraryNotFound(file, error) }) { try Data(contentsOf: file, options: .mappedIfSafe) }
+            return try RenderingError.bridging(as: { error in .refused(.init(.malformed, at: file.path(percentEncoded: false), stating: "\(error)")) }) {
+                try JSONDecoder().decode(Listing.self, from: data)
+            }
         }
-        let presets: [(MaterialSearch.Origin, Listing.Row)] = listing.stages.flatMap { stage, rows in rows.map { name, row in (.look(stage: stage, preset: name), row) } }
-        let chains: [(MaterialSearch.Origin, Listing.Row)] = listing.chains.map { name, row in (.chain(name), row) }
+        try RenderingError.checkCancellation()
         let pictures = file.deletingPathExtension()
-        return Dictionary(uniqueKeysWithValues: presets + chains).mapValues { row in Self(appearance: row.appearance, picture: pictures.appending(component: row.picture), extent: row.extent) }
+        func look(_ row: Listing.Row) -> Self { Self(appearance: row.appearance, picture: pictures.appending(component: row.picture), extent: row.extent) }
+        let presets = listing.stages.lazy.flatMap { stage, rows in rows.lazy.map { name, row in (MaterialSearch.Origin.look(stage: stage, preset: name), look(row)) } }
+        return Array(chain(presets, listing.chains.lazy.map { name, row in (MaterialSearch.Origin.chain(name), look(row)) }))
     }
 }
 
@@ -99,28 +106,45 @@ extension MaterialLook {
 extension MaterialLibrary {
     private static let measuredSides = (shorter: 2 * Int(imaging_appearance_echo_side), longer: 6 * Int(imaging_appearance_echo_side))
 
-    @concurrent public func appearance(of source: ImageSource, spanning width: Float = 0) async throws(RenderingError) -> MaterialAppearance {
-        try await appearance(of: source.decode(longestSide: Self.measuredSides.longer), spanning: width)
+    private static func measuredSide(_ width: Int, _ height: Int) -> Int {
+        let (shorter, longer) = (min(width, height), max(width, height))
+        return shorter > 0 ? min(longer, measuredSides.longer, Int(clamping: Int128(longer) * Int128(measuredSides.shorter) / Int128(shorter))) : measuredSides.longer
     }
 
-    @concurrent public func appearance(of image: CGImage, spanning width: Float = 0) async throws(RenderingError) -> MaterialAppearance {
-        let (shorter, longer) = (min(image.width, image.height), max(image.width, image.height))
-        try RenderingError.require(shorter > 0, .parameters)
-        let scaled = Int128(longer) * Int128(Self.measuredSides.shorter) / Int128(shorter)
-        let side = min(longer, Self.measuredSides.longer, Int(clamping: scaled))
-        let (fitted, columns, rows) = try CIImage(cgImage: image).fitted(longestSide: side)
-        let pixels = try await ciContext.floatPixels(of: fitted, in: fitted.extent, colorSpace: PixelColorSpace.extendedLinearSRGB.cgColorSpace, alphaMode: .unpremultiplied)
-        return try measured(pixels, columns: columns, rows: rows, spanning: width)
+    @concurrent public func appearance(of source: ImageSource, spanning width: Float = 0, within memory: PixelBudget = .memory) async throws(RenderingError) -> MaterialAppearance {
+        let properties: ImageProperties? =
+            switch source {
+            case .movie: nil
+            case .data, .file: try source.properties()
+            }
+        let side = properties.map { image in Self.measuredSide(image.pixelWidth, image.pixelHeight) } ?? Self.measuredSides.longer
+        return try await appearance(of: source.decode(longestSide: side, within: memory), spanning: width, within: memory)
+    }
+
+    @concurrent public func appearance(of image: CGImage, spanning width: Float = 0, within memory: PixelBudget = .memory) async throws(RenderingError) -> MaterialAppearance {
+        try RenderingError.checkCancellation()
+        try RenderingError.require(none: imaging_appearance_measurement.refusals(of: width, at: \.width))
+        let source = CIImage(cgImage: image)
+        let side = Self.measuredSide(image.width, image.height)
+        let (fitted, columns, rows) = try side < max(image.width, image.height) ? source.fitted(longestSide: side) : (source, image.width, image.height)
+        let linear = PixelColorSpace.extendedLinearSRGB
+        let space = try RenderingError.require(linear.cgColorSpace, or: .unavailable(.colorSpace(linear.name as String)))
+        let bytes = try memory.admit(width: columns, height: rows, bytesPerPixel: MemoryLayout<SIMD4<Float>>.stride)
+        let workspace = Int(imaging_appearance_workspace(UInt32(columns), UInt32(rows))) * MemoryLayout<Float>.stride
+        return try await memory.holding(workspace + bytes) { () async throws(RenderingError) in
+            defer { extendLifetime(self) }
+            let pixels = try await ciContext.floatPixels(of: fitted, in: fitted.extent, colorSpace: space, alphaMode: .unpremultiplied, within: PixelBudget(bytes: bytes))
+            try RenderingError.checkCancellation()
+            var record = imaging_appearance_measurement()
+            try unsafe settled { error in unsafe runtime.appearance_measure(pixels, UInt32(columns), UInt32(rows), width, &record, error) }
+            try RenderingError.checkCancellation()
+            return MaterialAppearance(record: record)
+        }
     }
 
     public func difference(from one: MaterialAppearance, to other: MaterialAppearance, by comparison: imaging_appearance_comparison) -> imaging_appearance_difference {
-        withUnsafePointer(to: one.record) { one in withUnsafePointer(to: other.record) { other in unsafe runtime.appearance_compare(one, other, comparison) } }
-    }
-
-    private func measured(_ pixels: [SIMD4<Float>], columns: Int, rows: Int, spanning width: Float) throws(RenderingError) -> MaterialAppearance {
-        var record = imaging_appearance_measurement()
-        try unsafe runtime.settled { error in unsafe runtime.appearance_measure(pixels, UInt32(columns), UInt32(rows), width, &record, error) }
-        return MaterialAppearance(record: record)
+        defer { extendLifetime(self) }
+        return withUnsafePointer(to: one.record) { one in withUnsafePointer(to: other.record) { other in unsafe runtime.appearance_compare(one, other, comparison) } }
     }
 }
 

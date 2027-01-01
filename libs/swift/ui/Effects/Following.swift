@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import ParametersLayout
@@ -39,9 +40,7 @@ struct PlacedOutline: Codable, FieldDesign {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [MASKS]
+// --- [MASKS] ---------------------------------------------------------------------------
 
 extension Following {
     public static let highlights = Self.light(0.8...1, softness: 0.2)
@@ -70,9 +69,9 @@ extension Following {
     }
 
     public static func clouds(scale: CGFloat = 0.3, octaves: Octaves = .init(), drift: CGVector = .zero, seed: UInt32 = 0, levels: ClosedRange<Float> = -0.57...0.57, segments: Int? = nil) -> Self {
-        var noise = octaves.perlin(SIMD2(repeating: max(Float(scale), .leastNormalMagnitude)), at: .init(.side), seed: .init(seed: seed, stream: Self.stream))
-        noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
-        return Self(Field(noise), at: .steps(from: levels.lowerBound, to: levels.upperBound, segments: segments, \.eased))
+        let noise = octaves.perlin(SIMD2(repeating: max(Float(scale), .leastNormalMagnitude)), at: .init(.side), seed: .init(seed: seed, stream: Self.stream))
+        let field = Field(noise.with { $0.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0) })
+        return Self(field, at: .steps(from: levels.lowerBound, to: levels.upperBound, segments: segments, \.eased))
     }
 
     public static func clusters(
@@ -87,10 +86,10 @@ extension Following {
 
     public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1, segments: Int? = nil) -> Self {
         let (low, high, fade) = (range.lowerBound, range.upperBound, max(softness, 0))
-        let both = low > 0 && high < 1
-        let count = both ? segments.map { min($0, (Int(field_rows_limit) - 1) / 2) } : segments
-        let rising: [FieldResponse.Knot] = low > 0 ? .steps(from: low - fade, to: low, segments: count, placing: shading_srgb_decoded, \.eased) : []
-        let falling: [FieldResponse.Knot] = high < 1 ? .steps(from: high, to: high + fade, segments: count, placing: shading_srgb_decoded) { share in (1 - share).eased } : []
+        let (rises, falls) = (low > 0, high < 1)
+        let count = rises && falls ? segments.map { min($0, (Int(field_rows_limit) - 1) / 2) } : segments
+        let rising: [FieldResponse.Knot] = rises ? .steps(from: low - fade, to: low, segments: count, placing: shading_srgb_decoded, \.eased) : []
+        let falling: [FieldResponse.Knot] = falls ? .steps(from: high, to: high + fade, segments: count, placing: shading_srgb_decoded) { share in (1 - share).eased } : []
         let knots = rising + falling
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }

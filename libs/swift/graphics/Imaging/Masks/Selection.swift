@@ -1,4 +1,5 @@
 public import Color
+internal import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -30,17 +31,18 @@ extension Field {
     public func keyed(
         near color: PerceptualColor, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: shading_color_alpha = .premultiplied
     ) throws(RenderingError) -> Self {
-        try RenderingError.require([width, chroma, lightness].allSatisfy { width in width >= 0 }, .parameters)
         let picked = color.oklab
         let (depth, across, up) = (Float(picked.x), Float(picked.y), Float(picked.z))
         let (hue, distance): (Float, Float) = (atan2(up, across) / (2 * .pi), hypot(across, up))
         let axes: [(measure: imaging_measure, center: Float, width: Float)] = [(.perceived_hue, hue, width), (.perceived_chroma, distance, chroma), (.perceived_lightness, depth, lightness)]
-        try RenderingError.require(axes.allSatisfy(\.center.isFinite), .parameters)
-        let keys = axes.filter(\.width.isFinite).map { axis in
+        try RenderingError.require(softness.isFinite && softness >= 0 && axes.allSatisfy { axis in axis.center.isFinite && axis.width >= 0 }, .parameters)
+        return try axes.lazy.filter(\.width.isFinite).folded(from: Optional<Self>.none) { held, axis throws(RenderingError) in
             let half: Float = axis.width / 2
-            return keyed(by: axis.measure, within: (axis.center - half)...(axis.center + half), softness: softness * half, alpha: alpha)
-        }
-        return keys.dropFirst().reduce(keys.first ?? .value(1)) { held, key in held.combined(.product, with: key) }
+            let edge = softness * half
+            try RenderingError.require(edge.isFinite, .parameters)
+            let key = keyed(by: axis.measure, within: (axis.center - half)...(axis.center + half), softness: edge, alpha: alpha)
+            return held?.combined(.product, with: key) ?? key
+        } ?? .value(1)
     }
 }
 

@@ -11,7 +11,9 @@ struct BarrierTracker: Sendable {
 
         mutating func replace(with usages: [PassResourceUsage]) {
             regions.removeAll(keepingCapacity: true)
-            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
+            usages.lazy.filter { !$0.access.stages.isEmpty }.forEach { usage in
+                usage.storageRegions.lazy.filter { $0.bytes?.isEmpty != true }.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) }
+            }
         }
 
         mutating func include(_ incoming: Self) -> Self {
@@ -143,13 +145,19 @@ struct BarrierTracker: Sendable {
     }
 
     private mutating func record(_ accesses: Accesses, isFramework: Bool) {
-        Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in
-            let marks = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
+        func append(_ storage: StorageIdentity, _ used: [(key: StorageIdentity.Region, value: ResourceAccess)]) {
+            let incoming = used.map { region, access in Mark(region: region, access: access, submission: submission, isFramework: isFramework) }
             let written = used.compactMap { region, access in access.writes.isEmpty ? nil : region }
             let earlier = (history[storage] ?? []).filter { mark in
-                isPending(mark) && (mark.submission != submission || mark.isFramework != isFramework || accesses.regions[mark.region] != mark.access)
+                let replacing = accesses.regions[mark.region]
+                return isPending(mark) && (replacing?.writes.isEmpty ?? true) && (mark.submission != submission || mark.isFramework != isFramework || replacing != mark.access)
             }
-            history[storage] = (written.isEmpty ? earlier : earlier.flatMap { mark in mark.remaining(after: written) }) + marks
+            history[storage] = (written.isEmpty ? earlier : earlier.flatMap { mark in mark.remaining(after: written) }) + incoming
+        }
+        switch accesses.regions.first {
+        case nil: ()
+        case let use? where accesses.regions.count == 1: append(use.key.storage, [use])
+        case .some: Dictionary(grouping: accesses.regions, by: \.key.storage).forEach { storage, used in append(storage, used) }
         }
         recorded += accesses.regions.count
     }
@@ -157,12 +165,11 @@ struct BarrierTracker: Sendable {
     // --- [MAPPINGS]
 
     mutating func mapPages(of allocation: any MTLAllocation) {
-        switch (allocation as? any MTLTexture)?.storageRoot {
-        case let texture as any MTLTexture where mappings[ObjectIdentifier(texture)] == nil:
-            VolumePages.of(texture).flatMap { pages in pages.needsMapping ? pages : nil }.map { pages in
-                mappings[ObjectIdentifier(texture)] = (texture, pages)
-                record(Accesses([PassResourceUsage(resource: texture, access: .write(stages: .resourceState))]))
-            }
+        let texture = (allocation as? any MTLTexture)?.storageRoot as? any MTLTexture
+        switch (texture, texture.flatMap(VolumePages.of)) {
+        case (let texture?, let pages?) where mappings[ObjectIdentifier(texture)] == nil && pages.needsMapping:
+            mappings[ObjectIdentifier(texture)] = (texture, pages)
+            record(Accesses([PassResourceUsage(resource: texture, access: .write(stages: .resourceState))]))
         default: ()
         }
     }

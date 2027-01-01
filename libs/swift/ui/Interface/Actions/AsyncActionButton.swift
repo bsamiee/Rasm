@@ -2,7 +2,6 @@ internal import Accessibility
 internal import CasePathsCore
 internal import Clocks
 internal import Concurrency
-internal import Encoding
 public import Foundation
 public import SwiftUI
 
@@ -16,7 +15,6 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
 
     private struct Attachment: Equatable {
         let callbacks: Reference<Callbacks>
-        let run: ObjectIdentifier
         let concurrency: ActionConcurrencyPolicy
         let isEnabled: Bool
         let cancelsOnDisappear: Bool
@@ -24,15 +22,18 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let priority: AttributeScopes.AccessibilityAttributes.AnnouncementPriorityAttribute.Value?
 
         @MainActor func launch(for run: ActionRun, owner: ObjectIdentifier) -> @MainActor () -> Bool {
-            { [weak run] in
+            let report: (@MainActor (Failure) -> Void)? = callbacks.value.onFailure ?? failureHandler?.value
+            let lifetime = cancelsOnDisappear ? owner : nil
+            return { [weak run, action = callbacks.value.action, priority, concurrency, isEnabled] in
                 isEnabled
-                    && run?.start(concurrency, owner: cancelsOnDisappear ? owner : nil, action: callbacks.value.action) { outcome in
-                        outcome?.failure.map { error in
+                    && run?.start(concurrency, owner: lifetime, action: action) { outcome in
+                        switch outcome {
+                        case .failure(let error)?:
                             priority.map { priority in
                                 AccessibilityNotification.Announcement(AttributedString(error.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(priority)))
-                                    .post()
-                            }
-                            (callbacks.value.onFailure ?? failureHandler?.value)?(error)
+                            }?.post()
+                            report?(error)
+                        case .success?, nil: break
                         }
                     } == true
             }
@@ -96,7 +97,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case (.failed, nil): nil
             }
         let attachment = Attachment(
-            callbacks: callbacks, run: ObjectIdentifier(run), concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler,
+            callbacks: callbacks, concurrency: concurrency, isEnabled: isEnabled, cancelsOnDisappear: cancelsOnDisappear, failureHandler: failureHandler,
             priority: presentation.failureAnnouncementPriority)
         let attempt = presentation.indicator.flatMap { indicator in run.progress.map { progress in IndicatedAttempt(id: ObjectIdentifier(progress), isRunning: isRunning, indicator: indicator) } }
         let start = attachment.launch(for: run, owner: owner)
@@ -114,17 +115,22 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, playback: .trigger(run.failures)).accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(
             \.actionExecution, execution
         ).environment(\.actionStatusMessage, status).task(id: attempt) {
-            switch (attempt, indication) {
-            case (let attempt?, nil) where attempt.isRunning:
-                let timeline = clock.timeline
-                let elapsed = (try? await timeline.sleep(for: attempt.indicator.delay)) != nil
-                let visible = elapsed && !Task.isCancelled && run.isRunning && run.progress.map(ObjectIdentifier.init) == attempt.id
-                indication = visible ? (timeline, timeline.now) : indication
-            case (let attempt?, let visible?) where !attempt.isRunning:
-                try? await visible.clock.sleep(until: visible.start.advanced(by: attempt.indicator.minimumDuration))
-                indication = Task.isCancelled || run.isRunning ? indication : nil
-            case (nil, _): indication = nil
-            default: ()
+            do {
+                switch (attempt, indication) {
+                case (let attempt?, nil) where attempt.isRunning:
+                    let timeline = clock.timeline
+                    try await timeline.sleep(for: attempt.indicator.delay)
+                    let current = run.isRunning && run.progress.map(ObjectIdentifier.init) == attempt.id
+                    indication = !Task.isCancelled && current ? (timeline, timeline.now) : indication
+                case (let attempt?, let visible?) where !attempt.isRunning:
+                    try await visible.clock.sleep(until: visible.start.advanced(by: attempt.indicator.minimumDuration))
+                    indication = Task.isCancelled || run.isRunning ? indication : nil
+                case (nil, _): indication = nil
+                default: ()
+                }
+            } catch let error where Task.isCancelled || error is CancellationError { return } catch {
+                indication = nil
+                failureHandler?.value(error)
             }
         }.onChange(of: attachment, initial: true) { run.attach(owner, action: start) }.onDisappear {
             indication = nil

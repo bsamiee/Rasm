@@ -81,18 +81,17 @@ extension ColorScale {
     ) throws(RenderingError) -> Pass {
         try RenderingError.require(none: failure)
         let knots = knots(in: context)
-        var record = unsafe laying
-        unsafe (record.scale, record.colors, record.lines) = (scale, field_response(of: knots, blend: blend), isolines(in: context) ?? laying.lines)
-        unsafe (record.missing, record.hatch, record.hatch_ink) = (missing.color.sRGB(in: context), missing.hatch, missing.ink.sRGB(in: context))
-        unsafe (record.value, record.coverage, record.smoothing) = (channel, coverage, smoothing)
-        unsafe (record.weight, record.weighted) = (weight ?? laying.weight, weight == nil ? 0 : 1)
-        unsafe record.tones = light?.levels ?? laying.tones
+        let (frame, lattice, edge, encoding, table) = unsafe (laying.frame, laying.lattice, laying.edge, laying.encoding, laying.ranks)
+        let (lines, tones, sizing, divisor, tone) = unsafe (isolines(in: context) ?? laying.lines, light?.levels ?? laying.tones, laying.sizing, weight ?? laying.weight, laying.tone)
+        let (background, hatch, ink) = (missing.color.sRGB(in: context), missing.hatch, missing.ink.sRGB(in: context))
         let width = UInt32(values.width)
-        nonisolated(unsafe) let scaled = unsafe record.held
         let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .covered: covered, .labels: labels, .tones: light?.picture, .tints: tints]
         return .plan(
-            unsafe Pass.Plan(chart_scaled_plan, reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) { [ranks] arena in
-                unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(ranks), width: width, knots: arena.buffer(knots), knot_count: knots.count)
+            unsafe Pass.Plan(chart_scaled_plan, reading: .pictures(reading), writing: [.picture: .texture(target)], library: EffectLibrary.planLibrary) { [scale, blend, smoothing, ranks] arena in
+                let scaled = unsafe chart_scaled(
+                    frame: frame, lattice: lattice, scale: scale, lines: lines, edge: edge, encoding: encoding, ranks: table, colors: field_response(of: knots, blend: blend), missing: background,
+                    hatch_ink: ink, tones: tones, smoothing: smoothing, sizing: sizing, value: channel, coverage: coverage, weight: divisor, tone: tone, weighted: weight == nil ? 0 : 1, hatch: hatch)
+                return unsafe chart_scaled_drawing(scaled: scaled.held, ranks: UInt32(ranks), width: width, knots: arena.buffer(knots), knot_count: knots.count)
             })
     }
 

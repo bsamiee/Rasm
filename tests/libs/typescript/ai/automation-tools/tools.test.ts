@@ -93,8 +93,7 @@ it.effect.each([
             { input: { of: 'object', id: 'rectangle', [field]: value }, refusal: `not taken with of:"object"\n  at ["${field}"]` },
         ]),
     ),
-    { input: { movie: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["movie"]' },
-    { input: { keyFrameLimit: 2 }, refusal: 'takes duration\n  at ["keyFrameLimit"]' },
+    ...Record.toEntries({ movie: 'file:///synthetic/recording.mov', keyFrameLimit: 2, showsCursor: false, showMouseClicks: false }).map(([field, value]) => ({ input: { [field]: value }, refusal: `takes duration\n  at ["${field}"]` })),
     ...['document', 'object'].map((of) => ({ input: { of }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' })),
     { input: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
     { input: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
@@ -117,12 +116,10 @@ it.effect.each([
     ...[0, 1.5].map((maxConcurrent) => ({ input: { names: { maxConcurrent } }, path: ['names', 'maxConcurrent'] })),
 ])('refuses capture options $input at $path', ({ input, path }) => refusedAt(view.decodeUnknownEffect(input), path));
 
-it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () =>
-    view.succeedEffect(
-        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 90_000, keyFrameLimit: 3, movie: '/synthetic/drawing.mov', annotations: false, names: false, text: false },
-        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.seconds(90), keyFrameLimit: 3, movie: new URL('file:///synthetic/drawing.mov'), annotations: false, names: false, text: false },
-    ),
-);
+it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () => {
+    const options = { of: [-30, 0, 11, 12], in: 7, space: 'screen', keyFrameLimit: 3, showsCursor: true, showMouseClicks: false, annotations: false, names: false, text: false } as const;
+    return view.succeedEffect({ ...options, duration: 90_000, movie: '/synthetic/drawing.mov' }, { ...options, duration: Duration.seconds(90), movie: new URL('file:///synthetic/drawing.mov') });
+});
 
 // --- [ENCODING]
 

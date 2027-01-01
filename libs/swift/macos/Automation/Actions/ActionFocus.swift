@@ -30,7 +30,6 @@ extension ActionStep.Delivery {
                 }
             }
         }
-        try AutomationError.checkCancellation()
         let failure = AutomationError.undelivered(routes: [.init(route: .focused, failure: .readBack(nil))])
         try await requireFocus(after: changes, within: environment.policy.inputTiming.settle, failure: failure, reading: focused) { () async throws(AutomationError) in
             try await promote(activation, application: application, opened: opened)
@@ -79,18 +78,20 @@ extension ActionStep.Delivery {
                     try raw.set(.main, to: .bool(value: true))
                 }
             }
-        } catch where error.unsupportedWrite {} catch { throw AutomationError(error) }
+        } catch where error.isUnsupportedWrite {} catch { throw AutomationError(error) }
     }
 
     private func requireFocus(
         after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError,
         reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool, promoting promote: () async throws(AutomationError) -> Void = {}
     ) async throws(AutomationError) {
+        try AutomationError.checkCancellation()
         let deadline = environment.clock.now.advanced(by: limit)
         func settled() async throws(AutomationError) -> Bool {
             try AutomationError.checkCancellation()
             try AutomationError.require(environment.clock.now < deadline, failure)
             try await promote()
+            try AutomationError.checkCancellation()
             let observed = try await Task.withDeadline(at: deadline, clock: environment.clock) { () async throws(AutomationError) -> Bool in
                 let answers = changes.map { change async -> Result<Bool, AutomationError> in
                     switch change {
@@ -104,6 +105,7 @@ extension ActionStep.Delivery {
             return try await observed == true ? true : focused()
         }
         let isFocused = try await focused() ? true : settled()
+        try AutomationError.checkCancellation()
         try AutomationError.require(isFocused, failure)
     }
 }
@@ -123,16 +125,17 @@ extension Element {
     func requestKeyboardFocus(within budget: Int) async throws(AutomationError) -> Bool {
         do throws(AccessibilityError) {
             switch owner {
-            case nil where try await self.focused.writable(): try await self.focused(assign: true, priority: .high)
-            case .some where try await self.selectedTextRange.writable():
+            case nil where try await self.focused.isWritable(): try await self.focused(assign: true, priority: .high)
+            case .some where try await self.selectedTextRange.isWritable():
                 try await access(priority: .high, call: .action) { raw throws(AccessibilityError) in
                     let current = try raw.observation(of: .selectedTextRange).requiredValue()
+                    try AccessibilityError.checkCancellation()
                     try raw.set(.selectedTextRange, to: .characterRange(current.characterRange.required()))
                 }
             default: return false
             }
             return true
-        } catch where error.unsupportedWrite { return false } catch where error.cause == .unansweredMayHaveRun {
+        } catch where error.isUnsupportedWrite { return false } catch where error.cause == .unansweredMayHaveRun {
             let isAccepted = try await acceptsKeyboardFocus(within: budget)
             try AutomationError.require(isAccepted, .unansweredMayHaveRun)
             return isAccepted
@@ -165,8 +168,9 @@ extension Element {
                 let held = try await focused.observations(\.role, \.window, \.editableAncestor)
                 let editable = try own.2.observedValue
                 let parent = try held.2.observedValue
+                let role = try held.0.observedValue
                 let window: Element? =
-                    switch try held.0.observedValue {
+                    switch role {
                     case .window?, .sheet?, .drawer?, .popover?: focused
                     default: try held.1.observedValue
                     }
@@ -178,7 +182,12 @@ extension Element {
                 case _ where try await hasAncestor(focused, within: budget): return true
                 case (_, let surface?) where surface.applicationProcess == logical:
                     let host = try own.1.observedValue
-                    switch (try await surface.role(), host) {
+                    let surfaceRole =
+                        switch role {
+                        case let role? where surface == focused: role
+                        default: try await surface.role()
+                        }
+                    switch (surfaceRole, host) {
                     case (.sheet, let host?), (.popover, let host?), (.drawer, let host?): return try await surface.hasAncestor(host, within: budget)
                     default: return false
                     }

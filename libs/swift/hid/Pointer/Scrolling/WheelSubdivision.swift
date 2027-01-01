@@ -1,8 +1,6 @@
-internal import MemberwiseInit
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.private) public struct WheelSubdivision: Equatable, Sendable {
+public struct WheelSubdivision: Equatable, Sendable {
     public enum Delivery: Equatable, Sendable {
         case eachCount
         case wholeSteps
@@ -11,11 +9,11 @@ internal import MemberwiseInit
     public let nativePerTurn: Int
     public let countsPerTurn: Int
     public let delivery: Delivery
-    private let remainder: Int128
+    private var remainder: Int128 = 0
 
     public init(nativePerTurn: Int, countsPerTurn: Int, delivery: Delivery) throws(PointerError) {
         try Range.positive.check(Double(nativePerTurn), Double(countsPerTurn))
-        self.init(nativePerTurn: nativePerTurn, countsPerTurn: countsPerTurn, delivery: delivery, remainder: 0)
+        (self.nativePerTurn, self.countsPerTurn, self.delivery) = (nativePerTurn, countsPerTurn, delivery)
     }
 
     public var incrementsPerTurn: Int { delivery == .eachCount ? countsPerTurn : nativePerTurn }
@@ -32,13 +30,23 @@ internal import MemberwiseInit
     }
 
     public func receiving(_ count: Int64) -> (subdivision: Self, steps: Double) {
+        let (next, steps, _) = dividing(count)
+        return (next, steps)
+    }
+
+    func dividing(_ count: Int64) -> (subdivision: Self, steps: Double, units: Int128) {
         let numerator = remainder + Int128(count) * Int128(nativePerTurn)
-        let (quotient, rest) = numerator.quotientAndRemainder(dividingBy: Int128(countsPerTurn))
         switch delivery {
-        case .eachCount: return (self, Double(numerator) / Double(countsPerTurn))
-        case .wholeSteps: return (Self(nativePerTurn: nativePerTurn, countsPerTurn: countsPerTurn, delivery: delivery, remainder: rest), Double(quotient))
+        case .eachCount: return (self, Double(numerator) / Double(countsPerTurn), numerator)
+        case .wholeSteps:
+            let (quotient, rest) = numerator.quotientAndRemainder(dividingBy: Int128(countsPerTurn))
+            var next = self
+            next.remainder = rest
+            return (next, Double(quotient), numerator - rest)
         }
     }
+
+    mutating func reset() { remainder = 0 }
 
     private static func commonDivisor(_ left: Int, _ right: Int) -> Int { right == 0 ? left : commonDivisor(right, left % right) }
 }

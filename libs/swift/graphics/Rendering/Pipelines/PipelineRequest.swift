@@ -6,23 +6,41 @@ internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SPECIALIZATION]
-
 public struct FunctionConstantValue: Hashable, Sendable {
     let type: MTLDataType
     private var words = SIMD8<UInt32>.zero
 
     init(type: MTLDataType, bits: UInt32) {
         self.type = type
-        words[0] = type == .bool ? min(bits, 1) : bits
+        words[0] = type == .bool && bits != 0 ? 1 : bits
     }
 
     public init<Value: BitwiseCopyable>(_ value: Value, type: MTLDataType) throws(RenderingError) {
-        let layout = RecordLayout(type)
-        let isTruth = layout.leaves.first?.scalar == .integer(0...1)
-        try RenderingError.require(layout.size > 0 && [layout.size, layout.size.nextPowerOfTwo].contains(MemoryLayout<Value>.size) && layout.size <= MemoryLayout.size(ofValue: words), .parameters)
+        switch (type, value) {
+        case (.bool, let integer as any FixedWidthInteger):
+            self = .bool(integer.nonzeroBitCount != 0)
+            return
+        default: break
+        }
         self.type = type
-        withUnsafeMutableBytes(of: &words) { held in withUnsafeBytes(of: value) { given in (0..<layout.size).forEach { index in unsafe held[index] = isTruth ? min(given[index], 1) : given[index] } } }
+        let layout = RecordLayout(type)
+        let lane = try RenderingError.require(layout.leaves.first, or: .unmet(.parameters))
+        let size = MemoryLayout<Value>.size
+        let fits =
+            switch Value.self {
+            case let vector as any SIMD.Type: vector.scalarCount == layout.leaves.count && (size == layout.size || size == vector.scalarCount.nextPowerOfTwo * lane.length)
+            default: size == layout.size
+            }
+        try RenderingError.require(fits && layout.size > 0 && layout.size <= MemoryLayout.size(ofValue: words), .parameters)
+        let bytes = unsafe Span(ofOne: value).bytes.extracting(first: layout.size)
+        var storage = MutableSpan(ofOne: &words)
+        var target = storage.mutableBytes
+        switch (type, lane.scalar) {
+        case (_, .integer(let values)) where values == 0...1: bytes.byteOffsets.forEach { index in target[index] = bytes[index] == 0 ? 0 : 1 }
+        case (_, .integer), (_, .opaque), (.float, _), (.float2, _), (.float3, _), (.float4, _), (.half, _), (.half2, _), (.half3, _), (.half4, _):
+            target.updateSubrange(bytes.byteOffsets, copying: bytes)
+        default: throw .unmet(.parameters)
+        }
     }
 
     public static func bool(_ value: Bool) -> Self { Self(type: .bool, bits: value ? 1 : 0) }
@@ -47,36 +65,54 @@ public struct FunctionConstantValue: Hashable, Sendable {
         public var advance: String? = nil
         public var inputs: Int = 2
 
+        var inputCount: UInt {
+            get throws(RenderingError) {
+                try RenderingError.require(!steps.isEmpty && !name.isEmpty && inputs > 1, .parameters)
+                return UInt(try RenderingError.require(UInt32(exactly: inputs), or: .unmet(.parameters)))
+            }
+        }
+
         var functions: [Step] {
             let next = steps.count > 1 ? advance.map { name in Step(name) } : nil
             return Array((steps + [next].compactMap(\.self)).uniqued())
+        }
+
+        fileprivate func descriptor(in library: PipelineLibrary) throws(RenderingError) -> MTL4StitchedFunctionDescriptor {
+            let count = try inputCount
+            let called = functions
+            let specialized = called.lazy.filter { !$0.constants.isEmpty }
+            let available = (0...).lazy.map { "f\($0)" }.filter { $0 != name && !library.holds($0) }
+            let symbols = Dictionary(uniqueKeysWithValues: zip(specialized, available))
+            let graph = scheduling_stitching_graph(name, steps.map { symbols[$0] ?? $0.name }, advance, count)
+            let descriptor = MTL4StitchedFunctionDescriptor()
+            descriptor.functionGraph = try RenderingError.require(graph, or: .unmet(.parameters))
+            descriptor.functionDescriptors = called.map { step in library.descriptor(of: step.name, constants: step.constants, specializedName: symbols[step]) }
+            return descriptor
         }
     }
 
     @Init(label: "_") public var functions: [String] = []
     public var chain: Chain? = nil
+    public var privateFunctions: [String] = []
+    public var groups: [String: [String]] = [:]
 
-    var names: [String] { functions + (chain?.functions.map(\.name) ?? []) }
+    var linked: [String] { functions + privateFunctions }
+    var names: [String] { linked + (chain?.functions.map(\.name) ?? []) }
 
-    fileprivate func descriptor(in library: PipelineLibrary) -> MTL4StaticLinkingDescriptor? {
-        let stitched = chain.map { chain -> MTL4FunctionDescriptor in
-            let descriptor = MTL4StitchedFunctionDescriptor()
-            let steps = chain.functions
-            let longest = max(chain.name.utf8.count, functions.lazy.map(\.utf8.count).max() ?? 0, steps.lazy.map(\.name.utf8.count).max() ?? 0)
-            let suffix = String(repeating: "_", count: longest)
-            let specialized = steps.lazy.filter { step in !step.constants.isEmpty }
-            let symbols = Dictionary(uniqueKeysWithValues: specialized.enumerated().map { index, step in (step, "f\(index)" + suffix) })
-            descriptor.functionGraph = scheduling_stitching_graph(chain.name, chain.steps.map { step in symbols[step] ?? step.name }, chain.advance, UInt(chain.inputs))
-            descriptor.functionDescriptors = steps.map { step in library.descriptor(of: step.name, constants: step.constants, specializedName: symbols[step]) }
-            return descriptor
-        }
-        let descriptor = functions.isEmpty && stitched == nil ? nil : MTL4StaticLinkingDescriptor()
-        descriptor?.functionDescriptors = functions.map { name in library.descriptor(of: name) } + [stitched].compactMap(\.self)
+    fileprivate func descriptor(in library: PipelineLibrary) throws(RenderingError) -> MTL4StaticLinkingDescriptor? {
+        let stitched: MTL4FunctionDescriptor? = try chain?.descriptor(in: library)
+        let exported = functions.map { library.descriptor(of: $0) }
+        let hidden = privateFunctions.map { library.descriptor(of: $0) }
+        let descriptor = exported.isEmpty && hidden.isEmpty && stitched == nil && groups.isEmpty ? nil : MTL4StaticLinkingDescriptor()
+        descriptor?.functionDescriptors = exported + [stitched].compactMap(\.self)
+        descriptor?.privateFunctionDescriptors = hidden.isEmpty ? nil : hidden
+        lazy var declarations = Dictionary(zip(linked, exported + hidden), uniquingKeysWith: { first, _ in first })
+        descriptor?.groups = groups.isEmpty ? nil : groups.mapValues { group in group.compactMap { name in name == chain?.name ? stitched : declarations[name] } }
         return descriptor
     }
 }
 
-// --- [REQUESTS]
+// --- [REQUESTS] ------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ComputeRequest: Hashable, Sendable {
     @Init(label: "_") public var function: String
@@ -94,20 +130,20 @@ public struct FunctionConstantValue: Hashable, Sendable {
 
     var requiredFunctions: [String] { [function] + binaryFunctions + linkage.names }
 
-    func descriptor(in library: PipelineLibrary) -> sending MTL4ComputePipelineDescriptor {
+    func descriptor(in library: PipelineLibrary) throws(RenderingError) -> sending MTL4ComputePipelineDescriptor {
         let descriptor = MTL4ComputePipelineDescriptor()
         descriptor.label = function
         descriptor.computeFunctionDescriptor = library.descriptor(of: function, constants: constants)
-        descriptor.staticLinkingDescriptor = linkage.descriptor(in: library)
+        descriptor.staticLinkingDescriptor = try linkage.descriptor(in: library)
         descriptor.supportBinaryLinking = !binaryFunctions.isEmpty
-        requiredThreadsPerThreadgroup.map { size in descriptor.requiredThreadsPerThreadgroup = MTLSize(size) }
+        descriptor.requiredThreadsPerThreadgroup = MTLSize(requiredThreadsPerThreadgroup ?? .zero)
         descriptor.maxTotalThreadsPerThreadgroup = maxTotalThreadsPerThreadgroup
         descriptor.threadGroupSizeIsMultipleOfThreadExecutionWidth = threadGroupSizeIsMultipleOfThreadExecutionWidth
         descriptor.forwardProgressUsage = forwardProgressUsage
         descriptor.contentionRelief = contentionRelief
         descriptor.optimizeForPersistentKernel = optimizeForPersistentKernel
         descriptor.supportIndirectCommandBuffers = supportsIndirectCommands ? .enabled : .disabled
-        descriptor.options = MTL4PipelineOptions(reflects: reflects)
+        descriptor.options = MTL4PipelineOptions(reflection: reflects ? PipelineLibrary.bindingReflection : [])
         return descriptor
     }
 }
@@ -144,22 +180,17 @@ public struct FunctionConstantValue: Hashable, Sendable {
         }
     }
 
-    public struct Attachment: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Attachment: Hashable, Sendable {
         public static let unspecialized = Self(.unspecialized, blend: .unspecialized, writeMask: .unspecialized)
 
-        public var format: MTLPixelFormat
-        public var blend: PipelineBlendMode
-        private var channels: UInt
+        @Init(label: "_") public var format: MTLPixelFormat = .invalid
+        public var blend: PipelineBlendMode = .disabled
+        public var writeMask: MTLColorWriteMask = .all
 
-        public init(_ format: MTLPixelFormat = .invalid, blend: PipelineBlendMode = .disabled, writeMask: MTLColorWriteMask = .all) {
-            self.format = format
-            self.blend = blend
-            channels = writeMask.rawValue
-        }
-
-        public var writeMask: MTLColorWriteMask {
-            get { MTLColorWriteMask(rawValue: channels) }
-            set { channels = newValue.rawValue }
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(format)
+            hasher.combine(blend)
+            hasher.combine(writeMask.rawValue)
         }
     }
 
@@ -169,6 +200,8 @@ public struct FunctionConstantValue: Hashable, Sendable {
     public var constants: [Int: FunctionConstantValue] = [:]
     public var geometryConstants: [Int: FunctionConstantValue]? = nil
     public var linkage: FunctionLinkage = FunctionLinkage()
+    public var geometryLinkage: FunctionLinkage? = nil
+    public var objectLinkage: FunctionLinkage? = nil
     public var sampleCount: Int = 1
     public var topology: MTLPrimitiveTopologyClass = .unspecified
     public var amplification: Int = 1
@@ -180,75 +213,76 @@ public struct FunctionConstantValue: Hashable, Sendable {
     public var reflects: Bool = true
 
     var functions: [String] { stages.functions + [fragment].compactMap(\.self) }
-    var requiredFunctions: [String] { functions + linkage.names }
+    var linkages: [FunctionLinkage] { [linkage, geometryLinkage, objectLinkage].compactMap(\.self) }
+    var requiredFunctions: [String] { functions + linkages.flatMap(\.names) }
     var label: String { functions.joined(separator: "+") }
 
-    var applicable: Self {
-        var request = self
+    var appliesToStages: Bool {
         switch stages {
-        case .vertex: ()
-        case .mesh: request.topology = .unspecified
+        case .vertex: objectLinkage == nil
+        case .mesh(_, let object): topology == .unspecified && (object != nil || objectLinkage == nil)
         case .tile:
-            request = Self(stages, attachments: attachments.map { attachment in Attachment(attachment.format) }, constants: constants, linkage: linkage, sampleCount: sampleCount, reflects: reflects)
+            self == Self(stages, attachments: attachments, constants: constants, linkage: linkage, sampleCount: sampleCount, reflects: reflects)
+                && attachments.allSatisfy { $0 == .unspecialized || $0.blend == .disabled && $0.writeMask == .all }
         }
-        return request
     }
 
-    func descriptor(in library: PipelineLibrary) -> sending MTL4PipelineDescriptor {
-        func function(_ name: String, _ constants: [Int: FunctionConstantValue]) -> MTL4FunctionDescriptor { library.descriptor(of: name, constants: constants) }
-        func fill(_ targets: MTL4RenderPipelineColorAttachmentDescriptorArray) {
-            attachments.enumerated().forEach { index, stated in
-                let target = targets[index]
-                target?.pixelFormat = stated.format
-                target?.writeMask = stated.writeMask
-                target.map(stated.blend.apply)
-            }
+    private func fill(_ targets: MTL4RenderPipelineColorAttachmentDescriptorArray) { attachments.enumerated().forEach { index, stated in targets[index]?.apply(stated) } }
+
+    private func fill(_ targets: MTLTileRenderPipelineColorAttachmentDescriptorArray) { attachments.enumerated().forEach { index, stated in targets[index].pixelFormat = stated.format } }
+
+    func descriptor(specializing base: any MTLRenderPipelineState) throws(RenderingError) -> sending MTL4PipelineDescriptor {
+        let descriptor = base.makeRenderPipelineDescriptorForSpecialization()
+        switch (stages, descriptor) {
+        case (.vertex, let render as MTL4RenderPipelineDescriptor): fill(render.colorAttachments)
+        case (.mesh, let mesh as MTL4MeshRenderPipelineDescriptor): fill(mesh.colorAttachments)
+        case (.tile, let tile as MTL4TileRenderPipelineDescriptor): fill(tile.colorAttachments)
+        default: throw .unmet(.parameters)
         }
-        let geometry = geometryConstants ?? constants
-        let shaded = fragment.map { name in function(name, constants) }
-        let linked = linkage.descriptor(in: library)
+        return descriptor
+    }
+
+    func descriptor(in library: PipelineLibrary) throws(RenderingError) -> sending MTL4PipelineDescriptor {
+        func geometry(_ name: String) -> MTL4FunctionDescriptor { library.descriptor(of: name, constants: geometryConstants ?? constants) }
+        let shaded = fragment.map { library.descriptor(of: $0, constants: constants) }
+        let linked = try linkage.descriptor(in: library)
+        let vertices = try geometryLinkage?.descriptor(in: library)
+        let coverage: MTL4AlphaToCoverageState = coversByAlpha ? .enabled : .disabled
+        let alpha: MTL4AlphaToOneState = writesOpaqueAlpha ? .enabled : .disabled
+        let mapping: MTL4LogicalToPhysicalColorAttachmentMappingState = mapsAttachments ? .inherited : .identity
+        let indirect: MTL4IndirectCommandBufferSupportState = supportsIndirectCommands ? .enabled : .disabled
         let pipeline: MTL4PipelineDescriptor
         switch stages {
         case .vertex(let name):
             let descriptor = MTL4RenderPipelineDescriptor()
-            descriptor.vertexFunctionDescriptor = function(name, geometry)
-            descriptor.fragmentFunctionDescriptor = shaded
-            descriptor.fragmentStaticLinkingDescriptor = linked
-            descriptor.rasterSampleCount = sampleCount
+            (descriptor.vertexFunctionDescriptor, descriptor.vertexStaticLinkingDescriptor) = (geometry(name), vertices)
             descriptor.inputPrimitiveTopology = topology
-            descriptor.maxVertexAmplificationCount = amplification
-            descriptor.alphaToCoverageState = coversByAlpha ? .enabled : .disabled
-            descriptor.alphaToOneState = writesOpaqueAlpha ? .enabled : .disabled
-            descriptor.isRasterizationEnabled = isRasterized
-            descriptor.colorAttachmentMappingState = mapsAttachments ? .inherited : .identity
-            descriptor.supportIndirectCommandBuffers = supportsIndirectCommands ? .enabled : .disabled
+            (descriptor.fragmentFunctionDescriptor, descriptor.fragmentStaticLinkingDescriptor) = (shaded, linked)
+            (descriptor.rasterSampleCount, descriptor.maxVertexAmplificationCount, descriptor.isRasterizationEnabled) = (sampleCount, amplification, isRasterized)
+            (descriptor.alphaToCoverageState, descriptor.alphaToOneState) = (coverage, alpha)
+            (descriptor.colorAttachmentMappingState, descriptor.supportIndirectCommandBuffers) = (mapping, indirect)
             fill(descriptor.colorAttachments)
             pipeline = descriptor
         case .mesh(let name, let object):
             let descriptor = MTL4MeshRenderPipelineDescriptor()
-            descriptor.meshFunctionDescriptor = function(name, geometry)
-            descriptor.objectFunctionDescriptor = object.map { name in function(name, geometry) }
-            descriptor.fragmentFunctionDescriptor = shaded
-            descriptor.fragmentStaticLinkingDescriptor = linked
-            descriptor.rasterSampleCount = sampleCount
-            descriptor.maxVertexAmplificationCount = amplification
-            descriptor.alphaToCoverageState = coversByAlpha ? .enabled : .disabled
-            descriptor.alphaToOneState = writesOpaqueAlpha ? .enabled : .disabled
-            descriptor.isRasterizationEnabled = isRasterized
-            descriptor.colorAttachmentMappingState = mapsAttachments ? .inherited : .identity
-            descriptor.supportIndirectCommandBuffers = supportsIndirectCommands ? .enabled : .disabled
+            (descriptor.meshFunctionDescriptor, descriptor.meshStaticLinkingDescriptor) = (geometry(name), vertices)
+            (descriptor.objectFunctionDescriptor, descriptor.objectStaticLinkingDescriptor) = (object.map(geometry), try objectLinkage?.descriptor(in: library))
+            (descriptor.fragmentFunctionDescriptor, descriptor.fragmentStaticLinkingDescriptor) = (shaded, linked)
+            (descriptor.rasterSampleCount, descriptor.maxVertexAmplificationCount, descriptor.isRasterizationEnabled) = (sampleCount, amplification, isRasterized)
+            (descriptor.alphaToCoverageState, descriptor.alphaToOneState) = (coverage, alpha)
+            (descriptor.colorAttachmentMappingState, descriptor.supportIndirectCommandBuffers) = (mapping, indirect)
             fill(descriptor.colorAttachments)
             pipeline = descriptor
         case .tile(let name):
             let descriptor = MTL4TileRenderPipelineDescriptor()
-            descriptor.tileFunctionDescriptor = function(name, constants)
+            descriptor.tileFunctionDescriptor = library.descriptor(of: name, constants: constants)
             descriptor.staticLinkingDescriptor = linked
             descriptor.rasterSampleCount = sampleCount
-            attachments.enumerated().forEach { index, stated in descriptor.colorAttachments[index].pixelFormat = stated.format }
+            fill(descriptor.colorAttachments)
             pipeline = descriptor
         }
         pipeline.label = label
-        pipeline.options = MTL4PipelineOptions(reflects: reflects)
+        pipeline.options = MTL4PipelineOptions(reflection: reflects ? PipelineLibrary.bindingReflection : [])
         return pipeline
     }
 }
@@ -260,25 +294,29 @@ public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
     case multiplied
     case max
     case unspecialized
-
-    fileprivate func apply(to attachment: MTL4RenderPipelineColorAttachmentDescriptor) {
-        let (state, source, destination, operation): (MTL4BlendState, MTLBlendFactor, MTLBlendFactor, MTLBlendOperation) =
-            switch self {
-            case .disabled: (.disabled, .one, .zero, .add)
-            case .unspecialized: (.unspecialized, .one, .zero, .add)
-            case .premultipliedAlpha: (.enabled, .one, .oneMinusSourceAlpha, .add)
-            case .additive: (.enabled, .one, .one, .add)
-            case .multiplied: (.enabled, .zero, .sourceColor, .add)
-            case .max: (.enabled, .one, .one, .max)
-            }
-        attachment.blendingState = state
-        (attachment.sourceRGBBlendFactor, attachment.sourceAlphaBlendFactor) = (source, source)
-        (attachment.destinationRGBBlendFactor, attachment.destinationAlphaBlendFactor) = (destination, destination)
-        (attachment.rgbBlendOperation, attachment.alphaBlendOperation) = (operation, operation)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTL4RenderPipelineColorAttachmentDescriptor {
+    fileprivate func apply(_ attachment: RenderRequest.Attachment) {
+        let (state, source, destination, operation): (MTL4BlendState, MTLBlendFactor, MTLBlendFactor, MTLBlendOperation) =
+            switch attachment.blend {
+            case .disabled: (.disabled, .one, .zero, .add)
+            case .unspecialized: (.unspecialized, .unspecialized, .unspecialized, .unspecialized)
+            case .premultipliedAlpha: (.enabled, .one, .oneMinusSourceAlpha, .add)
+            case .additive: (.enabled, .one, .one, .add)
+            case .multiplied: (.enabled, .destinationColor, .zero, .add)
+            case .max: (.enabled, .one, .one, .max)
+            }
+        pixelFormat = attachment.format
+        writeMask = attachment.writeMask
+        blendingState = state
+        (sourceRGBBlendFactor, sourceAlphaBlendFactor) = (source, source)
+        (destinationRGBBlendFactor, destinationAlphaBlendFactor) = (destination, destination)
+        (rgbBlendOperation, alphaBlendOperation) = (operation, operation)
+    }
+}
 
 extension MTL4PipelineOptions {
     package convenience init(reflection: MTL4ShaderReflection) {
@@ -286,6 +324,4 @@ extension MTL4PipelineOptions {
         shaderReflection = reflection
         shaderValidation = .enabled
     }
-
-    fileprivate convenience init(reflects: Bool) { self.init(reflection: reflects ? PipelineLibrary.bindingReflection : []) }
 }

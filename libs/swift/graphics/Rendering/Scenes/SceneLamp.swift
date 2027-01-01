@@ -2,12 +2,16 @@ internal import Containers
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import OrderedCollections
 internal import ParametersLayout
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum LampKey: CodingKey { case record, picture, profile, emitter, masks }
+private enum LampKey: String, CodingKey {
+    case record, picture, profile, emitter, masks
+    case maskCount = "mask_count"
+}
 
 @MemberwiseInit(.public) public struct SceneLamp: Codable, Equatable, Sendable {
     @Init(label: "_") public var record: shading_light
@@ -38,32 +42,42 @@ private enum LampKey: CodingKey { case record, picture, profile, emitter, masks 
         on device: any MTLDevice, opening open: (FieldPicture, any MTLDevice) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> (record: shading_light, reaching: [any MTLResource]) {
         try requirePortable(at: "")
-        var reaching: [any MTLResource] = []
-        func handle(_ picture: FieldPicture?, at place: String) throws(RenderingError) -> UInt64 {
+        var textures: OrderedDictionary<FieldPicture, any MTLTexture> = [:]
+        func handle(_ picture: FieldPicture?, at key: LampKey, mask: Int? = nil) throws(RenderingError) -> UInt64 {
             try picture.map { picture throws(RenderingError) in
-                let texture = try Result { () throws(RenderingError) in try open(picture, device) }.mapError { error in error.under(place) }.get()
-                try texture.requireSampling(on: device, at: place)
-                reaching.append(texture)
-                return texture.gpuResourceID.handle
+                try textures[picture].value { () throws(RenderingError) in
+                    let place = mask.map { index in "\(LampKey.masks.stringValue)[\(index)].\(key.stringValue)" } ?? key.stringValue
+                    let texture = try RenderingError.catching(open(picture, device), as: { (error: RenderingError) in SubmissionWaits.current?.blocks(error) == true ? error : error.under(place) })
+                    try texture.requireSampling(on: device, at: place)
+                    textures[picture] = texture
+                    return texture
+                }.gpuResourceID.handle
             } ?? 0
         }
         var light = record
-        light.picture.handle = try handle(picture, at: "picture")
-        light.profile.handle = try handle(profile?.holding(.data), at: "profile")
-        let rows = try masks.enumerated().map { index, mask throws(RenderingError) in
-            var row = mask.record
-            row.picture.handle = try handle(mask.picture, at: "masks[\(index)].picture")
-            return row
-        }
-        let buffer = try rows.isEmpty ? nil : device.buffer(copying: rows.span)
-        (light.masks, light.mask_count) = (buffer?.gpuAddress ?? 0, UInt32(rows.count))
-        return (light, reaching + (buffer.map { [$0] } ?? []))
+        light.picture.handle = try handle(picture, at: .picture)
+        light.profile.handle = try handle(profile?.holding(.data), at: .profile)
+        let buffer =
+            try masks.isEmpty
+            ? nil
+            : device.buffer(writing: masks.count, as: shading_light_mask.self) { rows throws(RenderingError) in
+                try masks.enumerated().forEach { index, mask throws(RenderingError) in
+                    var row = mask.record
+                    row.picture.handle = try handle(mask.picture, at: .picture, mask: index)
+                    rows.append(row)
+                }
+            }
+        (light.masks, light.mask_count) = (buffer?.gpuAddress ?? 0, UInt32(masks.count))
+        let reaching: [any MTLResource] = textures.values.elements
+        return (light, reaching + [buffer].compactMap(\.self))
     }
 
     package func requirePortable(at place: String) throws(RenderingError) {
-        let held = [("picture", record.picture.handle), ("profile", record.profile.handle), ("emitter", UInt64(record.emitter)), ("masks", record.masks), ("mask_count", UInt64(record.mask_count))]
+        let held: [(LampKey, UInt64)] = [
+            (.picture, record.picture.handle), (.profile, record.profile.handle), (.emitter, UInt64(record.emitter)), (.masks, record.masks), (.maskCount, UInt64(record.mask_count))
+        ]
         try held.requireUnowned(at: place)
-        let cards = DesignStep.inner("masks", of: place)
+        let cards = DesignStep.inner(LampKey.masks.stringValue, of: place)
         try RenderingError.require(masks.count <= Int(shading_light_most_masks), .invalid, at: cards, stating: "A lamp takes up to \(shading_light_most_masks) masks")
         try masks.enumerated().forEach { index, mask throws(RenderingError) in try mask.requirePortable(at: "\(cards)[\(index)]") }
     }
@@ -94,15 +108,15 @@ private enum LampKey: CodingKey { case record, picture, profile, emitter, masks 
         try fields.encodeIfPresent(picture, forKey: .picture)
     }
 
-    package func requirePortable(at place: String) throws(RenderingError) { try [("picture", record.picture.handle)].requireUnowned(at: place) }
+    package func requirePortable(at place: String) throws(RenderingError) { try [(LampKey.picture, record.picture.handle)].requireUnowned(at: place) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension [(String, UInt64)] {
+extension [(LampKey, UInt64)] {
     fileprivate func requireUnowned(at place: String) throws(RenderingError) {
-        try first { _, value in value != 0 }.map { name, _ in
-            RenderingError.refused(.init(.invalid, at: DesignStep.inner(name, of: place), stating: "\(name) is an address of one run. Supply what it points at with the light"))
+        try first { _, value in value != 0 }.map { key, _ in
+            RenderingError.refused(.init(.invalid, at: DesignStep.inner(key.stringValue, of: place), stating: "\(key.stringValue) is an address of one run. Supply what it points at with the light"))
         }?.raise()
     }
 }

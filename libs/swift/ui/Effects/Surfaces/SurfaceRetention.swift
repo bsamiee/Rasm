@@ -24,13 +24,17 @@ enum SurfaceRetention: Equatable, Sendable {
         await withTaskGroup(of: Self?.self) { group in
             defer { group.cancelAll() }
             group.addTask { await pressure.first { $0 >= .warning }.map { _ in .empty } }
-            group.addTask { (try? await clock.sleep(until: deadline, tolerance: nil)).map { _ in .rested } }
+            group.addTask {
+                do { try await clock.sleep(until: deadline, tolerance: nil) } catch { return nil }
+                return .rested
+            }
             while let event = await group.next(), !Task.isCancelled {
                 switch event {
                 case .empty?:
                     settle(.empty)
                     return
-                case let next: next.map(settle)
+                case let next?: settle(next)
+                case nil: break
                 }
             }
         }

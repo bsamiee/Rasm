@@ -23,28 +23,34 @@ extension ComputeEffectSession {
         _ effect: some ComputeEffect, over source: (any PictureSequence)? = nil, into frame: ImageFrame, showing size: CGSize? = nil, fit: shading_picture_fit = .covering,
         in context: EffectContext = .idle, budget: EffectBudget = .export
     ) async throws(RenderingError) -> GPUSubmission? {
-        let (queue, output) = (frame.queue, frame.texture)
+        let (queue, output, time) = (frame.queue, frame.texture, frame.time)
+        let revision = queue.ring.historyRevision
+        func requireCurrent() throws(RenderingError) { try RenderingError.require(!Task.isCancelled && queue.ring.historyRevision == revision, .cancelled) }
+        try requireCurrent()
+        try require(queue.ring, at: revision)
         let shown = context.with { context in
-            (context.time, context.loop) = (frame.time / .seconds(1), frame.timeline.loops ? frame.timeline.span / .seconds(1) : context.loop)
+            (context.time, context.loop) = (time / .seconds(1), frame.timeline.loops ? frame.timeline.span / .seconds(1) : context.loop)
             (context.eye, context.destination, context.headroom) = (frame.eye, frame.colorSpace, queue.colorContract.dynamicRange.effectiveHeadroom)
         }
         let session = frame.eye.map { eye in rooted(at: eye) } ?? self
-        let revision = queue.ring.historyRevision
         var prior: GPUSubmission?
         return try await session.render(EffectFrame(covering: output, showing: size, context: shown, budget: budget)) { step async throws(RenderingError) in
-            _ = try await prior?.completion()
-            func time() throws(RenderingError) -> Duration {
-                let sample = effect.sourceTime(at: step.context.time)
-                return sample == shown.time ? frame.time : try .frame(at: sample)
+            do throws(RenderingError) { _ = try await prior?.completion() } catch where error == .cancelled {
+                _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await prior?.completion() }
+                throw error
             }
-            let picture: ImageTexture? =
-                switch try await source?.picture(at: time(), eye: frame.eye) {
-                case let picture?: try await queue.picture(picture, width: output.width, height: output.height, fit: fit)
-                case nil: nil
-                }
-            try RenderingError.checkCancellation()
-            try RenderingError.require(queue.ring.historyRevision == revision, .cancelled)
-            let ticket = try await session.submit(effect, over: picture, into: frame, in: step)
+            try requireCurrent()
+            let picture: ImageTexture?
+            switch source {
+            case let source?:
+                let sample = effect.sourceTime(at: step.context.time)
+                let image = try await source.picture(at: sample == shown.time ? time : .frame(at: sample), eye: frame.eye)
+                try requireCurrent()
+                picture = try await queue.picture(image, width: output.width, height: output.height, fit: fit)
+            case nil: picture = nil
+            }
+            try requireCurrent()
+            let ticket = try await session.submit(effect, over: picture, into: frame, in: step, at: revision)
             prior = ticket
             return ticket
         }

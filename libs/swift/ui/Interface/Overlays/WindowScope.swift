@@ -8,11 +8,12 @@ public import SwiftUI
 private struct PanelValues: Equatable {
     let theme: Theme
     let accent: AdaptiveColor?
-    let contrast: ColorSchemeContrast
+    let appearance: ResolvedAppearance
     let motion: Motion.Policy
+    let reduceMotion: Bool
+    let crossFade: Bool
     let fields: FieldChrome
     let icons: FileIconRules
-    let scheme: ColorScheme
     let locale: Locale
     let direction: LayoutDirection
     let typeSize: DynamicTypeSize
@@ -24,12 +25,14 @@ extension EnvironmentValues {
     fileprivate var panelValues: PanelValues {
         get {
             PanelValues(
-                theme: configuredTheme, accent: themeAccent, contrast: colorSchemeContrast, motion: motionPolicy, fields: fieldChrome, icons: fileIconRules, scheme: colorScheme, locale: locale,
-                direction: layoutDirection, typeSize: dynamicTypeSize, weight: legibilityWeight, controls: controlSize)
+                theme: configuredTheme, accent: themeAccent, appearance: resolvedAppearance, motion: motionPolicy, reduceMotion: accessibilityReduceMotion,
+                crossFade: accessibilityPrefersCrossFadeTransitions, fields: fieldChrome, icons: fileIconRules, locale: locale, direction: layoutDirection, typeSize: dynamicTypeSize,
+                weight: legibilityWeight, controls: controlSize)
         }
         set {
-            (configuredTheme, themeAccent, _colorSchemeContrast, motionLimit, fieldChrome) = (newValue.theme, newValue.accent, newValue.contrast, newValue.motion, newValue.fields)
-            (fileIconRules, colorScheme) = (newValue.icons, newValue.scheme)
+            newValue.appearance.apply(to: &self)
+            (configuredTheme, themeAccent, motionLimit, fieldChrome, fileIconRules) = (newValue.theme, newValue.accent, newValue.motion, newValue.fields, newValue.icons)
+            (_accessibilityReduceMotion, accessibilityPrefersCrossFadeTransitions) = (newValue.reduceMotion, newValue.crossFade)
             (locale, layoutDirection, dynamicTypeSize, legibilityWeight, controlSize) = (newValue.locale, newValue.direction, newValue.typeSize, newValue.weight, newValue.controls)
         }
     }
@@ -44,7 +47,7 @@ extension EnvironmentValues {
     private var contributions: OrderedDictionary<PartialKeyPath<EnvironmentValues>, OrderedDictionary<UUID, Contribution>> = [:]
     private var panel: PanelValues? { captured(\.panelValues) }
 
-    var theme: Theme { captured(\.configuredTheme) ?? panel?.theme ?? .system }
+    var theme: Theme { captured(\.theme) ?? captured(\.configuredTheme) ?? panel?.theme ?? .system }
     var locale: Locale { captured(\.locale) ?? panel?.locale ?? .current }
     var layoutDirection: LayoutDirection { captured(\.layoutDirection) ?? panel?.direction ?? .leftToRight }
     package var motionPolicy: Motion.Policy { max(captured(\.motionLimit) ?? .system, panel?.motion ?? .system) }

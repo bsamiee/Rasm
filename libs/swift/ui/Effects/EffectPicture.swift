@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -35,19 +36,6 @@ enum DrawnPicture: PictureSource {
         case .drawing(_, let content): Image(size: size, colorMode: .extendedLinear) { context in content(&context, size) }
         }
     }
-
-    fileprivate func draw(in context: GraphicsContext, _ rect: CGRect) {
-        var cell = context
-        cell.clip(to: Path(rect))
-        switch self {
-        case .image(let image): cell.draw(image, in: rect)
-        case .drawing(_, let content):
-            cell.drawLayer { layer in
-                layer.translateBy(x: rect.minX, y: rect.minY)
-                content(&layer, rect.size)
-            }
-        }
-    }
 }
 
 enum PictureUse {
@@ -62,58 +50,7 @@ enum PictureUse {
 struct PicturePart: Sendable {
     var area = SIMD4<Float>(0, 0, 1, 1)
     var samples: FieldPicture.Samples?
-}
 
-extension FieldPicture {
-    func drawn() throws(RenderingError) -> DrawnPicture {
-        switch source {
-        case .made(let picture as DrawnPicture):
-            try RenderingError.require(region == nil, .region)
-            return picture
-        case .image, .file: return .image(Image(decorative: try RenderingError.require(opened(), or: .textureInputs), scale: 1))
-        case .content, .texture, .made: throw .textureInputs
-        }
-    }
-}
-
-extension [FieldPicture] {
-    func packed(in frame: EffectFrame) throws(RenderingError) -> (image: Image?, parts: [PicturePart]) {
-        let size = frame.bounds.size
-        let drawn = try map { picture throws(RenderingError) -> DrawnPicture? in
-            switch (picture.source, picture.holds) {
-            case (.made(is FieldReading), _) where frame.grids != nil: return nil
-            case (.image, .data), (.file, .data): return nil
-            case (.image, .color), (.file, .color), (.content, _), (.texture, _), (.made, _): return try picture.drawn()
-            }
-        }
-        let shown = drawn.compactMap(\.self)
-        let (width, height) = (Swift.max(size.width, 1), Swift.max(size.height, 1))
-        let pitch = width + 2 * frame.pixelSize.width
-        @Sendable func cell(_ index: Int) -> CGRect { CGRect(x: CGFloat(index) * pitch, y: 0, width: width, height: height) }
-        let across = shown.indices.last.map { cell($0).maxX } ?? width
-        let image: Image? =
-            switch shown.count {
-            case 0: nil
-            case 1: shown[0].image(in: size)
-            default:
-                Image(size: CGSize(width: across, height: height), colorMode: .extendedLinear) { context in shown.enumerated().forEach { index, picture in picture.draw(in: context, cell(index)) } }
-            }
-        var places = shown.indices.makeIterator()
-        let parts = try zip(self, drawn).map { picture, drawn throws(RenderingError) in
-            switch drawn {
-            case .some:
-                let rect = cell(try RenderingError.require(places.next(), or: .textureInputs))
-                return PicturePart(area: SIMD4(Float(rect.minX / across), 0, Float(rect.width / across), 1))
-            case nil:
-                let samples = try RenderingError.require(picture.numbers(in: frame, within: frame.budget.pictureTexels), or: .textureInputs)
-                return try PicturePart(area: PicturePart.area(of: picture.part, in: SIMD2(samples.width, samples.height)), samples: samples)
-            }
-        }
-        return (image, parts)
-    }
-}
-
-extension PicturePart {
     static func area(of region: CGRect?, in size: SIMD2<Int>) throws(RenderingError) -> SIMD4<Float> {
         try region.map { rect throws(RenderingError) in
             let crop = try rect.region(in: size)
@@ -123,9 +60,38 @@ extension PicturePart {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+extension [FieldPicture] {
+    func packed(in frame: EffectFrame) throws(RenderingError) -> (image: Image?, parts: [PicturePart]) {
+        let size = frame.bounds.size
+        let drawn = try map { picture throws(RenderingError) -> DrawnPicture? in
+            switch (picture.source, picture.holds) {
+            case (.made(is FieldReading), _), (.image, .data), (.file, .data): nil
+            default: try picture.drawn()
+            }
+        }
+        let shown = drawn.compactMap { $0?.image(in: size) }
+        let (width, height) = (Swift.max(size.width, 1), Swift.max(size.height, 1))
+        let pitch = width + 2 * frame.pixelSize.width
+        @Sendable func cell(_ index: Int) -> CGRect { CGRect(x: CGFloat(index) * pitch, y: 0, width: width, height: height) }
+        let across = shown.indices.last.map { cell($0).maxX } ?? width
+        let image: Image? =
+            switch shown.count {
+            case 0: nil
+            case 1: shown[0]
+            default:
+                Image(size: CGSize(width: across, height: height), colorMode: .extendedLinear) { context in shown.enumerated().forEach { index, picture in context.draw(picture, in: cell(index)) } }
+            }
+        let places = drawn.lazy.reductions(0) { count, picture in picture == nil ? count : count + 1 }
+        let parts = try zip(indices, places).map { index, place throws(RenderingError) in
+            try drawn[index] == nil
+                ? PicturePart(samples: RenderingError.require(self[index].numbers(in: frame, within: frame.budget.pictureTexels), or: .textureInputs))
+                : PicturePart(area: SIMD4(Float(cell(place).minX / across), 0, Float(width / across), 1))
+        }
+        return (image, parts)
+    }
+}
 
-// --- [PICTURES]
+// --- [PICTURES] ------------------------------------------------------------------------
 
 extension effect_placement {
     func laid(_ parts: [PicturePart], chain: Data, limit: Int = Int(Int32.max)) throws(RenderingError) -> Data {
@@ -133,28 +99,29 @@ extension effect_placement {
         let start = Self.chainOffset(pictures: count)
         let capacity = min(limit, Int(UInt32.max))
         try RenderingError.require(start != 0, .parameters)
-        func end(after offset: Int, adding length: Int) throws(RenderingError) -> Int {
-            let (total, overflow) = offset.addingReportingOverflow(length)
-            try RenderingError.require(!overflow, .parameters)
-            try RenderingError.require(total <= capacity, .capacity(total, limit: capacity))
-            return total
-        }
-        var next = try end(after: Int(start), adding: chain.count)
-        let rows = try parts.map { part throws(RenderingError) in
-            let width = try RenderingError.require(UInt32(exactly: part.samples?.width ?? 0), or: .unmet(.parameters))
-            let height = try RenderingError.require(UInt32(exactly: part.samples?.height ?? 0), or: .unmet(.parameters))
-            let first = part.samples == nil ? 0 : UInt32(next)
-            next = try end(after: next, adding: part.samples?.byteCount ?? 0)
-            return effect_picture_part(area: part.area, texels: first, width: width, height: height, lanes: UInt32(SIMD4<Float>.scalarCount))
-        }
+        let first = Int128(start) + Int128(chain.count)
+        let sizes = parts.lazy.map { $0.samples?.byteCount ?? 0 }
+        let length = sizes.reduce(first) { length, size in length + Int128(size) }
+        try RenderingError.require(length <= capacity, .capacity(Int(clamping: length), limit: capacity))
         var placement = self
         placement.chain = chain.isEmpty ? 0 : start
-        var bytes = Data(capacity: next)
-        bytes.append(RecordRows([placement]).bytes)
-        bytes.append(RecordRows(rows).bytes)
-        bytes.append(Data(count: Int(start) - bytes.count))
-        bytes.append(chain)
-        parts.forEach { part in part.samples?.texels.withUnsafeBytes { texels in unsafe bytes.append(contentsOf: texels) } }
+        var bytes = Data(count: Int(length))
+        func copy(_ source: RawSpan, at offset: Int) {
+            var destination = bytes.mutableBytes
+            destination.updateSubrange(offset..<(offset + source.byteCount), copying: source)
+        }
+        bytes.store(placement, at: 0)
+        copy(chain.bytes, at: Int(start))
+        let offsets = sizes.reductions(Int(first), +)
+        try zip(parts.indices, offsets).forEach { index, offset throws(RenderingError) in
+            let part = parts[index]
+            let width = try RenderingError.require(UInt32(exactly: part.samples?.width ?? 0), or: .unmet(.parameters))
+            let height = try RenderingError.require(UInt32(exactly: part.samples?.height ?? 0), or: .unmet(.parameters))
+            let row = effect_picture_part(area: part.area, texels: part.samples == nil ? 0 : UInt32(offset), width: width, height: height, lanes: UInt32(SIMD4<Float>.scalarCount))
+            bytes.store(row, at: Int(Self.chainOffset(pictures: UInt32(index))))
+            let texels = part.samples?.texels ?? []
+            copy(texels.span.bytes, at: offset)
+        }
         return bytes
     }
 }
@@ -183,11 +150,30 @@ extension FieldPicture: EffectInput {
 
     public static func image(_ image: Image) -> Self { .made(DrawnPicture.image(image)) }
 
+    func drawn() throws(RenderingError) -> DrawnPicture {
+        switch source {
+        case .made(let picture as DrawnPicture):
+            try RenderingError.require(region == nil, .region)
+            return picture
+        case .image, .file: return .image(Image(decorative: try RenderingError.require(opened(), or: .textureInputs), scale: 1))
+        case .content, .texture, .made: throw .textureInputs
+        }
+    }
+
     func rows(in frame: EffectFrame) throws(RenderingError) -> Samples? { try frame.grids == nil ? nil : numbers(in: frame, within: frame.budget.warpTexels) }
 
     fileprivate func numbers(in frame: EffectFrame, within most: Int) throws(RenderingError) -> Samples? {
         switch (source, frame.grids) {
-        case (.made(let reading as FieldReading), let grids?): return try grids.grid(of: reading, in: frame, within: most)
+        case (.made(let reading as FieldReading), let grids?):
+            let whole = try grids.grid(of: reading, in: frame, within: most)
+            return try part.map { rect throws(RenderingError) in
+                let crop = try rect.region(in: SIMD2(whole.width, whole.height))
+                let rows = (0..<crop.size.height).flatMap { row in
+                    let first = (crop.origin.y + row) * whole.width + crop.origin.x
+                    return whole.texels[first..<(first + crop.size.width)]
+                }
+                return Samples(texels: rows, width: crop.size.width)
+            } ?? whole
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }
@@ -195,84 +181,58 @@ extension FieldPicture: EffectInput {
 
 extension Sequence where Element: EffectInput {
     var authoredColors: [EffectColor] { flatMap(\.authoredColors) }
-    var drivers: EffectDriver { EffectDriver(map(\.drivers)) }
+    var drivers: EffectDriver { EffectDriver(lazy.map(\.drivers)) }
 }
 
 extension Sequence<FieldPicture> { var readsContent: Bool { contains { picture in picture.source == .content } } }
 
 extension [FieldPicture?] {
     var shared: (picture: FieldPicture?, refusal: RenderingError?) {
-        let shown = compactMap(\.self)
-        return (shown.first, shown.allSatisfy { picture in picture == shown.first } ? nil : .distinctImages)
+        let shown = compacted()
+        let first = shown.first
+        return (first, shown.dropFirst().allSatisfy { $0 == first } ? nil : .distinctImages)
     }
 }
 
 extension Field { func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
 
-// --- [TEXTURES]
+// --- [TEXTURES] ------------------------------------------------------------------------
 
 extension MTLTexture {
     func planes() throws(RenderingError) -> any MTLTexture {
         let planes: (any MTLTexture)? = textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<mipmapLevelCount, slices: 0..<1)
-        switch planes {
-        case let planes?: return planes
-        case nil: throw .unmet(.textureType(.type2DArray))
-        }
-    }
-}
-
-extension MTLPixelFormat {
-    fileprivate var laid: Self? {
-        get throws(RenderingError) {
-            switch layout.sampled {
-            case .uint: nil
-            case .float: self == .r32Float || self == .depth32Float ? .r32Float : working
-            default: throw .unmet(.pixelFormat(.r32Float))
-            }
-        }
-    }
-}
-
-extension Following {
-    fileprivate func stored(like texture: any MTLTexture, in frame: EffectFrame) -> (any MTLTexture)? {
-        switch field.record.pictures.first?.source {
-        case .texture(let held)?
-        where self == .picture(.texture(held), lane: .x) && (held.width, held.height) == (texture.width, texture.height) && frame.margin == .zero && !StorageIdentity.overlaps(held, texture): held
-        case .content, .texture, .file, .image, .made, nil: nil
-        }
+        return try RenderingError.require(planes, or: .unmet(.textureType(.type2DArray)))
     }
 }
 
 extension PassGraph {
     mutating func picture(of mask: Following, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
-        switch mask.stored(like: textures.destination, in: frame) {
-        case let held?:
-            try RenderingError.requireMatchingExtent([held], textures.destination)
+        let target = textures.destination
+        switch mask.field.record.pictures.first?.source {
+        case .texture(let held)? where mask == .picture(.texture(held), lane: .x) && held.extent == target.extent && frame.margin == .zero && !StorageIdentity.overlaps(held, target):
+            try RenderingError.requireMatchingExtent([held], target)
             try RenderingError.require(held.allows(.shaderRead), .textureUsage(.shaderRead))
             return held
-        case nil: return try picture(of: mask.answered, over: textures, format: .r16Float, in: frame)
+        default: return try picture(of: mask.answered, over: textures, format: .r16Float, in: frame)
         }
     }
 
+    mutating func whole(_ picture: FieldPicture, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(textures.destination.device === commandQueue.device, .sameDevice)
+        let source = try picture.source == .content ? FieldPicture.Source.texture(textures.content()) : picture.source
+        let full = FieldPicture(source, holds: picture.holds, page: picture.page, region: picture.part == nil ? picture.region : nil)
+        return try full.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+    }
+
     mutating func opened(_ picture: FieldPicture, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
-        let whole =
-            try picture.source == .content ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
-        try RenderingError.require(whole.device === commandQueue.device && whole.device === textures.destination.device, .sameDevice)
-        let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part.region(in: SIMD2(whole.width, whole.height))) } ?? whole
-        try RenderingError.require(held.allows(.shaderRead), .textureUsage(.shaderRead))
+        let full = try whole(picture, over: textures, in: frame)
+        let held = try picture.part.map { part throws(RenderingError) in try cut(full, to: part.region(in: full.extent)) } ?? full
         let given = shading_color_pixel(space: picture.source == .content ? frame.context.destination : .extendedLinearSRGB)
-        let stored = given.stored(in: held.pixelFormat)
-        switch encoding {
-        case let wanted? where picture.holds == .color && (stored.encoding != wanted.encoding || stored.alpha != wanted.alpha):
-            try RenderingError.require(held.textureType == .type2D, .textureType(.type2D))
-            let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
-            try transferEffect(held, into: colored, from: given, to: wanted)
-            return colored
-        case _ where StorageIdentity.overlaps(held, textures.destination):
-            try RenderingError.require(held.textureType == .type2D, .disjointStorage)
-            return try cut(held, to: MTLRegionMake2D(0, 0, held.width, held.height))
-        case .some, nil: return held
-        }
+        let color = picture.holds == .color && held.textureType == .type2D
+        let light = try color ? sampled(held, from: given, to: encoding ?? given.stored(in: held.pixelFormat)) : held
+        let overlaps = StorageIdentity.overlaps(light, textures.destination)
+        try RenderingError.require(!overlaps || light.textureType == .type2D, .disjointStorage)
+        return try overlaps ? cut(light, to: MTLRegionMake2D(0, 0, light.width, light.height)) : light
     }
 
     mutating func texture(of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
@@ -285,34 +245,36 @@ extension PassGraph {
         let light = shading_color_pixel(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
             try RenderingError.requireCompatible([held], textures.destination)
-            let isWhole = picture?.source == .content && picture?.part == nil
-            let isAligned = frame.margin == .zero && (isFree || (held.width, held.height) == (textures.destination.width, textures.destination.height))
-            switch try held.pixelFormat.laid {
-            case _ where isWhole || isAligned: return held
-            case let format?:
+            let aligned = picture?.source == .content && picture?.part == nil || frame.margin == .zero && (isFree || held.extent == textures.destination.extent)
+            let format = held.pixelFormat
+            switch format.layout.sampled {
+            case .uint: return try aligned ? held : labels(held, over: textures.destination, in: frame)
+            case .float where aligned: return held
+            case .float:
+                let output = format == .r32Float ? (format.canFilter(on: held.device) ? format : .r16Float) : format.working(on: held.device)
                 let place = field_placement(basis: .site, origin: .init(), turn: .init())
-                return try self.picture(of: .picture(.texture(held), at: place, extent: SIMD3(frame.bounds.size.extent, 0), sampling: sampling), over: textures, format: format, in: frame)
-            case nil: return try labels(held, over: textures.destination, in: frame)
+                return try self.picture(of: .picture(.texture(held), at: place, extent: SIMD3(frame.bounds.size.extent, 0), sampling: sampling), over: textures, format: output, in: frame)
+            default: throw .unmet(.pixelFormat(.r32Float))
             }
         }
     }
 
     private mutating func labels(_ source: any MTLTexture, over target: any MTLTexture, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(frame.isMeasured, .parameters)
-        let scene: SIMD4<Float>
-        switch frame.part {
-        case let part? where Int(part.whole.x) == source.width && Int(part.whole.y) == source.height:
-            return try cut(source, to: MTLRegionMake2D(Int(part.origin.x), Int(part.origin.y), target.width, target.height))
-        case let part?: scene = SIMD4(Float(part.origin.x), Float(part.origin.y), Float(part.whole.x), Float(part.whole.y))
-        case nil where frame.margin == .zero: scene = SIMD4(0, 0, Float(target.width), Float(target.height))
-        case nil:
-            let pitch = frame.pixelSize.extent
-            scene = SIMD4(lowHalf: -frame.margin.lowHalf / pitch, highHalf: frame.bounds.size.extent / pitch)
+        func placed(_ scene: SIMD4<Float>) throws(RenderingError) -> any MTLTexture {
+            try RenderingError.require(scene.isFinite && scene.highHalf.min() > 0, .parameters)
+            let output = try effectTexture(like: target, format: source.pixelFormat, label: "Effects.Labels")
+            try encode(EffectLibrary.pass("effect_labels_placed", textures: [output, source], buffers: [.value(scene)]))
+            return output
         }
-        try RenderingError.require(scene.x.isFinite && scene.y.isFinite && scene.z.isFinite && scene.w.isFinite && scene.highHalf.min() > 0, .parameters)
-        let placed = try effectTexture(like: target, format: source.pixelFormat, label: "Effects.Labels")
-        try encode(EffectLibrary.pass("effect_labels_placed", textures: [placed, source], buffers: [.value(scene)]))
-        return placed
+        let pitch = frame.pixelSize.extent
+        return switch frame.part {
+        case let part? where Int(part.whole.x) == source.width && Int(part.whole.y) == source.height:
+            try cut(source, to: MTLRegionMake2D(Int(part.origin.x), Int(part.origin.y), target.width, target.height))
+        case let part?: try placed(SIMD4(Float(part.origin.x), Float(part.origin.y), Float(part.whole.x), Float(part.whole.y)))
+        case nil where frame.margin == .zero: try placed(SIMD4(lowHalf: .zero, highHalf: SIMD2<Float>(target.extent)))
+        case nil: try placed(SIMD4(lowHalf: -frame.margin.lowHalf / pitch, highHalf: frame.bounds.size.extent / pitch))
+        }
     }
 
     mutating func motion(
@@ -327,7 +289,7 @@ extension PassGraph {
                 down: .transparent_black)
             var placed = field
             (placed.across, placed.down, placed.fit) = (field.across / scale, field.down / scale, .stretched)
-            return (try self.picture(of: content, over: textures, format: held.pixelFormat.working, in: frame), placed)
+            return (try self.picture(of: content, over: textures, format: held.pixelFormat.working(on: held.device), in: frame), placed)
         }
         return try frame.margin == .zero || picture.source == .content && picture.part == nil ? (picture: held, field: field) : laid()
     }
@@ -341,27 +303,22 @@ extension PassGraph {
             case .swatch(let encoding): try texture(of: picture, as: encoding, over: textures, in: frame)
             case .map(let isFree): try texture(laying: picture?.holding(.data), atAnySize: isFree, over: textures, in: frame)
             case .labels: try texture(laying: picture?.holding(.data), sampling: .nearest, over: textures, in: frame)
-            case .integers: try integers(of: picture, over: textures, in: frame)
+            case .integers:
+                try texture(of: picture?.holding(.data), over: textures, in: frame).map { held throws(RenderingError) in
+                    try RenderingError.requireCompatible([held], textures.destination)
+                    try RenderingError.require(held.pixelFormat.layout.sampled == .uint, .pixelFormat(.r32Uint))
+                    return held
+                }
             case .table: try texture(of: picture?.holding(.data), over: textures, in: frame)
             }
         }
     }
 
-    private mutating func integers(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
-        try texture(of: picture?.holding(.data), over: textures, in: frame).map { held throws(RenderingError) in
-            try RenderingError.requireCompatible([held], textures.destination)
-            try RenderingError.require(held.pixelFormat.layout.sampled == .uint, .pixelFormat(.r32Uint))
-            return held
-        }
-    }
-
     mutating func cut(_ picture: any MTLTexture, to region: MTLRegion) throws(RenderingError) -> any MTLTexture {
-        let first = SIMD2<Int>(region.origin.x, region.origin.y)
-        let size = SIMD2<Int>(region.size.width, region.size.height)
-        let room = picture.extent &- first
-        let isPlane: Bool = picture.textureType == .type2D && region.origin.z == 0 && region.size.depth == 1
-        let isInside: Bool = first.min() >= 0 && size.min() > 0 && all(size .<= room)
-        try RenderingError.require(isPlane && isInside, .region)
+        let first = SIMD2(region.origin.x, region.origin.y)
+        let size = SIMD2(region.size.width, region.size.height)
+        try RenderingError.require(picture.textureType == .type2D && region.origin.z == 0 && region.size.depth == 1, .region)
+        try RenderingError.require(first.min() >= 0 && size.min() > 0 && all(size .<= (picture.extent &- first)), .region)
         try RenderingError.require(picture.device === commandQueue.device, .sameDevice)
         let target = try effectTexture(like: picture, size: size, label: "Effects.Picture", usage: .shaderRead)
         try encode(.copy(from: picture, region: region, to: target))
@@ -382,8 +339,6 @@ extension PassGraph {
     }
 
     mutating func lightened(_ source: any MTLTexture, in context: EffectContext) throws(RenderingError) -> any MTLTexture {
-        let light = try effectTexture(like: source, format: .rgba16Float, label: "Effects.Field.Content")
-        try transferEffect(source, into: light, from: shading_color_pixel(space: context.destination), to: shading_color_pixel(space: .extendedLinearSRGB, alpha: .straight))
-        return light
+        try sampled(source, from: .init(space: context.destination), to: .init(space: .extendedLinearSRGB, alpha: .straight))
     }
 }

@@ -37,7 +37,7 @@ public struct MipPyramid: Sendable {
         try [base(levels[0])] + reductions(by: reduction)
     }
 
-    package func reductions(by reduction: imaging_pyramid_reduction = .mean) throws(RenderingError) -> [Pass] {
+    public func reductions(by reduction: imaging_pyramid_reduction = .mean) throws(RenderingError) -> [Pass] {
         try levels.count > 1 ? Self.passes(of: levels[0], into: [nil] + levels.dropFirst().map(Optional.some), reduction: reduction) : []
     }
 

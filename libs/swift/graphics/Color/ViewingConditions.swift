@@ -3,7 +3,9 @@ internal import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+private let hueOffset = SIMD2<Double>(cos(2), -sin(2))
 private let opponentToResponse = simd_double3x3(rows: [SIMD3(460, 451, 288), SIMD3(460, -891, -261), SIMD3(460, -220, -6300)])
+private let uniformScale = (lightness: 0.007, colorfulness: 0.0228)
 private let uniqueHues: [(angle: Double, eccentricity: Double)] = [(20.14, 0.8), (90, 0.7), (164.25, 1), (237.53, 1.2), (380.14, 0.8)]
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,10 +58,10 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         case angle(Double)
         case quadrature(Double)
 
-        fileprivate var degrees: Double? {
+        fileprivate var axis: SIMD2<Double>? {
             switch self {
-            case .angle(let value): value.isFinite ? normalizedAngle(value) : nil
-            case .quadrature(let value): value.isFinite ? hueAngle(ofQuadrature: value) : nil
+            case .angle(let value): value.isFinite ? hueDirection(value) : nil
+            case .quadrature(let value): value.isFinite ? hueDirection(hueAngle(ofQuadrature: value)) : nil
             }
         }
     }
@@ -77,8 +79,10 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         let exponent: Double
         let induction: Double
         let luminance: Double
-        let background: Double
-        let chroma: Double
+        let luminanceFourthRoot: Double
+        let brightnessScale: Double
+        let hueScale: Double
+        let chromaScale: Double
         let gain: SIMD3<Double>
         let achromaticWhite: Double
         let surround: Double
@@ -97,35 +101,48 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
                 case .discounted: 1
                 case .partial: min(max(induction * (1 - exp((-adapting - 42) / 92) / 3.6), 0), 1)
                 }
-            let decay = pow(1 / (5 * adapting + 1), 4)
-            luminance = decay * adapting + 0.1 * (1 - decay) * (1 - decay) * cbrt(5 * adapting)
+            let illumination = 5 * adapting
+            let reciprocal = 1 / (illumination + 1)
+            let decay = reciprocal * reciprocal * reciprocal * reciprocal
+            let backgroundFactor = 0.725 * pow(max(background, 1e-12), -0.2)
+            let root = illumination.isFinite ? cbrt(illumination) : cbrt(adapting) * cbrt(5)
+            luminance = decay * adapting + 0.1 * (1 - decay) * (1 - decay) * root
+            luminanceFourthRoot = luminance.squareRoot().squareRoot()
             gain = 1 + (stimulus.y / cones - 1) * discount
-            exponent = impact * (1.48 + sqrt(background))
+            exponent = impact * (1.48 + background.squareRoot())
             self.surround = impact
             self.induction = induction
-            self.background = 0.725 * pow(max(background, 1e-12), -0.2)
-            chroma = pow(1.64 - pow(0.29, background), 0.73)
+            hueScale = (5e4 / 13) * induction * backgroundFactor * 0.25
+            chromaScale = pow(1.64 - pow(0.29, background), 0.73)
             achromaticWhite = simd_dot(Self.compress(cones * gain, luminance: luminance), SIMD3(2, 1, 0.05))
+            brightnessScale = 4 / impact * (backgroundFactor * achromaticWhite + 4)
         }
-
-        var brightnessWhite: Double { background * achromaticWhite + 4 }
 
         static func compress(_ cones: SIMD3<Double>, luminance: Double) -> SIMD3<Double> {
             let scaled = pow(abs(cones) * (luminance / 100), SIMD3(repeating: 0.42))
             return sign(cones) * scaled * 400 / (scaled + 27.13)
         }
 
-        static func expand(_ response: SIMD3<Double>, luminance: Double) -> SIMD3<Double> {
-            let magnitude = abs(response)
-            return sign(response) * pow(27.13 * magnitude / (400 - magnitude), SIMD3(repeating: 1 / 0.42)) * (100 / luminance)
+        func hueFactor(_ axis: SIMD2<Double>) -> Double { hueScale * (simd_dot(axis, hueOffset) + 3.8) }
+
+        func eccentricity(_ axis: SIMD2<Double>) -> Double {
+            let twiceCosine = 2 * axis.x
+            let second = twiceCosine * axis - SIMD2(1, 0)
+            let third = twiceCosine * second - axis
+            let fourth = twiceCosine * third - second
+            let cosines = SIMD4(axis.x, second.x, third.x, fourth.x)
+            let sines = SIMD4(axis.y, second.y, third.y, fourth.y)
+            return 43 * induction * (1 + simd_dot(cosines, SIMD4(-0.0582, -0.0258, -0.1347, 0.0289)) + simd_dot(sines, SIMD4(-0.1475, -0.0308, 0.0385, 0.0096)))
         }
 
-        func hueFactor(_ radians: Double) -> Double { (5e4 / 13) * induction * background * 0.25 * (cos(radians + 2) + 3.8) }
-
-        func eccentricity(_ radians: Double) -> Double {
-            let cosines = -0.0582 * cos(radians) - 0.0258 * cos(2 * radians) - 0.1347 * cos(3 * radians) + 0.0289 * cos(4 * radians)
-            let sines = -0.1475 * sin(radians) - 0.0308 * sin(2 * radians) + 0.0385 * sin(3 * radians) + 0.0096 * sin(4 * radians)
-            return 43 * induction * (cosines + sines + 1)
+        func expand(_ cones: SIMD3<Double>) -> PerceptualColor? {
+            let magnitude = abs(cones)
+            func stimulus() -> PerceptualColor? {
+                let expanded = sign(cones) * pow(27.13 * magnitude / (400 - magnitude), SIMD3(repeating: 1 / 0.42)) * (100 / luminance)
+                let xyz = ChromaticAdaptation.cat16.fromCones * (expanded / gain) / 100
+                return all(abs(xyz) .<= .greatestFiniteMagnitude) ? PerceptualColor(xyz: xyz) : nil
+            }
+            return all(magnitude .< 400) ? stimulus() : nil
         }
     }
 
@@ -161,8 +178,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
             surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(Adaptation.self, forKey: .adaptation))
     }
 
-    private var glareCoverage: Double { glare * white.alpha }
-
     public func surrounded(by backdrop: PerceptualColor) -> Self {
         let relative = withGlare(backdrop).luminance / white.luminance
         return Self(white: white, adapting: background > 0 ? adapting / background * relative : adapting, background: relative, surround: surround, glare: glare, adaptation: adaptation)
@@ -173,70 +188,111 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return white.xyz.y > 0 && all(cones .> 0) && all(cones .<= .greatestFiniteMagnitude) ? white : .white
     }
 
-    // --- [APPEARANCE]
+    // --- [APPEARANCE] ------------------------------------------------------------------
 
-    public func correlates(of color: PerceptualColor, model: Model = .cam16) -> Correlates {
+    func project(_ color: PerceptualColor, model: Model = .cam16) -> (lightness: Double, axis: SIMD2<Double>, brightness: Double, chroma: Double, colorfulness: Double, saturation: Double) {
         let cones = Response.compress(ChromaticAdaptation.cat16.toCones * (color.xyz * 100) * response.gain, luminance: response.luminance)
         let opponent = SIMD2(cones.x + (cones.z - 12 * cones.y) / 11, (cones.x + cones.y - 2 * cones.z) / 9)
-        let radians = atan2(opponent.y, opponent.x)
-        let hue = normalizedAngle(radians * 180 / .pi)
-        let lightness = signedPower(simd_dot(cones, SIMD3(2, 1, 0.05)) / response.achromaticWhite, response.exponent)
+        let radius = hypot(opponent.x, opponent.y)
+        let axis = radius == 0 ? SIMD2(1, 0) : opponent / radius
+        let relative = signedPower(simd_dot(cones, SIMD3(2, 1, 0.05)) / response.achromaticWhite, response.exponent)
+        let lightness = 100 * relative
         switch model {
         case .cam16:
             let total = simd_dot(cones, SIMD3(1, 1, 1.05)) + 0.305
-            let strength = signedPower(total == 0 ? 0 : response.hueFactor(radians) * simd_length(opponent) / total, 0.9) * response.chroma
-            let root = signedPower(lightness, 0.5)
-            let luminance = pow(response.luminance, 0.25)
-            return Correlates(
-                lightness: 100 * lightness, brightness: 4 / response.surround * root * response.brightnessWhite * luminance, chroma: strength * root, colorfulness: strength * root * luminance,
-                saturation: 50 * signedPower(response.surround * strength / response.brightnessWhite, 0.5), hue: hue, hueQuadrature: quadrature(of: hue))
+            let root = copysign(abs(relative).squareRoot(), relative)
+            let strength = signedPower(total == 0 ? 0 : response.hueFactor(axis) * radius / total, 0.9) * response.chromaScale
+            let chroma = strength * root
+            let saturation = strength / response.brightnessScale
+            return (
+                lightness, axis, response.brightnessScale * root * response.luminanceFourthRoot, chroma, chroma * response.luminanceFourthRoot, 100 * copysign(abs(saturation).squareRoot(), saturation)
+            )
         case .hellwig2022:
-            let colorfulness = response.eccentricity(radians) * simd_length(opponent)
-            let brightness = 2 / response.surround * lightness * response.achromaticWhite
-            return Correlates(
-                lightness: 100 * lightness, brightness: brightness, chroma: 35 * colorfulness / response.achromaticWhite, colorfulness: colorfulness,
-                saturation: brightness == 0 ? 0 : 100 * colorfulness / brightness, hue: hue, hueQuadrature: quadrature(of: hue))
+            let colorfulness = response.eccentricity(axis) * radius
+            let brightness = 2 / response.surround * relative * response.achromaticWhite
+            return (lightness, axis, brightness, 35 * colorfulness / response.achromaticWhite, colorfulness, brightness == 0 ? 0 : 100 * colorfulness / brightness)
         }
     }
 
-    public func color(_ lightness: Lightness, _ chroma: Chroma, _ hue: Hue, model: Model = .cam16) -> PerceptualColor? {
-        let magnitudes = 0..<Double.infinity
-        return switch (lightness.magnitude, chroma.magnitude, hue.degrees) {
-        case (0, 0, .some): .black
-        case (let level, let strength, let degrees?) where level > 0 && magnitudes.contains(level) && magnitudes.contains(strength): inverted(lightness, chroma, radians: degrees * .pi / 180, model)
-        default: nil
-        }
+    public func correlates(of color: PerceptualColor, model: Model = .cam16) -> Correlates {
+        let stimulus = project(color, model: model)
+        let hue = normalizedAngle(atan2(stimulus.axis.y, stimulus.axis.x) * 180 / .pi)
+        return Correlates(
+            lightness: stimulus.lightness, brightness: stimulus.brightness, chroma: stimulus.chroma, colorfulness: stimulus.colorfulness, saturation: stimulus.saturation, hue: hue,
+            hueQuadrature: quadrature(of: hue))
+    }
+
+    public func color(_ lightness: Lightness, _ chroma: Chroma, _ hue: Hue, model: Model = .cam16, in gamut: Gamut? = nil) -> PerceptualColor? {
+        hue.axis.flatMap { axis in inverted(lightness, chroma, axis: axis, model: model, in: gamut) }
     }
 
     public func ucs(of color: PerceptualColor) -> SIMD3<Double> {
-        let appearance = correlates(of: color)
-        let colorfulness = log1p(0.0228 * appearance.colorfulness) / 0.0228
-        let radians = appearance.hue * .pi / 180
-        return SIMD3(1.7 * appearance.lightness / (1 + 0.007 * appearance.lightness), colorfulness * cos(radians), colorfulness * sin(radians))
+        let stimulus = project(color)
+        let scaled = (1 + 100 * uniformScale.lightness) * stimulus.lightness / (1 + uniformScale.lightness * stimulus.lightness)
+        let radius = log1p(uniformScale.colorfulness * stimulus.colorfulness) / uniformScale.colorfulness
+        return SIMD3(scaled, radius * stimulus.axis.x, radius * stimulus.axis.y)
     }
 
-    private func inverted(_ lightness: Lightness, _ chroma: Chroma, radians: Double, _ model: Model) -> PerceptualColor? {
-        let luminance = pow(response.luminance, 0.25)
-        let relative: Double =
-            switch (lightness, model) {
-            case (.lightness(let value), _): value / 100
-            case (.brightness(let value), .cam16): pow(value * response.surround / (4 * response.brightnessWhite * luminance), 2)
-            case (.brightness(let value), .hellwig2022): value * response.surround / (2 * response.achromaticWhite)
-            }
-        let axis = SIMD2(cos(radians), sin(radians))
+    public func color(ucs: SIMD3<Double>, in gamut: Gamut? = nil) -> PerceptualColor? {
+        let lightness = ucs.x / (1 + uniformScale.lightness * (100 - ucs.x))
+        let radius = hypot(ucs.y, ucs.z)
+        let scaled = uniformScale.colorfulness * radius
+        let colorfulness = scaled == 0 ? radius : expm1(scaled) / uniformScale.colorfulness
+        let axis = radius == 0 ? SIMD2(1, 0) : SIMD2(ucs.y, ucs.z) / radius
+        return inverted(.lightness(lightness), .colorfulness(colorfulness), axis: axis, in: gamut)
+    }
+
+    func inverted(_ lightness: Lightness, _ chroma: Chroma, axis: SIMD2<Double>, model: Model = .cam16, in gamut: Gamut?) -> PerceptualColor? {
+        switch (lightness.magnitude, chroma.magnitude) {
+        case (0, 0): return .black
+        case (let level, let strength) where level > 0 && level.isFinite && (0..<Double.infinity).contains(strength): break
+        default: return nil
+        }
+        let relative: Double
+        switch (lightness, model) {
+        case (.lightness(let value), _): relative = value / 100
+        case (.brightness(let value), .cam16):
+            let root = value / (response.brightnessScale * response.luminanceFourthRoot)
+            relative = root * root
+        case (.brightness(let value), .hellwig2022): relative = value * response.surround / (2 * response.achromaticWhite)
+        }
         let achromatic = response.achromaticWhite * pow(relative, 1 / response.exponent)
-        let opponent: (numerator: Double, divisor: Double)
+        func fitted(_ strength: Double, radius: (Double) -> Double?) -> PerceptualColor? {
+            func color(_ value: Double) -> PerceptualColor? {
+                let distance = achromatic > 0 ? radius(value) : nil
+                return distance.flatMap { magnitude in
+                    let opponent = axis * magnitude
+                    return response.expand(opponentToResponse * SIMD3(achromatic, opponent.x, opponent.y) / 1403)
+                }
+            }
+            switch gamut {
+            case nil: return color(strength)
+            case let gamut?:
+                lazy var neutral = color(0)
+                let reachable = firstAccepted(from: strength, to: 0) { value in
+                    value == 0 ? neutral : color(value)
+                } where: { candidate in
+                    candidate?.inGamut(gamut) == true
+                }
+                return (reachable ?? neutral)?.gamutMapped(to: gamut)
+            }
+        }
         switch model {
         case .cam16:
             let root = relative.squareRoot()
             let strength: Double =
                 switch chroma {
                 case .chroma(let value): value / root
-                case .colorfulness(let value): value / (luminance * root)
-                case .saturation(let value): value * value * response.brightnessWhite / (2500 * response.surround)
+                case .colorfulness(let value): value / (response.luminanceFourthRoot * root)
+                case .saturation(let value): value * value * response.brightnessScale / 10_000
                 }
-            let t = pow(strength / response.chroma, 10.0 / 9)
-            opponent = (23 * (achromatic + 0.305) * t, 23 * response.hueFactor(radians) + t * simd_dot(axis, SIMD2(11, 108)))
+            let factor = 23 * response.hueFactor(axis)
+            let slope = simd_dot(axis, SIMD2(11, 108))
+            return fitted(strength) { value in
+                let t = pow(value / response.chromaScale, 10.0 / 9)
+                let divisor = factor.addingProduct(t, slope)
+                return divisor > 0 && divisor.isFinite ? 23 * (achromatic + 0.305) * t / divisor : nil
+            }
         case .hellwig2022:
             let colorfulness: Double =
                 switch chroma {
@@ -244,28 +300,30 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
                 case .colorfulness(let value): value
                 case .saturation(let value): value * relative * response.achromaticWhite / (50 * response.surround)
                 }
-            opponent = (colorfulness, response.eccentricity(radians))
+            let eccentricity = response.eccentricity(axis)
+            return fitted(colorfulness) { $0 / eccentricity }
         }
-        let radius = opponent.numerator / opponent.divisor
-        let cones = opponentToResponse * SIMD3(achromatic, radius * axis.x, radius * axis.y) / 1403
-        let xyz = ChromaticAdaptation.cat16.fromCones * (Response.expand(cones, luminance: response.luminance) / response.gain) / 100
-        let isReachable = achromatic > 0 && opponent.divisor > 0 && radius.isFinite && all(abs(cones) .< 400)
-        return isReachable && all(abs(xyz) .<= .greatestFiniteMagnitude) ? PerceptualColor(xyz: xyz) : nil
     }
 
-    // --- [GLARE]
+    // --- [GLARE] -----------------------------------------------------------------------
+
+    private var glareTerms: (veil: Double, scale: Double)? { glare > 0 ? (glare * white.alpha, 1 + glare) : nil }
 
     public func withGlare(_ color: PerceptualColor) -> PerceptualColor {
-        let total = color.alpha + glareCoverage
-        let xyz = total > 0 ? (color.xyz * color.alpha + white.xyz * glareCoverage) / total : .zero
-        return glare == 0 ? color : PerceptualColor(xyz: xyz, alpha: coverage(underGlare: color.alpha), headroom: color.headroom)
+        glareTerms.map { veil, scale in
+            let total = color.alpha + veil
+            let xyz = total > 0 ? (color.xyz * color.alpha).addingProduct(white.xyz, veil) / total : .zero
+            return PerceptualColor(xyz: xyz, alpha: total / scale, headroom: color.headroom)
+        } ?? color
     }
 
     public func withoutGlare(_ color: PerceptualColor) -> PerceptualColor {
-        let residual = color.alpha == coverage(underGlare: 1) ? 1 : (-glareCoverage).addingProduct(1 + glare, color.alpha)
-        let isRecoverable = residual > 0 && color.alpha > coverage(underGlare: 0)
-        let xyz = isRecoverable ? color.xyz + (color.xyz - white.xyz) * (glareCoverage / residual) : .zero
-        return glare == 0 ? color : PerceptualColor(xyz: xyz, alpha: isRecoverable ? residual : 0, headroom: color.headroom)
+        glareTerms.map { veil, scale in
+            let residual = color.alpha == (1 + veil) / scale ? 1 : (-veil).addingProduct(scale, color.alpha)
+            let visible = color.alpha > veil / scale && residual > 0
+            let xyz = visible ? color.xyz.addingProduct(color.xyz - white.xyz, veil / residual) : .zero
+            return PerceptualColor(xyz: xyz, alpha: visible ? residual : 0, headroom: color.headroom)
+        } ?? color
     }
 
     public func corresponding(_ color: PerceptualColor) -> PerceptualColor {
@@ -273,28 +331,27 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return (glare, white.xyz, white.alpha) == (display.glare, display.white.xyz, display.white.alpha) ? color : display.withoutGlare(withGlare(color))
     }
 
-    private func coverage(underGlare alpha: Double) -> Double { (alpha + glareCoverage) / (1 + glare) }
-
-    // --- [DISTINCTION]
+    // --- [DISTINCTION] -----------------------------------------------------------------
 
     public func distance(from source: PerceptualColor, to target: PerceptualColor, method: PerceptualColor.Difference = .ok) -> Double {
         withGlare(source).deltaE(to: withGlare(target), method: method)
     }
 
-    public func step(from source: PerceptualColor, toward target: PerceptualColor, by step: Double) -> PerceptualColor {
+    public func step(from source: PerceptualColor, toward target: PerceptualColor, by step: Double, premultiplied: Bool = true) -> PerceptualColor {
         let (start, end) = (withGlare(source), withGlare(target))
         let separation = start.deltaE(to: end)
-        return switch step / separation {
-        case 1... where separation > 0: target
-        case let ratio where separation > 0 && ratio > 0: withoutGlare(start.mixed(with: end, ratio: ratio))
+        let ratio = separation > 0 ? step / separation : 0
+        return switch ratio {
+        case 1...: target
+        case let share where share > 0: withoutGlare(start.mixed(with: end, ratio: share, premultiplied: premultiplied))
         default: source
         }
     }
 
     public func overlay(_ ink: PerceptualColor, over surfaces: [PerceptualColor], minimumDistance: Double) -> PerceptualColor {
-        let layers = surfaces.map { surface in (surface: surface, seen: withGlare(surface)) }
+        let layers = surfaces.map { surface in (surface: surface, seen: withGlare(surface).oklab) }
         return firstAccepted(from: 0, to: 1, along: ink.withAlpha) { overlay in
-            layers.allSatisfy { layer in layer.seen.deltaE(to: withGlare(overlay.composited(over: layer.surface))) >= minimumDistance }
+            layers.allSatisfy { layer in simd_distance(layer.seen, withGlare(overlay.composited(over: layer.surface)).oklab) >= minimumDistance }
         } ?? ink.withAlpha(1)
     }
 }

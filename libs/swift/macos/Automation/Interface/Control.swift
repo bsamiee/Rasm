@@ -370,7 +370,7 @@ public struct Container: Encodable, Equatable, Sendable {
     public internal(set) var text: [String]
     var textSources: [ElementID]
     public let runs: [TextRun<Int>]?
-    public let truncated: Bool
+    public internal(set) var truncated: Bool
     public let opaque: Bool
     public internal(set) var controls: [Control]
 }
@@ -586,6 +586,8 @@ extension ElementSnapshot {
 }
 
 extension ElementSnapshot<ElementID> {
+    func rowIndex(in indices: [ID: Int]) -> Int? { values[.index]?.index ?? position ?? indices[id] }
+
     var totalRows: Int? {
         let attribute: NSAccessibility.Attribute =
             switch role {

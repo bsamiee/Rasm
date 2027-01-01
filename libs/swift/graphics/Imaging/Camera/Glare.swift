@@ -16,21 +16,24 @@ extension imaging_glare {
     }
 
     public func plan(
-        of scene: any MTLTexture, by causes: [imaging_glare_cause], from coverage: (any MTLTexture)? = nil, distance: (any MTLTexture)? = nil, dirt: (any MTLTexture)? = nil,
-        spread: (any MTLTexture)? = nil, giving role: imaging_glare_role = .picture, into picture: any MTLTexture
+        of scene: any MTLTexture, by causes: [imaging_glare_cause], strength: Float = 1, scale: Float = 1, from coverage: (any MTLTexture)? = nil, distance: (any MTLTexture)? = nil,
+        dirt: (any MTLTexture)? = nil, spread: (any MTLTexture)? = nil, giving role: imaging_glare_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
         let read: [imaging_glare_role: (any MTLTexture)?] = [.scene: scene, .coverage: coverage, .distance: distance, .dirt: dirt, .spread: spread]
-        return plan(by: causes, reading: read.resources, writing: [role: .texture(picture)])
+        return plan(by: causes, strength: strength, scale: scale, reading: read.resources, writing: [role: .texture(picture)])
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, by causes: [imaging_glare_cause], reading: [imaging_glare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
-        in whole: shading_kernel_origin = .init(), writing: [imaging_glare_role: Pass.Plan.Resource] = [:], making: Set<imaging_glare_role> = []
+        size: SIMD2<Int>? = nil, by causes: [imaging_glare_cause], strength: Float = 1, scale: Float = 1, reading: [imaging_glare_role: Pass.Plan.Resource?], halved halvings: Int = 0,
+        from origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(), writing: [imaging_glare_role: Pass.Plan.Resource] = [:], making: Set<imaging_glare_role> = []
     ) -> Pass.Plan {
-        unsafe Pass.Plan(imaging_glare_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { arena in
-            unsafe imaging_glare_scene(
-                causes: .init(first: arena.buffer(causes), count: UInt32(clamping: causes.count), offset: 0), glare: self, strength: 1, size: 1, halvings: UInt32(clamping: halvings), origin: origin,
-                whole: whole)
+        Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, bytes, refusal in
+            causes.withUnsafeBufferPointer { causes in
+                var scene = unsafe imaging_glare_scene(
+                    causes: .init(first: causes.baseAddress, count: UInt32(clamping: causes.count), offset: 0), glare: self, strength: strength, size: scale, halvings: UInt32(clamping: halvings),
+                    origin: origin, whole: whole)
+                return unsafe imaging_glare_plan(&scene, request, storage, bytes, refusal)
+            }
         }
     }
 }

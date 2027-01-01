@@ -1,7 +1,11 @@
+internal import Algorithms
+internal import AsyncAlgorithms
+internal import Concurrency
+internal import Encoding
 public import Foundation
+public import Imaging
 internal import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
-internal import OrderedCollections
 internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
@@ -16,89 +20,201 @@ public struct MaterialTile: Equatable, Sendable {
     public static func == (one: Self, other: Self) -> Bool { identical(one.surface, other.surface) && one.bytes == other.bytes && one.extent == other.extent }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+extension Array where Element == SIMD4<Float> { fileprivate subscript(lane index: Int) -> Float { self[index / Element.scalarCount][index % Element.scalarCount] } }
 
-extension MaterialMaps {
-    fileprivate static let highlights: [(roughness: material_property, moment: material_property, variance: material_property, covariance: material_property)] = [
-        (.specular_roughness, .anisotropy, .slope_variance, .slope_covariance), (.haze_roughness, .haze_anisotropy, .slope_variance, .slope_covariance),
-        (.coat_roughness, .coat_anisotropy, .coat_slope_variance, .coat_slope_covariance)
-    ]
+private struct Highlight: Sendable {
+    let roughness: Int
+    let moment: Int
+    let variance: Int
+    let covariance: Int
 
-    fileprivate func tileLanes(scaling lengths: Set<Int>, by scale: Float) throws(RenderingError) -> [[Float]] {
-        let planes = Dictionary(uniqueKeysWithValues: try Self.rows(in: rowMask).enumerated().map { slice, row throws(RenderingError) in (row, try rows?.rgba32FloatTexels(slice: slice) ?? []) })
-        func input(_ lane: Int) -> (samples: [SIMD4<Float>]?, component: Int, uniform: Float) {
-            let (row, component) = lane.quotientAndRemainder(dividingBy: SIMD4<Float>.scalarCount)
-            return (planes[row], component, uniform[lane])
-        }
-        func values(_ lane: Int) -> [Float] {
-            let held = input(lane)
-            return held.samples?.map { sample in sample[held.component] } ?? [held.uniform]
-        }
-        let resolved = Dictionary(
-            uniqueKeysWithValues: Self.highlights.flatMap { highlight -> [(Int, [Float])] in
-                let (roughness, moment) = (Int(highlight.roughness.rawValue), Int(highlight.moment.rawValue))
-                let (variance, covariance) = (Int(highlight.variance.rawValue), Int(highlight.covariance.rawValue))
-                let read = [roughness, moment, moment + 1, variance, covariance, covariance + 1].map(input)
-                let count = read.lazy.compactMap { held in held.samples?.count }.first ?? 1
-                let found = (0..<count).map { cell in
-                    func at(_ index: Int) -> Float { read[index].samples?[cell][read[index].component] ?? read[index].uniform }
-                    return material_highlight_resolved(material_highlight(roughness: at(0), moment: packed_float2(x: at(1), y: at(2))), at(3), packed_float2(x: at(4), y: at(5)))
-                }
-                return [(roughness, found.map(\.roughness)), (moment, found.map(\.moment.x)), (moment + 1, found.map(\.moment.y))]
-            })
-        let own = (0..<shading_surface_tile_slope).map { lane in
-            let held = resolved[lane] ?? values(lane)
-            return lengths.contains(lane) ? held.map { value in value * scale } : held
-        }
-        let slope = Int(material_property.slope.rawValue)
-        return own + [values(slope), values(slope + 1)]
+    init(_ roughness: material_property, _ moment: material_property, _ variance: material_property, _ covariance: material_property) {
+        self.roughness = Int(roughness.rawValue)
+        self.moment = Int(moment.rawValue)
+        self.variance = Int(variance.rawValue)
+        self.covariance = Int(covariance.rawValue)
+    }
+
+    var outputs: [Int] { [roughness, moment, moment + 1] }
+    var inputs: [Int] { outputs + [variance, covariance, covariance + 1] }
+
+    func resolve(_ values: [SIMD4<Float>], into surface: inout [Float]) {
+        let own = material_exchange_stated(values[lane: roughness], SIMD2(values[lane: moment], values[lane: moment + 1]))
+        let axis = packed_float2(x: values[lane: covariance], y: values[lane: covariance + 1])
+        let resolved = material_highlight_resolved(own, values[lane: variance], axis)
+        (surface[roughness], surface[moment], surface[moment + 1]) = (resolved.roughness, resolved.moment.x, resolved.moment.y)
     }
 }
 
-extension MaterialProgram {
-    @concurrent public func tile(spanning width: Float = 0, pointsPerMeter points: Float, cellLength: Float = 1) async throws(RenderingError) -> MaterialTile {
-        try RenderingError.require(width.isFinite && width >= 0 && points.isFinite && points > 0 && cellLength.isFinite && cellLength > 0, .parameters)
-        let meters = width > 0 ? width : self.width
-        let (cells, most) = (max(1, (meters * points / cellLength).rounded(.up)), try library.requiredDevice.maximumTexture2DExtent)
-        try RenderingError.require(cells <= Float(most), .outside(1...Double(most)), stating: "The tile takes \(cells) cells a side, and this GPU takes \(most)")
-        let side = Int(cells)
-        let rows = MaterialMaps.highlights.reduce(MaterialMaps.surface | material_property.slope.rows) { mask, pair in mask | pair.variance.rows | pair.covariance.rows }
-        let maps = try await baked(over: domain(spanning: meters, texels: SIMD2(repeating: side)), rowMask: rows, storage: .shared)
-        let measured = library.channels.values.filter { channel in channel.unit == .meter }
-        let lengths = Set(measured.flatMap(\.components))
-        let lanes = try maps.tileLanes(scaling: lengths, by: points)
-        let (own, across, down) = (lanes.prefix(shading_surface_tile_slope), lanes[shading_surface_tile_slope], lanes[shading_surface_tile_slope + 1])
-        let varying = lanes.enumerated().filter { place, values -> Bool in
-            let usual: Float = place < shading_surface_tile_slope ? values[0] : 0
-            return values.contains { value in value != usual }
+private struct TilePacking {
+    private static let highlights = [
+        Highlight(.specular_roughness, .anisotropy, .slope_variance, .slope_covariance), Highlight(.haze_roughness, .haze_anisotropy, .slope_variance, .slope_covariance),
+        Highlight(.coat_roughness, .coat_anisotropy, .coat_slope_variance, .coat_slope_covariance)
+    ]
+
+    let side: Int
+    let extent: SIMD2<Float>
+    let rowMask: UInt64
+    private let lanes: [(number: Int, source: Int, scale: Float, isResolved: Bool)]
+    private let changing: [Highlight]
+    private let uniform: [SIMD4<Float>]
+    private var surface: [Float]
+    private var varying: [Bool]
+    private var steepest: Float = 0
+
+    init(_ measure: material_measure, over bake: MaterialBake, pointsPerMeter points: Float) {
+        let lengths = Set(bake.library.stored.lazy.filter { channel in channel.unit == .meter }.flatMap(\.components).filter { $0 < shading_surface_tile_slope })
+        func varies(_ source: Int) -> Bool { measure.least[source] != measure.most[source] }
+        let active = Self.highlights.filter { highlight in highlight.inputs.contains(where: varies) }
+        let resolved = Set(active.flatMap(\.outputs))
+        let slope = Int(material_property.slope.rawValue)
+        let sources = chain(0..<shading_surface_tile_slope, slope..<(slope + Int(material_property.slope.lanes)))
+        let selected = sources.enumerated().filter { number, source in varies(source) || resolved.contains(source) || number >= shading_surface_tile_slope && measure.least[source] != 0 }
+        let needed = chain(selected.lazy.map(\.element), active.lazy.flatMap(\.inputs))
+        let mask = needed.lazy.filter(varies).reduce(UInt64.zero) { mask, source in mask | (1 << (source / SIMD4<Float>.scalarCount)) }
+        (side, extent, rowMask) = (mask == 0 ? 1 : bake.domain.width, bake.domain.extent * points, mask)
+        changing = active
+        uniform = unsafe RecordLayout.read(measure.least, count: Int(material_texel_rows), as: SIMD4<Float>.self)
+        lanes = selected.map { number, source in (number, source, lengths.contains(source) ? points : 1, resolved.contains(source)) }
+        varying = lanes.map { !$0.isResolved }
+        surface = (0..<shading_surface_tile_slope).map { source in
+            let (low, high) = (measure.least[source], measure.most[source])
+            let value = abs(low) > abs(high) ? low : high
+            return (lengths.contains(source) ? value * points : value).finiteValue
         }
-        let samples = side * side * varying.count
-        try RenderingError.require(samples <= Int(UInt32.max) + 1, .capacity(samples, limit: Int(UInt32.max) + 1))
-        let farthest: [Float] = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
-        let steepest = zip(across, down).reduce(Float(0)) { most, slope in max(most, slope.0 * slope.0 + slope.1 * slope.1) }
-        let extent = maps.extent * points
-        let tile = shading_surface_tile(
-            origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
-        return MaterialTile(
-            surface: farthest.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_properties.self) },
-            bytes: varying.isEmpty ? Data() : Self.bytes(of: tile, holding: varying.map { place, values in (UInt32(place), values) }), extent: extent)
+        Self.highlights.forEach { highlight in highlight.resolve(uniform, into: &surface) }
     }
 
-    private static func bytes(of tile: shading_surface_tile, holding lanes: [(place: UInt32, values: [Float])]) -> Data {
-        let (cells, count) = (Int(tile.columns) * Int(tile.rows), lanes.count)
-        let places = MemoryLayout<shading_surface_tile>.size
-        let samples = places + count * MemoryLayout<UInt32>.size
-        var bytes = Data(count: samples + cells * count * MemoryLayout<Float16>.size)
-        bytes.store(tile, at: 0)
-        unsafe bytes.withUnsafeMutableBytes { bytes in
-            lanes.enumerated().forEach { index, lane in
-                unsafe bytes.storeBytes(of: lane.place, toByteOffset: places + index * MemoryLayout<UInt32>.size, as: UInt32.self)
-                (0..<cells).forEach { cell in
-                    let value = Float16(lane.values[min(cell, lane.values.count - 1)])
-                    unsafe bytes.storeBytes(of: value, toByteOffset: samples + (cell * count + index) * MemoryLayout<Float16>.size, as: Float16.self)
+    var samples: Int { side * side * lanes.count }
+    var byteCount: Int { lanes.isEmpty ? 0 : Self.start(lanes.count) + samples * MemoryLayout<Float16>.stride }
+
+    private static func start(_ count: Int) -> Int { MemoryLayout<shading_surface_tile>.size + count * MemoryLayout<UInt32>.stride }
+
+    mutating func write(_ planes: [(row: Int, samples: [SIMD4<Float>])], lines: Range<Int>, into bytes: consuming MutableRawSpan) throws(RenderingError) {
+        let start = Self.start(lanes.count)
+        let limit = Float(Float16.greatestFiniteMagnitude)
+        var input = uniform
+        var highlights = surface
+        steepest = try lines.folded(from: steepest) { maximum, line throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            return (line * side..<(line + 1) * side).reduce(maximum) { peak, cell in
+                let local = cell - lines.lowerBound * side
+                planes.forEach { row, samples in input[row] = samples[local] }
+                changing.forEach { highlight in highlight.resolve(input, into: &highlights) }
+                var slope = SIMD2<Float>.zero
+                lanes.enumerated().forEach { index, lane in
+                    let value = (lane.isResolved ? highlights[lane.source] : input[lane: lane.source] * lane.scale).finiteValue
+                    let sample = Float16(max(-limit, min(limit, value)))
+                    switch lane.number {
+                    case shading_surface_tile_slope...: slope[lane.number - shading_surface_tile_slope] = Float(sample)
+                    case let number where lane.isResolved:
+                        let held = surface[number]
+                        varying[index] = varying[index] || cell > 0 && value != held
+                        surface[number] = cell == 0 || abs(value) > abs(held) ? value : held
+                    default: break
+                    }
+                    bytes.storeBytes(of: sample, toByteOffset: start + (cell * lanes.count + index) * MemoryLayout<Float16>.stride, as: Float16.self)
+                }
+                return max(peak, (slope * slope).sum())
+            }
+        }
+    }
+
+    private var fallback: shading_surface_properties { unsafe surface.span.bytes.unsafeLoadUnaligned(as: shading_surface_properties.self) }
+    var flat: MaterialTile { MaterialTile(surface: fallback, bytes: Data(), extent: extent) }
+
+    private func compact(_ kept: [Int], into bytes: consuming MutableRawSpan) throws(RenderingError) {
+        let stride = MemoryLayout<Float16>.stride
+        let (start, target) = (Self.start(lanes.count), Self.start(kept.count))
+        try (0..<(side * side)).chunks(ofCount: side).forEach { cells throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            cells.forEach { cell in
+                let input = start + cell * lanes.count * stride
+                let output = target + cell * kept.count * stride
+                kept.enumerated().forEach { index, source in
+                    let sample = bytes.load(fromByteOffset: input + source * stride, as: Float16.self)
+                    bytes.storeBytes(of: sample, toByteOffset: output + index * stride, as: Float16.self)
                 }
             }
         }
-        return bytes
+    }
+
+    func tile(in data: consuming Data) throws(RenderingError) -> MaterialTile {
+        let kept = lanes.indices.filter { varying[$0] }
+        let count = kept.count
+        switch count {
+        case 0: return flat
+        case lanes.count: break
+        default:
+            try compact(kept, into: data.mutableBytes)
+            data.count = Self.start(count) + side * side * count * MemoryLayout<Float16>.stride
+        }
+        let header = shading_surface_tile(
+            origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(count), steepest: steepest.squareRoot())
+        data.store(header, at: 0)
+        kept.enumerated().forEach { index, source in data.store(UInt32(lanes[source].number), at: MemoryLayout<shading_surface_tile>.size + index * MemoryLayout<UInt32>.stride) }
+        return MaterialTile(surface: fallback, bytes: data, extent: extent)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialProgram {
+    @concurrent public func tile(spanning width: Float = 0, pointsPerMeter points: Float, cellLength: Float = 1, within memory: PixelBudget = .memory) async throws(RenderingError) -> MaterialTile {
+        try RenderingError.checkCancellation()
+        let meters = width == 0 ? self.width : width
+        let length = meters * points
+        try RenderingError.require(meters.isFinite && meters > 0 && length.isFinite && length > 0 && cellLength.isFinite && cellLength > 0, .parameters)
+        let device = try library.requiredDevice
+        let (cells, most) = (max(1, (length / cellLength).rounded(.up)), device.maximumTexture2DExtent)
+        try RenderingError.require(cells <= Float(most), .outside(1...Double(most)), stating: "The tile takes \(cells) cells a side, and this GPU takes \(most)")
+        let bake = try MaterialBake(self, over: domain(spanning: meters, texels: SIMD2(repeating: Int(cells))))
+        let rows = MaterialMaps.surface | MaterialMaps.rowMask(for: [.slope, .direction, .haze_direction, .coat_direction])
+        let measure = try await bake.measured(rows)
+        try RenderingError.checkCancellation()
+        return try await TilePacking(measure, over: bake, pointsPerMeter: points).tile(from: bake, on: device, within: memory)
+    }
+}
+
+extension TilePacking {
+    func tile(from bake: MaterialBake, on device: any MTLDevice, within memory: PixelBudget) async throws(RenderingError) -> MaterialTile {
+        try RenderingError.require(samples <= Int(UInt32.max), .capacity(samples, limit: Int(UInt32.max)))
+        let size = byteCount
+        let rows = MaterialMaps.rows(in: rowMask)
+        switch rows.first {
+        case nil where lanes.isEmpty: return flat
+        case nil:
+            return try await memory.holding(size) { () async throws(RenderingError) in
+                var data = Data(count: size)
+                var packing = self
+                try packing.write([], lines: 0..<side, into: data.mutableBytes)
+                return try packing.tile(in: data)
+            }
+        case .some:
+            func storage(_ height: Int) -> Int {
+                let texture = device.heapTextureSizeAndAlign(descriptor: bake.descriptor(height: height, rows: rows.count, storage: .shared))
+                return texture.size + side * height * rows.count * MemoryLayout<SIMD4<Float>>.stride
+            }
+            let least = storage(1)
+            let share = min(Int(clamping: bake.cost.allowed), memory.bytes / ProcessInfo.processInfo.activeProcessorCount)
+            let limit = min(memory.bytes - size, max(least, share))
+            try RenderingError.require(least <= limit, .capacity(size + least, limit: memory.bytes))
+            let height = (1..<(side + 1)).partitioningIndex { storage($0) > limit } - 1
+            return try await memory.holding(size + storage(height)) { () async throws(RenderingError) in
+                var data = Data(count: size)
+                var packing = self
+                let strips = (0..<side).chunks(ofCount: height).lazy.chunked(on: \.count)
+                try await strips.async.forEach { height, group async throws(RenderingError) in
+                    let texture = try bake.texture(of: 0..<height, rows: rows.count)
+                    try await group.async.forEach { lines async throws(RenderingError) in
+                        try await bake.written(.init(rows: texture, rowMask: rowMask, first: .init(x: 0, y: UInt32(lines.lowerBound))))
+                        let planes = try rows.enumerated().map { slice, row throws(RenderingError) in (row, try texture.rgba32FloatTexels(slice: slice)) }
+                        try packing.write(planes, lines: lines, into: data.mutableBytes)
+                    }
+                }
+                try RenderingError.checkCancellation()
+                return try packing.tile(in: data)
+            }
+        }
     }
 }

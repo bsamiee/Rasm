@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import AsyncAlgorithms
 internal import Concurrency
 public import Denoising
 internal import Encoding
@@ -28,15 +27,7 @@ public enum MaterialSurface: Sendable {
         }
     }
 
-    func formed(at texels: Int) -> Self {
-        switch self {
-        case .uniform, .baked: self
-        case .program(let program, let extent, let corner, _, let environment, let instance):
-            .program(program, extent: extent, corner: corner, texels: texels, environment: environment, instance: instance)
-        }
-    }
-
-    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, depth: UnsafePointer<Float>, arena: RecordArena) throws(RenderingError) -> material_surface {
+    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, depth: UnsafePointer<Float>?, texels: Int?, arena: RecordArena) throws(RenderingError) -> material_surface {
         var surface = unsafe material_surface()
         unsafe (surface.identity, surface.depth) = (identity, depth)
         switch self {
@@ -44,10 +35,10 @@ public enum MaterialSurface: Sendable {
         case .baked(let maps):
             unsafe (surface.texel, surface.row_mask, surface.extent) = (maps.uniform, maps.rowMask, maps.extent)
             unsafe surface.rows = try maps.rows.map(library.unretained)
-        case .program(let program, let extent, let corner, let texels, let environment, let instance):
+        case .program(let program, let extent, let corner, let count, let environment, let instance):
             try library.require(program.library)
             unsafe (surface.program, surface.extent, surface.corner) = (program.handle, extent, corner)
-            unsafe surface.texels = try RenderingError.require(UInt32(exactly: texels), or: .unmet(.parameters))
+            unsafe surface.texels = try RenderingError.require(UInt32(exactly: texels ?? count), or: .unmet(.parameters))
             unsafe surface.environment = try arena.lowered(environment, in: library)
             unsafe surface.instance = try arena.lowered(instance, in: library)
         }
@@ -90,30 +81,29 @@ extension MaterialSurface: Equatable {
         }
 
         @unsafe func record(in arena: RecordArena) throws(RenderingError) -> mesh_body {
-            var body = unsafe lent?() ?? stated(in: arena)
+            var body: mesh_body
+            switch lent?() {
+            case let borrowed?: unsafe body = borrowed
+            case nil:
+                let (corners, faces) = (triangles.count, triangles.count / 3)
+                let byCorner = (normals?.count ?? corners) == corners && (coordinates?.count ?? corners) == corners
+                let byFace = (slots?.count ?? faces) == faces && (parts?.count ?? faces) == faces
+                try RenderingError.require(corners.isMultiple(of: 3) && byCorner && byFace && triangles.allSatisfy { Int($0) < positions.count }, .parameters)
+                unsafe body = mesh_body(
+                    positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: faces, normals: normals.flatMap(arena.buffer),
+                    coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer), frame: nil)
+            }
             let most = Int.max / MemoryLayout<packed_float3>.stride
             try unsafe RenderingError.require(body.positions != nil && body.triangles != nil, .requiredInput)
             try unsafe RenderingError.require((1...most).contains(body.vertex_count) && (1...(Int(UInt32.max) / 3)).contains(body.triangle_count), .parameters)
             unsafe body.frame = arena.stored(frame) ?? body.frame
-            try unsafe body.frame.map { pointer throws(RenderingError) in
-                let frame = unsafe pointer.pointee
-                try RenderingError.require(frame.axes.determinant.isNormal && SIMD3(frame.origin).isFinite, .parameters)
-            }
-            let (corners, faces) = unsafe (3 * body.triangle_count, body.triangle_count)
-            let (perCorner, perFace) = ([normals?.count, coordinates?.count].compactMap(\.self), [slots?.count, parts?.count].compactMap(\.self))
-            let isCounted = triangles.count == corners && perCorner.allSatisfy { count in count == corners } && perFace.allSatisfy { count in count == faces }
-            try unsafe RenderingError.require(lent != nil || isCounted && triangles.allSatisfy { vertex in Int(vertex) < positions.count }, .parameters)
+            let basis = unsafe body.frame?.pointee
+            try RenderingError.require(basis.map { $0.axes.determinant.isNormal && SIMD3($0.origin).isFinite } ?? true, .parameters)
             return unsafe body
-        }
-
-        @unsafe private func stated(in arena: RecordArena) -> mesh_body {
-            unsafe mesh_body(
-                positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3, normals: normals.flatMap(arena.buffer),
-                coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer), frame: nil)
         }
     }
 
-    @MemberwiseInit(.public) public struct Shape: @unsafe LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Shape: Sendable {
         public enum Form: Sendable {
             case plane
             case sphere
@@ -140,33 +130,27 @@ extension MaterialSurface: Equatable {
 
         public init(_ surface: MaterialSurface, as form: Form) { self.init([surface], as: form) }
 
-        func formed(at texels: Int) -> Self {
-            var shape = self
-            shape.surfaces = surfaces.map { surface in surface.formed(at: texels) }
-            return shape
-        }
-
-        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_shape {
-            let relief = unsafe arena.value(depth)
-            let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
-                try unsafe entry.element.record(in: library, identity: identities.dropFirst(entry.offset).first ?? 0, depth: relief, arena: arena)
+        @unsafe fileprivate func record(in library: MaterialLibrary, texels: Int?, arena: RecordArena) throws(RenderingError) -> material_shape {
+            let relief = unsafe depth == 1 ? nil : arena.value(depth)
+            let labels = chain(identities, repeatElement(UInt32.zero, count: surfaces.count))
+            let records = try unsafe zip(surfaces, labels).map { surface, identity throws(RenderingError) in
+                try unsafe surface.record(in: library, identity: identity, depth: relief, texels: texels, arena: arena)
             }
-            @unsafe func shape(
-                _ form: material_form, positions: Unmanaged<any MTLTexture>? = nil, mesh: UnsafePointer<mesh_body>? = nil, strands: Strands = Strands([], segments: [])
-            ) throws(RenderingError) -> material_shape {
-                try RenderingError.require(strands.segments.allSatisfy { first in Int(first) + 4 <= strands.points.count }, .parameters)
-                return unsafe material_shape(
+            @unsafe func shape(_ form: material_form, positions: Unmanaged<any MTLTexture>? = nil, mesh: UnsafePointer<mesh_body>? = nil, strands: Strands? = nil) -> material_shape {
+                unsafe material_shape(
                     surfaces: arena.copy(records), surface_count: records.count, form: form, cells: cells, origin: origin, size: size, thickness: thickness, rounding: rounding,
-                    center: packed_float3(center), turn: turn, positions: positions, mesh: mesh, points: arena.buffer(strands.points), point_count: strands.points.count,
-                    segments: arena.buffer(strands.segments), segment_count: strands.segments.count, contents: contents, fiber: strands.fiber, object: object, cut: cut)
+                    center: packed_float3(center), turn: turn, positions: positions, mesh: mesh, points: (strands?.points).flatMap(arena.buffer), point_count: strands?.points.count ?? 0,
+                    segments: (strands?.segments).flatMap(arena.buffer), segment_count: strands?.segments.count ?? 0, contents: contents, fiber: strands?.fiber ?? .hair, object: object, cut: cut)
             }
-            return switch form {
-            case .plane: try unsafe shape(.plane)
-            case .sphere: try unsafe shape(.sphere)
-            case .cube: try unsafe shape(.cube)
-            case .positions(let texture): try unsafe shape(.positions, positions: library.unretained(texture))
-            case .mesh(let mesh): try unsafe shape(.mesh, mesh: arena.value(mesh.record(in: arena)))
-            case .strands(let strands): try unsafe shape(.strands, strands: strands)
+            switch form {
+            case .plane: return unsafe shape(.plane)
+            case .sphere: return unsafe shape(.sphere)
+            case .cube: return unsafe shape(.cube)
+            case .positions(let texture): return try unsafe shape(.positions, positions: library.unretained(texture))
+            case .mesh(let mesh): return try unsafe shape(.mesh, mesh: arena.value(mesh.record(in: arena)))
+            case .strands(let strands):
+                try RenderingError.require(strands.segments.allSatisfy { first in Int(first) + 4 <= strands.points.count }, .parameters)
+                return unsafe shape(.strands, strands: strands)
             }
         }
     }
@@ -186,31 +170,13 @@ extension MaterialSurface: Equatable {
         public var follows: (any MTLTexture)?
         public var cleaned: (picture: any MTLTexture, denoiser: Denoiser)?
 
-        private var planes: [any MTLTexture] { [radiance, reflected, normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities, follows].compactMap(\.self) }
+        fileprivate var planes: [any MTLTexture] { [radiance, reflected, normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities, follows].compactMap(\.self) }
 
         @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
                 radiance: library.unretained(radiance), reflected: reflected.map(library.unretained), normals: normals.map(library.unretained), diffuse: diffuse.map(library.unretained),
                 specular: specular.map(library.unretained), depths: depths.map(library.unretained), motions: motions.map(library.unretained), roughness: roughness.map(library.unretained),
                 reflections: reflections.map(library.unretained), changes: changes.map(library.unretained), identities: identities.map(library.unretained), follows: follows.map(library.unretained))
-        }
-
-        fileprivate func cleaning(
-            on device: any MTLDevice, quality: denoising_quality, memory: UInt64?, reusing saved: () -> Picture?
-        ) throws(RenderingError) -> (guides: Picture, denoise: @Sendable () async throws(RenderingError) -> Void)? {
-            try cleaned.map { cleaned throws(RenderingError) in
-                try RenderingError.require(cleaned.denoiser.queue.device === device, .sameDevice)
-                try RenderingError.requireMatchingExtent([radiance], cleaned.picture)
-                try RenderingError.requireDisjoint(planes, from: cleaned.picture)
-                let guides =
-                    switch saved() {
-                    case let previous? where previous.radiance.extent == radiance.extent: previous
-                    default: try Picture(radiance: device.linearPlane(as: radiance), reflected: device.linearPlane(as: radiance))
-                    }
-                let subject = Denoiser.Subject.beauty(guides: Denoiser.Guides(albedo: guides.radiance, normal: guides.reflected, state: .clean))
-                let request = Denoiser.Request(radiance, into: cleaned.picture, subject: subject, quality: quality, memory: memory)
-                return (guides, { () async throws(RenderingError) in try await cleaned.denoiser.denoise(request) })
-            }
         }
     }
 
@@ -219,12 +185,16 @@ extension MaterialSurface: Equatable {
     private let turns = AsyncLock()
     private let guides = Mutex<Picture?>(nil)
 
-    @concurrent public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) async throws(RenderingError) {
+    @concurrent public convenience init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) async throws(RenderingError) {
         let library = try RenderingError.require(owner ?? shapes.lazy.flatMap(\.surfaces).firstNonNil(\.source)?.library, or: .unmet(.requiredInput))
+        try await self.init(shapes, in: library, texels: nil, until: .init(0))
+    }
+
+    @concurrent init(_ shapes: [Shape], in library: MaterialLibrary, texels: Int?, until cancelled: AtomicCell<UInt32>) async throws(RenderingError) {
         _ = try library.requiredDevice
         self.library = library
-        unsafe handle = try await Self.lending(shapes, in: library) { first, count, signal throws(RenderingError) in
-            try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, first, count, signal, scene, error) }
+        unsafe handle = try await Self.lending(shapes, in: library, texels: texels, until: cancelled) { first, count, signal throws(RenderingError) in
+            try unsafe library.made { scene, error in unsafe library.runtime.scene_create(library.handle, first, count, signal, scene, error) }
         }
     }
 
@@ -239,10 +209,13 @@ extension MaterialSurface: Equatable {
         return BoundingBox(minimum: SIMD3<Double>(SIMD3(bounds.least)), maximum: SIMD3<Double>(SIMD3(bounds.most)))
     }
 
-    @concurrent public func edit(_ shapes: [Shape]) async throws(RenderingError) {
+    @concurrent public func edit(_ shapes: [Shape]) async throws(RenderingError) { try await edit(shapes, texels: nil, until: .init(0)) }
+
+    func edit(_ shapes: [Shape], texels: Int?, until cancelled: AtomicCell<UInt32>) async throws(RenderingError) {
         try await turns.withLock { () async throws(RenderingError) in
-            try await Self.lending(shapes, in: library) { first, count, signal throws(RenderingError) in
-                try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, first, count, signal, error) }
+            defer { extendLifetime(self) }
+            try await Self.lending(shapes, in: library, texels: texels, until: cancelled) { first, count, signal throws(RenderingError) in
+                try unsafe library.settled { error in unsafe library.runtime.scene_edit(handle, first, count, signal, error) }
             }
         }
     }
@@ -257,27 +230,39 @@ extension MaterialSurface: Equatable {
         _ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace(), guideSamples: UInt32 = 32, quality: denoising_quality = .high,
         memory: UInt64? = nil
     ) async throws(RenderingError) {
-        let cleaning = try picture.cleaning(on: library.requiredDevice, quality: quality, memory: memory) { guides.withLock { held in exchange(&held, with: nil) } }
-        let guidance: [(shots: [material_shot], picture: Picture)] =
-            cleaning.map { cleaning in
-                let guides = shots.map { original in
+        try RenderingError.checkCancellation()
+        try studio?.library.require(library)
+        let cancelled = AtomicCell<UInt32>(0)
+        func beauty() async throws(RenderingError) { try await draw(shots, by: studio, into: picture, pace: pace, until: cancelled) }
+        switch picture.cleaned {
+        case nil: try await withLighting(studio, beauty)
+        case let cleaned?:
+            let device = try library.requiredDevice
+            try RenderingError.require(cleaned.denoiser.queue.device === device, .sameDevice)
+            try RenderingError.requireMatchingExtent([picture.radiance], cleaned.picture)
+            try RenderingError.requireDisjoint(picture.planes, from: cleaned.picture)
+            let planes =
+                switch guides.withLock({ $0.take() }) {
+                case let previous? where previous.radiance.extent == picture.radiance.extent: previous
+                default: try Picture(radiance: device.linearPlane(as: picture.radiance), reflected: device.linearPlane(as: picture.radiance))
+                }
+            try await withLighting(studio) { () async throws(RenderingError) in
+                try await beauty()
+                let surfaces = shots.map { original in
                     var shot = original
                     (shot.sampling.method, shot.sampling.samples, shot.restarts) = (.surfaces, guideSamples, 1)
                     return shot
                 }
-                return [(shots: guides, picture: cleaning.guides)]
-            } ?? []
-        let drawings = [(shots: shots, picture: picture)] + guidance
-        try await withLighting(studio) { () async throws(RenderingError) in
-            try await drawings.async.forEach { drawing async throws(RenderingError) in try await draw(drawing.shots, by: studio, into: drawing.picture, pace: pace) }
+                try await draw(surfaces, by: studio, into: planes, pace: pace, until: cancelled)
+            }
+            let subject = Denoiser.Subject.beauty(guides: Denoiser.Guides(albedo: planes.radiance, normal: planes.reflected, state: .clean))
+            try await cleaned.denoiser.denoise(.init(picture.radiance, into: cleaned.picture, subject: subject, quality: quality, memory: memory))
+            extendLifetime(guides.withLock { exchange(&$0, with: planes) })
         }
-        try await cleaning?.denoise()
-        cleaning.map { completed in extendLifetime(guides.withLock { held in exchange(&held, with: completed.guides) }) }
     }
 
     func withLighting<Value>(_ studio: Studio?, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try studio?.library.require(library)
-        return try await turns.withLock { () async throws(RenderingError) in
+        try await turns.withLock { () async throws(RenderingError) in
             switch studio {
             case let studio?: try await studio.turns.withLock(body)
             case nil: try await body()
@@ -286,13 +271,13 @@ extension MaterialSurface: Equatable {
     }
 
     func draw(
-        _ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, until cancelled: AtomicCell<UInt32> = .init(0), settled: (scheduling_status) -> Void = { _ in }
+        _ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace, until cancelled: AtomicCell<UInt32>, settled: (scheduling_status) -> Void = { _ in }
     ) async throws(RenderingError) {
         try await AtomicCell.stopping(signal: cancelled) { signal throws(RenderingError) in
             defer { extendLifetime((self, studio, picture)) }
             let record = try unsafe picture.record(in: library)
             try withUnsafePointer(to: record) { record throws(RenderingError) in
-                try unsafe library.runtime.settled { error in
+                try unsafe library.settled { error in
                     let status = unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error)
                     settled(status)
                     return status
@@ -302,14 +287,15 @@ extension MaterialSurface: Equatable {
     }
 
     @safe private static func lending<Value>(
-        _ shapes: [Shape], in library: MaterialLibrary, _ body: (UnsafePointer<material_shape>, Int, UnsafePointer<UInt32>) throws(RenderingError) -> Value
+        _ shapes: [Shape], in library: MaterialLibrary, texels: Int?, until cancelled: AtomicCell<UInt32>,
+        _ body: (UnsafePointer<material_shape>, Int, UnsafePointer<UInt32>) throws(RenderingError) -> Value
     ) async throws(RenderingError) -> Value {
-        try await AtomicCell.stopping { signal throws(RenderingError) in
+        try await AtomicCell.stopping(signal: cancelled) { signal throws(RenderingError) in
             try RecordArena.with { arena throws(RenderingError) in
                 defer { extendLifetime(shapes) }
-                let records = try unsafe arena.lowered(shapes, in: library)
+                let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, texels: texels, arena: arena) }
                 try RenderingError.checkCancellation()
-                return try unsafe body(records.first, records.count, signal)
+                return try unsafe body(records, records.count, signal)
             }
         }
     }

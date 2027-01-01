@@ -23,11 +23,12 @@ public import SwiftUI
     @Init(.public, default: nil) private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
 
     public var body: some View {
-        let sheet = RegionSheet(groups: groups)
-        let colors = sheet.authoredColors + (effects?.authoredColors ?? [])
-        let cadence: EffectPass.Cadence = sheet.drivers.union(effects?.drivers ?? []).contains(.clock) ? .display : .demand
+        let drawn = groups.filter(\.isDrawable)
+        let colors = drawn.authoredColors + (effects?.authoredColors ?? [])
+        let moves = effects?.drivers.contains(.clock) == true || drawn.contains { group in group.drivers.contains(.clock) }
+        let cadence: EffectPass.Cadence = environment.effectTime == nil && moves ? .display : .demand
         GeometryReader { proxy in
-            ForEach(parts(of: proxy.size, colors: colors), id: \.role) { _, part in
+            ForEach(parts(of: proxy.size, drawing: drawn, colors: colors), id: \.role) { _, part in
                 let shown = part ?? CGRect(origin: .zero, size: proxy.size)
                 let state = Drawing(groups: groups, effects: effects, size: proxy.size, part: part)
                 let content = MetalSurfaceContent(state: state, program: Self.program, cadence: cadence, invalidation: effects?.isOpaque == true ? .update : .change())
@@ -38,19 +39,21 @@ public import SwiftUI
         }.environment(\.layoutDirection, .leftToRight)
     }
 
-    private func parts(of size: CGSize, colors: [EffectColor]) -> [(role: Int, part: CGRect?)] {
+    private func parts(of size: CGSize, drawing drawn: [RegionGroup], colors: [EffectColor]) -> [(role: Int, part: CGRect?)] {
         switch (effects, onPresentation) {
         case (nil, nil): break
         default: return [(role: 0, part: nil)]
         }
-        let (whole, drawn) = (CGRect(origin: .zero, size: size), groups.filter(\.isDrawable))
+        let whole = CGRect(origin: .zero, size: size)
         let context = EffectContext(resolving: environment, authoredColors: colors)
         let emptied = { (hole: CGRect, group: RegionGroup) -> CGRect in
             let inset = hole.isNull ? -1 : group.opening(in: context)
             return inset < 0 ? .null : hole.intersection(group.frame.insetBy(dx: inset, dy: inset))
         }
-        let hole = drawn.isEmpty ? .null : drawn.reduce(whole, emptied).insetBy(dx: 2 * context.pixelLength, dy: 2 * context.pixelLength).inward(to: context.pixelLength)
-        return 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [(role: 0, part: nil)]
+        let inset = 2 * context.pixelLength
+        let opening = drawn.isEmpty ? .null : drawn.reduce(whole, emptied).insetBy(dx: inset, dy: inset)
+        let hole = opening.isEmpty ? .null : opening.inward(to: context.pixelLength)
+        return !hole.isEmpty && 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [(role: 0, part: nil)]
     }
 
     private static let program: MetalSurfaceProgram<Drawing> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
@@ -81,6 +84,6 @@ extension CGRect {
             Self(x: minX, y: minY, width: width, height: hole.minY - minY), Self(x: minX, y: hole.maxY, width: width, height: maxY - hole.maxY),
             Self(x: minX, y: hole.minY, width: hole.minX - minX, height: hole.height), Self(x: hole.maxX, y: hole.minY, width: maxX - hole.maxX, height: hole.height)
         ]
-        return strips.enumerated().filter { _, strip in !strip.isEmpty }.map { role, strip in (role: role + 1, part: strip) }
+        return strips.enumerated().filter { _, strip in !strip.isEmpty }.map { role, strip in (role: role, part: strip) }
     }
 }

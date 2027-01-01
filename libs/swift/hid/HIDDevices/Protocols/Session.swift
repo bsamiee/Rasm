@@ -8,6 +8,7 @@ extension HIDConnection {
     protocol Session: Sendable {
         static func open(_ descriptor: Descriptor) -> Self?
 
+        var targets: Set<Target> { get }
         func accepts(_ target: Target) -> Bool
         func authorize(_ request: HIDReport, isExplicit: Bool, on turn: Turn) async throws(DeviceError)
         func replies(to request: HIDReport, at target: Target) throws(DeviceError) -> [Expectation]?
@@ -29,7 +30,8 @@ extension HIDConnection {
 }
 
 extension HIDConnection.Session {
-    func accepts(_: HIDConnection.Target) -> Bool { false }
+    var targets: Set<HIDConnection.Target> { [] }
+    func accepts(_ target: HIDConnection.Target) -> Bool { targets.contains(target) }
     func authorize(_: HIDReport, isExplicit _: Bool, on _: HIDConnection.Turn) {}
     func receive(_: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification { .init(target: endpoint) }
 }
@@ -37,10 +39,9 @@ extension HIDConnection.Session {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDConnection {
-    static func session(for descriptor: Descriptor) -> (any Session)? {
-        let protocols: [any Session.Type] = [HIDPP.Session.self, Keychron.Session.self, Razer.Session.self, SteelSeries.Session.self, Sinowealth.Session.self, GloriousWireless.Session.self]
-        return protocols.firstNonNil { $0.open(descriptor) }
-    }
+    private static let protocols: [any Session.Type] = [HIDPP.Session.self, Keychron.Session.self, Razer.Session.self, SteelSeries.Session.self, Sinowealth.Session.self, GloriousWireless.Session.self]
+
+    static func session(for descriptor: Descriptor) -> (any Session)? { protocols.firstNonNil { $0.open(descriptor) } }
 
     func recognized<Model: Session>(_: Model.Type) throws(DeviceError) -> (target: Target, session: Model, descriptor: Descriptor) {
         try state.withLock { state throws(DeviceError) in (state.endpoint, try DeviceError.require(state.session as? Model, or: .unsupportedRoute), state.descriptor) }
@@ -60,11 +61,11 @@ extension HIDConnection.Peripheral {
 }
 
 extension HIDConnection.Turn {
-    func session<Session: HIDConnection.Session, Value: Sendable>(
-        _: Session.Type, for subject: HIDConnection.Target? = nil, _ body: (inout Session) throws(DeviceError) -> Value
+    func session<Model: HIDConnection.Session, Value: Sendable>(
+        _: Model.Type, for subject: HIDConnection.Target? = nil, _ body: (inout Model) throws(DeviceError) -> Value
     ) throws(DeviceError) -> Value {
         try with(on: subject) { state throws(DeviceError) in
-            var session = try DeviceError.require(state.session as? Session, or: .unsupportedRoute)
+            var session = try DeviceError.require(state.session as? Model, or: .unsupportedRoute)
             defer { state.session = session }
             return try body(&session)
         }

@@ -3,6 +3,7 @@ internal import Concurrency
 internal import Configuration
 internal import CoreMetrics
 internal import Darwin
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import Host
@@ -50,16 +51,13 @@ struct Telemetry: Sendable {
     static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logging: AppLifecycle.LoggingConfiguration) -> Self {
         let process = ProcessInfo.processInfo
         let settings = ExportSettings(environment: process.environment, preferences: identity.preferences)
-        let filter = LogFilter(roots: scopes, rules: rules(from: identity.settings, reportUnrecognized: identity.unrecognized.parsed))
+        @Sendable func readRules() -> LogFilter.Rules { rules(from: identity.settings, reportUnrecognized: identity.unrecognized.parsed) }
+        let filter = LogFilter(roots: scopes, rules: readRules())
         let (records, provider) = makeRecordFactory(identity: identity, filter: filter, consoleLevel: settings.consoleLevel, logging: logging)
         let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in
             ThrottledLogHandler(records(label, nil, provider), capacity: logging.diagnosticThrottleCapacity, maximumCauseDepth: logging.records.errorMaximumCauseDepth)
         }
-        let (backends, interval) = settings.lending(reporting: diagnostics) {
-            let effective = settings.exported.isEmpty ? settings : ExportSettings(environment: process.environment)
-            effective.refusals.forEach { signal, key in
-                diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"])
-            }
+        func configuration(for effective: ExportSettings) -> OTel.Configuration {
             var configuration = effective.configuration(
                 serviceName: identity.identifier,
                 resource: [
@@ -71,29 +69,40 @@ struct Telemetry: Sendable {
                 ])
             configuration.diagnosticLogger = .custom(diagnostics)
             configuration.diagnosticLogLevel = logging.diagnosticLogLevel.severity.diagnostic
+            return configuration
+        }
+        let backends = settings.lending(reporting: diagnostics) {
+            let effective = settings.exported.isEmpty ? settings : ExportSettings(environment: process.environment)
+            effective.refusals.forEach { signal, key in
+                diagnostics.warning("OpenTelemetry \(signal.rawValue) export disabled by configuration", metadata: ["environment_key": "\(key, privacy: .public)"])
+            }
             let signals = effective.exported.filter(settings.exported.contains)
-            let started = makeOTelBackends(
-                configuration: configuration, exporting: signals, diagnostics: diagnostics, logs: OTel.makeLoggingBackend, metrics: OTel.makeMetricsBackend, traces: OTel.makeTracingBackend)
-            return (started, configuration.metrics.exportInterval)
+            return makeOTelBackends(
+                configuration: configuration(for: effective), exporting: signals, diagnostics: diagnostics, logs: OTel.makeLoggingBackend,
+                metrics: { configuration in
+                    let backend = try OTel.makeMetricsBackend(configuration: configuration)
+                    return (factory: backend.factory, service: backend.service, interval: configuration.metrics.exportInterval)
+                }, traces: OTel.makeTracingBackend)
         }
-        LoggingSystem.bootstrap({ [export = backends.logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
-        switch backends.metrics {
-        case let backend?: MetricsSystem.bootstrap(backend.factory)
-        case nil: ()
-        }
-        InstrumentationSystem.bootstrap(
-            SignpostTracer(
-                signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: backends.traces?.factory ?? NoOpTracer(), capacity: logging.signpostCacheCapacity))
+        let export = backends.logs?.factory
+        let factory: @Sendable (String, Logging.Logger.MetadataProvider?) -> any LogHandler = { label, metadata in records(label, export?(label), metadata) }
+        LoggingSystem.bootstrap(factory, metadataProvider: provider)
         let logger = Logging.Logger(label: String(reflecting: Self.self))
+        let usage = backends.metrics.map { backend in
+            MetricsSystem.bootstrap(backend.factory)
+            return processUsage(every: backend.interval, detail: logging.processMetrics, reporting: logger)
+        }
+        let tracer: (any Tracer)? = backends.traces?.factory
+        InstrumentationSystem.bootstrap(
+            SignpostTracer(signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: tracer ?? NoOpTracer(), capacity: logging.signpostCacheCapacity))
         identity.unrecognized.log(to: logger)
         let preferenceFile = URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist")
         let reloader = reloadSettings(
             watching: preferenceFile, changes: identity.changes.stream(bufferingPolicy: .bufferingNewest(1)), filter: filter, reporting: logger, didReload: { identity.unrecognized.log(to: logger) },
             {
                 identity.syncPreferences()
-                return rules(from: identity.settings, reportUnrecognized: identity.unrecognized.parsed)
+                return readRules()
             })
-        let usage = backends.metrics.map { _ in processUsage(every: interval, detail: logging.processMetrics, reporting: logger) }
         let services: [(any Service)?] = [backends.logs?.service, backends.metrics?.service, backends.traces?.service, usage]
         return Self(services: services.compactMap(\.self), reloader: reloader)
     }
@@ -109,9 +118,11 @@ struct Telemetry: Sendable {
         let keys = OTel.Configuration.LoggingMetadataProviderConfiguration.default
         let span = OTel.makeLoggingMetadataProvider(configuration: keys)
         let provider = Logging.Logger.MetadataProvider {
-            let context = span.get()
-            let flags: Logger.Metadata = context.isEmpty ? [:] : [keys.traceFlagsKey: InstrumentationContext.current?.otelIsSampled == true ? "01" : "00"]
-            return context.merging(flags) { _, flags in flags }.mapValues { value in .attributed(value.description, attributes: [LogPrivacy.public]) }
+            span.get().mapKeyedValues { key, value in
+                let text = value.description
+                let flags = key == keys.traceFlagsKey ? UInt8(text) : nil
+                return .attributed(flags.map { CollectionOfOne($0).hexEncodedString() } ?? text, attributes: [LogPrivacy.public])
+            }
         }
         let interactive = file != nil && consoleLevel == nil && isatty(STDERR_FILENO) == 1
         let factory: @Sendable (String, (any LogHandler)?, Logging.Logger.MetadataProvider?) -> JSONLogHandler = { label, export, metadata in
@@ -125,11 +136,12 @@ struct Telemetry: Sendable {
     }
 
     static func makeOTelBackends<Logs, Metrics, Traces>(
-        configuration: OTel.Configuration, exporting signals: [ExportSignal], diagnostics: Logging.Logger, logs: (OTel.Configuration) throws(any Error) -> Logs,
+        configuration: @autoclosure () -> OTel.Configuration, exporting signals: [ExportSignal], diagnostics: Logging.Logger, logs: (OTel.Configuration) throws(any Error) -> Logs,
         metrics: (OTel.Configuration) throws(any Error) -> Metrics, traces: (OTel.Configuration) throws(any Error) -> Traces
     ) -> (logs: Logs?, metrics: Metrics?, traces: Traces?) {
+        lazy var resolved = configuration()
         func start<Backend>(_ signal: ExportSignal, _ build: (OTel.Configuration) throws(any Error) -> Backend) -> Backend? {
-            do { return signals.contains(signal) ? try build(configuration) : nil } catch {
+            do { return signals.contains(signal) ? try build(resolved) : nil } catch {
                 diagnostics.warning("OpenTelemetry \(signal.rawValue) export could not start", error: error)
                 return nil
             }
@@ -153,22 +165,22 @@ struct Telemetry: Sendable {
 
     // --- [CONFIGURATION]
 
+    private static let levels = Dictionary(Logging.Logger.Level.allCases.flatMap { level in [(level.rawValue, level), (level.severity.text.lowercased(), level)] }) { first, _ in first }
+
     static func rules(from settings: ConfigReader, reportUnrecognized: (ConfigKey, [String], [String]) -> Void) -> LogFilter.Rules {
         let snapshot = settings.snapshot()
         let (levelKey, filterKey): (ConfigKey, ConfigKey) = ("log.level", "log.filter")
-        let levels = Dictionary(Logging.Logger.Level.allCases.flatMap { level in [(level.rawValue, level), (level.severity.text.lowercased(), level)] }) { first, _ in first }
         let accepted = levels.keys.sorted()
-        func level(_ text: String) -> Logging.Logger.Level? { levels[text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
+        func level(_ text: some StringProtocol) -> Logging.Logger.Level? { levels[text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
 
         let stated = snapshot.string(forKey: levelKey)
         let base = stated.flatMap(level)
         reportUnrecognized(levelKey, base == nil ? stated.map { [$0] } ?? [] : [], accepted)
         let scopes = snapshot.stringArray(forKey: filterKey, default: []).filter { !$0.isEmpty }.map { entry -> (entry: String, rule: (String, Logging.Logger.Level)?) in
-            let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { part in part.trimmingCharacters(in: .whitespacesAndNewlines) }
-            return switch (parts[0], parts.dropFirst().first.flatMap(level)) {
-            case (let scope, let level?) where !scope.isEmpty: (entry, (scope, level))
-            case _: (entry, nil)
-            }
+            let name = entry.prefix { $0 != "=" }
+            let scope = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let severity = level(entry[name.endIndex...].dropFirst())
+            return (entry, scope.isEmpty ? nil : severity.map { (scope, $0) })
         }
         reportUnrecognized(filterKey, scopes.compactMap { $0.rule == nil ? $0.entry : nil }, accepted)
         return LogFilter.Rules(level: base ?? LogFilter.Rules().level, scopes: Dictionary(scopes.compactMap(\.rule)) { _, last in last })

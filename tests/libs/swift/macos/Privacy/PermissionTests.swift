@@ -78,7 +78,7 @@ private final class Person: Sendable {
             Permission.all,
             [
                 .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder,
-                .downloadsFolder, .networkVolumes, .removableVolumes
+                .downloadsFolder, .networkVolumes, .removableVolumes, .bluetooth
             ])
         let settings: [Permission] = [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes]
         let named = Permission.accessibility(of: ["com.example.a"])

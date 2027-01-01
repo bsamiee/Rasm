@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Containers
 internal import EffectsLayout
 internal import Encoding
@@ -37,11 +38,9 @@ public import SwiftUI
         public static func == (left: Self, right: Self) -> Bool { left.keys === right.keys }
 
         fileprivate func serves(_ next: effect_pieces, of sources: [(texture: any MTLTexture, pixels: shading_color_pixel)]) -> Bool {
-            var placed = next
-            (placed.progress, placed.radius, placed.shrink, placed.softness) = (pieces.progress, pieces.radius, pieces.shrink, pieces.softness)
-            (placed.excursion, placed.swirls, placed.covers, placed.seed) = (pieces.excursion, pieces.swirls, pieces.covers, pieces.seed)
-            return placed == pieces
-                && zip(pictures, sources).allSatisfy { held, source in held.texture === source.texture && held.pixels.encoding == source.pixels.encoding && held.pixels.alpha == source.pixels.alpha }
+            let shape = (next.extent, next.across, next.down, next.second_across, next.second_down, next.slots)
+            return shape == (pieces.extent, pieces.across, pieces.down, pieces.second_across, pieces.second_down, pieces.slots)
+                && pictures.elementsEqual(sources) { held, source in held.texture === source.texture && held.pixels.encoding == source.pixels.encoding && held.pixels.alpha == source.pixels.alpha }
         }
     }
 
@@ -72,12 +71,12 @@ public import SwiftUI
     }
 
     private func encode(_ pictures: [(texture: any MTLTexture, pixels: shading_color_pixel)], as pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-        let lit = try graph.pieces(lighting: pictures)
-        var pieces = try pieces(of: lit, over: SIMD2(pair.output.width, pair.output.height), in: pair.stage.frame)
+        var pieces = try pieces(of: pictures.map(\.texture), over: pair.output.extent, in: pair.stage.frame)
         pieces.progress = Float(pair.stage.progress)
         let device = pair.output.device
         let limit = device.maxBufferLength / MemoryLayout<effect_sprite>.stride
         try RenderingError.require(Int(pieces.slots) <= limit, .capacity(Int(pieces.slots), limit: limit))
+        let lit = try graph.pieces(lighting: pictures)
         let sorted: Sorted? =
             switch pairing {
             case .place, .points: nil
@@ -87,8 +86,11 @@ public import SwiftUI
             }
         let sprites = try graph.buffer(of: effect_sprite.self, count: Int(pieces.slots), label: "Effects.Pieces")
         let all = Pass.Grid.threads(MTLSize(width: Int(pieces.slots), height: 1, depth: 1))
-        let dispatch = try RenderingError.require(MemoryLayout<effect_piece_counts>.offset(of: \.dispatch), or: .unavailable(.plan))
-        let grid = sorted.map { sorted in Pass.Grid.indirect(arguments: sorted.counts, offset: dispatch) } ?? all
+        let grid =
+            try sorted.map { sorted throws(RenderingError) in
+                let offset = try RenderingError.require(MemoryLayout<effect_piece_counts>.offset(of: \.dispatch), or: .unavailable(.plan))
+                return Pass.Grid.indirect(arguments: sorted.counts, offset: offset)
+            } ?? all
         let points = points
         let place = EffectLibrary.pass(
             "effect_pieces_place", textures: lit,
@@ -108,6 +110,12 @@ public import SwiftUI
         _ source: any MTLTexture, to target: any MTLTexture, over extent: SIMD2<Int>, pixels: (source: shading_color_pixel?, destination: shading_color_pixel?) = (nil, nil), in frame: EffectFrame,
         on ring: FrameRing, after producers: [GPUSubmission] = []
     ) async throws(RenderingError) -> Self {
+        switch pairing {
+        case .place, .points:
+            try await producers.concurrentForEach(maxConcurrent: max(producers.count, 1)) { producer async throws(RenderingError) in _ = try await producer.completion() }
+            return self
+        case .covered, .sorted: break
+        }
         let pictures: [(texture: any MTLTexture, pixels: shading_color_pixel)] = [
             (source, .stated(pixels.source, in: source.pixelFormat)), (target, .stated(pixels.destination, in: target.pixelFormat))
         ]
@@ -151,10 +159,10 @@ public import SwiftUI
         let pixel = Double(frame.pixelSpan)
         let spacing = (frame.points(spacing) / pixel).rounded()
         try RenderingError.require(extent.min() > 0 && extent.max() <= Int(Int32.max) && spacing.isFinite && pixel > 0, .parameters)
-        let pixels = SIMD2(Float(extent.x), Float(extent.y))
+        let pixels = SIMD2<Float>(extent)
         let step = Int(min(Double(extent.max()), max(1, spacing)))
         let frames = pictures.map { picture in
-            let size = SIMD2(Float(picture.width), Float(picture.height))
+            let size = SIMD2<Float>(picture.extent)
             let placed = size * min(pixels.x / size.x, pixels.y / size.y)
             return SIMD4(lowHalf: (pixels - placed) / 2, highHalf: placed)
         }
@@ -184,9 +192,9 @@ public import SwiftUI
 extension PassGraph {
     fileprivate mutating func pieces(lighting pictures: [(texture: any MTLTexture, pixels: shading_color_pixel)]) throws(RenderingError) -> [any MTLTexture] {
         try pictures.map { picture throws(RenderingError) in
-            let light = try effectTexture(like: picture.texture, format: .rgba16Float, label: "Effects.Pieces.Light")
-            try transferEffect(picture.texture, into: light, from: picture.pixels, to: shading_color_pixel())
-            return light
+            let texture = picture.texture
+            let source = try texture.allows(.shaderRead) ? texture : cut(texture, to: MTLRegionMake2D(0, 0, texture.width, texture.height))
+            return try sampled(source, from: picture.pixels, to: shading_color_pixel())
         }
     }
 }

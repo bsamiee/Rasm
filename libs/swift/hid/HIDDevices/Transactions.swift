@@ -92,6 +92,7 @@ extension HIDConnection {
     final class RequestQueue: Sendable {
         struct Wait: Sendable {
             let target: Target?
+            let subject: Target?
             let restoring: Bool
             let fail: @Sendable (DeviceError) -> Void
         }
@@ -99,8 +100,7 @@ extension HIDConnection {
         private struct State: Sendable {
             var waits: [ObjectIdentifier: Wait] = [:]
             var owner: (id: UUID, drained: Deferred<Void, Never>, stalled: Bool)?
-            var order = Deque<UUID>()
-            var queued: [UUID: Deferred<Void, DeviceError>] = [:]
+            var queued = Deque<(id: UUID, restoring: Bool, ready: Deferred<Void, DeviceError>)>()
         }
 
         private let watch: HIDDiscovery.Watch
@@ -111,21 +111,28 @@ extension HIDConnection {
         var isStalled: Bool { state.withLock { $0.owner?.stalled == true } }
 
         func bounded<Value: Sendable>(
-            _ completion: Deferred<Value, DeviceError>, for target: Target? = nil, restoring: Bool = false, until limit: ContinuousClock.Instant,
+            _ completion: Deferred<Value, DeviceError>, for target: Target? = nil, on subject: Target? = nil, restoring: Bool = false, until limit: ContinuousClock.Instant,
             expiring expiry: Result<Value, DeviceError> = .failure(.deadline), checking check: () throws(DeviceError) -> Void = {}
         ) async throws(DeviceError) -> Value {
+            switch completion.result {
+            case let outcome?: return try outcome.get()
+            case nil: try DeviceError.checkCancellation()
+            }
             let id = ObjectIdentifier(completion)
-            let timer = Task { [watch] in
-                do { try await watch.sleep(limit) } catch { return }
-                completion.resolve(with: expiry)
-            }
-            state.withLock { state in state.waits[id] = Wait(target: target, restoring: restoring) { completion.resolve(with: .failure($0)) } }
-            defer {
-                timer.cancel()
-                state.withLock { $0.waits[id] = nil }
-            }
+            let wait = Wait(target: target, subject: subject, restoring: restoring) { completion.resolve(with: .failure($0)) }
+            state.withLock { $0.waits[id] = wait }
+            defer { state.withLock { $0.waits[id] = nil } }
             return try await withTaskCancellationHandler { () async throws(DeviceError) in
                 do throws(DeviceError) { try check() } catch { completion.resolve(with: .failure(error)) }
+                switch completion.result {
+                case let outcome?: return try outcome.get()
+                case nil: break
+                }
+                let timer = Task { [watch] in
+                    do { try await watch.sleep(limit) } catch { return }
+                    completion.resolve(with: expiry)
+                }
+                defer { timer.cancel() }
                 return try await completion.wait().get()
             } onCancel: {
                 completion.resolve(with: .failure(.cancelled))
@@ -138,11 +145,10 @@ extension HIDConnection {
                 case nil:
                     state.owner = (turn.id, Deferred(), false)
                     return nil
-                case let owner? where owner.stalled: throw .busy
+                case let owner? where owner.stalled && !turn.restoring: throw .busy
                 case .some:
                     let ready = Deferred<Void, DeviceError>()
-                    state.order.append(turn.id)
-                    state.queued[turn.id] = ready
+                    state.queued.append((turn.id, turn.restoring, ready))
                     return ready
                 }
             }
@@ -155,7 +161,14 @@ extension HIDConnection {
         func leave(_ turn: Turn) {
             switch turn.activeCall {
             case let call?:
-                state.withLock { $0.owner?.stalled = true }
+                let refused = state.withLock { state in
+                    state.owner?.stalled = true
+                    let (ordinary, restoring) = state.queued.partitioned { $0.restoring }
+                    state.queued = Deque(restoring)
+                    return ordinary
+                }
+                refused.forEach { $0.ready.resolve(with: .failure(.busy)) }
+                call.cancel()
                 Task { [id = turn.id] in
                     await call.value
                     release(id)
@@ -166,22 +179,24 @@ extension HIDConnection {
 
         private func release(_ id: UUID) {
             let (next, drained) = state.withLock { state -> (Deferred<Void, DeviceError>?, Deferred<Void, Never>?) in
-                state.queued[id] = nil
                 switch state.owner {
                 case let owner? where owner.id == id:
-                    let skipped = state.order.prefix { state.queued[$0] == nil }.count
-                    state.order.removeFirst(skipped)
-                    state.owner = state.order.popFirst().map { ($0, owner.drained, false) }
-                    let next = state.owner.flatMap { state.queued.removeValue(forKey: $0.id) }
-                    return (next, next == nil ? owner.drained : nil)
-                default: return (nil, nil)
+                    let next = state.queued.popFirst()
+                    state.owner = next.map { ($0.id, owner.drained, false) }
+                    return (next?.ready, next == nil ? owner.drained : nil)
+                default:
+                    state.queued.removeAll { $0.id == id }
+                    return (nil, nil)
                 }
             }
             next?.resolve()
             drained?.resolve()
         }
 
-        func fail(_ error: DeviceError, where isInterrupted: (Wait) -> Bool) { state.withLock { $0.waits.values.filter(isInterrupted) }.forEach { $0.fail(error) } }
+        func interrupt(_ error: DeviceError, where isInterrupted: (Wait) -> Bool) -> @Sendable () -> Void {
+            let interrupted = state.withLock { $0.waits.values.filter(isInterrupted) }
+            return { interrupted.forEach { $0.fail(error) } }
+        }
 
         func drain() async { _ = await state.withLock { $0.owner?.drained }?.wait() }
     }
@@ -214,13 +229,21 @@ extension HIDConnection {
         fileprivate var activeCall: Task<Void, Never>? { log.withLock(\.activeCall) }
 
         func with<Value: Sendable>(on subject: Target? = nil, _ body: (inout State) throws(DeviceError) -> Value) throws(DeviceError) -> Value {
-            try DeviceError.checkCancellation()
-            _ = try connection.watch.presence(of: connection.attachment)
-            try DeviceError.require(connection.watch.now() < deadline, .deadline)
-            return try connection.state.withLock { state throws(DeviceError) in
-                try (restoring ? state.suspended : state.stopped ?? state.suspended)?.raise()
-                try DeviceError.require(state.accepts(subject ?? target), .staleTarget)
+            try authorized(on: subject) { _, state throws(DeviceError) in
+                try DeviceError.require(connection.watch.now() < deadline, .deadline)
                 return try body(&state)
+            }
+        }
+
+        private func authorized<Value: Sendable>(on subject: Target?, _ body: (inout HIDDiscovery.Registry.State, inout State) throws(DeviceError) -> Value) throws(DeviceError) -> Value {
+            try DeviceError.checkCancellation()
+            return try connection.watch.registry.state.withLock { registry throws(DeviceError) in
+                try connection.confirm(in: registry)
+                return try connection.state.withLock { state throws(DeviceError) in
+                    try (restoring ? state.suspended : state.stopped ?? state.suspended)?.raise()
+                    try DeviceError.require(state.accepts(target) && subject.map { $0 == target || state.accepts($0) } != false, .staleTarget)
+                    return try body(&registry, &state)
+                }
             }
         }
 
@@ -228,7 +251,7 @@ extension HIDConnection {
             _ result: Deferred<Value, DeviceError>, on subject: Target? = nil, until limit: ContinuousClock.Instant? = nil, expiring expiry: Result<Value, DeviceError> = .failure(.deadline),
             starting start: () -> Void = {}
         ) async throws(DeviceError) -> Value {
-            try await connection.queue.bounded(result, for: subject ?? target, restoring: restoring, until: limit ?? deadline, expiring: expiry) { () throws(DeviceError) in
+            try await connection.queue.bounded(result, for: target, on: subject, restoring: restoring, until: limit ?? deadline, expiring: expiry) { () throws(DeviceError) in
                 try with(on: subject) { _ in () }
                 start()
             }
@@ -249,29 +272,33 @@ extension HIDConnection {
                     }
                 }
             }
-            log.withLock { $0.handoff = .pending }
+            try log.withLock { log throws(DeviceError) in
+                log.handoff = .pending
+                try DeviceError.require(log.activeCall == nil, .busy)
+            }
             while let (transport, waiting) = try nextAttempt() {
                 switch waiting {
-                case let waiting?: try await wait(waiting, on: subject)
+                case let waiting?:
+                    try await wait(waiting, on: subject)
+                    continue
                 case nil: ()
                 }
                 let result = Deferred<Value, DeviceError>()
                 let accepts = try records.isEmpty ? nil : connection.watch.registry.state.withLock(\.replies).admission(for: records)
                 let handoff: @Sendable () throws(DeviceError) -> Duration = { [self] () throws(DeviceError) in
-                    try connection.watch.registry.state.withLock { registry throws(DeviceError) in
-                        try registry.admit(connection.attachment.key)
-                        return try with(on: subject) { state throws(DeviceError) in
-                            try log.withLock { log throws(DeviceError) in
-                                try DeviceError.require(!result.isResolved, .cancelled)
-                                log.handoff = state.capture.arrivals.isIdle && accepts?(registry.replies) != false ? .pending : .held
-                                try DeviceError.require(log.handoff != .held, .busy)
-                                let remaining = connection.watch.now().duration(to: deadline)
-                                try DeviceError.require(remaining > .zero, .deadline)
-                                try admit(&registry, &state)
-                                registry.replies.reserve(records)
-                                log.handoff = .completed
-                                return remaining
-                            }
+                    try authorized(on: subject) { registry, state throws(DeviceError) in
+                        try log.withLock { log throws(DeviceError) in
+                            try DeviceError.require(log.handoff == .pending, .busy)
+                            let ready = state.capture.arrivals.isIdle && accepts?(registry.replies) != false
+                            let remaining = connection.watch.now().duration(to: deadline)
+                            try DeviceError.require(!result.isResolved && !Task.isCancelled, .cancelled)
+                            try DeviceError.require(remaining > .zero, .deadline)
+                            log.handoff = ready ? .pending : .held
+                            try DeviceError.require(ready, .busy)
+                            try admit(&registry, &state)
+                            registry.replies.reserve(records)
+                            log.handoff = .completed
+                            return remaining
                         }
                     }
                 }
@@ -294,31 +321,34 @@ extension HIDConnection {
             throw .closed
         }
 
-        func report(_ type: HIDReportType, id: HIDReportID?) async throws(DeviceError) -> (report: HIDReport, reservation: Reservation?) {
-            let (descriptor, registry) = (connection.descriptor, connection.watch.registry)
+        func report(_ type: HIDReportType, id: HIDReportID?, on subject: Target? = nil) async throws(DeviceError) -> (report: HIDReport, reservation: Reservation?) {
+            let descriptor = try with(on: subject) { $0.descriptor }
             try DeviceError.require(descriptor.wireLength(type, id: id) != nil, .unsupportedReport)
             let candidates = Mutex<[Route: [UUID: Reservation]]>([:])
             let snapshot: @Sendable (inout HIDDiscovery.Registry.State, inout State) -> Void = { registry, _ in candidates.withLock { $0 = registry.replies } }
-            let bytes = try await call(admitting: snapshot) { transport, admit async throws(DeviceError) in try await transport.report(type, id, admit) }
+            let bytes = try await call(to: subject, admitting: snapshot) { transport, admit async throws(DeviceError) in try await transport.report(type, id, admit) }
             let report = try HIDReport(type: type, id: id, wireBytes: bytes)
             try descriptor.require(report)
             let candidate = candidates.withLock(\.self).candidate(for: report, on: .control, from: Origin(connection, descriptor))
-            let reservation = registry.state.withLock { $0.replies.settle(candidate) }
-            connection.revoke(connection.state.withLock { $0.session?.receive(report, at: $0.endpoint).expired } ?? [])
+            let (reservation, expired) = try authorized(on: subject) { registry, state in
+                let expired = state.session?.receive(report, at: state.endpoint).expired ?? []
+                state.revoke(expired)
+                return (registry.replies.settle(candidate), expired)
+            }
+            connection.interrupt(expired)
             return (report, reservation)
         }
 
         fileprivate func update(_ step: Update) async throws(DeviceError) -> Outcome {
-            let refusal = connection.refusal(of: step)
-            do throws(DeviceError) {
-                return switch refusal {
-                case let refusal?: .failed(refusal)
-                case nil: try await call { transport, admit async throws(DeviceError) in try await transport.update(step, admit) }
-                }
-            } catch {
-                try DeviceError.require(log.withLock { $0.handoff == .completed }, error)
-                return .uncertain(error)
+            let elements = try with { $0.elementsByID }
+            switch connection.refusal(of: step, using: elements) {
+            case let refusal?: return .failed(refusal)
+            case nil: break
             }
+            do throws(DeviceError) {
+                let outcome = try await call { transport, admit async throws(DeviceError) in try await transport.update(step, admit) }
+                return try authorized(on: nil) { _, _ in outcome }
+            } catch where log.withLock({ $0.handoff == .completed }) { return .uncertain(error) }
         }
 
         // --- [EXCHANGES]
@@ -355,7 +385,7 @@ extension HIDConnection {
             default: break
             }
             registry.state.withLock { $0.replies.finish(records, refused: sent.failure?.isUnresolved == false) }
-            let failure = sent.failure ?? answer?.failure
+            let failure = sent.failure ?? answer?.failure ?? DeviceError.failure { () throws(DeviceError) in try authorized(on: subject) { _, _ in () } }
             try failure.map { DeviceError.transaction(write, cause: $0) }?.raise()
             let received = try answer?.get()
             return try (sent.get(), received?.report, received?.event)
@@ -380,9 +410,9 @@ extension HIDConnection {
             try DeviceError.require(wake < deadline, .deadline)
             switch delay {
             case .zero: ()
-            default: try await wait(Deferred<Void, DeviceError>(), until: wake, expiring: .success(()))
+            default: try await wait(Deferred<Void, DeviceError>(), on: exchange.target, until: wake, expiring: .success(()))
             }
-            let (reply, reservation) = try await report(.feature, id: request.id)
+            let (reply, reservation) = try await report(.feature, id: request.id, on: exchange.target)
             let expectation = try DeviceError.require(reservation?.exchange?.answer === exchange.answer ? reservation?.expectation : nil, or: .unexpectedReply(reply))
             return (try expectation.outcome(reply).get(), nil)
         }
@@ -390,9 +420,8 @@ extension HIDConnection {
         func query(_ request: HIDReport) async throws(DeviceError) -> HIDReport { try DeviceError.require(try await submit(request).report, or: .unanswered) }
 
         fileprivate func replies(to request: HIDReport, isExplicit: Bool) async throws(DeviceError) -> [Expectation] {
-            let session = connection.state.withLock(\.session)
-            try await session?.authorize(request, isExplicit: isExplicit, on: self)
-            return try session?.replies(to: request, at: target) ?? Expectation.unknown
+            try await with { $0.session }?.authorize(request, isExplicit: isExplicit, on: self)
+            return try with { $0.session }?.replies(to: request, at: target) ?? Expectation.unknown
         }
     }
 }
@@ -453,27 +482,28 @@ extension HIDConnection {
     public func update(_ steps: [Update], until deadline: ContinuousClock.Instant) async -> [Outcome] {
         do throws(DeviceError) {
             return try await turn(to: target, until: deadline) { turn async throws(DeviceError) in
-                var results: [Outcome] = []
-                do throws(DeviceError) {
-                    for step in steps {
-                        try await results.append(turn.update(step))
-                        try results.last?.interruption?.raise()
-                    }
-                } catch { results += repeatElement(.skipped(error), count: steps.count - results.count) }
-                return results
+                let updates = steps.async.reductions(Outcome?.none) { previous, step in
+                    do throws(DeviceError) { return previous?.interruption == nil ? try await turn.update(step) : nil } catch { return .skipped(error) }
+                }
+                let results = await Array(updates.prefix { $0 != nil }.compacted())
+                return results + repeatElement(.skipped(results.last?.interruption ?? .cancelled), count: steps.count - results.count)
             }
         } catch { return steps.map { _ in .skipped(error) } }
     }
 
-    fileprivate func refusal(of step: Update) -> DeviceError? {
-        let index = state.withLock(\.elementsByID)
+    fileprivate func refusal(of step: Update, using index: [Element.ID: Element]) -> DeviceError? {
         switch step {
         case _ where attachment.key.isCollection: return .unsupportedRoute
         case .read(let ids, _): return ids.isEmpty ? .unsupportedReport : ids.allSatisfy { index[$0] != nil } ? nil : .staleTarget
         case .write(let bytes):
             let written = bytes.keys.compactMap { index[$0] }
             let first = written.first
-            let valid = first != nil && first?.type != .input && written.allSatisfy { $0.type == first?.type && $0.reportID == first?.reportID && bytes[$0.id]?.count == (Int($0.reportSize) + 7) / 8 }
+            let valid =
+                first != nil && first?.type != .input
+                && written.allSatisfy { element in
+                    let width = (Int(element.reportSize) + UInt8.bitWidth - 1) / UInt8.bitWidth
+                    return element.type == first?.type && element.reportID == first?.reportID && bytes[element.id]?.count == width
+                }
             return written.count != bytes.count ? .staleTarget : valid ? nil : .unsupportedReport
         }
     }
@@ -515,4 +545,11 @@ extension HIDConnection {
     }
 }
 
-extension HIDConnection.Outcome { fileprivate var interruption: DeviceError? { if case .uncertain(let cause) = self { cause } else { nil } } }
+extension HIDConnection.Outcome {
+    fileprivate var interruption: DeviceError? {
+        switch self {
+        case .uncertain(let cause), .skipped(let cause): cause
+        case .values, .written, .missing, .failed: nil
+        }
+    }
+}

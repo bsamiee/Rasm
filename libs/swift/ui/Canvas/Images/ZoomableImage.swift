@@ -5,6 +5,7 @@ internal import Desktop
 internal import Encoding
 public import Imaging
 internal import Interface
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,10 +38,12 @@ public struct ZoomableImage: View {
 
     private let source: Source
     private let label: Text?
+    private let onFailure: (@MainActor (ThumbnailRequest, RenderingError) -> Void)?
 
-    public init(_ source: Source, scale: Binding<CGFloat>, label: Text? = nil) {
+    public init(_ source: Source, scale: Binding<CGFloat>, label: Text? = nil, onFailure: (@MainActor (ThumbnailRequest, RenderingError) -> Void)? = nil) {
         self.source = source
         self.label = label
+        self.onFailure = onFailure
         _scale = scale
         let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
         _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
@@ -82,12 +85,9 @@ public struct ZoomableImage: View {
             image.interpolation(interpolation).resizable().scaledToFit().accessibilityIgnoresInvertColors().accessibilityLabel(label ?? Text(verbatim: ""), isEnabled: label != nil).allowsHitTesting(
                 false
             ).canvasPlacement(.bounds(imageBounds))
-        case .raster(let revision, let interactions):
-            let limit = max(1, style.maximumPreviewPixelDimension)
-            raster(revision, in: region, limit: limit, interpolation: interpolation).allowsHitTesting(false).accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isImage).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(label == nil).imageInteractions(
-                    interactions, in: interactions.map { _ in ThumbnailRequest(raster: revision, maximumPixelDimension: limit) }
-                ).canvasPlacement(.bounds(imageBounds))
+        case .raster(let revision, let interactions) where imageBounds.isFiniteNonEmpty && applied?.pixelSize == revision.bounds.size:
+            raster(revision, in: region, interactions: interactions, interpolation: interpolation).id(revision).canvasPlacement(.bounds(imageBounds))
+        case .raster: EmptyView()
         }
         grid.flatMap { grid in
             let offset = CGPoint(x: (imageBounds.minX - visible.minX) * region.scale, y: (imageBounds.minY - visible.minY) * region.scale)
@@ -98,26 +98,30 @@ public struct ZoomableImage: View {
         }
     }
 
-    private func raster(_ revision: RasterRevision, in region: CanvasRegion, limit: Int, interpolation: Image.Interpolation) -> some View {
+    private func raster(_ revision: RasterRevision, in region: CanvasRegion, interactions: ImageInteractions?, interpolation: Image.Interpolation) -> some View {
         let (style, bounds, scale) = (canvasStyle.image, imageBounds, region.scale)
         let preview = ImagePixelBucket.resolve(
-            endpointSize: bounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit, quality: style.previewQuality)
+            endpointSize: bounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: max(1, style.maximumPreviewPixelDimension),
+            quality: style.previewQuality)
         let extent = max(bounds.width, bounds.height) * region.effectiveBackingScale
         let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
         let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: bounds, pixelsPerPoint: region.effectiveBackingScale, tileDimension: style.tileDimension) : []
         let request = ThumbnailRequest(raster: revision, maximumPixelDimension: preview.maximumPixelDimension)
-        return FetchedImage(request, scale: 1) { phase in
-            let preview = phase?.success
+        return fetched(request) { shown in
+            let preview = shown?.image(scale: 1)
             ZStack(alignment: .topLeading) {
                 (tiles.isEmpty ? preview : nil)?.interpolation(interpolation).resizable()
                 ForEach(tiles) { tile in cell(tile, preview: preview, scale: scale, interpolation: interpolation) }
-            }.frame(width: bounds.width * scale, height: bounds.height * scale, alignment: .topLeading)
-        }.id(revision).environment(\.layoutDirection, .leftToRight)
+            }.frame(width: bounds.width * scale, height: bounds.height * scale, alignment: .topLeading).environment(\.layoutDirection, .leftToRight).allowsHitTesting(false)
+                .accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(
+                    label == nil
+                ).imageInteractions(interactions, showing: shown)
+        }
     }
 
     private func cell(_ tile: RasterTile, preview: Image?, scale: CGFloat, interpolation: Image.Interpolation) -> some View {
-        FetchedImage(tile.id, scale: 1) { phase in
-            let shown = phase?.success.map { ($0, tile.sample) } ?? preview.map { ($0, imageBounds) }
+        fetched(tile.id) { detail in
+            let shown = detail.map { ($0.image(scale: 1), tile.sample) } ?? preview.map { ($0, imageBounds) }
             shown.map { image, frame in
                 image.interpolation(interpolation).resizable().frame(width: frame.width * scale, height: frame.height * scale).offset(
                     x: (frame.minX - tile.cell.minX) * scale, y: (frame.minY - tile.cell.minY) * scale)
@@ -125,6 +129,18 @@ public struct ZoomableImage: View {
         }.frame(width: tile.cell.width * scale, height: tile.cell.height * scale, alignment: .topLeading).clipped(antialiased: false).offset(
             x: (tile.cell.minX - imageBounds.minX) * scale, y: (tile.cell.minY - imageBounds.minY) * scale
         ).transaction { transaction in transaction.animation = nil }
+    }
+
+    private func fetched<Content: View>(_ request: ThumbnailRequest, @ContentBuilder content: @escaping (DecodedPicture?) -> Content) -> some View {
+        ImageFetch(
+            request: request, reloadsOnAppear: false, retains: { shown, wanted in shown.sourceFamily == wanted.sourceFamily }, held: \.heldPicture,
+            fetch: { request throws(RenderingError) in try await request.picture() },
+            onFailure: { request, error in
+                switch error {
+                case .cancelled: ()
+                default: onFailure?(request, error)
+                }
+            }, content: { _, shown in content(shown) })
     }
 
     // --- [LAYOUT]
@@ -164,9 +180,8 @@ private struct ImageLayoutInput: Equatable {
     func placing(_ viewport: CanvasViewport, from previous: CGRect, to imageBounds: CGRect, size: CGSize, displayScale: CGFloat) -> CanvasViewport {
         func placed(_ position: CanvasViewport) -> CanvasViewport {
             let configured = position.replacing(backingScale: displayScale, viewportSize: size, scaleRange: scaleRange) ?? position.resized(to: size, backingScale: displayScale)
-            let center = position.center.applying(position.viewportToWorld)
-            let share = previous.isEmpty ? CGPoint(x: 0.5, y: 0.5) : CGPoint(x: (center.x - previous.minX) / previous.width, y: (center.y - previous.minY) / previous.height)
-            let anchor = CGPoint(x: imageBounds.minX + share.x * imageBounds.width, y: imageBounds.minY + share.y * imageBounds.height)
+            let focus = CGRect(origin: position.center.applying(position.viewportToWorld), size: .zero)
+            let anchor = previous.isEmpty ? CGPoint(x: imageBounds.midX, y: imageBounds.midY) : focus.normalized(in: previous).denormalized(in: imageBounds).origin
             let isMoved = !imageBounds.isEmpty && (previous != imageBounds || position.viewportSize != size || position.scale != configured.scale)
             let framed = position.followsFit ? configured.fitted(to: imageBounds, policy: fit) : configured.centering(on: anchor).constrained(to: imageBounds)
             return isMoved ? framed ?? configured : configured

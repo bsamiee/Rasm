@@ -32,10 +32,10 @@ extension ElementSnapshotRequest {
 
     private static let leafAttributes: [NSAccessibility.Attribute] = [
         .role, .subrole, .roleDescription, .identifier, .domIdentifier, .title, .description, .attributedDescription, .embeddedImageDescriptionAttribute, .filename, .help, .userInputLabels, .url,
-        .position, .size, .parent, .children, .titleUIElement, .linkedUIElements, .sections, .tabs, .value, .containsProtectedContent, .enabled, .focused, .selected, .expanded, .disclosing,
-        .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue, .minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription, .orientation, .sortDirection,
-        .modal, .columns, .rowCount, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue,
-        .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber
+        .position, .size, Element.Names().frame.name, .parent, .children, .titleUIElement, .linkedUIElements, .sections, .tabs, .value, .containsProtectedContent, .enabled, .focused, .selected,
+        .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue, .minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription,
+        .orientation, .sortDirection, .modal, .columns, .rowCount, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar,
+        .verticalScrollBar, .placeholderValue, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber
     ]
 
     private static let treeAttributes: [NSAccessibility.Attribute] =
@@ -52,12 +52,13 @@ extension ElementSnapshotRequest {
     ]
 
     private static let windowHeaderAttributes: [NSAccessibility.Attribute] = [
-        .role, .subrole, .identifier, .domIdentifier, .title, .description, .attributedDescription, .document, .parent, .window, .modal, .fullScreen, .minimized, .position, .size
+        .role, .subrole, .identifier, .domIdentifier, .title, .description, .attributedDescription, .document, .parent, .window, .modal, .fullScreen, .minimized, .position, .size,
+        Element.Names().frame.name
     ]
 
     private static let menuAttributes: [NSAccessibility.Attribute] =
         [
-            .role, .subrole, .roleDescription, .identifier, .title, .description, .attributedDescription, .help, .userInputLabels, .position, .size, .parent, .children,
+            .role, .subrole, .roleDescription, .identifier, .title, .description, .attributedDescription, .help, .userInputLabels, .position, .size, Element.Names().frame.name, .parent, .children,
             .childrenInNavigationOrderAttribute, .linkedUIElements, .modal, .value, .enabled, .focused, .selected, .expanded, .alternateUIVisible, .hasPopup, .popupValue, .containsProtectedContent
         ] + menuCommands
 
@@ -99,7 +100,7 @@ extension ElementSnapshotRequest {
     static let menu = profile(menuAttributes, reading: actionDetails.union([.window]))
 
     private static func profile(_ attributes: [NSAccessibility.Attribute], reading details: Set<Detail>) -> Self {
-        let recoverProtection = attributes.contains(.subrole) && attributes.contains(.containsProtectedContent)
+        let recoverProtection = contentProtectionAttributes.isSubset(of: attributes)
         return Self(
             attributes: attributes, details: details, rolesByAttribute: rolesByAttribute, rolesByDetail: rolesByDetail, retryingOmissions: recoverProtection,
             excludingActionDescriptions: [.raise, .scrollToVisibleAction])
@@ -141,44 +142,44 @@ extension ApplicationSession {
     }
 
     func application() async throws(AutomationError) -> (element: ElementSnapshot<ElementID>, asked: ContinuousClock.Instant) {
-        let asked = accessibility.currentInstant()
+        let (asked, revision) = (accessibility.currentInstant(), sequence)
         let reply = await read(applicationElement, requesting: .application, startingAt: asked)
-        try requireOpen()
-        reconciliation.applicationRead = max(reconciliation.applicationRead ?? asked, asked)
-        return (try reply.mapError(AutomationError.init).get(), asked)
+        try requireOpen(at: revision, since: asked)
+        let app = try reply.mapError(AutomationError.init).get()
+        try AutomationError.require(!app.invalidated && reconciliation.applicationRead.map { $0 > asked } != true, .unanswered)
+        reconciliation.applicationRead = asked
+        return (app, asked)
     }
 
     func windows(of app: ElementSnapshot<ElementID>) -> OrderedSet<ElementID> { OrderedSet(app.windowCandidates.elements + reconciliation.notifiedWindows.values.map { elementReferences.intern($0) }) }
 
     func listedWindows(in app: (element: ElementSnapshot<ElementID>, asked: ContinuousClock.Instant), including windows: Set<ElementID>) -> (ids: Set<ElementID>, asked: ContinuousClock.Instant)? {
         switch (app.element.values[.windows]?.list, app.element.metadata.counts[.windows]) {
-        case (let slots?, .success(let count)?)
-        where count == slots.count && app.asked == reconciliation.applicationRead && !app.element.invalidated && app.element.hasCompleteReferences(in: .windows): (windows, app.asked)
+        case (let slots?, .success(let count)?) where count == slots.count && app.asked == reconciliation.applicationRead && app.element.hasCompleteReferences(in: .windows): (windows, app.asked)
         default: nil
         }
     }
 
     func walk(
         _ starts: [(id: ElementID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool = false, trees: Int = 1
-    ) async throws(AutomationError) -> (elements: [ElementID: ElementSnapshot<ElementID>], headers: Set<ElementID>, truncated: [ElementID], prioritized: Set<ElementID>) {
+    ) async throws(AutomationError) -> Walk<ElementSnapshot<ElementID>> {
         let (budget, isLimitless) = policy.limits.walk.multipliedReportingOverflow(by: trees)
         var walk = Walk<ElementSnapshot<ElementID>>(
             from: starts, budget: isLimitless ? .max : budget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
         while case let visits = walk.next(isStopped: Task.isCancelled), !visits.isEmpty {
             let wave = try await visit(visits, page: page, room: walk.room)
-            walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked) { node in node.values[.parent]?.element }
+            walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked, retaining: { prior, current in prior.withholding > current.withholding }, parent: { $0.values[.parent]?.element })
         }
         try AutomationError.checkCancellation()
-        reconciliation.walked.merge(walk.stamped, uniquingKeysWith: max)
         await completeWebContent(of: walk.elements.values)
-        return (walk.elements, walk.headers, walk.truncated, walk.prioritized)
+        return walk
     }
 
     private func visit(
         _ visits: [Walk<ElementSnapshot<ElementID>>.Visit], page: AccessibilitySnapshot.Page?, room: Int
     ) async throws(AutomationError) -> (answers: [(visit: Walk<ElementSnapshot<ElementID>>.Visit, reading: Walk<ElementSnapshot<ElementID>>.Reading)], unanswered: Int, asked: ContinuousClock.Instant)
     {
-        let resolvable = visits.compactMap { visit in elementReferences.handle(visit.id).map { element in (visit: visit, element: element) } }
+        let resolvable = visits.compactMap { visit in elementReferences.handles[visit.id].map { element in (visit: visit, element: element) } }
         let asked = accessibility.currentInstant()
         var batch = await readBatch(resolvable.map { visit, element in (element, page?.collection == visit.id ? .page : visit.reach.request) }, startingAt: asked)
         try AutomationError.checkCancellation()
@@ -282,7 +283,7 @@ extension ApplicationSession {
         of app: (element: ElementSnapshot<ElementID>, asked: ContinuousClock.Instant), full: Set<ElementID>, reaching target: ElementID? = nil, page: AccessibilitySnapshot.Page? = nil,
         recognizing labels: Set<String>? = nil, preferNewSurfaces: Bool = false, startingAt start: (asked: ContinuousClock.Instant, sequence: Int)? = nil
     ) async throws(AutomationError) -> AccessibilitySnapshot {
-        let (asked, revision) = start ?? (accessibility.currentInstant(), sequence)
+        let (asked, revision) = start ?? (app.asked, sequence)
         let windows = self.windows(of: app.element)
         let menuBars = app.element.menuBars
         let bars: [ElementID] = menuBars.keys.elements.filter(full.contains)
@@ -298,27 +299,25 @@ extension ApplicationSession {
         let read = AccessibilitySnapshot(
             asked: asked, sequence: revision, elements: Array(walked.elements.values), roots: windows.elements + bars, windows: self.windows(reconciliation.rows, blocking: false),
             documents: Array(publication.openCommandDocuments), regular: instance.activationPolicy == .regular, focused: app.element.values[.focusedUIElement]?.element, truncated: walked.truncated,
-            bars: menuBars, listedWindows: listedWindows(in: app, including: Set(windows)), full: isPrioritized ? walked.prioritized : full,
+            bars: menuBars, applicationRead: app.asked, walked: walked.stamped, listedWindows: listedWindows(in: app, including: Set(windows)), full: isPrioritized ? walked.prioritized : full,
             headers: isPrioritized ? walked.headers.union(full.subtracting(walked.prioritized)) : walked.headers, prioritized: isPrioritized, page: page)
         let (hosted, missing) = try await hostedWindows(in: read)
         let remoteWalked = try await walk(hosted.map { entry in (entry.id, .window, Int.max) }, page: page)
-        let linked: [(ElementID, [NSAccessibility.Attribute: AttributeValue<ElementID>])] = hosted.flatMap { id, host in
-            host.map { host in [(host, [.children: .list(values: [.element(id: id)])]), (id, [.parent: .element(id: host)])] } ?? []
-        }
-        let links: [ElementID: [NSAccessibility.Attribute: AttributeValue<ElementID>]] = Dictionary(linked) { first, _ in first }
+        let links = hosted.compactMap { id, host in host.map { (host: $0, child: id) } }
+        let distinct = links.uniqued(on: \.child)
+        let (unread, attached) = distinct.partitioned { remoteWalked.elements[$0.child] != nil }
         let unhosted: [ElementID] = hosted.compactMap { entry in entry.host == nil ? entry.id : nil }
-        let owners = elementReferences.referencesByElement()
         let assembled = read.with { snapshot in
-            snapshot.elements = chain(snapshot.elements, remoteWalked.elements.values).map { element in links[element.id].map(element.merging) ?? element }
+            snapshot.elements.append(contentsOf: remoteWalked.elements.values)
+            snapshot.hosted = Dictionary(grouping: attached, by: \.host).mapValues { $0.map(\.child) }
+            snapshot.walked.merge(remoteWalked.stamped, uniquingKeysWith: max)
             snapshot.roots.append(contentsOf: unhosted)
-            snapshot.truncated.append(contentsOf: remoteWalked.truncated + missing)
+            snapshot.truncated.append(contentsOf: remoteWalked.truncated + missing + unread.map(\.host))
             snapshot.full.formUnion(unhosted)
             snapshot.headers.formUnion(remoteWalked.headers)
             snapshot.anchors = Dictionary(
-                snapshot.elements.compactMap { element in
-                    owners[element.id].flatMap { open[$0] }.flatMap { held in
-                        held.kind == .menu ? nil : (element.id, AccessibilitySnapshot.Anchor(locator: held.locator, parent: held.parent, window: held.window, title: held.title))
-                    }
+                open.values.filter { $0.kind != .menu }.compactMap { held in
+                    elementReferences.located[held.ref].map { id in (id, AccessibilitySnapshot.Anchor(locator: held.locator, parent: held.parent, window: held.window, title: held.title)) }
                 }
             ) { first, _ in first }
         }
@@ -341,7 +340,7 @@ extension ApplicationSession {
         }
         let targets = Dictionary(uniqueKeysWithValues: providers.map { ($0.pid, $0) })
         let groups = Dictionary(grouping: remote) { row in row.remote.flatMap { records[id: $0] }.flatMap { targets[$0.ownerPID] } }
-        let found = try await groups.concurrentMap(maxConcurrent: accessibility.policy.maxConcurrentRequests) {
+        let results = try await groups.concurrentMap(maxConcurrent: accessibility.policy.maxConcurrentRequests) {
             [accessibility] group async throws(AutomationError) -> [(row: InstanceState.Window, element: Element?, failure: AccessibilityError?)] in
             let provider = try AutomationError.require(group.key, or: .unanswered)
             let result = try await AutomationError.catching { try await Self.hostedWindows(of: provider, in: records, via: accessibility, startingAt: asked) }
@@ -350,6 +349,8 @@ extension ApplicationSession {
                 return (row, element, element == nil ? result.failure : nil)
             }
         }.flatMap(\.self)
+        let answers = Dictionary(results.map { ($0.row.number, $0) }) { first, _ in first }
+        let found = remote.compactMap { answers[$0.number] }
         try requireOpen(at: read.sequence, since: read.asked)
         let current = reconciliation.rows.keyed(by: \.number)
         try AutomationError.catching {
@@ -387,14 +388,15 @@ extension ApplicationSession {
         }
         try application.receiver()
         let readings = local + other
-        let drawn = Dictionary(readings.compactMap { try? $0.get() }) { first, _ in first }
+        let drawn = Dictionary(readings.compactMap { $0.success.flatMap(\.self) }) { first, _ in first }
         return (drawn, failure ?? readings.firstNonNil { $0.failure })
     }
 
     // --- [CONTAINERS]
 
     func differs(_ container: Container, in tree: InterfaceTree) -> Bool {
-        (open[container.ref] ?? bars[container.ref]) != container || !elementReferences.matches(container.ref, in: tree) || container.controls.contains { !elementReferences.matches($0, in: tree) }
+        (open[container.ref] ?? bars[container.ref]) != container || !elementReferences.matches(container.ref, in: tree)
+            || container.controls.contains { !elementReferences.matches($0, in: tree, container: container.ref) }
     }
 
     func merged(_ snapshot: AccessibilitySnapshot) async throws(AutomationError) -> InterfaceTree {
@@ -430,9 +432,6 @@ extension ApplicationSession {
                 default: nil
                 }
             })
-        let obscured = snapshot.elements.filter { !$0.canDisclose && !snapshot.headers.contains($0.id) }
-        let retained = Set(elementReferences.controls.compactMap { ref, entry in accepted.contains(entry.container) ? nil : elementReferences.located[ref] })
-        try restate(obscured.filter { retained.contains($0.id) }, asked: snapshot.asked)
         let prompts = fresh.values.filter { container in container.prompting && !retainedAnswers.contains(container.ref) }
         let answers = try prompts.map { container throws(AutomationError) -> (Int, InstanceEvent.Answer)? in
             let field = container.controls.first { control in control.subrole == .secureTextField }
@@ -491,7 +490,7 @@ extension ApplicationSession {
             emit(InstanceEvent.Change(opened: container, active: instance.isActive, secure: entered[container.ref]))
         }
         try AutomationError.catching { try (held.filter { $0.kind != .menu || opened.contains($0.ref) } + menuBars).forEach(observe) }
-        return published(read, accepting: accepted)
+        return published(read, accepting: accepted, walked: snapshot.walked)
     }
 
     private func secureFields(in snapshot: AccessibilitySnapshot) async -> [ElementID: Result<Bool, AccessibilityError>] {
@@ -506,27 +505,39 @@ extension ApplicationSession {
         return Dictionary(settled.map { field, read in (field.id, read) }) { first, _ in first }
     }
 
-    func project(_ snapshot: AccessibilitySnapshot) throws(AutomationError) -> InterfaceTree {
+    func project(_ snapshot: AccessibilitySnapshot, retaining container: Int? = nil) throws(AutomationError) -> InterfaceTree {
         let ids = Set(snapshot.elements.map(\.id)).union(snapshot.elements.compactMap { $0.values[.parent]?.element })
         let handles = ids.compactMap { elementReferences.handles[$0] }
+        let targets = snapshot.applicationRead == nil ? handles : handles + [applicationElement]
         try requireOpen()
-        try AutomationError.require(handles.count == ids.count && hasCurrentContent(handles, since: snapshot.asked, at: snapshot.sequence), .unanswered)
+        try AutomationError.require(snapshot.applicationRead.map { $0 == reconciliation.applicationRead } != false, .unanswered)
+        try AutomationError.require(handles.count == ids.count && hasCurrentContent(targets, since: snapshot.asked, at: snapshot.sequence), .unanswered)
         let content = snapshot.elements.filter { !snapshot.headers.contains($0.id) }
         let admitted = reconciliation.admit(content, asked: snapshot.asked, requiringAll: true)
         try AutomationError.require(content.isEmpty || !admitted.isEmpty, .unanswered)
-        return InterfaceTree(snapshot, sequence: snapshot.sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, filePanelButtonIdentifiers: policy.filePanelButtonIdentifiers, ref: intern)
+        switch admitted.values.filter({ !$0.canDisclose }).nonEmpty {
+        case let obscured?: try restate(obscured, asked: snapshot.asked)
+        case nil: break
+        }
+        let retained = container.map { ref in
+            let held = elementReferences.controls.values.filter { $0.container == ref }
+            return (container: ref, controls: Dictionary(omittingRepeatedKeysIn: held.compactMap { entry in elementReferences.located[entry.control.ref].map { ($0, entry.control) } }))
+        }
+        return InterfaceTree(
+            snapshot, sequence: snapshot.sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, filePanelButtonIdentifiers: policy.filePanelButtonIdentifiers, retaining: retained,
+            ref: intern)
     }
 
-    func published(_ tree: InterfaceTree, accepting scopes: Set<Int>, showing controls: Set<Int>? = nil) -> InterfaceTree {
-        let containers = tree.containers.filter { elementReferences.matches($0.ref, in: tree) }.compactMap { container -> Container? in
-            switch (scopes.contains(container.ref), container.truncated) {
-            case (false, false): return open[container.ref] ?? bars[container.ref]
-            default:
-                var visible = container
-                visible.controls = container.controls.filter { controls?.contains($0.ref) != false && elementReferences.matches($0, in: tree) }
-                return visible
-            }
+    func published(_ tree: InterfaceTree, accepting scopes: Set<Int>, showing controls: Set<Int>? = nil, walked: [ElementID: ContinuousClock.Instant] = [:]) -> InterfaceTree {
+        let containers = tree.containers.filter { elementReferences.matches($0.ref, in: tree) }.map { container in
+            var visible = container
+            visible.controls = container.controls.filter { controls?.contains($0.ref) != false && elementReferences.matches($0, in: tree, container: container.ref) }
+            visible.truncated = container.truncated || !scopes.contains(container.ref) || visible.controls.count != container.controls.count
+            return visible
         }
+        let complete = walked.isEmpty ? [] : containers.filter { !$0.truncated }
+        let accepted = InterfaceTree.references(in: complete, includingMenus: false).compactMap { tree.located[$0] }
+        reconciliation.walked.merge(accepted.compactMap { id in walked[id].map { (id, $0) } }, uniquingKeysWith: max)
         return InterfaceTree(sequence: sequence, retaining: containers, located: elementReferences.located, drawn: elementReferences.drawn, pointer: tree.pointer)
     }
 
@@ -573,13 +584,21 @@ extension ApplicationSession {
         return reports.compactMap { message in message.observation?.observation }
     }
 
+    func reference(for locator: Locator) -> Int { elementReferences.liveReference(for: locator) ?? intern(locator) }
+
     public func locate(_ locator: Locator) async throws(AutomationError) -> ElementReference {
         try requireOpen()
-        let element = try await resolve(intern(locator.stored))
+        let ref = reference(for: locator)
+        let expected = elementReferences.located[ref].flatMap { id in elementReferences.bindings[id].map { (id: id, binding: $0) } }
+        let element = try await resolve(ref)
         try requireOpen()
-        let reference = bind(element)
+        try AutomationError.require(elementReferences.liveReference(for: locator) == ref, stale(ref))
+        let current = try scopedElement(.control(ref), matching: expected)
+        try AutomationError.require(current.element == element, stale(ref))
+        try AutomationError.require(policy.limits.handles > 0, .absent)
+        let reference = bind(current)
         pruneHandles()
-        return try AutomationError.require(reference, or: .absent)
+        return reference
     }
 
     public func interface(_ scope: InterfaceTree.ReadScope = .application, known: InterfaceTree.CachedContainers? = nil) async throws(AutomationError) -> InterfaceTree {
@@ -615,12 +634,12 @@ extension ApplicationSession {
                 case (nil, nil): nil
                 case (let shape, let dragging): InterfaceTree.Pointer(cursor: shape, draggingFrame: dragging)
                 }
-            return try await InterfaceTree(
+            let result = InterfaceTree(
                 sequence: tree.sequence,
                 retaining: tree.containers.filter { container in root(of: container.locator).map(kept.contains) != true }
                     + open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }, located: elementReferences.located,
-                drawn: elementReferences.drawn, pointer: pointer
-            ).appending(drawnMenus())
+                drawn: elementReferences.drawn, pointer: pointer)
+            return try await includingMenus(in: result, since: app.asked)
         case .container(let ref):
             let within = open[ref] ?? bars[ref]
             return switch (within, within.flatMap { root(of: $0.locator) }) {
@@ -663,8 +682,8 @@ extension ApplicationSession {
                 read = try await snapshot(of: try await application(), full: [scope], page: page, startingAt: (asked, generation))
             }
             try requireOpen(at: generation, since: asked)
-            let tree = try project(read)
-            let byID: [ElementID: ElementSnapshot<ElementID>] = read.elements.keyed(by: \.id) { _, first, _ in first }
+            let tree = try project(read, retaining: container)
+            let byID: [ElementID: ElementSnapshot<ElementID>] = read.elements.keyed(by: \.id) { _, first, next in first.withholding >= next.withholding ? first : next }
             let members: Set<ElementID> =
                 switch (tree.located[ref], byID[collection]) {
                 case (collection?, let node?) where elementReferences.matches(ref, in: tree) && elementReferences.matches(container, in: tree):
@@ -676,7 +695,7 @@ extension ApplicationSession {
             let lineage = { @Sendable (control: Control) in Swift.sequence(first: control) { member in member.collection.parent.flatMap { controls[$0] } }.prefix(controls.count) }
             let visible = controls.values.filter { control in
                 let path = lineage(control)
-                return (control.ref == ref || path.contains { selected.contains($0.ref) }) && path.allSatisfy { elementReferences.matches($0, in: tree, admittingNew: true) }
+                return (control.ref == ref || path.contains { selected.contains($0.ref) }) && path.allSatisfy { elementReferences.matches($0, in: tree, container: container, admittingNew: true) }
             }
             let refs = Set(visible.map(\.ref))
             let required = Set(visible.flatMap { lineage($0).map(\.ref) })
@@ -685,8 +704,17 @@ extension ApplicationSession {
                 case .collection? where refs.contains(ref): tree.filter({ $0.ref == container }, controls: { required.contains($0.ref) })
                 default: throw stale(ref)
                 }
-            try restate(read.elements.filter { !$0.canDisclose && !read.headers.contains($0.id) }, asked: read.asked)
+            let (removed, moved) = elementReferences.reconcile(visible, in: ref, range: window, total: controls[ref]?.total)
             locate(page)
+            switch open[container] {
+            case var current? where !moved.isEmpty || !removed.isEmpty:
+                current.controls = current.controls.compactMap { held in removed.contains(held.ref) ? nil : moved[held.ref] ?? held }
+                open[container] = current
+                publication.sent[container]?.snapshot = nil
+                reconciliation.invalidated.insert(root)
+                sequence += 1
+            default: break
+            }
             return published(page, accepting: [container], showing: refs)
         case .text(let ref):
             let asked = accessibility.currentInstant()
@@ -728,7 +756,7 @@ extension ApplicationSession {
                 }
             }
             let runs = styled?.map { run in run.resolving(reference) }
-            let page = try project(read.with { $0.runs[id] = runs }).filter { $0.ref == container }
+            let page = try project(read.with { $0.runs[id] = runs }, retaining: container).filter { $0.ref == container }
             switch page.located[ref] {
             case id? where elementReferences.matches(container, in: page): locate(page)
             default: throw stale(ref)
@@ -746,10 +774,18 @@ extension ApplicationSession {
             }
         case .menus:
             let app = try await application()
-            return try await merged(try await snapshot(of: app, full: Set(app.element.menuBars.keys))).filter { container in
+            let tree = try await merged(try await snapshot(of: app, full: Set(app.element.menuBars.keys))).filter { container in
                 container.kind == .menuBar || container.kind == .statusItem || container.kind == .menu
-            }.appending(try await drawnMenus())
+            }
+            return try await includingMenus(in: tree, since: app.asked)
         }
+    }
+
+    private func includingMenus(in tree: InterfaceTree, since asked: ContinuousClock.Instant) async throws(AutomationError) -> InterfaceTree {
+        let menus = try await drawnMenus()
+        try requireOpen(at: menus?.sequence ?? tree.sequence, since: asked)
+        try AutomationError.require(asked == reconciliation.applicationRead, .unanswered)
+        return tree.appending(menus)
     }
 
     private func scrollPositions(from source: Element) async throws(AccessibilityError) -> [(bar: Element, before: Double)] {
@@ -758,9 +794,10 @@ extension ApplicationSession {
         let ancestry = try await Traversal<Element, [Element]>(from: starts, levels: nil, offset: 0, limit: .max, budget: policy.limits.lineage).completed { visits async throws(AccessibilityError) in
             try await accessibility.snapshots(visits.map { ($0.node, request) }).map { reply throws(AccessibilityError) -> Traversal<Element, [Element]>.Reading? in
                 let read = try reply.get()
-                try read.referenceFailures.values.first?.first?.raise()
-                let references = try read.observations.map { field throws(AccessibilityError) in try field.observation.value()?.elements ?? [] }
-                return .init(children: references[0].filter { $0 != applicationRoot }, match: Array(references.dropFirst().joined()))
+                let parent = try Result { () throws(AccessibilityError) in try read.value(\.parent) }.observedValue
+                let vertical = try Result { () throws(AccessibilityError) in try read.value(\.verticalScrollBar) }.observedValue
+                let horizontal = try Result { () throws(AccessibilityError) in try read.value(\.horizontalScrollBar) }.observedValue
+                return .init(children: [parent].compactMap(\.self).filter { $0 != applicationRoot }, match: [vertical, horizontal].compactMap(\.self))
             }
         }
         try AccessibilityError.checkCancellation()
@@ -814,10 +851,15 @@ extension ApplicationSession {
 }
 
 extension InterfaceTree {
-    fileprivate init(sequence: Int, retaining containers: [Container], located: [Int: ElementID], drawn: [Int: (window: CGWindowID, frame: CGRect)], pointer: Pointer?) {
+    fileprivate static func references(in containers: [Container], includingMenus: Bool = true) -> Set<Int> {
         let controls = containers.flatMap(\.controls)
         let options = controls.flatMap { $0.interaction.options ?? [] }
-        let refs = Set(containers.map(\.ref)).union(controls.map(\.ref)).union(options.map(\.ref)).union(controls.compactMap(\.interaction.opens))
+        let refs = Set(containers.map(\.ref)).union(controls.map(\.ref)).union(options.map(\.ref))
+        return includingMenus ? refs.union(controls.compactMap(\.interaction.opens)) : refs
+    }
+
+    fileprivate init(sequence: Int, retaining containers: [Container], located: [Int: ElementID], drawn: [Int: (window: CGWindowID, frame: CGRect)], pointer: Pointer?) {
+        let refs = Self.references(in: containers)
         self.init(sequence: sequence, containers: containers, located: located.filter { refs.contains($0.key) }, drawn: drawn.filter { refs.contains($0.key) }, pointer: pointer)
     }
 
@@ -835,7 +877,7 @@ extension InterfaceTree {
         other.map { other in
             let refreshed = Set(other.containers.map(\.ref))
             return InterfaceTree(
-                sequence: max(sequence, other.sequence), containers: containers.filter { !refreshed.contains($0.ref) } + other.containers, located: located.merging(other.located) { _, read in read },
+                sequence: other.sequence, retaining: containers.filter { !refreshed.contains($0.ref) } + other.containers, located: located.merging(other.located) { _, read in read },
                 drawn: drawn.merging(other.drawn) { _, read in read }, pointer: pointer)
         } ?? self
     }

@@ -1,15 +1,17 @@
-public import AppKit
+internal import CoreFoundation
+public import CoreGraphics
 internal import CoreHID
 internal import Encoding
 package import HIDDevices
 internal import IOKit
 internal import IOKit.hid
+internal import IOKit.hidsystem
 internal import MacOSSPI
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MultitouchDevice: Identifiable, Hashable, Sendable {
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct MultitouchDevice: Identifiable, Hashable, Sendable {
     @MemberwiseInit(.public) public struct Frame: Equatable, Sendable {
         public let deviceID: MultitouchDevice.ID
         public let contacts: [MultitouchContact]
@@ -17,60 +19,52 @@ internal import MemberwiseInit
         public let number: UInt64
     }
 
-    public struct Haptic: Hashable, Codable, Sendable {
-        public enum Outcome: Equatable, Sendable {
-            case actuated
-            case fallbackScheduled(after: TrackpadError)
+    public struct Surface: Hashable, Sendable {
+        public let widthMillimeters: Double?
+        public let heightMillimeters: Double?
+
+        public init(widthMillimeters: Double? = nil, heightMillimeters: Double? = nil) {
+            func span(_ value: Double) -> Double? { value.isFinite && value > 0 ? value : nil }
+            self.widthMillimeters = widthMillimeters.flatMap(span)
+            self.heightMillimeters = heightMillimeters.flatMap(span)
         }
 
-        public static let generic = Self(fallback: .generic)
-        public static let alignment = Self()
-        public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
-
-        public var actuationID: Int32
-        public var flags: UInt32
-        public var intensity: Float
-        public var duration: Float
-        private var pattern: Int?
-
-        public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern? = .alignment) {
-            (self.actuationID, self.flags, self.intensity, self.duration, pattern) = (actuationID, flags, intensity, duration, fallback?.rawValue)
+        fileprivate init(_ entry: RegistryEntry?) {
+            let spans = entry?.property(kIOHIDSurfaceDimensionsKey) as? [String: Any]
+            func millimeters(_ key: String) -> Double? {
+                let fixed: IOFixed? = RegistryEntry.integer(spans?[key])
+                return switch fixed {
+                case let word? where word > 0: Double(word) / (Double(UInt16.max) + 1)
+                default: RegistryEntry.integer(entry?.property("Sensor Surface \(key)")).map { (word: Int32) in Double(word) / 100 }
+                }
+            }
+            self.init(widthMillimeters: millimeters(kIOHIDWidthKey), heightMillimeters: millimeters(kIOHIDHeightKey))
         }
 
-        public var fallback: NSHapticFeedbackManager.FeedbackPattern? {
-            get { pattern.flatMap(NSHapticFeedbackManager.FeedbackPattern.init(rawValue:)) }
-            set { pattern = newValue?.rawValue }
+        public func millimeters(for normalized: CGVector) -> (dx: Double?, dy: Double?) {
+            func measured(_ value: Double) -> Double? { value.isFinite ? value : nil }
+            return (widthMillimeters.flatMap { measured($0 * normalized.dx) }, heightMillimeters.flatMap { measured($0 * normalized.dy) })
         }
 
-        static func play(open: () -> Int32, actuate: () -> Int32, close: () -> Int32) throws(TrackpadError) {
-            let opened = open()
-            try TrackpadError.require(opened == KERN_SUCCESS, .actuatorOpenFailed(opened))
-            let (performed, closed) = (actuate(), close())
-            try TrackpadError([performed == KERN_SUCCESS ? nil : .actuationFailed(performed), closed == KERN_SUCCESS ? nil : .actuatorCloseFailed(closed)])?.raise()
-        }
+        public func millimeters(from start: CGPoint, to end: CGPoint) -> (dx: Double?, dy: Double?) { millimeters(for: CGVector(dx: end.x - start.x, dy: end.y - start.y)) }
     }
 
     public let id: UInt64
-    @Init(default: nil) public let registryID: UInt64?
-    @Init(default: nil) public let senderID: UInt64?
+    public let registryID: UInt64?
+    public let senderID: UInt64?
     @Init(default: false) public let isBuiltIn: Bool
     @Init(default: false) public let supportsForce: Bool
-
-    private init?(_ device: MTDevice) {
-        var id: UInt64 = 0
-        switch unsafe (device.getDeviceID(&id), id) {
-        case (KERN_SUCCESS, 1...):
-            let (registryID, senderID) = device.identifiers
-            self.init(id: id, registryID: registryID, senderID: senderID, isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce)
-        default: return nil
-        }
-    }
+    public let preferenceDomain: TrackpadSettings.Domain?
+    public let supportsActuation: Bool?
+    public let supportsSilentClick: Bool?
 
     // --- [DISCOVERY]
 
     public static func attached() throws(TrackpadError) -> [Self] {
         try TrackpadError.require(MTDevice.canList(), .unavailable)
-        return try TrackpadError.require(MTDevice.copyList() as? [MTDevice], or: .listingFailed).compactMap(Self.init)
+        let devices = try TrackpadError.require(MTDevice.copyList() as? [MTDevice], or: .listingFailed)
+        let senders = devices.isEmpty ? [] : eventSenders
+        return devices.compactMap { Handle($0).descriptor(senders: senders) }
     }
 
     public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable { await discovery().map { _ in () } }
@@ -78,60 +72,61 @@ internal import MemberwiseInit
 
     // --- [ACCESS]
 
-    public func surfaceDimensions() throws(TrackpadError) -> (widthMillimeters: Double?, heightMillimeters: Double?) {
-        let spans = try opened().device.surfaceDimensions
-        func millimeters(_ key: String) -> Double? { RegistryEntry.integer(spans?[key]).flatMap { (word: Int32) in word > 0 ? Double(word) / 65_536 : nil } }
-        return (millimeters(kIOHIDWidthKey), millimeters(kIOHIDHeightKey))
+    private static var eventSenders: Set<UInt64> {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        defer { extendLifetime(client) }
+        let ids = client.services { _ in true }?.compactMap(\.id) ?? []
+        return Set(Dictionary(grouping: ids, by: \.self).compactMap { id, matches in matches.count == 1 ? id : nil })
     }
 
-    func opened() throws(TrackpadError) -> (device: MTDevice, senderID: UInt64?) {
-        try TrackpadError.require(id != 0, .deviceNotFound(id))
-        try TrackpadError.require(MTDevice.canOpen() && (registryID == nil || MTDevice.canReadService()), .unavailable)
-        let device = try TrackpadError.require(MTDevice(deviceID: id), or: .deviceNotFound(id))
-        let identifiers = device.identifiers
-        try TrackpadError.require(registryID == nil || registryID == identifiers.registryID, .deviceNotFound(id))
-        return (device, identifiers.senderID)
-    }
+    public func surfaceDimensions() throws(TrackpadError) -> Surface { try withExtendedLifetime(Handle(opening: self)) { Surface($0.entry) } }
 
-    // --- [HAPTICS]
+    struct Handle: Sendable {
+        let device: MTDevice
+        let entry: RegistryEntry?
+        let registryID: UInt64?
 
-    @discardableResult public func actuate(_ haptic: Haptic = .alignment, allowingFallback: @escaping @Sendable () -> Bool = { true }) throws(TrackpadError) -> Haptic.Outcome {
-        do throws(TrackpadError) {
-            try TrackpadError.require(id != 0, .deviceNotFound(id))
-            try TrackpadError.require(MTActuator.isAvailable(), .unavailable)
-            let verified = try registryID == nil ? nil : opened().device
-            defer { extendLifetime(verified) }
-            let actuator = try TrackpadError.require(MTActuator(deviceID: id), or: .deviceNotFound(id))
-            try Haptic.play(
-                open: { actuator.open() }, actuate: { actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration) }, close: { actuator.close() })
-            return .actuated
-        } catch {
-            switch (error, haptic.fallback) {
-            case (.actuatorCloseFailed, _), (_, nil): throw error
-            case (_, let pattern?):
-                Task { @MainActor in (allowingFallback() ? NSHapticFeedbackManager.defaultPerformer : nil)?.perform(pattern, performanceTime: .now) }
-                return .fallbackScheduled(after: error)
-            }
+        fileprivate init(_ device: MTDevice) {
+            self.device = device
+            let service = MTDevice.canReadService() ? device.service : IO_OBJECT_NULL
+            entry = service == IO_OBJECT_NULL ? nil : RegistryEntry(service)
+            registryID = entry?.id
+        }
+
+        init(opening target: MultitouchDevice) throws(TrackpadError) {
+            try TrackpadError.require(target.id != 0, .deviceNotFound(target.id))
+            try TrackpadError.require(MTDevice.canOpen() && (target.registryID == nil || MTDevice.canReadService()), .unavailable)
+            self.init(try TrackpadError.require(MTDevice(deviceID: target.id), or: .deviceNotFound(target.id)))
+            try TrackpadError.require(target.registryID == nil || target.registryID == registryID, .deviceNotFound(target.id))
+        }
+
+        var eventSender: UInt64? { withExtendedLifetime(device) { entry?.sender(in: MultitouchDevice.eventSenders, id: registryID) } }
+
+        func descriptor(senders: Set<UInt64> = []) -> MultitouchDevice? {
+            defer { extendLifetime(device) }
+            var id: UInt64 = 0
+            let identified = unsafe MTDevice.canReadIdentity() && device.getDeviceID(&id) == KERN_SUCCESS && id != 0
+            func capability(_ key: String) -> Bool? { entry?.property(key).flatMap { decodedProperty($0, as: Bool.self) } }
+            return identified
+                ? MultitouchDevice(
+                    id: id, registryID: registryID, senderID: entry?.sender(in: senders, id: registryID), isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce,
+                    preferenceDomain: (entry?.nearest { $0.property("ApplePreferenceIdentifier") } as? String).flatMap(TrackpadSettings.Domain.init(rawValue:)),
+                    supportsActuation: capability("ActuationSupported"), supportsSilentClick: capability("SupportsSilentClick")) : nil
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTDevice {
-    fileprivate var identifiers: (registryID: UInt64?, senderID: UInt64?) {
-        withExtendedLifetime(self) { device in
-            let entry = device.registryEntry
-            return (entry?.id, entry?.senderID)
-        }
-    }
+extension RegistryEntry {
+    fileprivate func nearest<Value>(_ read: (Self) -> Value?) -> Value? { read(self) ?? (conforms(to: kIOHIDDeviceKey) ? nil : firstParent { $0.nearest(read) }) }
 
-    fileprivate var surfaceDimensions: [String: Any]? { withExtendedLifetime(self) { device in device.registryEntry?.property(kIOHIDSurfaceDimensionsKey) as? [String: Any] } }
-
-    private var registryEntry: RegistryEntry? {
-        let object = MTDevice.canReadService() ? service : IO_OBJECT_NULL
-        return object == IO_OBJECT_NULL ? nil : RegistryEntry(object)
+    fileprivate func sender(in senders: Set<UInt64>, id: UInt64?) -> UInt64? {
+        senders.isEmpty
+            ? nil
+            : nearest { entry in
+                let candidate = entry.object == object ? id : entry.id
+                return candidate.flatMap { senders.contains($0) ? $0 : nil }
+            }
     }
 }
-
-extension RegistryEntry { fileprivate var senderID: UInt64? { (conforms(to: "IOHIDEventService") ? id : nil) ?? firstParent(\.senderID) } }

@@ -58,7 +58,10 @@ extension ApplicationSession {
             return frontier
         }
 
-        mutating func record(_ answers: [(visit: Visit, reading: Reading)], unanswered count: Int, asked: ContinuousClock.Instant, parent: @escaping (Node) -> Node.ID?) {
+        mutating func record(
+            _ answers: [(visit: Visit, reading: Reading)], unanswered count: Int, asked: ContinuousClock.Instant, retaining: (Node, Node) -> Bool = { _, _ in false },
+            parent: @escaping (Node) -> Node.ID?
+        ) {
             room -= frontier.count
             unanswered += count
             let accepted: [(visit: Visit, reading: Reading)]
@@ -70,10 +73,16 @@ extension ApplicationSession {
                 (elements, expanded, truncated) = (elements.filter { id, _ in above.contains(id) }, [:], [])
                 prioritized = Set(accepted.map(\.visit.id))
             }
-            elements.merge(accepted.lazy.compactMap(\.reading.node).map { ($0.id, $0) }) { _, latest in latest }
-            expanded.merge(accepted.compactMap { visit, reading in reading.depth.map { (visit.id, (visit.reach, $0, asked)) } }) { _, latest in latest }
+            let updates = accepted.filter { visit, reading in
+                switch (expanded[visit.id], elements[visit.id], reading.node) {
+                case (.some, let prior?, let current?): !retaining(prior, current)
+                default: true
+                }
+            }
+            elements.merge(updates.lazy.compactMap(\.reading.node).map { ($0.id, $0) }) { _, latest in latest }
+            expanded.merge(updates.compactMap { visit, reading in reading.depth.map { (visit.id, (visit.reach, $0, asked)) } }) { _, latest in latest }
             truncated += accepted.flatMap(\.reading.truncated)
-            frontier = accepted.flatMap(\.reading.next)
+            frontier = updates.flatMap(\.reading.next)
         }
     }
 }

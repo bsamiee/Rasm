@@ -1,7 +1,9 @@
 internal import Algorithms
 internal import Concurrency
 internal import Containers
+internal import Darwin
 internal import Encoding
+internal import Foundation
 internal import Host
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -12,18 +14,19 @@ internal import Synchronization
 
 extension Pass {
     @safe public struct Plan: Sendable {
-        @MemberwiseInit(.package) package struct Role: RawRepresentable, Hashable, Sendable {
-            package let rawValue: UInt32
+        @MemberwiseInit(.public) public struct Role: RawRepresentable, Hashable, Sendable {
+            public let rawValue: UInt32
 
-            package init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
+            public init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
 
-            package init(_ role: some RawRepresentable<UInt32>, offset: Int) throws(RenderingError) {
-                try RenderingError.require(offset >= 0 && offset < UInt64.bitWidth - Int(role.rawValue), .parameters)
-                rawValue = role.rawValue + UInt32(offset)
+            public init(_ role: some RawRepresentable<UInt32>, offset: Int) throws(RenderingError) {
+                let start = Int(role.rawValue)
+                try RenderingError.require(offset >= 0 && offset < UInt64.bitWidth - start, .invalid, at: "role.offset", stating: "Role \(start) with offset \(offset) falls outside the role mask")
+                rawValue = UInt32(start + offset)
             }
 
-            package static func numbered<Key: RawRepresentable<UInt32> & Hashable, Value>(_ given: [Key: Value]) -> [Self: Value] {
-                Dictionary(uniqueKeysWithValues: given.map { key, value in (Self(key), value) })
+            public static func numbered<Key: RawRepresentable<UInt32> & Hashable, Value>(_ given: [Key: Value]) -> [Self: Value] {
+                Dictionary(given.map { key, value in (Self(key), value) }) { first, _ in first }
             }
         }
 
@@ -64,6 +67,10 @@ extension Pass {
             var allocation: (any MTLResource)? { texture.map { texture in texture as any MTLResource } ?? buffer }
 
             public static func array<Element: BitwiseCopyable>(_ values: [Element], version: UInt64? = nil, accesses: [PassResourceUsage]? = nil) -> Self {
+                .array(values.span, version: version, accesses: accesses)
+            }
+
+            public static func array<Element: BitwiseCopyable>(_ values: Span<Element>, version: UInt64? = nil, accesses: [PassResourceUsage]? = nil) -> Self {
                 values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), version: version, accesses: accesses) }
             }
         }
@@ -73,12 +80,12 @@ extension Pass {
 
             public subscript(role: some RawRepresentable<UInt32>) -> Resource? { resources[role.rawValue] }
 
-            @unsafe package func rows<Row: BitwiseCopyable>(of type: Row.Type, for role: some RawRepresentable<UInt32>, in rows: Range<Int>? = nil) throws(RenderingError) -> [Row] {
+            @unsafe public func rows<Row: BitwiseCopyable>(of type: Row.Type, for role: some RawRepresentable<UInt32>, in rows: Range<Int>? = nil) throws(RenderingError) -> [Row] {
                 let region = try rowRegion(of: type, for: role, in: rows)
                 return try unsafe region.buffer.rows(of: type, offset: region.offset, count: region.count)
             }
 
-            @unsafe package func withRows<Row: BitwiseCopyable, Value: ~Copyable>(
+            @unsafe public func withRows<Row: BitwiseCopyable, Value: ~Copyable>(
                 of type: Row.Type, for role: some RawRepresentable<UInt32>, in rows: Range<Int>? = nil, _ read: (Span<Row>) throws(RenderingError) -> Value
             ) throws(RenderingError) -> Value {
                 let region = try rowRegion(of: type, for: role, in: rows)
@@ -125,10 +132,11 @@ extension Pass {
                     held().flatMap { _, place in place.state.serves(next.state) && place.isLocal(to: device) ? place.resource : nil }
                 }
 
-                func standing(at step: Int?) -> Self { Self(places: places, current: step.map { step in step == 0 ? nil : step & 1 } ?? current, revision: revision) }
-
-                func standing(in revision: UInt64) -> Self {
-                    self.revision == revision ? self : Self(places: .init { side in places[side].map { place in Place(state: place.state, resource: place.resource) } }, revision: revision)
+                func standing(at step: Int?, in revision: UInt64) -> Self {
+                    let retained = self.revision == revision
+                    let side = step.map { step in step == 0 ? nil : step & 1 } ?? (retained ? current : nil)
+                    let held: [2 of Place?] = retained ? places : .init { index in places[index].map { place in Place(state: place.state, resource: place.resource) } }
+                    return Self(places: held, current: side, revision: revision)
                 }
 
                 func place(for next: PlanResource, at side: Int, on device: any MTLDevice, reusing offered: Resource? = nil) throws(RenderingError) -> Place {
@@ -140,16 +148,24 @@ extension Pass {
                 }
             }
 
-            fileprivate struct State {
+            fileprivate struct State: Sendable {
                 var pairs: [UInt32: Pair] = [:]
                 var revision: UInt64 = 0
                 var generation: UInt64 = 0
                 var claim: StreamClaim?
 
-                mutating func publish(_ snapshot: Snapshot) {
-                    let written = generation == snapshot.generation ? snapshot.written : []
-                    written.forEach { number in pairs[number] = snapshot.pairs[number] }
-                    (generation, revision, claim) = (generation + 1, snapshot.revision, nil)
+                mutating func release(_ owner: StreamClaim, publishing snapshot: Snapshot?) -> [UInt32: Pair]? {
+                    switch claim {
+                    case let held? where held === owner: claim = nil
+                    case .some, nil: return nil
+                    }
+                    switch snapshot {
+                    case let snapshot? where generation == snapshot.generation:
+                        generation &+= 1
+                        revision = snapshot.revision
+                        return exchange(&pairs, with: snapshot.pairs)
+                    case .some, nil: return nil
+                    }
                 }
             }
 
@@ -157,19 +173,19 @@ extension Pass {
                 fileprivate let stream: Stream
                 fileprivate let generation: UInt64
                 fileprivate let revision: UInt64
-                private(set) var pairs: [UInt32: Pair]
-                fileprivate private(set) var written: Set<UInt32> = []
-                fileprivate private(set) var replaced: [Write] = []
-                fileprivate private(set) var created: [Write] = []
+                fileprivate private(set) var pairs: [UInt32: Pair]
+                fileprivate private(set) var writes: [(created: Write, replaced: Write?)] = []
 
-                fileprivate init(_ stream: Stream, at revision: UInt64? = nil) {
-                    let (pairs, generation, submitted) = stream.state.withLock { state in (state.pairs, state.generation, state.revision) }
-                    let selected = revision ?? submitted
-                    (self.stream, self.generation, self.revision) = (stream, generation, selected)
-                    self.pairs = pairs.mapValues { pair in pair.standing(in: selected) }
+                fileprivate init(_ stream: Stream, at revision: UInt64? = nil, from observed: State? = nil) {
+                    let state = observed ?? stream.state.withLock { $0 }
+                    (self.stream, generation, self.revision, pairs) = (stream, state.generation, revision ?? state.revision, state.pairs)
                 }
 
-                package var allocations: [any MTLAllocation] {
+                func standing(at step: Int?) -> [UInt32: Pair] {
+                    step == nil && pairs.values.allSatisfy { pair in pair.revision == revision } ? pairs : pairs.mapValues { pair in pair.standing(at: step, in: revision) }
+                }
+
+                public var allocations: [any MTLAllocation] {
                     pairs.sorted { first, second in first.key < second.key }.flatMap { _, pair in pair.places.indices.compactMap { side in pair.places[side]?.resource.allocation } }
                 }
 
@@ -177,7 +193,7 @@ extension Pass {
                     let side = step.map { step in 1 - (step & 1) }
                     let candidates = pairs.lazy.compactMap { number, pair -> (number: UInt32, now: Place, past: Place?)? in
                         switch pair.held(at: side) {
-                        case (let index, let now)? where now.state.role == role.rawValue: (number, now, pair.places[1 - index])
+                        case (let index, let now)? where pair.revision == revision && now.state.role == role.rawValue: (number, now, pair.places[1 - index])
                         case .some, nil: nil
                         }
                     }
@@ -186,16 +202,16 @@ extension Pass {
                     return (continues ? found?.past?.held?.resource : nil, found?.now.held?.resource)
                 }
 
-                mutating func advance(_ resource: PlanResource, from pair: Pair, on device: any MTLDevice) throws(RenderingError) -> Resource {
+                mutating func advance(_ resource: PlanResource, from earlier: Pair?, at step: Int?, on device: any MTLDevice) throws(RenderingError) -> Resource {
+                    let pair = earlier ?? Pair().standing(at: step, in: revision)
                     let side = 1 - (pair.current ?? 0)
                     var (next, place) = (pair, try pair.place(for: resource, at: side, on: device))
+                    let previous = pairs[resource.pair]?.places[side]
                     let write = Write()
-                    place.write.map { replaced.append($0) }
-                    created.append(write)
+                    writes.append((write, previous?.resource.allocation === place.resource.allocation ? previous?.write : nil))
                     place.write = write
                     (next.places[side], next.current, next.revision) = (place, side, revision)
                     pairs[resource.pair] = next
-                    written.insert(resource.pair)
                     return place.resource
                 }
             }
@@ -203,7 +219,7 @@ extension Pass {
             fileprivate let state: Mutex<State>
 
             public init() { state = Mutex(State()) }
-            package init(continuing snapshot: Snapshot) { state = Mutex(State(pairs: snapshot.pairs, revision: snapshot.revision)) }
+            package init(continuing snapshot: Snapshot) { state = Mutex(State(pairs: snapshot.standing(at: nil), revision: snapshot.revision)) }
 
             public var allocations: [any MTLAllocation] { submitted.allocations }
             public var submitted: Snapshot { Snapshot(self) }
@@ -212,10 +228,18 @@ extension Pass {
 
             public func allocate(_ plan: Plan, on device: any MTLDevice, reusing allocations: [any MTLAllocation] = []) throws(RenderingError) {
                 let earlier = submitted
-                let made = try plan.keptResources.sorted { first, second in first.pair < second.pair }.enumerated().map { index, next throws(RenderingError) -> (UInt32, Pair) in
+                defer { extendLifetime(earlier) }
+                let needed = try plan.keptResources.sorted { first, second in first.pair < second.pair }
+                var occupied: [StorageIdentity.Region] = allocations.isEmpty ? [] : earlier.allocations.flatMap { allocation in StorageIdentity.regions(of: allocation) }
+                let made = try needed.enumerated().map { index, next throws(RenderingError) -> (UInt32, Pair) in
                     var pair = earlier.pairs[next.pair] ?? Pair()
                     pair.places = try .init { side throws(RenderingError) in
-                        try pair.place(for: next, at: side, on: device, reusing: allocations.dropFirst(index * pair.places.count + side).first.flatMap(Resource.init))
+                        let offered = allocations.dropFirst(index * pair.places.count + side).first
+                        let regions = offered.map { allocation in StorageIdentity.regions(of: allocation) } ?? []
+                        let reuse = StorageIdentity.overlaps(occupied, regions) ? nil : offered.flatMap(Resource.init)
+                        let place = try pair.place(for: next, at: side, on: device, reusing: reuse)
+                        occupied += place.resource.allocation === offered ? regions : []
+                        return place
                     }
                     pair.current = pair.held()?.side
                     return (next.pair, pair)
@@ -231,15 +255,16 @@ extension Pass {
                         }
                     }
                 try state.withLock { state throws(RenderingError) in
-                    try RenderingError.require(isKept || state.generation == earlier.generation, .cancelled)
-                    (state.pairs, state.generation) = isKept ? (state.pairs, state.generation) : (pairs, state.generation + 1)
+                    try RenderingError.require(state.generation == earlier.generation, .cancelled)
+                    try RenderingError.require(isKept || state.claim == nil, .exclusiveFrame)
+                    (state.pairs, state.generation) = isKept ? (state.pairs, state.generation) : (pairs, state.generation &+ 1)
                 }
             }
 
             public func removeAll() {
                 let retired = state.withLock { state in
                     let retired = state.pairs
-                    (state.pairs, state.generation) = ([:], state.generation + 1)
+                    (state.pairs, state.generation) = ([:], state.generation &+ 1)
                     return retired
                 }
                 extendLifetime(retired)
@@ -248,7 +273,7 @@ extension Pass {
 
         let stream: Stream?
         let step: Int?
-        private let size: SIMD2<Int>
+        private let request: Result<scheduling_request, RenderingError>
         let reading: [UInt32: Resource]
         let writing: [UInt32: Resource]
         let making: Set<UInt32>
@@ -260,12 +285,23 @@ extension Pass {
             size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil, library: Library? = nil,
             reaching: [any MTLResource] = [], asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
         ) {
-            let read = Dictionary(uniqueKeysWithValues: reading.compactMap { role, resource in resource.map { resource in (role.rawValue, resource) } })
-            let written = Dictionary(uniqueKeysWithValues: writing.map { role, resource in (role.rawValue, resource) })
-            self.size =
-                size ?? [written, read].firstNonNil { bound in bound.lazy.filter { _, resource in resource.texture != nil }.min { left, right in left.key < right.key }?.value.texture?.extent }
-                ?? .zero
-            (self.reading, self.writing, self.making) = (read, written, Set(making.map(\.rawValue)))
+            func numbered(_ bindings: [Role: Resource]) -> [UInt32: Resource] { Dictionary(bindings.map { key, value in (key.rawValue, value) }) { first, _ in first } }
+            func extent(of bindings: [UInt32: Resource]) -> SIMD2<Int>? { bindings.lazy.filter { $0.value.texture != nil }.min { earlier, later in earlier.key < later.key }?.value.texture?.extent }
+            let supplied = reading.compactMapValues(\.self)
+            let read = numbered(supplied)
+            let written = numbered(writing)
+            let outputs = Set(making.map(\.rawValue))
+            let dimensions: SIMD2<Int> = size ?? extent(of: written) ?? extent(of: read) ?? .zero
+            request = Result { () throws(RenderingError) in
+                try RenderingError.require(
+                    read.count == supplied.count && written.count == writing.count && outputs.count == making.count, .repeated, at: "role", stating: "Two bindings have the same role number")
+                let width = try UInt32(whole: dimensions.x, at: "width")
+                let height = try UInt32(whole: dimensions.y, at: "height")
+                let held = try read.keys.bits(at: "held")
+                let wanted = try outputs.union(written.keys).bits(at: "wanted")
+                return scheduling_request(width: width, height: height, kept: 0, held: held, wanted: wanted)
+            }
+            (self.reading, self.writing, self.making) = (read, written, outputs)
             (self.stream, self.step, self.library) = (stream, step, library)
             self.reaching = reaching.uniqued(on: ObjectIdentifier.init)
             unsafe self.ask = unsafe ask
@@ -290,7 +326,7 @@ extension Pass {
         public var past: Past {
             get throws(RenderingError) {
                 var storage = PlanStorage()
-                return try unsafe storage.read(requested(keeping: .max), by: ask) { stated in unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried) }
+                return try unsafe storage.read(requested(keeping: .max), by: ask) { stated, _ in unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried) }
             }
         }
 
@@ -299,7 +335,7 @@ extension Pass {
         public var reach: PictureWindows.Reach {
             get throws(RenderingError) {
                 var storage = PlanStorage()
-                return try unsafe asked(using: &storage) { stated, _ in
+                return try unsafe asked(using: &storage) { stated, _, _ in
                     let around = unsafe SIMD2(Int(stated.reach.0), Int(stated.reach.1))
                     return PictureWindows.Reach(margin: around.min() == 0 ? nil : around &- 1, step: unsafe Int(stated.step))
                 }
@@ -309,32 +345,32 @@ extension Pass {
         fileprivate var keptResources: [PlanResource] {
             get throws(RenderingError) {
                 var storage = PlanStorage()
-                return try unsafe asked(using: &storage) { _, resources in resources.filter { resource in resource.source == .next } }
+                return try unsafe asked(using: &storage) { _, resources, _ in resources.filter { resource in resource.source == .next } }
             }
         }
 
         private func requested(keeping pairs: UInt64) throws(RenderingError) -> scheduling_request {
-            let sides = [size.x, size.y].compactMap { side in UInt32(exactly: side) }
-            try RenderingError.require(sides.count == 2, .parameters)
-            return try scheduling_request(width: sides[0], height: sides[1], kept: pairs, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
+            var query = try request.get()
+            query.kept = pairs
+            return query
         }
 
         @unsafe func asked<Value>(
             using storage: inout PlanStorage, following pairs: [UInt32: Stream.Pair] = [:], keeping mask: UInt64 = .max, on device: (any MTLDevice)? = nil,
-            _ body: (scheduling_plan, [PlanResource]) throws(RenderingError) -> Value
+            _ body: (scheduling_plan, [PlanResource], UnsafeRawBufferPointer) throws(RenderingError) -> Value
         ) throws(RenderingError) -> Value {
-            let held = try pairs.lazy.filter { _, pair in pair.held() != nil }.map(\.key).bits & mask
-            let (answer, lost) = try unsafe storage.read(requested(keeping: held), by: ask) { stated throws(RenderingError) -> (Value?, UInt64) in
-                let resources = try unsafe PlanResource.resources(of: stated, writing: writing)
+            let held = try pairs.lazy.filter { _, pair in pair.held() != nil }.map(\.key).bits(at: "kept") & mask
+            let (answer, lost) = try unsafe storage.read(requested(keeping: held), by: ask) { stated, bytes throws(RenderingError) -> (Value?, UInt64) in
+                let resources = try unsafe PlanResource.resources(of: stated, in: bytes, writing: writing)
                 let lost = try resources.lazy.filter { resource in resource.source == .previous && device.flatMap { device in pairs[resource.pair]?.content(serving: resource, on: device) } == nil }
-                    .map(\.pair).bits
+                    .map(\.pair).bits(at: "kept")
                 try RenderingError.require(lost & ~held == 0, .requiredInput)
-                return (try lost == 0 ? unsafe body(stated, resources) : nil, lost)
+                return (try lost == 0 ? unsafe body(stated, resources, bytes) : nil, lost)
             }
             return try answer.value { () throws(RenderingError) in try unsafe asked(using: &storage, following: pairs, keeping: held & ~lost, on: device, body) }
         }
 
-        package func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results {
+        public func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results {
             let accepted = Deferred<Results, RenderingError>()
             let ticket = try await ring.submit(label: label) { graph throws(RenderingError) in
                 let results = try graph.encode(self)
@@ -347,33 +383,78 @@ extension Pass {
 }
 
 struct PlanStorage: ~Copyable, Sendable {
-    private var words: [SIMD16<UInt8>] = []
+    static let headerSize = unsafe MemoryLayout<scheduling_plan>.size
+    private var storage = Data()
 
     @unsafe mutating func read<Value>(
         _ request: scheduling_request, by ask: (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
-        _ body: (scheduling_plan) throws(RenderingError) -> Value
+        _ body: (scheduling_plan, UnsafeRawBufferPointer) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        let stride = MemoryLayout<SIMD16<UInt8>>.stride
-        let room = words.count * stride
-        let needed = try words.withUnsafeMutableBufferPointer { words throws(RenderingError) in
-            try withUnsafePointer(to: request) { request throws(RenderingError) in
-                try unsafe RenderingError.written { refusal in unsafe ask(request, room == 0 ? nil : UnsafeMutableRawPointer(words.baseAddress), room, refusal) }
+        func answer(in room: UnsafeMutableRawBufferPointer) throws(RenderingError) -> (value: Value?, needed: Int) {
+            unsafe room.baseAddress?.storeBytes(of: scheduling_plan(), as: scheduling_plan.self)
+            let needed = try withUnsafePointer(to: request) { request throws(RenderingError) in
+                try unsafe RenderingError.written { refusal in unsafe ask(request, room.baseAddress, room.count, refusal) }
+            }
+            try RenderingError.require(
+                needed >= Self.headerSize && needed <= Int(MACH_VM_MAX_ADDRESS_RAW), .malformed, at: "plan.size", stating: "The planner returned an invalid size of \(needed) bytes")
+            switch needed {
+            case ...room.count:
+                let bytes = unsafe UnsafeRawBufferPointer(start: room.baseAddress, count: needed)
+                return try unsafe (.some(body(bytes.load(as: scheduling_plan.self), bytes)), needed)
+            default: return (nil, needed)
             }
         }
-        switch needed {
-        case ...room: return try words.withUnsafeBufferPointer { words throws(RenderingError) in try unsafe body(UnsafeRawBufferPointer(words).load(as: scheduling_plan.self)) }
-        default:
-            words = Array(repeating: .zero, count: (needed + stride - 1) / stride)
-            return try unsafe read(request, by: ask, body)
+        let (value, needed) = try unsafe storage.isEmpty ? answer(in: .init(start: nil, count: 0)) : storage.withUnsafeMutableBytes(answer)
+        return try value.value { () throws(RenderingError) in
+            let alignment = MemoryLayout<SIMD16<UInt8>>.alignment
+            let size = RecordArena.aligned(needed, alignment: alignment)
+            let memory = try unsafe RenderingError.require(aligned_alloc(alignment, size), or: .unavailable(.plan))
+            storage = unsafe Data(bytesNoCopy: memory, count: needed, deallocator: .free)
+            let written = try unsafe storage.withUnsafeMutableBytes(answer)
+            return try RenderingError.require(
+                written.value, or: .refused(.init(.malformed, at: "plan.size", stating: "The plan grew from \(needed) to \(written.needed) bytes during a single request")))
         }
     }
 }
 
 final class StreamClaim: Sendable {
-    enum Part: UInt8, AtomicRepresentable { case active, abandoned, retired }
+    enum Part { case abandoned, retired }
+
+    private enum Phase: Equatable {
+        case recording, submitted, succeeded
+        case waiting(Part)
+        case released
+    }
 
     fileprivate let released = Deferred<Void, RenderingError>()
-    fileprivate let part = Atomic(Part.active)
+    private let phase = Mutex(Phase.recording)
+
+    fileprivate var isPending: Bool { phase.withLock { $0 == .submitted } }
+
+    private func advance(from expected: Phase, to next: Phase) -> Bool {
+        phase.withLock { phase in
+            let accepted = phase == expected
+            phase = accepted ? next : phase
+            return accepted
+        }
+    }
+
+    fileprivate func submit() -> Bool { advance(from: .recording, to: .submitted) }
+    fileprivate func succeed() -> Bool { advance(from: .submitted, to: .succeeded) }
+    fileprivate func discard() { phase.withLock { $0 = .released } }
+
+    fileprivate func relinquish(_ part: Part) -> Bool {
+        phase.withLock { phase in
+            let (next, complete): (Phase, Bool) =
+                switch phase {
+                case .waiting(let other) where other != part: (.released, true)
+                case .waiting, .released: (phase, false)
+                case .recording, .submitted, .succeeded: (.waiting(part), false)
+                }
+            phase = next
+            return complete
+        }
+    }
 
     fileprivate func wait() throws(RenderingError) {
         let lookup = SubmissionWaits.Lookup(ObjectIdentifier(self), as: StreamClaim.self)
@@ -388,8 +469,7 @@ final class StreamClaim: Sendable {
 struct PlanChanges: Sendable {
     private let revision: UInt64
     private var claim = StreamClaim()
-    private var reserved: [ObjectIdentifier: StreamClaim] = [:]
-    private var streams: [ObjectIdentifier: Pass.Plan.Stream.Snapshot] = [:]
+    private var streams: [ObjectIdentifier: (owner: StreamClaim, snapshot: Pass.Plan.Stream.Snapshot)] = [:]
     var finished: [@Sendable () -> Void] = []
     var prepared: [PreparedResources.Key: PreparedResources.Outputs] = [:]
 
@@ -397,7 +477,6 @@ struct PlanChanges: Sendable {
 
     func following() -> Self {
         var next = self
-        next.reserved.merge(streams.mapValues { _ in claim }) { earlier, _ in earlier }
         next.claim = StreamClaim()
         next.finished = []
         return next
@@ -405,68 +484,70 @@ struct PlanChanges: Sendable {
 
     // --- [STREAMS]
 
-    func snapshot(of stream: Pass.Plan.Stream) -> Pass.Plan.Stream.Snapshot { streams[ObjectIdentifier(stream)] ?? Pass.Plan.Stream.Snapshot(stream, at: revision) }
+    func snapshot(of stream: Pass.Plan.Stream) -> Pass.Plan.Stream.Snapshot { streams[ObjectIdentifier(stream)]?.snapshot ?? Pass.Plan.Stream.Snapshot(stream, at: revision) }
 
     func bound(_ stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan.Stream.Snapshot {
-        let owner = stream.state.withLock(\.claim)
-        let own = reserved[ObjectIdentifier(stream)] ?? claim
-        try (owner === own ? nil : owner)?.wait()
-        return snapshot(of: stream)
+        let held = streams[ObjectIdentifier(stream)]
+        let state = stream.state.withLock { $0 }
+        try (state.claim === (held?.owner ?? claim) ? nil : state.claim)?.wait()
+        return held?.snapshot ?? Pass.Plan.Stream.Snapshot(stream, at: revision, from: state)
     }
 
-    mutating func keep(_ snapshot: Pass.Plan.Stream.Snapshot) { streams[ObjectIdentifier(snapshot.stream)] = snapshot }
+    mutating func keep(_ snapshot: Pass.Plan.Stream.Snapshot) {
+        let id = ObjectIdentifier(snapshot.stream)
+        streams[id] = (streams[id]?.owner ?? claim, snapshot)
+    }
 
     func reserve(in history: FrameHistory) throws(RenderingError) {
         try RenderingError.require(revision == history.revision, .cancelled)
-        try streams.forEach { id, snapshot throws(RenderingError) in
-            let own = reserved[id] ?? claim
-            let owner = try snapshot.stream.state.withLock { state throws(RenderingError) in
-                let owner = state.claim ?? own
-                try RenderingError.require(owner !== own || state.generation == snapshot.generation, .cancelled)
-                state.claim = owner
-                return owner
+        try streams.values.forEach { own, snapshot throws(RenderingError) in
+            let other = try snapshot.stream.state.withLock { state throws(RenderingError) -> StreamClaim? in
+                switch state.claim {
+                case let owner? where owner !== own: return owner
+                case .some, nil:
+                    try RenderingError.require(state.generation == snapshot.generation, .cancelled)
+                    state.claim = own
+                    return nil
+                }
             }
-            try (owner === own ? nil : owner)?.wait()
+            try other?.wait()
         }
     }
 
     // --- [OUTCOMES]
 
     func commit(in history: FrameHistory, isFinal: Bool) {
-        streams.values.forEach { snapshot in snapshot.replaced.forEach { write in write.isHeld.store(false, ordering: .releasing) } }
-        let (submitted, owners, made) = isFinal ? (streams, claims, prepared) : ([:], [], [:])
-        submitted.values.forEach { snapshot in snapshot.stream.state.withLock { state in state.publish(snapshot) } }
-        owners.forEach { owner in owner.released.resolve() }
-        history.prepared.begin(made, from: claim)
+        streams.values.forEach { _, snapshot in snapshot.writes.forEach { write in write.replaced?.isHeld.store(false, ordering: .releasing) } }
+        let publication = claim.submit() && isFinal && revision == history.revision ? history.prepared : nil
+        publication?.begin(prepared, from: claim)
+        release((isFinal ? streams : [:]).values, publishing: publication != nil)
     }
 
     func finish(in history: FrameHistory) {
-        history.prepared.end(claim, isFinished: true)
-        finished.forEach { run in run() }
+        let succeeded = history.prepared.end(claim, completing: true, current: revision == history.revision)
+        (succeeded ? finished : []).forEach { run in run() }
     }
 
     func fail(in history: FrameHistory) {
-        _ = claim.part.compareExchange(expected: .active, desired: .abandoned, ordering: .releasing)
-        history.prepared.end(claim, isFinished: false)
-        streams.values.forEach { snapshot in snapshot.created.forEach { write in write.isHeld.store(false, ordering: .releasing) } }
+        relinquish(.abandoned)
+        history.prepared.end(claim, completing: false)
+        streams.values.forEach { _, snapshot in snapshot.writes.forEach { write in write.created.isHeld.store(false, ordering: .releasing) } }
     }
 
-    private var claims: [StreamClaim] { [claim] + reserved.values.uniqued(on: ObjectIdentifier.init) }
+    func relinquish(_ part: StreamClaim.Part) { release((claim.relinquish(part) ? streams : [:]).values) }
 
-    func relinquish(_ part: StreamClaim.Part) {
-        switch (part, claim.part.compareExchange(expected: .active, desired: part, ordering: .acquiringAndReleasing).original) {
-        case (.abandoned, .retired), (.retired, .abandoned): discard(isAbandoned: true)
-        default: ()
-        }
+    func discard() {
+        claim.discard()
+        release(streams.values.lazy.filter { owner, _ in owner === claim })
     }
 
-    func discard(isAbandoned: Bool = false) {
-        streams.lazy.filter { id, _ in isAbandoned || reserved[id] == nil }.forEach { id, snapshot in
-            let own = reserved[id] ?? claim
-            snapshot.created.forEach { write in write.isHeld.store(false, ordering: .releasing) }
-            snapshot.stream.state.withLock { state in state.claim = state.claim === own ? nil : state.claim }
+    private func release<Claims: Collection>(_ released: Claims, publishing: Bool = false) where Claims.Element == (owner: StreamClaim, snapshot: Pass.Plan.Stream.Snapshot) {
+        released.forEach { owner, snapshot in
+            let retired = snapshot.stream.state.withLock { state in state.release(owner, publishing: publishing ? snapshot : nil) }
+            (retired == nil ? snapshot.writes : []).forEach { write in write.created.isHeld.store(false, ordering: .releasing) }
+            extendLifetime(retired)
         }
-        (isAbandoned ? claims : [claim]).forEach { owner in owner.released.resolve() }
+        released.lazy.map(\.owner).uniqued(on: ObjectIdentifier.init).forEach { owner in owner.released.resolve() }
     }
 }
 
@@ -518,10 +599,11 @@ final class PreparedResources: Sendable {
         init(_ resources: [UInt32: Pass.Plan.Resource], for key: Key, in plan: Pass.Plan, library: Pass.Library) {
             self.resources = resources
             pipelines = library.injected
-            sources = key.inputs.compactMap { input in (plan.reading[input.role] ?? plan.writing[input.role])?.allocation.map { allocation in Source(allocation: allocation.storageRoot) } }
+            let inputs = key.inputs.lazy.compactMap { input in (plan.reading[input.role] ?? plan.writing[input.role])?.allocation?.storageRoot }
+            sources = inputs.uniqued(on: ObjectIdentifier.init).map { Source(allocation: $0) }
             let roots = resources.values.lazy.compactMap(\.allocation).flatMap(\.residentAllocations).uniqued(on: ObjectIdentifier.init)
-            let stored = key.inputs.reduce(0) { total, input in total + (input.bytes?.count ?? 0) }
-            bytes = roots.reduce(stored) { total, root in total + root.allocationBytes }
+            let stored = key.inputs.lazy.uniqued(on: \.role).reduce(Int128.zero) { total, input in total + Int128(input.bytes?.count ?? 0) }
+            bytes = Int(clamping: roots.reduce(stored) { total, root in total + Int128(root.allocationBytes) })
         }
     }
 
@@ -537,29 +619,30 @@ final class PreparedResources: Sendable {
     init(device: any MTLDevice) { (self.device, limit) = (ObjectIdentifier(device), Int(clamping: device.recommendedMaxWorkingSetSize)) }
 
     func value(for key: Key) -> Outputs? {
-        pending.withLock { [device] pending in
-            pending.reversed().firstNonNil { batch in batch.made[key]?.current(for: key) } ?? Self.finished.withLock { finished in finished[device]?[key]?.current(for: key) }
-        }
+        let held = pending.withLock { pending in pending.reversed().firstNonNil { batch in batch.producer.isPending ? batch.made[key] : nil } }
+        return held?.current(for: key) ?? Self.finished.withLock { [device] finished in finished[device]?[key] }?.current(for: key)
     }
 
-    fileprivate func begin(_ made: [Key: Outputs], from producer: StreamClaim) {
-        pending.withLock { pending in pending += made.isEmpty || producer.part.load(ordering: .acquiring) == .abandoned ? [] : [(producer, made)] }
-    }
+    fileprivate func begin(_ made: [Key: Outputs], from producer: StreamClaim) { pending.withLock { pending in pending += !made.isEmpty && producer.isPending ? [(producer, made)] : [] } }
 
-    fileprivate func end(_ producer: StreamClaim, isFinished: Bool) {
-        let retired = pending.withLock { pending in
-            pending.firstIndex { batch in batch.producer === producer }.map { index in
-                let ended = pending.remove(at: index)
+    @discardableResult fileprivate func end(_ producer: StreamClaim, completing: Bool, current: Bool = true) -> Bool {
+        let (success, retired) = pending.withLock { pending in
+            let success = completing && producer.succeed()
+            let retired = pending.firstIndex { batch in batch.producer === producer }.map { index in
+                let batch = pending.remove(at: index)
+                let made = success && current ? batch.made : [:]
                 let displaced = Self.finished.withLock { [device, limit] finished in
-                    (isFinished ? ended.made : [:]).flatMap { key, outputs -> [(key: Key, value: Outputs)] in
+                    made.flatMap { key, outputs -> [(key: Key, value: Outputs)] in
                         _ = Self.pressure
                         return finished[device, default: BoundedCache(costLimit: limit) { _, outputs in (outputs.bytes, false) }].insert(outputs, forKey: key).displaced
                     }
                 }
-                return (ended, displaced)
+                return (batch, displaced)
             }
+            return (success, retired)
         }
         extendLifetime(retired)
+        return success
     }
 
     func removePending() { extendLifetime(pending.withLock { pending in exchange(&pending, with: []) }) }
@@ -585,12 +668,10 @@ extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Res
 }
 
 extension Sequence<UInt32> {
-    fileprivate var bits: UInt64 {
-        get throws(RenderingError) {
-            try folded(from: UInt64.zero) { bits, place throws(RenderingError) in
-                try RenderingError.require(place < UInt64.bitWidth, .parameters)
-                return bits | 1 << place
-            }
+    fileprivate func bits(at place: String) throws(RenderingError) -> UInt64 {
+        try folded(from: UInt64.zero) { bits, number throws(RenderingError) in
+            try RenderingError.require(number < UInt64.bitWidth, .invalid, at: place, stating: "Bit \(number) falls outside the \(UInt64.bitWidth)-bit mask")
+            return bits | 1 << number
         }
     }
 }

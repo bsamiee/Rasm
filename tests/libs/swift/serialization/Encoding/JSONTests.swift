@@ -135,6 +135,14 @@ func decoded<Value: Decodable>(_ type: Value.Type, _ text: String, using decoder
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct JSONDocumentTests {
+    @Test(arguments: ["1.00000000000000001", "-0.99999999999999999", "1.234567890123456789", "9007199254740993.25"]) func preservesAnUnknownDecimalWhenEditingItsNeighbor(gain: String) throws {
+        var document = try decoded(JSONDocument<Item>.self, #"{"login":{"accessToken":"a","gain":\#(gain)}}"#)
+        let value = try #require(document.known.login?.unknown["gain"])
+        #expect(value.whole(as: Int128.self) == nil)
+        document.known.login?.known.accessToken = "b"
+        expectNoDifference(try json(document), #"{"login":{"accessToken":"b","gain":\#(gain)}}"#)
+    }
+
     @Test func writesBackEveryFieldNoModelKnows() async {
         await propertyCheck(
             input: zip(objects, objects, objects),

@@ -76,22 +76,27 @@ public import WindowServer
     public init(classifying error: any Error) {
         self =
             switch error {
-            case is CancellationError: .cancelled
-            case let value as PrivacyError: .privacy(value)
+            case let value as Self: value
+            case is CancellationError, ProcessError.cancelled, FileError.cancelled: .cancelled
+            case let value as PrivacyError: Self(value)
             case let value as AccessibilityError: Self(value)
             case let value as AccessibilityStatus: .accessibility(value)
             case let value as ApplicationError: Self(value)
+            case is AppleEventStatus, is SecurityStatus: Self(ApplicationError(error))
             case let value as WindowServerError: Self(value)
+            case let value as GraphicsStatus: .windowServer(value)
             case let value as DesktopError: Self(value)
             case let value as RenderingError: Self(value)
             case let value as KeyboardError: Self(value)
             case let value as ProcessError: .process(value)
+            case let value as MachStatus: .process(.mach(value))
             case let value as FileError: .file(value)
             case let value as SearchError: .unmatched(value)
             case let value as CodingError: .coding(value)
             case let value as DecodingError: .decoding(value)
             case let value as EncodingError: .encoding(value)
-            case let value as Errno: .system(value)
+            case let value as Errno: value == .canceled ? .cancelled : .system(value)
+            case let value as POSIXError: Self(Errno(rawValue: value.code.rawValue))
             default: .foundation(error as NSError)
             }
     }
@@ -103,17 +108,13 @@ public import WindowServer
         case .unanswered: "Narrow the read to the affected window or control and check whether the application is responding."
         case .unansweredMayHaveRun, .noChangeSeen: "The input may have taken effect. Read the affected value or window before repeating the action."
         case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
-        case .startsWindowDrag:
-            "The point lies on a title bar, toolbar background, or window edge, where a press starts the window server's own drag; move or size the window by pressing it with to [[x, y], [width, height]], or press a control by reference."
-        case .dropRefused: "The place under the pointer does not take what was dragged. Drop on a control that takes it, or copy it and paste it there."
-        case .hardwareButtonHeld: "A pointer button is held on the hardware, and a press posted now would join that drag; repeat the step once the button is released."
-        case .foregroundRequired:
-            "The step needs the application in front, as a menu bar opens for the front application alone; repeat it observing the foreground, which brings the application forward and puts the earlier one back."
-        case .frontKept(let owner):
-            owner.map { name in "Close or answer the window the step opened, then bring \(name) back in front, as its window hides once the target leaves the front." }
-                ?? "Close or answer the window the step opened before bringing another application in front, as its window hides once the target leaves the front."
-        case .unresponsive: "The application has taken no input for that long. Wait until it does, or quit it."
-        case .circuitOpen: "The application left several calls in a row unanswered, so each further one is refused until that time has passed. Wait that long before the next call."
+        case .startsWindowDrag: "Press the control by reference to avoid dragging the window. To move or resize the window, set its frame directly."
+        case .dropRefused: "Drop on a control that accepts this content, or copy and paste it there."
+        case .hardwareButtonHeld: "Wait for the physical pointer button to be released before pressing again."
+        case .foregroundRequired: "Repeat the step with foreground observation enabled so the application can open its menu bar."
+        case .frontKept(let owner): "Close or answer the new window before bringing \(owner ?? "another application") back to the front. Switching applications will hide it."
+        case .unresponsive(let stall): "The application has not responded for \(stall.formatted()). Wait for it to respond before sending more input."
+        case .circuitOpen(let delay): "Wait \(delay.formatted()) before calling the unresponsive application again."
         case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
         case .notOnConsole: "Switch the macOS session back to the active console."
         case .screenLocked: "Unlock the macOS screen before running desktop automation."
@@ -136,7 +137,7 @@ public import WindowServer
 }
 
 extension AutomationError {
-    public init(_ error: PrivacyError) { self = .privacy(error) }
+    public init(_ error: PrivacyError) { self = error == .cancelled ? .cancelled : .privacy(error) }
 
     public init(_ error: AccessibilityError) {
         self =
@@ -149,11 +150,11 @@ extension AutomationError {
     public init(_ error: WindowServerError) {
         self =
             switch error {
-            case .privacy(let cause): .privacy(cause)
+            case .privacy(let cause): Self(cause)
             case .accessibility(let status): .accessibility(status)
             case .accessibilityResponse(let failure): Self(failure)
             case .windowServer(let status): .windowServer(status)
-            case .system(let code): .system(code)
+            case .system(let code): Self(code)
             case .foundation(let cause): .foundation(cause)
             case .rendering(let cause): Self(cause)
             case .absent: .absent
@@ -197,10 +198,10 @@ extension AutomationError {
             case .refused: .refused
             case .cancelled: .cancelled
             case .unmatched(let miss): .unmatched(miss)
-            case .system(let code): .system(code)
+            case .system(let code): Self(code)
             case .foundation(let cause): .foundation(cause)
-            case .file(let failure): .file(failure)
-            case .process(let failure): .process(failure)
+            case .file(let failure): Self(failure)
+            case .process(let failure): Self(failure)
             case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
             case .launchTimedOut, .terminationTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted,
                 .undelivered, .unanswered, .replied, .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint:

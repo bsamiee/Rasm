@@ -22,20 +22,28 @@ public import ShadingLayout
 
     public func plan(
         of picture: (any MTLTexture)? = nil, reading pictures: [imaging_paint_role: any MTLTexture] = [:], along drawings: [(deposit: (any MTLTexture)?, contact: (any MTLTexture)?)] = [],
-        wet depth: Float = 0, left medium: Int = 0, moving field: shading_motion_field = .init(), interval: Float = 0, surface: imaging_paint_map = .relief,
+        brushes: [(any MTLTexture)?] = [], wet depth: Float = 0, left medium: Int = 0, moving field: shading_motion_field = .init(), interval: Float = 0, surface: imaging_paint_map = .relief,
         into results: [imaging_paint_role: any MTLTexture], making made: Set<imaging_paint_role> = [], on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let limit = Int(imaging_paint_limit.media.rawValue)
         try RenderingError.require((1...limit).contains(media.count), .capacity(media.count, limit: limit))
         try RenderingError.require((0...media.count).contains(medium) && steps.count <= Int(UInt32.max), .parameters)
         try RenderingError.require(none: refusals)
-        let drawn = try imaging_paint_role.drawings.numbering(drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }, limit: 2 * Int(imaging_paint_limit.drawings.rawValue))
-        var read = drawn.merging(pictures) { _, given in given }
+        let slots = Int(imaging_paint_limit.drawings.rawValue)
+        let first = try RenderingError.require(imaging_paint_role(rawValue: imaging_paint_role.drawings.rawValue + UInt32(2 * slots)), or: .unmet(.parameters))
+        var read = try imaging_paint_role.drawings.numbering(pairs: drawings, limit: slots) { ($0.deposit, $0.contact) }
+        try read.merge(first.numbering(brushes, limit: Int(imaging_paint_limit.brushes.rawValue))) { _, brush in brush }
+        read.merge(pictures) { _, given in given }
         read[.picture] = picture ?? pictures[.picture]
-        return unsafe Pass.Plan(imaging_paint_plan, sampling: read, writing: results, making: made, stream: stream, step: step) { arena in
-            unsafe imaging_paint_work(
-                sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(medium), interval: interval, motion: field, media: arena.buffer(media), medium_count: UInt32(media.count),
-                steps: arena.buffer(steps), step_count: UInt32(steps.count))
+        return Pass.Plan(reading: read.resources, writing: results.resources, making: made, stream: stream, step: step, library: .imaging) { request, storage, bytes, refusal in
+            media.withUnsafeBufferPointer { media in
+                steps.withUnsafeBufferPointer { steps in
+                    var work = unsafe imaging_paint_work(
+                        sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(medium), interval: interval, motion: field, media: media.baseAddress, medium_count: UInt32(media.count),
+                        steps: steps.baseAddress, step_count: UInt32(steps.count))
+                    return unsafe imaging_paint_plan(&work, request, storage, bytes, refusal)
+                }
+            }
         }
     }
 }
@@ -43,3 +51,17 @@ public import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_paint_role: @retroactive CodingKeyRepresentable {}
+
+extension RawRepresentable<UInt32> where Self: Hashable {
+    func numbering<Pair, Value>(pairs: [Pair], limit: Int, by split: (Pair) -> (Value, Value)) throws(RenderingError) -> [Self: Value] {
+        try RenderingError.require(pairs.count <= limit, .capacity(pairs.count, limit: limit))
+        let values = [Value](capacity: 2 * pairs.count) { output in
+            pairs.forEach { pair in
+                let (first, second) = split(pair)
+                output.append(first)
+                output.append(second)
+            }
+        }
+        return try numbering(values)
+    }
+}

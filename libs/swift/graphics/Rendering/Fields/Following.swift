@@ -6,7 +6,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FieldResponse: Equatable, Sendable {
+@MemberwiseInit(.public) public struct FieldResponse: Hashable, Sendable {
     public struct Knot: Hashable, Sendable {
         public var at: Float { didSet { original = oldValue == at ? original : nil } }
         public var value: SIMD4<Float> { didSet { original = oldValue == value ? original : nil } }
@@ -34,7 +34,7 @@ public import ShadingLayout
     }
 }
 
-public struct Following: Editable, Equatable, Sendable {
+public struct Following: Editable, Hashable, Sendable {
     public var field: Field
     public var lane: field_lane
     public var reach: field_reach
@@ -107,7 +107,7 @@ extension FieldResponse {
 extension FieldResponse.Knot {
     fileprivate init(stated point: JSONValue, at place: String) throws(RenderingError) {
         func number(_ token: JSONValue, at path: String) throws(RenderingError) -> Float {
-            let value = token.stated.map { number in Float(number) }.flatMap { number in number.isFinite ? number : nil }
+            let value = token.stated.map { Float($0) }.flatMap { $0.isFinite ? $0 : nil }
             return try RenderingError.require(value, or: .refused(.init(.malformed, at: path, stating: "A knot needs a finite number at \(path)")))
         }
         let stated = point.list.flatMap { list in list.count == 2 ? list : nil }
@@ -129,16 +129,23 @@ extension Following: Codable {
         let path = DesignStep.inner("knots", of: place)
         let points = try RenderingError.require((stated["knots"] ?? .array([])).list, or: .refused(.init(.malformed, at: path, stating: "The knots at \(path) must be a list")))
         let knots = try points.enumerated().map { index, point throws(RenderingError) in try FieldResponse.Knot(stated: point, at: "\(path)[\(index)]") }
-        self.init(
-            try parts.part(stated["field"] ?? stated), at: knots, blend: try parts.choice("blend", of: stated) ?? .smooth, measure: try parts.choice("measure", of: stated) ?? .value,
-            lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel)
+        let field = stated["field"]
+        let source: Field = try parts.part(field ?? stated, at: field == nil ? place : DesignStep.inner("field", of: place))
+        do throws(RenderingError) {
+            self.init(
+                source, at: knots, blend: try parts.choice("blend", of: stated) ?? .smooth, measure: try parts.choice("measure", of: stated) ?? .value,
+                lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel)
+        } catch { throw error.under(place) }
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo), at: DesignParts.path(for: encoder.codingPath))).encode(to: encoder)
+    }
 
-    package func stated(by parts: DesignParts, lanes: Int = SIMD4<Float>.scalarCount, includingDefaults: Bool = false) throws(RenderingError) -> [String: JSONValue] {
+    package func stated(by parts: DesignParts, lanes: Int = SIMD4<Float>.scalarCount, includingDefaults: Bool = false, at place: String = "") throws(RenderingError) -> [String: JSONValue] {
+        let source = try RenderingError.catching(parts.stated(field), as: { (error: RenderingError) in error.under(DesignStep.inner("field", of: place)) })
         let answer: [String: JSONValue?] = [
-            "field": try parts.stated(field), "lane": !includingDefaults && lane == .x ? nil : lane.stated, "reach": !includingDefaults && reach == .texel ? nil : reach.stated,
+            "field": source, "lane": !includingDefaults && lane == .x ? nil : lane.stated, "reach": !includingDefaults && reach == .texel ? nil : reach.stated,
             "follows": includingDefaults ? .bool(true) : nil
         ]
         return answer.compactMapValues(\.self).merging(response.stated(lanes: lanes, includingDefaults: includingDefaults)) { answer, _ in answer }

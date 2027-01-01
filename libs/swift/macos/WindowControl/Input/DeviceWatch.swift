@@ -8,7 +8,7 @@ internal import Synchronization
 
 public struct DeviceRefreshPolicy: Codable, Equatable, Sendable {
     @Seconds public var delay: Duration
-    private var retryDelays: [Seconds<Duration>]
+    private var retryDelays: [Seconds<Duration>] = []
 
     public var retries: [Duration] {
         get { retryDelays.map(\.wrappedValue) }
@@ -17,60 +17,59 @@ public struct DeviceRefreshPolicy: Codable, Equatable, Sendable {
 
     public init(delay: Duration = .milliseconds(250), retries: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) {
         self.delay = delay
-        retryDelays = retries.map(Seconds.init(wrappedValue:))
+        self.retries = retries
+    }
+
+    fileprivate func refresh(clock: some Clock<Duration>, whileCurrent isCurrent: @Sendable () -> Bool, using attempt: @Sendable () async -> Bool) async {
+        _ = await chain(CollectionOfOne(_delay).async, retryDelays.async).first { pause in
+            do { try await clock.sleep(for: max(.zero, pause.wrappedValue)) } catch { return true }
+            return !Task.isCancelled && isCurrent() ? await attempt() : true
+        }
     }
 }
 
 final class DeviceWatch: Sendable {
-    private struct Progress: Sendable {
-        var applied: UInt64? = 0
-        var advanced = Deferred<Void, Never>()
-    }
-
     private let devices: HIDDiscovery
-    private let progress = Mutex(Progress())
+    private let applied = Atomic<UInt64>(0)
+    private let observing = Atomic(true)
+    private let advanced = Mutex(Deferred<Void, Never>())
 
     init(_ devices: HIDDiscovery) { self.devices = devices }
 
-    var isCurrent: Bool { current != nil }
-    private var current: UInt64? { progress.withLock { progress in progress.applied.flatMap { applied in devices.revision == applied ? applied : nil } } }
+    private var revision: UInt64? { observing.load(ordering: .acquiring) ? devices.revision : nil }
 
-    func evidence() -> @Sendable () -> Bool {
-        let opening = current
-        return { [self] in opening != nil && current == opening }
-    }
+    var isCurrent: Bool { applied.load(ordering: .acquiring) == revision }
 
-    func caughtUp() async {
-        while let pending = progress.withLock({ progress in progress.applied == nil || devices.revision == progress.applied ? nil : progress.advanced }), await pending.outcome() != nil {}
+    func evidence() -> @Sendable () -> Bool { { [self, opening = applied.load(ordering: .acquiring)] in revision == opening } }
+
+    func caughtUp() async { while let pending = advanced.withLock({ observing.load(ordering: .acquiring) ? $0 : nil }), !isCurrent, await pending.outcome() != nil {} }
+
+    private func finish() {
+        observing.store(false, ordering: .releasing)
+        advanced.withLock { $0 }.resolve()
     }
 
     func follow(
         clock: some Clock<Duration>, policy: @escaping @Sendable () async -> DeviceRefreshPolicy, applying change: @Sendable (HIDDiscovery.Change) async -> Void,
         refreshing refresh: @escaping @Sendable () async -> Bool
     ) async throws(any Error) {
-        let (updates, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        async let _: Void = updates.map { _ in await policy() }.flatMapLatest { policy in
-            let isCurrent = self.evidence()
-            return ([policy.delay] + policy.retries).async.prefix { pause in
-                do { try await clock.sleep(for: max(.zero, pause)) } catch { return false }
-                return isCurrent() && !Task.isCancelled ? await !refresh() : false
+        let first = advanced.withLock { $0 }
+        async let _: Void = { [self] in
+            var progress = await first.outcome()
+            while case .success? = progress, let (pending, current) = advanced.withLock({ revision == nil ? nil : ($0, evidence()) }) {
+                async let _: Void = policy().refresh(clock: clock, whileCurrent: current, using: refresh)
+                progress = await pending.outcome()
             }
-        }.forEach { _ in }
-        defer {
-            signal.finish()
-            advance(ending: true)
+        }()
+        defer { finish() }
+        try await withTaskCancellationHandler {
+            var changes = devices.makeAsyncIterator()
+            while let event = try await changes.next(isolation: nil) {
+                await change(event)
+                advanced.withLock { pending in applied.wrappingAdd(1, ordering: .releasing).newValue == revision ? exchange(&pending, with: Deferred()) : nil }?.resolve()
+            }
+        } onCancel: {
+            self.finish()
         }
-        try await devices.forEach { event async throws(any Error) in
-            await change(event)
-            advance()
-            signal.yield()
-        }
-    }
-
-    private func advance(ending: Bool = false) {
-        progress.withLock { progress in
-            progress.applied = ending ? nil : progress.applied.map { applied in applied &+ 1 }
-            return exchange(&progress.advanced, with: Deferred())
-        }.resolve()
     }
 }

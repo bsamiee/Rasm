@@ -3,7 +3,6 @@ internal import Concurrency
 internal import CoreGraphics
 public import Desktop
 internal import Encoding
-internal import Files
 public import Foundation
 internal import JSONRPC
 public import Keyboard
@@ -88,32 +87,30 @@ private enum Verb: String {
 
 extension WindowController {
     public nonisolated func handle(_ request: WindowControlRequest, timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()) async throws(WindowControlError) -> WindowControlReply {
-        let dispatch: @Sendable () async throws(WindowControlError) -> WindowControlReply = { () async throws(WindowControlError) in
+        @Sendable func dispatch() async throws(WindowControlError) -> WindowControlReply {
             try WindowControlError.checkCancellation()
             return switch request {
             case .execute(let command, let target, let modifiers): .executed(summary: try await self.execute(command, target: target, modifiers: modifiers))
             case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
             }
         }
-        let reply =
-            switch timeout {
-            case let limit? where limit > .zero: try await Task.withDeadline(in: limit, clock: clock, dispatch)
-            default: try await dispatch()
-            }
-        return try WindowControlError.require(reply, or: .requestTimedOut)
+        switch timeout {
+        case let limit? where limit > .zero: return try await Task.withDeadline(in: limit, clock: clock, or: Task.isCancelled ? .cancelled : .requestTimedOut, dispatch)
+        default: return try await dispatch()
+        }
     }
 
     public nonisolated func serve(
         at socketPath: FilePath, _ settings: WindowSettings.Socket = .init(), onReady: @escaping @Sendable () -> Void = {}, onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
     ) async throws(WindowControlError) {
-        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError.rpc(error)) }
-        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: settings.server, onReady: onReady, onDrop: drop) {
-            (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
-            switch request {
-            case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())
-            case .execute, .query: .value(try await self.handle(request, timeout: settings.requestTimeout))
-            }
-        }
+        let server = JSONRPC.Server(
+            on: .socket(socketPath), configuration: settings.server, onReady: onReady, onDrop: { onDrop(.rpc($0)) },
+            { (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
+                switch request {
+                case .observe(let kind): .stream(await self.snapshots().map(kind.reply).removeDuplicates())
+                case .execute, .query: .value(try await self.handle(request, timeout: settings.requestTimeout))
+                }
+            })
         do throws(JSONRPCError) { try await server.run() } catch { throw .rpc(error) }
     }
 }

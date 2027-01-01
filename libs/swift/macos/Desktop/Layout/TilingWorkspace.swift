@@ -15,7 +15,7 @@ public enum DropZone: Hashable, Codable, Sendable {
         let (x, y) = ((point.x - rect.minX) / rect.width, (point.y - rect.minY) / rect.height)
         let inCenter = max(abs(x - 0.5), abs(y - 0.5)) <= min(0.5, max(0, centerHalfFraction))
         self =
-            switch (rect.width > 0 && rect.height > 0, inCenter, y < x, y < 1 - x) {
+            switch (rect.isFiniteNonEmpty && point.isFinite, inCenter, y < x, y < 1 - x) {
             case (false, _, _, _): .centerSwap
             case (true, true, _, _): center
             case (true, false, true, true): .split(edge: .up)
@@ -34,7 +34,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         case hidden
     }
 
-    public enum Refusal: Error {
+    public enum Refusal: Error, Hashable {
         case unavailableTarget
         case unavailableSource
         case stackCapacity
@@ -57,11 +57,11 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return self
     }
 
-    // --- [MEMBERSHIP]
+    // --- [MEMBERSHIP] ------------------------------------------------------------------
 
     public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
-        let single = TilingNode.stack(TileStack([id]))
-        let divide = { (stack: TileStack<WindowID>) in TilingNode.split(axis: axis, ratio: ratio, first: .stack(stack), second: single, activeIndex: 1) }
+        var single: TilingNode<WindowID> { .stack(TileStack([id])) }
+        func divide(_ stack: TileStack<WindowID>) -> TilingNode<WindowID> { .split(axis: axis, ratio: ratio, first: .stack(stack), second: single, activeIndex: 1) }
         let edited = root?.contains(id) == true ? root : target.flatMap { target in root?.editing(target, divide) }
         return switch (root, edited) {
         case (_, let edited?): with(root: edited)
@@ -81,9 +81,18 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return self
     }
 
-    public func togglingFloating(_ id: WindowID) -> Self { states[id] == .floating ? inserting(id).settingState(nil, for: id) : settingState(.floating, for: id) }
+    public func settingFloating(_ floating: Bool, for id: WindowID) -> Self {
+        switch (floating, states[id]) {
+        case (true, .floating): self
+        case (true, _): settingState(.floating, for: id)
+        case (false, .floating): inserting(id).settingState(nil, for: id)
+        case (false, _): self
+        }
+    }
 
-    // --- [ARRANGEMENT]
+    public func togglingFloating(_ id: WindowID) -> Self { settingFloating(states[id] != .floating, for: id) }
+
+    // --- [ARRANGEMENT] -----------------------------------------------------------------
 
     public func balancing() -> Self { with(root: root?.balanced()) }
 
@@ -95,40 +104,48 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     public func flattening(style: ContainerStyle = .tiles) -> Self {
         root.map { root in
             let ids = root.windowIDs
-            let flat = TilingNode<WindowID>.container(.init(.styled(style), children: ids.map { .init(.stack(TileStack([$0]))) }, activeIndex: root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0))
-            return with(root: ids.count == 1 && style.kind == .tiles ? flat.retaining() : flat)
+            let children = ids.map { TilingNode<WindowID>.Container.Child(.stack(TileStack([$0]))) }
+            let active = root.activeWindow.flatMap(ids.firstIndex(of:)) ?? 0
+            return with(root: children.count == 1 && style.kind == .tiles ? children.first?.node : .container(.init(.styled(style), children: children, activeIndex: active)))
         } ?? self
     }
 
     public func settingContainerStyle(_ style: ContainerStyle, containing member: WindowID? = nil) -> Self { with(root: root?.styling(style, containing: member).retaining()) }
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to ratio: Double, minimumShare: Double? = nil) -> Self {
-        with(root: root.map { node in node.adjusting(divider, from: node, to: TilingNode<WindowID>.splitRatio(ratio, minimum: minimumShare)) })
+        ratio.isFinite ? with(root: root?.adjusting(divider, .resize(TilingNode<WindowID>.splitRatio(ratio, minimum: minimumShare)))) : self
     }
 
     public func resizing(_ divider: TilingNode<WindowID>.Divider, to point: CGPoint, from origin: CGPoint, minimumShare: Double? = nil) -> Self {
         divider.ratio(movingTo: point, from: origin).map { ratio in resizing(divider, to: ratio, minimumShare: point == origin ? 0 : minimumShare) } ?? self
     }
 
-    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self { original.root.map { saved in with(root: root?.adjusting(divider, from: saved)) } ?? self }
+    public func restoring(_ divider: TilingNode<WindowID>.Divider, from original: Self) -> Self { original.root.map { saved in with(root: root?.adjusting(divider, .restore(saved))) } ?? self }
 
-    // --- [STACKS]
+    // --- [STACKS] ----------------------------------------------------------------------
 
     public func focusing(_ id: WindowID) -> Self { with(root: root?.editing(id) { stack in .stack(stack.focusing(id)) } ?? root) }
 
-    public func cyclingStack(containing id: WindowID, offset: Int) -> Self { with(root: root?.editing(id) { stack in .stack(stack.focusing(stack.member(offsetBy: offset) ?? id)) } ?? root) }
+    public func cyclingStack(containing id: WindowID, offset: Int) -> Self { root?.stack(holding: id)?.retaining { states[$0] == nil }?.member(offsetBy: offset).map(focusing) ?? self }
 
     public func unstacking(_ id: WindowID, toward edge: Direction = .right) -> Self {
-        root?.stack(holding: id)?.members.first { member in member != id }.map { other in dropping(.split(edge: edge), dragging: id, onto: other) } ?? self
+        let other = root?.stack(holding: id)?.members.first { member in member != id && states[member] == nil }
+        return other.map { dropping(.split(edge: edge), dragging: id, onto: $0) } ?? self
     }
 
-    // --- [DROPS]
+    // --- [DROPS] -----------------------------------------------------------------------
 
     public func swapping(_ id: WindowID, toward direction: Direction) -> Self {
         tiled()?.neighbor(of: id, toward: direction, includingTabs: false).map { neighbor in dropping(.centerSwap, dragging: id, onto: neighbor) } ?? self
     }
 
-    public func dropping(_ zone: DropZone, dragging id: WindowID, onto target: WindowID) -> Self { (try? placing(id, at: zone, of: target)) ?? self }
+    public func dropping(_ zone: DropZone, dragging id: WindowID, onto target: WindowID) -> Self {
+        do throws(Refusal) { return try placing(id, at: zone, of: target) } catch {
+            return switch error {
+            case .unavailableSource, .unavailableTarget, .stackCapacity: self
+            }
+        }
+    }
 
     public func placing(_ id: WindowID, at zone: DropZone, of target: WindowID) throws(Refusal) -> Self {
         let stack = states[target] == nil ? root?.stack(holding: target) : nil

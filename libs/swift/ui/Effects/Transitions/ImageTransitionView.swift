@@ -17,31 +17,51 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
         public let curve: UnitCurve
         fileprivate let id = UUID()
         fileprivate let interval: TimeInterval
-        fileprivate let startShare: Double
-        fileprivate var reversed = false
+        fileprivate let offset: TimeInterval
+        fileprivate let reversed: Bool
 
-        public var duration: TimeInterval { interval * (1 - startShare) }
-        public var startProgress: Double { curve.value(at: startShare) }
+        public var duration: TimeInterval { reversed ? offset : interval - offset }
+        public var startProgress: Double { progress(at: startedAt) }
+        fileprivate var end: TimeInterval { startedAt + duration }
 
-        public func progress(at timestamp: TimeInterval) -> Double { curve.value(at: share(at: timestamp)) }
+        public func progress(at timestamp: TimeInterval) -> Double {
+            let value = curve.value(at: elapsed(at: timestamp) / interval)
+            return reversed ? 1 - value : value
+        }
 
-        fileprivate func share(at timestamp: TimeInterval) -> Double { min(1, startShare + max(0, timestamp - startedAt) / interval) }
+        fileprivate func elapsed(at timestamp: TimeInterval) -> TimeInterval {
+            let delta = max(0, timestamp - startedAt)
+            return timestamp >= end ? (reversed ? 0 : interval) : reversed ? max(0, offset - delta) : min(interval, offset + delta)
+        }
 
-        fileprivate func layer(at timestamp: TimeInterval, in frame: EffectFrame, to destination: Image?, separation: CGFloat) -> InlinePass {
-            let share = share(at: timestamp)
-            let (progress, rate) = (curve.value(at: share), curve.velocity(at: share) / interval)
-            let stage = TransitionStage(progress: reversed ? 1 - progress : progress, rate: reversed ? -rate : rate, frame: frame.at((reversed ? 1 - share : share) * interval))
-            return transition.layer(in: stage, to: destination, separation: reversed ? -separation : separation)
+        fileprivate func layer(at timestamp: TimeInterval, in frame: EffectFrame, to destination: Image?, separation: CGSize) -> InlinePass {
+            let elapsed = elapsed(at: timestamp)
+            let share = elapsed / interval
+            let stage = TransitionStage(progress: curve.value(at: share), rate: curve.velocity(at: share) / (reversed ? -interval : interval), frame: frame.at(elapsed))
+            return transition.layer(in: stage, to: destination, separation: reversed ? CGSize(width: -separation.width, height: -separation.height) : separation)
         }
     }
 
-    public private(set) var presentedKey: Key
-    public private(set) var presentedSource: Source
-    public private(set) var active: Active?
+    private enum Presentation: Sendable {
+        case page(Key, Source)
+        case crossing(Active)
+    }
+
+    private var presentation: Presentation
     public private(set) var viewportSize: CGSize
 
-    public init(key: Key, source: Source, viewportSize: CGSize = .zero) { (presentedKey, presentedSource, self.viewportSize) = (key, source, viewportSize) }
+    public init(key: Key, source: Source, viewportSize: CGSize = .zero) { (presentation, self.viewportSize) = (.page(key, source), viewportSize) }
 
+    private var displayed: (key: Key, source: Source, flight: Active?) {
+        switch presentation {
+        case .page(let key, let source): (key, source, nil)
+        case .crossing(let flight): (flight.fromKey, flight.fromSource, flight)
+        }
+    }
+
+    public var active: Active? { displayed.flight }
+    public var presentedKey: Key { displayed.key }
+    public var presentedSource: Source { displayed.source }
     public var isTransitioning: Bool { active != nil }
     public var latestKey: Key { active?.toKey ?? presentedKey }
     public var latestSource: Source { active?.toSource ?? presentedSource }
@@ -51,18 +71,19 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
     public mutating func update(
         key: Key, source: Source, transition: any PairedTransition, at timestamp: TimeInterval, duration: TimeInterval, curve: UnitCurve = .easeInOut, motionPolicy: Motion.Policy
     ) {
-        switch active {
-        case _ where !motionPolicy.permitsCrossfade || !duration.isFinite || duration <= 0: (presentedKey, presentedSource, active) = (key, source, nil)
-        case nil where key == presentedKey: presentedSource = source
-        case let flight? where key == flight.toKey: active?.toSource = source
+        let running = active.flatMap { flight in timestamp < flight.end ? flight : nil }
+        switch running {
+        case _ where !motionPolicy.permitsCrossfade || !duration.isFinite || duration <= 0, nil where key == latestKey: presentation = .page(key, source)
+        case var flight? where key == flight.toKey:
+            flight.toSource = source
+            presentation = .crossing(flight)
         case let flight:
-            let returning = flight?.fromKey == key ? flight : nil
-            let progress = flight?.progress(at: timestamp) ?? 0
-            let start = returning == nil ? 0 : curve.inverse.value(at: 1 - progress)
-            (presentedKey, presentedSource) = returning != nil || progress >= 0.5 ? (latestKey, latestSource) : (presentedKey, presentedSource)
-            active = Active(
-                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: returning?.transition ?? transition, startedAt: timestamp, curve: curve,
-                interval: duration, startShare: start, reversed: returning?.reversed == false)
+            let back = flight.flatMap { flight in key == flight.fromKey ? flight : nil }
+            let (fromKey, fromSource) = back == nil && (flight?.progress(at: timestamp) ?? 1) < 0.5 ? (presentedKey, presentedSource) : (latestKey, latestSource)
+            let next = Active(
+                fromKey: fromKey, fromSource: fromSource, toKey: key, toSource: source, transition: back?.transition ?? transition, startedAt: timestamp, curve: back?.curve ?? curve,
+                interval: back?.interval ?? duration, offset: back?.elapsed(at: timestamp) ?? 0, reversed: back?.reversed == false)
+            presentation = next.duration > 0 ? .crossing(next) : .page(key, source)
         }
     }
 
@@ -70,8 +91,8 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
 
     @discardableResult fileprivate mutating func settle(_ id: UUID?, at timestamp: TimeInterval) -> Bool {
         switch active {
-        case let flight? where flight.id == id && flight.share(at: timestamp) >= 1:
-            (presentedKey, presentedSource, active) = (flight.toKey, flight.toSource, nil)
+        case let flight? where flight.id == id && timestamp >= flight.end:
+            presentation = .page(flight.toKey, flight.toSource)
             return true
         default: return false
         }
@@ -91,6 +112,7 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
         }
     }
 
+    @Environment(\.self) private var environment
     private var policy = EffectPolicy()
 
     @State private var state: ImageTransitionState<Key, Source>
@@ -110,27 +132,64 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
         _state = State(initialValue: ImageTransitionState(key: key, source: source))
         input = Input(key: key, source: source)
         self.transition = transition
-        self.duration = duration
+        self.duration = duration.flatMap { value in value.isFinite ? max(0, value) : nil }
         self.curve = curve
         self.destinationImage = destinationImage
         self.content = content
     }
 
     public var body: some View {
-        let runs = policy.heldTime == nil && policy.scenePhase != .background && policy.isWindowVisible && !policy.resolved().activity.isPaused && policy.motion.permitsCrossfade
-        let time = clock.holding(policy.heldTime)
-        ImageCrossing(state: state, clock: time, runs: runs, destinationImage: destinationImage, content: content) { id, time in state.settle(id, at: time) }.onGeometryChange(
-            for: CGSize.self, of: \.size
-        ) { size in state.resize(to: size) }.onChange(of: runs, initial: true) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }.onChange(of: input, initial: true) { present() }
-            .onChange(of: policy.motion.permitsCrossfade) { present() }
+        let (demand, budget) = policy.resolved()
+        let activity = budget.prefersTransitionCrossfade || policy.heldTime != nil ? demand : budget.activity
+        let permits = budget.transitionDuration > 0 && duration != 0
+        let runs = permits && policy.scenePhase != .background && policy.isWindowVisible && !activity.isPaused
+        let flight = state.active
+        let size = state.viewportSize
+        let spatial = budget.prefersTransitionCrossfade || !permits || size.width <= 0 || size.height <= 0 ? nil : flight
+        let frame = spatial.map { flight in EffectFrame(size: size, context: EffectContext(resolving: environment, authoredColors: flight.transition.authoredColors), budget: budget) }
+        let latest = input.key == state.latestKey ? input.source : state.latestSource
+        let destination = spatial.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : latest) }
+        let step = destination == nil ? frame?.pageOffset(for: size) ?? .zero : .zero
+        let first = (key: state.presentedKey, page: content(flight == nil ? latest : state.presentedSource))
+        let pages: [(key: Key, page: Content)] =
+            flight.map { flight in
+                let second = (key: flight.toKey, page: content(latest))
+                return flight.reversed ? [second, first] : [first, second]
+            } ?? [first]
+        TimelineView(.animation(minimumInterval: activity.frameInterval, paused: flight == nil || !runs || policy.heldTime != nil)) { _ in
+            let time = policy.heldTime ?? clock.time(at: CACurrentMediaTime())
+            let pass = frame.flatMap { frame in spatial?.layer(at: time, in: frame, to: destination, separation: step) }
+            let arrived = flight.flatMap { flight in time >= flight.end ? flight.id : nil }
+            stack(pages, at: time, by: pass?.configuration == nil ? nil : pass, apart: step, pictured: destination != nil).onChange(of: pass?.refusal, initial: true) { _, refusal in
+                environment.effectFailures?.found([refusal].compactMap(\.self))
+            }.onChange(of: arrived, initial: true) { _, id in state.settle(id, at: time) }
+        }.clipped().onGeometryChange(for: CGSize.self, of: \.size) { size in state.resize(to: size) }.onChange(of: runs) { _, runs in clock = clock.running(runs, at: CACurrentMediaTime()) }.onChange(
+            of: policy.heldTime, initial: true
+        ) { _, held in clock = clock.running(runs, at: CACurrentMediaTime()).holding(held) }.onChange(of: input) { present(in: budget) }.onChange(of: permits) { present(in: budget) }
     }
 
-    private func present() {
-        let budget = policy.budget
-        let stated = duration.flatMap { value in value.isFinite ? max(0, value) : nil }
-        let interval = policy.drawsTransitions(in: budget) ? stated ?? transition.duration(in: state.viewportSize) ?? budget.transitionDuration : min(stated ?? .infinity, budget.transitionDuration)
-        let time = clock.holding(policy.heldTime).time(at: CACurrentMediaTime())
+    private func present(in budget: EffectBudget) {
+        let interval = budget.drawsTransitions ? duration ?? transition.duration(in: state.viewportSize) ?? budget.transitionDuration : min(duration ?? .infinity, budget.transitionDuration)
+        let time = policy.heldTime ?? clock.time(at: CACurrentMediaTime())
         state.update(key: input.key, source: input.source, transition: transition, at: time, duration: interval, curve: curve, motionPolicy: policy.motion)
+    }
+
+    private func stack(_ pages: [(key: Key, page: Content)], at time: TimeInterval, by pass: InlinePass?, apart offset: CGSize, pictured: Bool) -> some View {
+        let step = pass == nil ? .zero : offset
+        let progress = pass == nil ? state.active?.progress(at: time).unitClamped ?? 1 : 1
+        let edge = (step.width > 0 ? Edge.trailing : .bottom).physical(in: environment.layoutDirection)
+        let distance = max(step.width, step.height)
+        return ZStack {
+            ForEach(pages, id: \.key) { item in
+                let current = item.key == state.latestKey
+                let second = item.key == pages.last?.key
+                let size = second ? nil : state.viewportSize
+                let alpha = pass == nil ? (current ? progress : 1 - progress) : (pictured && second ? 0 : 1)
+                item.page.frame(width: size?.width, height: size?.height).clipped().compositingGroup().opacity(alpha).padding(Edge.Set(current ? edge : edge.opposite), distance).layoutPriority(
+                    second ? 1 : 0
+                ).blendMode(pass == nil && second && state.isTransitioning ? .plusLighter : .normal).allowsHitTesting(current).accessibilityHidden(!current).transition(.identity)
+            }
+        }.compositingGroup().visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass != nil) }.padding(Edge.Set(edge), -distance)
     }
 }
 
@@ -143,67 +202,13 @@ extension ImageTransitionView where Source == Image, Content == Image {
 public struct ImageReplacement: Transition {
     fileprivate let transition: any PairedTransition
 
-    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+    public nonisolated static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
 
     public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: transition, replaces: true, animatableData: phase.value)) }
 }
 
-private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: View>: View {
-    @Environment(\.self) private var environment
-    @Environment(\.effectFailures) private var failures
-
-    var policy = EffectPolicy()
-    let state: ImageTransitionState<Key, Source>
-    let clock: EffectClock
-    let runs: Bool
-    let destinationImage: (@Sendable (Source) -> Image?)?
-    let content: (Source) -> Page
-    let settle: (UUID, TimeInterval) -> Void
-
-    var body: some View {
-        let (activity, budget) = policy.resolved()
-        let flight = state.active
-        let spatial = policy.drawsTransitions(in: budget) ? flight : nil
-        let destination = spatial.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : flight.toSource) }
-        let context = EffectContext(resolving: environment, authoredColors: spatial?.transition.authoredColors ?? [])
-        GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: activity.frameInterval, paused: flight == nil || !runs)) { _ in
-                let time = clock.time(at: CACurrentMediaTime())
-                let frame = EffectFrame(size: proxy.size, context: context, budget: budget)
-                let pitch = frame.pixelSize.height
-                let step = destination == nil && spatial != nil ? (proxy.size.height / pitch).rounded(.up) * pitch : 0
-                let pass = spatial?.layer(at: time, in: frame, to: destination, separation: step)
-                pages(at: time, over: proxy.size, by: pass?.refusal == nil ? pass : nil, apart: pass?.refusal == nil ? step : 0, pictured: destination != nil).onChange(
-                    of: pass?.refusal, initial: true
-                ) { _, refusal in failures?.found([refusal].compactMap(\.self)) }.onChange(of: flight.flatMap { flight in flight.share(at: time) >= 1 ? flight.id : nil }, initial: true) {
-                    _, arrived in arrived.map { id in settle(id, time) }
-                }
-            }
-        }.clipped()
-    }
-
-    private func pages(at time: TimeInterval, over size: CGSize, by pass: InlinePass?, apart step: CGFloat, pictured: Bool) -> some View {
-        let (flight, isPictured) = (state.active, pass != nil && pictured)
-        let visible = isPictured && flight?.reversed == false ? state.presentedKey : state.latestKey
-        let progress = flight?.progress(at: time) ?? 0
-        let opacity: (from: Double, to: Double) = isPictured ? flight?.reversed == true ? (0, 1) : (1, 0) : pass == nil ? (1 - progress, progress) : (1, 1)
-        let first = (key: state.presentedKey, page: content(state.presentedSource))
-        let shown: [(key: Key, page: Page)] = [first, flight.map { target in (key: target.toKey, page: content(target.toSource)) }].compactMap(\.self)
-        return ZStack {
-            ForEach(shown, id: \.key) { item in
-                let (isCurrent, isSource) = (item.key == visible, item.key == first.key)
-                Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup().opacity(isSource ? opacity.from : opacity.to).offset(
-                    y: isCurrent ? 0 : step
-                ).blendMode(pass == nil && !isSource ? .plusLighter : .normal).allowsHitTesting(isCurrent).accessibilityHidden(!isCurrent).transition(.identity)
-            }
-        }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass != nil) }.frame(
-            height: size.height, alignment: .top)
-    }
-}
-
 private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     @Environment(\.self) private var environment
-    @Environment(\.effectFailures) private var failures
 
     @State private var size = CGSize.zero
 
@@ -213,40 +218,31 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     var animatableData: Double
 
     @MainActor func body(content: Content) -> some View {
-        let (share, progress, away): (TransitionStage.Share, Double, Double) =
-            switch (replaces, animatableData) {
-            case (true, ..<0): (.arriving, 1 + animatableData, -animatableData)
-            case (true, _): (.leaving, animatableData, animatableData)
-            case (false, _): (.whole, animatableData, animatableData)
-            }
+        let entering = replaces && animatableData < 0
+        let absence = (entering ? -animatableData : animatableData).unitClamped
+        let progress = entering ? 1 - absence : absence
         let budget = policy.budget
-        let absence = away.unitClamped
-        let isMeasured = policy.drawsTransitions(in: budget) && absence > 0 && size.width > 0 && size.height > 0
-        let pass: InlinePass? = (isMeasured ? transition : nil).map { transition in
+        let measured = budget.drawsTransitions && absence > 0 && size.width > 0 && size.height > 0
+        let pass = (measured ? transition : nil).map { transition in
             let context = EffectContext(resolving: environment, authoredColors: transition.authoredColors)
-            return transition.layer(in: TransitionStage(progress: progress, frame: EffectFrame(size: size, context: context, budget: budget)), share: share)
+            let stage = TransitionStage(progress: progress, frame: EffectFrame(size: size, context: context, budget: budget))
+            return transition.layer(in: stage, share: entering ? .arriving : replaces ? .leaving : .whole)
         }
-        let opacity: Double =
-            switch (pass?.refusal, policy.motion, share) {
-            case (nil, _, _) where isMeasured: 1
-            case (_, .disabled, .arriving): progress >= 0.5 ? 1 : 0
-            case (_, .disabled, _): progress < 0.5 ? 1 : 0
-            case (_, _, _): 1 - absence
-            }
-        return content.compositingGroup().opacity(opacity).visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass?.refusal == nil && pass != nil) }.onGeometryChange(
-            for: CGSize.self, of: \.size
-        ) { measured in size = measured }.onChange(of: pass?.refusal, initial: true) { _, refusal in failures?.found([refusal].compactMap(\.self)) }
+        let enabled = pass?.configuration != nil
+        let opacity = budget.transitionDuration > 0 ? 1 - absence : (progress >= 0.5) == entering ? 1 : 0
+        return content.compositingGroup().opacity(enabled ? 1 : opacity).visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: enabled) }.onGeometryChange(for: CGSize.self, of: \.size)
+        { measured in size = measured }.onChange(of: pass?.refusal, initial: true) { _, refusal in environment.effectFailures?.found([refusal].compactMap(\.self)) }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PairedTransition {
-    public static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+    public static var properties: TransitionProperties { ImageReplacement.properties }
 
     @MainActor public var replacement: ImageReplacement { ImageReplacement(transition: self) }
 
     @MainActor public func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)) }
 }
 
-extension EffectPolicy { @MainActor fileprivate func drawsTransitions(in budget: EffectBudget) -> Bool { motion.permitsMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade } }
+extension EffectBudget { fileprivate var drawsTransitions: Bool { transitionDuration > 0 && !prefersTransitionCrossfade } }

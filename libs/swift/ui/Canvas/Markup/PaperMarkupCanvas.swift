@@ -5,6 +5,7 @@ internal import Encoding
 public import Foundation
 internal import Interface
 internal import MemberwiseInit
+internal import OrderedCollections
 public import PaperKit
 public import PencilKit
 @unsafe @preconcurrency internal import QuartzCore
@@ -32,12 +33,13 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     @Init(.public) let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
     @Init(.public) let onBeginDrawing: (@MainActor () -> Void)?
 
-    var validZoomRange: ClosedRange<CGFloat>? { zoomRange.flatMap { $0.lowerBound > 0 && $0.upperBound.isFinite ? $0 : nil } }
+    fileprivate var validZoomRange: ClosedRange<CGFloat>? { zoomRange.flatMap { $0.lowerBound > 0 && $0.upperBound.isFinite ? $0 : nil } }
 
     fileprivate var supportedFeatures: FeatureSet {
         var supported = features ?? .latest
+        let standard = FeatureSet.latest.colorMaximumLinearExposure
         let limits = [features?.colorMaximumLinearExposure, maximumLinearExposure].lazy.compactMap(\.self).filter(\.isFinite)
-        supported.colorMaximumLinearExposure = max(1, limits.min() ?? 1)
+        supported.colorMaximumLinearExposure = max(standard, limits.min() ?? standard)
         return supported
     }
 
@@ -60,33 +62,71 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         case reveal(CGRect, animated: Bool)
     }
 
-    private struct Session {
+    @MainActor private final class Session {
         let paper: PaperMarkupViewController
+        let toolbar: MarkupToolbarViewController
         let defaultZoomRange: ClosedRange<CGFloat>
+        let undo: UndoManager
         var accepted: PaperMarkup
+        var suspended = false
+        var boundSelection: Set<MarkupOrderedSet.ElementID>?
         var boundFrame: CGRect?
         var request: Destination?
-        var restoring = false
         var staleSelection: Set<MarkupOrderedSet.ElementID>?
 
-        @MainActor var destination: Destination? {
+        init(_ markup: PaperMarkup, features: FeatureSet, replacing previous: Session?) {
+            accepted = markup
+            let paper = PaperMarkupViewController(markup: markup, supportedFeatureSet: features)
+            self.paper = paper
+            paper.view.wantsLayer = true
+            defaultZoomRange = paper.zoomRange
+            toolbar = MarkupToolbarViewController(supportedFeatureSet: features)
+            undo = previous?.undo ?? UndoManager()
+            boundFrame = previous?.boundFrame
+            request = previous?.destination
+            switch previous?.paper.drawingTool {
+            case let ink as PKInkingTool where !features.inks.contains(ink.inkType): ()
+            case let tool? where features.contains(.drawing): toolbar.selectedDrawingTool = tool
+            default: ()
+            }
+            let mode = previous?.paper.indirectPointerTouchMode
+            toolbar.assign(toolbar.indirectPointerTouchModes.first { $0 == mode }, to: \.selectedIndirectPointerTouchMode)
+            paper.indirectPointerTouchMode = toolbar.selectedIndirectPointerTouchMode
+            paper.drawingTool = toolbar.selectedDrawingTool
+        }
+
+        var destination: Destination? {
             lazy var frame = paper.contentVisibleFrame
             return request ?? (frame.isFiniteNonEmpty ? .restore(frame) : nil)
+        }
+
+        func detach() {
+            paper.delegate = nil
+            toolbar.delegate = nil
+            paper.viewIfLoaded?.removeFromSuperview()
+            paper.removeFromParent()
+            toolbar.viewIfLoaded?.removeFromSuperview()
+            toolbar.removeFromParent()
+        }
+
+        func reveal() {
+            switch paper.view.bounds.isFiniteNonEmpty ? request.take() : nil {
+            case .reveal(let frame, let animated)?: paper.setContentVisibleFrame(frame, animated: animated)
+            case .restore(let frame)?: paper.assign(frame, to: \.contentVisibleFrame)
+            case nil: ()
+            }
         }
     }
 
     private let layout = NSStackView()
-    private let localUndo = UndoManager()
     private var inputs: (options: PaperMarkupCanvas, headroom: CGFloat, glides: Bool)?
-    private var toolbar: MarkupToolbarViewController?
     private var session: Session?
     private var reconciliation: Task<Void, any Error>?
     private weak var documentUndo: UndoManager?
     private var isEditable = false
     private var isWriting = false
-    private var generation = 0
 
-    override var undoManager: UndoManager? { isEditable ? documentUndo ?? localUndo : super.undoManager }
+    override var undoManager: UndoManager? { isEditable ? documentUndo ?? session?.undo : super.undoManager }
 
     // --- [LIFECYCLE]
 
@@ -100,312 +140,276 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
     override func viewDidLayout() {
         super.viewDidLayout()
         updateDisplay()
-        reveal()
+        switch session {
+        case let active? where !isWriting && active.request != nil && current(active): active.reveal()
+        case .some, nil: ()
+        }
     }
 
     func update(_ options: PaperMarkupCanvas, environment: EnvironmentValues, transaction: Transaction) {
-        supersede()
+        reconciliation.take()?.cancel()
+        session?.suspended = true
         loadViewIfNeeded()
         let glides = transaction.animation != nil && !transaction.disablesAnimations && environment.motionPolicy.permitsMotion
         (inputs, documentUndo, isEditable) = ((options, environment.windowObserver?.screenHeadroom ?? 1, glides), environment.undoManager, environment.isEnabled)
-        synchronize(at: generation)
+        synchronize()
     }
 
     func detach() {
-        supersede()
+        reconciliation.take()?.cancel()
         inputs = nil
         documentUndo = nil
         isEditable = false
-        retirePaper()
-        retireToolbar()
-        localUndo.removeAllActions()
-    }
-
-    private func supersede() {
-        generation += 1
-        reconciliation.take()?.cancel()
-        session?.staleSelection = nil
+        session.take()?.detach()
     }
 
     // --- [HOSTING]
 
-    private func synchronize(at initial: Int) {
+    private func reconcile(when stale: Bool = true) {
+        switch reconciliation {
+        case nil where stale && inputs != nil:
+            reconciliation = Task.queued { [weak self] in
+                self?.reconciliation = nil
+                self?.synchronize(correctingSelection: true)
+            }
+        case nil, .some: ()
+        }
+    }
+
+    private func synchronize(correctingSelection: Bool = false) {
         switch inputs {
-        case _ where generation != initial: ()
         case let inputs? where !isWriting:
             isWriting = true
+            defer { isWriting = false }
             let options = inputs.options
-            let markup = options.markup.wrappedValue
-            let toolbar = fittedToolbar(for: options.supportedFeatures, retaining: session?.accepted.id == markup.id ? session?.paper : nil)
-            let paper = fittedPaper(for: markup, using: toolbar, options: options)
+            let document = options.markup.wrappedValue
+            let active = install(document, options: options)
             switch session {
-            case let held? where held.paper === paper && generation == initial && options.markup.wrappedValue == markup:
-                configure(paper, for: markup, options: options, glides: inputs.glides)
-                let edge = isEditable ? options.toolbarPlacement : nil
-                toolbar.delegate = edge == nil ? nil : paper
-                switch edge {
-                case let edge? where (edge == .top ? layout.arrangedSubviews.first : layout.arrangedSubviews.last) !== toolbar.view:
-                    toolbar.view.setContentHuggingPriority(.defaultHigh, for: .vertical)
-                    layout.insertArrangedSubview(toolbar.view, at: edge == .top ? 0 : 1)
-                case nil: toolbar.viewIfLoaded?.removeFromSuperview()
-                case .some: ()
-                }
+            case let held? where held === active && reconciliation == nil && document.matches(options.markup.wrappedValue):
+                active.suspended = false
+                configure(active, document: document, options: options, glides: inputs.glides, correctingSelection: correctingSelection)
                 updateDisplay()
-                reveal()
             case .some, nil: reconcile()
             }
-            isWriting = false
         case .some: reconcile()
         case nil: ()
+        }
+    }
+
+    private func install(_ markup: PaperMarkup, options: PaperMarkupCanvas) -> Session {
+        let features = options.supportedFeatures
+        let retained = session.flatMap { $0.accepted.id == markup.id ? $0 : nil }
+        switch retained {
+        case let held? where held.paper.supportedFeatureSet == features: return held
+        default:
+            let previous = retained.map { (scale: $0.paper.scrollConfiguration.zoomScale, selection: $0.paper.selection) }
+            let active = Session(markup, features: features, replacing: retained)
+            session.take()?.detach()
+            session = active
+            let paper = active.paper
+            addChild(active.toolbar)
+            addChild(paper)
+            layout.addArrangedSubview(paper.view)
+            paper.view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
+            paper.assign(options.validZoomRange, to: \.zoomRange)
+            options.configureInitialScroll?(paper.scrollConfiguration)
+            switch previous {
+            case let previous? where current(active):
+                paper.scrollConfiguration.zoomScale = previous.scale[within: paper.zoomRange]
+                paper.assign(markup.selection(in: previous.selection), to: \.selection)
+            case .some, nil: ()
+            }
+            return active
+        }
+    }
+
+    private func configure(_ active: Session, document: PaperMarkup, options: PaperMarkupCanvas, glides: Bool, correctingSelection: Bool) {
+        let (paper, toolbar) = (active.paper, active.toolbar)
+        active.boundSelection = options.selection?.wrappedValue
+        let requested = active.boundSelection ?? paper.selection
+        let selection = document.selection(in: requested)
+        paper.assign(options.validZoomRange ?? active.defaultZoomRange, to: \.zoomRange)
+        switch paper.markup {
+        case let shown? where document.matches(shown): ()
+        case let shown:
+            let scale = paper.scrollConfiguration.zoomScale
+            let destination = active.destination
+            switch shown {
+            case let shown? where !active.accepted.matches(shown): paper.markup = nil
+            case .some, nil: ()
+            }
+            paper.markup = document
+            paper.scrollConfiguration.zoomScale = scale[within: paper.zoomRange]
+            active.request = destination
+        }
+        active.accepted = document
+        paper.assign(selection, to: \.selection)
+        paper.assign(options.adornments?.wrappedValue.unambiguous ?? [], to: \.adornments)
+        paper.assign(isEditable, to: \.isEditable)
+        paper.delegate = self
+        let frame = options.visibleFrame?.wrappedValue
+        switch (frame, active.request) {
+        case (let frame?, _) where frame.isFiniteNonEmpty && frame != active.boundFrame: active.request = .reveal(frame, animated: glides)
+        case (_, .reveal) where frame?.isFiniteNonEmpty != true: active.request = nil
+        default: ()
+        }
+        active.boundFrame = frame
+        let edge = isEditable ? options.toolbarPlacement : nil
+        toolbar.delegate = edge == nil ? nil : paper
+        switch edge {
+        case let edge? where (edge == .top ? layout.arrangedSubviews.first : layout.arrangedSubviews.last) !== toolbar.view:
+            toolbar.view.setContentHuggingPriority(.defaultHigh, for: .vertical)
+            layout.insertArrangedSubview(toolbar.view, at: edge == .top ? 0 : 1)
+        case nil: toolbar.viewIfLoaded?.removeFromSuperview()
+        case .some: ()
+        }
+        active.reveal()
+        switch options.selection {
+        case let field? where requested != selection && requested != active.staleSelection && correctingSelection && current(active):
+            field.commit(selection)
+            let held = field.wrappedValue
+            active.boundSelection = held
+            active.staleSelection = held == selection ? nil : held
+            reconcile(when: !current(active) || held != requested && held != selection)
+        case .some where requested != selection: reconcile(when: requested != active.staleSelection)
+        case .some, nil: active.staleSelection = nil
         }
     }
 
     private func updateDisplay() {
         let headroom = inputs?.headroom ?? 1
         let exposure = session?.paper.supportedFeatureSet.colorMaximumLinearExposure ?? 1
-        let range: CALayer.DynamicRange = headroom.isFinite && headroom > 1 && exposure > 1 ? .high : .standard
-        CATransaction.withoutActions { [layout.layer, session?.paper.view.layer, toolbar?.viewIfLoaded?.layer].forEach { layer in layer?.assign(range, to: \.preferredDynamicRange) } }
-    }
-
-    private func reconcile(when stale: Bool = true) {
-        switch reconciliation {
-        case nil where stale && inputs != nil:
-            reconciliation = Task.queued { [weak self, generation] in
-                self?.reconciliation = nil
-                self?.correctSelection()
-                self?.synchronize(at: generation)
-            }
-        case nil, .some: ()
+        let range: CALayer.DynamicRange = headroom.isFinite && min(headroom, exposure) > 1 ? .high : .standard
+        CATransaction.withoutActions {
+            layout.layer?.assign(range, to: \.preferredDynamicRange)
+            session?.paper.viewIfLoaded?.layer?.assign(range, to: \.preferredDynamicRange)
+            session?.toolbar.viewIfLoaded?.layer?.assign(range, to: \.preferredDynamicRange)
         }
-    }
-
-    private func correctSelection() {
-        switch (session, inputs?.options.selection) {
-        case (let held?, let field?) where held.staleSelection == field.wrappedValue && held.accepted == inputs?.options.markup.wrappedValue:
-            field.commit(held.accepted.selection(in: field.wrappedValue))
-        default: ()
-        }
-    }
-
-    private func reconcile(_ paper: PaperMarkupViewController, after initial: Int, when stale: @autoclosure () -> Bool = false) {
-        reconcile(when: initial == generation && session?.paper === paper && !isWriting && (options(of: paper) == nil || stale()))
-    }
-
-    private func configure(_ paper: PaperMarkupViewController, for markup: PaperMarkup, options: PaperMarkupCanvas, glides: Bool) {
-        let requested = options.selection?.wrappedValue ?? paper.selection
-        let selection = markup.selection(in: requested)
-        let restoration: (scale: CGFloat, destination: Destination?)?
-        switch paper.markup {
-        case let shown? where shown == markup: restoration = nil
-        case let shown? where shown != session?.accepted:
-            restoration = (paper.scrollConfiguration.zoomScale, session?.destination)
-            session?.request = nil
-            paper.markup = nil
-            paper.markup = markup
-        case .some, nil:
-            restoration = nil
-            paper.markup = markup
-        }
-        paper.assign(selection, to: \.selection)
-        paper.assign(options.validZoomRange ?? session?.defaultZoomRange ?? paper.zoomRange, to: \.zoomRange)
-        paper.assign(options.adornments?.wrappedValue ?? [], to: \.adornments)
-        paper.assign(isEditable, to: \.isEditable)
-        switch restoration {
-        case let restoration?:
-            paper.scrollConfiguration.zoomScale = restoration.scale[within: paper.zoomRange]
-            session?.request = restoration.destination
-        case nil: ()
-        }
-        session?.accepted = markup
-        session?.restoring = false
-        paper.delegate = self
-        let stale = options.selection != nil && requested != selection ? requested : nil
-        reconcile(when: stale != nil && stale != session?.staleSelection)
-        session?.staleSelection = stale
-        let frame = (options.visibleFrame?.wrappedValue).flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-        switch (frame, session?.request) {
-        case (let frame?, _) where frame != session?.boundFrame: session?.request = .reveal(frame, animated: glides)
-        case (nil, .reveal): session?.request = nil
-        default: ()
-        }
-        session?.boundFrame = frame
-    }
-
-    private func reveal() {
-        switch (session?.paper, session?.request) {
-        case (let paper?, let request?) where paper.view.bounds.isFiniteNonEmpty:
-            session?.request = nil
-            switch request {
-            case .reveal(let frame, let animated): paper.setContentVisibleFrame(frame, animated: animated)
-            case .restore(let frame): paper.contentVisibleFrame = frame
-            }
-        default: ()
-        }
-    }
-
-    private func fittedToolbar(for features: FeatureSet, retaining previous: PaperMarkupViewController?) -> MarkupToolbarViewController {
-        switch toolbar {
-        case let current? where current.supportedFeatureSet == features: return current
-        case .some, nil:
-            retireToolbar()
-            let replacement = MarkupToolbarViewController(supportedFeatureSet: features)
-            let (tool, mode) = (previous?.drawingTool, previous?.indirectPointerTouchMode)
-            let isSupported = features.contains(.drawing) && (tool as? PKInkingTool).map { features.inks.contains($0.inkType) } != false
-            replacement.selectedDrawingTool = (isSupported ? tool : nil) ?? replacement.selectedDrawingTool
-            replacement.selectedIndirectPointerTouchMode = replacement.indirectPointerTouchModes.first { $0 == mode } ?? replacement.selectedIndirectPointerTouchMode
-            addChild(replacement)
-            toolbar = replacement
-            return replacement
-        }
-    }
-
-    private func fittedPaper(for markup: PaperMarkup, using toolbar: MarkupToolbarViewController, options: PaperMarkupCanvas) -> PaperMarkupViewController {
-        let held = session.flatMap { session in session.accepted.id == markup.id ? session : nil }
-        switch held?.paper {
-        case let paper? where paper.supportedFeatureSet == toolbar.supportedFeatureSet: return paper
-        case let previous:
-            (previous == nil ? localUndo : nil)?.removeAllActions()
-            let (selection, scale) = (previous?.selection ?? [], previous?.scrollConfiguration.zoomScale)
-            let destination = held?.destination
-            retirePaper()
-            let paper = PaperMarkupViewController(markup: markup, supportedFeatureSet: toolbar.supportedFeatureSet)
-            paper.indirectPointerTouchMode = toolbar.selectedIndirectPointerTouchMode
-            paper.drawingTool = toolbar.selectedDrawingTool
-            paper.view.wantsLayer = true
-            addChild(paper)
-            layout.addArrangedSubview(paper.view)
-            paper.view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
-            session = Session(paper: paper, defaultZoomRange: paper.zoomRange, accepted: markup, boundFrame: held?.boundFrame, request: destination)
-            paper.zoomRange = options.validZoomRange ?? paper.zoomRange
-            let initial = generation
-            options.configureInitialScroll?(paper.scrollConfiguration)
-            switch scale {
-            case let scale? where generation == initial && session?.paper === paper && options.markup.wrappedValue == markup:
-                paper.scrollConfiguration.zoomScale = scale[within: paper.zoomRange]
-                paper.selection = markup.selection(in: selection)
-            case .some, nil: ()
-            }
-            return paper
-        }
-    }
-
-    private func retireToolbar() {
-        toolbar?.delegate = nil
-        remove(toolbar.take())
-    }
-
-    private func retirePaper() {
-        session?.paper.delegate = nil
-        remove(session.take()?.paper)
-    }
-
-    private func remove(_ controller: NSViewController?) {
-        controller?.viewIfLoaded?.removeFromSuperview()
-        controller?.removeFromParent()
     }
 
     // --- [EDITS]
 
-    func paperMarkupViewControllerDidChangeMarkup(_ paper: PaperMarkupViewController) { commit(paper.markup, from: paper, at: generation) }
-
-    func paperMarkupViewControllerDidBeginDrawing(_ paper: PaperMarkupViewController) {
-        let initial = generation
-        editableOptions(of: paper)?.onBeginDrawing?()
-        reconcile(paper, after: initial)
+    private func current(_ active: Session, proposing: Bool = false) -> Bool {
+        let document = inputs?.options.markup.wrappedValue
+        return active === session && !active.suspended && active.accepted.matches(document) && (proposing || active.accepted.matches(active.paper.markup))
     }
 
-    func paperMarkupViewControllerDidChangeSelection(_ paper: PaperMarkupViewController) {
-        switch options(of: paper) {
-        case let options?:
-            let initial = generation
-            let selection = options.markup.wrappedValue.selection(in: paper.selection)
-            options.selection?.commit(selection)
-            reconcile(paper, after: initial, when: (options.selection?.wrappedValue ?? selection) != paper.selection)
+    @discardableResult private func receive<Reply>(_ paper: PaperMarkupViewController, editing: Bool = false, proposing: Bool = false, _ perform: (Session, PaperMarkupCanvas) -> Reply) -> Reply? {
+        switch (session, inputs?.options) {
+        case (let active?, let options?) where active.paper === paper && !isWriting && !active.suspended:
+            isWriting = true
+            defer { isWriting = false }
+            let allowed = (!editing || isEditable && paper.isEditable) && current(active, proposing: proposing)
+            let reply = allowed ? perform(active, options) : nil
+            let valid = current(active)
+            active.suspended = active.suspended || !valid && (allowed || proposing)
+            reconcile(when: !valid)
+            return valid ? reply : nil
+        default: return nil
+        }
+    }
+
+    func paperMarkupViewControllerDidChangeMarkup(_ paper: PaperMarkupViewController) {
+        receive(paper, editing: true, proposing: true) { active, options in commit(paper.markup, to: options.markup, in: active) }
+    }
+
+    private func commit(_ proposed: PaperMarkup?, to field: Binding<PaperMarkup>, in active: Session) {
+        switch proposed {
+        case let proposal? where proposal.id == active.accepted.id && proposal != active.accepted:
+            field.commit(proposal)
+            let held = field.wrappedValue
+            switch session {
+            case let live? where live === active && !active.suspended && held.id == active.accepted.id && held.matches(active.paper.markup): active.accepted = held
+            case .some, nil: ()
+            }
+        case .some, nil: ()
+        }
+    }
+
+    func paperMarkupViewControllerDidBeginDrawing(_ paper: PaperMarkupViewController) { receive(paper, editing: true) { _, options in options.onBeginDrawing?() } }
+
+    private func publish<Value: Equatable>(_ value: Value, to field: Binding<Value>?, in active: Session, tracking key: ReferenceWritableKeyPath<Session, Value?>) {
+        switch field {
+        case let field? where field.wrappedValue == active[keyPath: key]:
+            active[keyPath: key] = value
+            field.commit(value)
+            reconcile(when: field.wrappedValue != value)
+        case .some: reconcile()
         case nil: ()
         }
     }
 
-    func paperMarkupViewControllerDidChangeContentVisibleFrame(_ paper: PaperMarkupViewController) {
-        let frame = paper.contentVisibleFrame
-        switch options(of: paper) {
-        case let options? where frame.isFiniteNonEmpty:
-            let initial = generation
-            session?.request = nil
-            session?.boundFrame = options.visibleFrame.map { _ in frame }
-            options.visibleFrame?.commit(frame)
-            reconcile(paper, after: initial, when: (options.visibleFrame?.wrappedValue ?? frame) != frame)
-        case .some, nil: ()
+    func paperMarkupViewControllerDidChangeSelection(_ paper: PaperMarkupViewController) {
+        receive(paper) { active, options in
+            let selection = active.accepted.selection(in: paper.selection)
+            publish(selection, to: options.selection, in: active, tracking: \.boundSelection)
+            reconcile(when: selection != paper.selection)
         }
     }
 
-    func paperMarkupViewController(_ paper: PaperMarkupViewController, didTapAdornmentWithID id: UUID) { report(.tapped(id), from: paper, at: generation) }
+    func paperMarkupViewControllerDidChangeContentVisibleFrame(_ paper: PaperMarkupViewController) {
+        receive(paper) { active, options in
+            switch paper.contentVisibleFrame {
+            case let frame where active.request == nil && frame.isFiniteNonEmpty: publish(frame, to: options.visibleFrame, in: active, tracking: \.boundFrame)
+            default: ()
+            }
+        }
+    }
+
+    // --- [ADORNMENTS]
+
+    func paperMarkupViewController(_ paper: PaperMarkupViewController, didTapAdornmentWithID id: UUID) { report(id, from: paper) }
 
     func paperMarkupViewController(_ paper: PaperMarkupViewController, willUpdateAdornmentWithID id: UUID, toProposedAnchor proposed: MarkupAdornment.Anchor) -> MarkupAdornment.Anchor? {
-        let initial = generation
-        return editableOptions(of: paper).flatMap { options in
-            options.adornments?.wrappedValue.unique(id).flatMap { original in
+        receive(paper, editing: true) { _, options -> MarkupAdornment.Anchor? in
+            let field = options.adornments
+            defer { reconcile(when: (field?.wrappedValue.unambiguous ?? []) != paper.adornments) }
+            switch field?.wrappedValue.unique(id) {
+            case let original? where original == paper.adornments.unique(id):
                 let answer = options.adornmentAnchor.map { constrain in constrain(id, proposed) } ?? proposed
-                reconcile(paper, after: initial)
-                return generation == initial && editableOptions(of: paper)?.adornments?.wrappedValue.unique(id) == original ? answer : nil
+                return field?.wrappedValue.unique(id) == original && paper.adornments.unique(id) == original ? answer : nil
+            case .some, nil: return nil
+            }
+        } ?? nil
+    }
+
+    func paperMarkupViewController(_ paper: PaperMarkupViewController, didUpdateAdornmentWithID id: UUID, toAnchor anchor: MarkupAdornment.Anchor) { report(id, from: paper, movingTo: anchor) }
+
+    private func report(_ id: UUID, from paper: PaperMarkupViewController, movingTo anchor: MarkupAdornment.Anchor? = nil) {
+        receive(paper, editing: true) { active, options in
+            let field = options.adornments
+            defer { reconcile(when: (field?.wrappedValue.unambiguous ?? []) != paper.adornments) }
+            var pins = field?.wrappedValue ?? []
+            switch (field, pins.uniqueIndex(id), paper.adornments.unique(id)) {
+            case (let field?, let index?, let shown?):
+                let original = pins[index]
+                var moved = original
+                moved.anchor = anchor ?? original.anchor
+                let accepted: (pin: MarkupAdornment, event: PaperMarkupAdornmentEvent)?
+                switch anchor {
+                case .some where moved != original && (shown == original || shown == moved):
+                    pins[index] = moved
+                    field.commit(pins)
+                    accepted = field.wrappedValue.unique(id).flatMap { pin in pin.anchor == original.anchor ? nil : (pin, .moved(id, pin.anchor)) }
+                case nil where original == shown: accepted = (original, .tapped(id))
+                default: accepted = nil
+                }
+                switch (accepted, options.onAdornment) {
+                case (let edit?, let action?) where current(active) && paper.adornments.unique(id) == shown:
+                    let proposal = action(edit.event, active.accepted)
+                    let retained = current(active) && field.wrappedValue.unique(id) == edit.pin && paper.adornments.unique(id) == shown
+                    commit(retained ? proposal : nil, to: options.markup, in: active)
+                default: ()
+                }
+            default: ()
             }
         }
-    }
-
-    func paperMarkupViewController(_ paper: PaperMarkupViewController, didUpdateAdornmentWithID id: UUID, toAnchor anchor: MarkupAdornment.Anchor) {
-        let initial = generation
-        let field = editableOptions(of: paper)?.adornments
-        var pins = field?.wrappedValue ?? []
-        switch pins.uniqueIndex(id) {
-        case let index? where initial == generation:
-            let previous = pins[index].anchor
-            pins[index].anchor = anchor
-            field?.commit(pins)
-            let held = initial == generation ? editableOptions(of: paper)?.adornments?.wrappedValue : nil
-            switch held?.unique(id)?.anchor {
-            case let accepted? where accepted != previous: report(.moved(id, accepted), from: paper, at: initial)
-            case nil, .some: ()
-            }
-            reconcile(paper, after: initial, when: field?.wrappedValue != paper.adornments)
-        case nil, .some: reconcile(when: session?.paper === paper && !isWriting)
-        }
-    }
-
-    private func options(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? {
-        session?.paper === paper && !isWriting && inputs?.options.markup.wrappedValue == session?.accepted ? inputs?.options : nil
-    }
-
-    private func editableOptions(of paper: PaperMarkupViewController) -> PaperMarkupCanvas? { isEditable && paper.markup == session?.accepted ? options(of: paper) : nil }
-
-    private func commit(_ proposed: PaperMarkup?, from paper: PaperMarkupViewController, at initial: Int) {
-        switch (session, options(of: paper)?.markup, proposed) {
-        case (let current?, let field?, let proposed?) where initial == generation && isEditable && proposed.id == current.accepted.id && proposed != current.accepted && !current.restoring:
-            isWriting = true
-            field.commit(proposed)
-            isWriting = false
-            let held = field.wrappedValue
-            switch session {
-            case let live? where generation == initial && live.paper === paper && held.id == current.accepted.id: session?.accepted = held
-            case .some, nil: ()
-            }
-        default: ()
-        }
-        switch session {
-        case let live? where initial == generation && live.paper === paper && !isWriting:
-            let stale = live.accepted != paper.markup || live.accepted != inputs?.options.markup.wrappedValue
-            session?.restoring = stale
-            reconcile(when: stale)
-        case .some, nil: ()
-        }
-    }
-
-    private func report(_ event: PaperMarkupAdornmentEvent, from paper: PaperMarkupViewController, at initial: Int) {
-        let options = initial == generation ? editableOptions(of: paper) : nil
-        let proposed = session.flatMap { options?.onAdornment?(event, $0.accepted) }
-        commit(proposed, from: paper, at: initial)
     }
 }
 
 extension [MarkupAdornment] {
+    fileprivate var unambiguous: Self { OrderedDictionary(grouping: self, by: \.id).values.compactMap { $0.count == 1 ? $0.first : nil } }
+
     fileprivate func uniqueIndex(_ id: UUID) -> Index? { firstIndex { $0.id == id }.flatMap { index in self[(index + 1)...].contains { $0.id == id } ? nil : index } }
 
     fileprivate func unique(_ id: UUID) -> MarkupAdornment? { uniqueIndex(id).map { self[$0] } }
@@ -414,6 +418,8 @@ extension [MarkupAdornment] {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PaperMarkup {
+    fileprivate func matches(_ other: PaperMarkup?) -> Bool { id == other?.id && self == other }
+
     fileprivate func selection(in requested: Set<MarkupOrderedSet.ElementID>) -> Set<MarkupOrderedSet.ElementID> { requested.filter { subelements[$0] != nil } }
 
     public init(drawing: PKDrawing, bounds: CGRect) {

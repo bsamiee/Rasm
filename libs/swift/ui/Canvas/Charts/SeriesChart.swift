@@ -14,17 +14,13 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct SeriesChart<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    private struct Lead {
-        let key: Position.PrimitivePlottable
-        var rest = 0.0
-    }
-
     private struct Plot: Equatable {
         var frames: ChartPlotFrames?
         var mapping: ChartDomains.Mapping?
         var bounds: ChartDomains.Bounds?
         var frame: ChartFrame?
         var origin: Position.PrimitivePlottable?
+        var projection: NumericScale.Position = .linear
         var visible: ClosedRange<Double>?
 
         var size: CGSize { frames?.container.size ?? .zero }
@@ -32,7 +28,7 @@ public import SwiftUI
 
     private struct Input: Equatable {
         let data: ChartData<Position>
-        let plot: Plot
+        let size: CGSize
         let visible: ClosedRange<Double>?
         let drawing: SeriesMarks<Position>.Drawing
         let configuration: MetalSurfaceConfiguration
@@ -42,7 +38,7 @@ public import SwiftUI
     }
 
     private struct Picture {
-        let id: UUID
+        let id = UUID()
         let input: Input
         let columns: [SeriesMarks<Position>.Columns]
         let device: any MTLDevice
@@ -64,10 +60,9 @@ public import SwiftUI
     @Init(.ignore) @Environment(\.effectRenderer) private var renderer
 
     @Init(.ignore) @State private var pinned: Position.PrimitivePlottable? = nil
-    @Init(.ignore) @State private var scrolled: Lead? = nil
+    @Init(.ignore) @State private var scrolled: (key: Position.PrimitivePlottable, rest: Double)? = nil
     @Init(.ignore) @State private var plot = Plot()
     @Init(.ignore) @State private var picture: Picture? = nil
-    @Init(.ignore) @State private var invocation: UUID? = nil
 
     @Init(.public, label: "_") private let data: ChartData<Position>
     @Init(.public) private let positions: ChartDimension<Position>
@@ -75,6 +70,9 @@ public import SwiftUI
     @Init(.public, default: nil) private let series: LocalizedStringResource?
     @Init(.public, default: SeriesPlotStyle.line()) private let style: SeriesPlotStyle
     @Init(.public, default: []) private let guides: [ChartGuide<Position>]
+    @Init(.public, default: ChartScale<Position.PrimitivePlottable>()) private let positionScale: ChartScale<Position.PrimitivePlottable>
+    @Init(.public, default: ChartScale<Double>()) private let valueScale: ChartScale<Double>
+    @Init(.public, default: nil) private let positionDomain: ClosedRange<Position.PrimitivePlottable>?
     @Init(.public, default: nil) private let valueDomain: ClosedRange<Double>?
     @Init(.public, default: nil) private let selection: Binding<Position?>?
     @Init(.public, default: nil) private let scroll: Binding<Position.PrimitivePlottable>?
@@ -83,16 +81,29 @@ public import SwiftUI
 
     private var selected: Binding<Position.PrimitivePlottable?> { selection?.chartPosition(reading: { $0.primitivePlottable }, storing: { Position(primitivePlottable: $0) }) ?? $pinned }
 
-    private var text: SeriesText<Position> { SeriesText(positions: positions, values: values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied) }
-
     private var seriesTitle: LocalizedStringResource { series ?? LocalizedStringResource("Series", bundle: .module) }
     private var target: (any MTLDevice)? { device ?? renderer?.device }
 
     // --- [PRESENTATION]
 
     public var body: some View {
-        if data.positions.isEmpty { chartStyle.empty(symbol: "chart.xyaxis.line") } else { chart(of: shown).chartExport(description?.title ?? values.title, table: table) { picture(of: data) } }
+        if data.positions.isEmpty {
+            empty
+        } else {
+            let (plotted, axes) = data.projected(for: style, positions: positionScale, values: valueScale, within: positionDomain)
+            Group {
+                if plotted.positions.isEmpty {
+                    empty
+                } else {
+                    let shown = style.lineOptions?.spacing == nil || plotted.origin == nil ? plotted : plotted.relative(to: lead?.key ?? plotted.origin)
+                    let screen = shown.origin == plotted.origin ? axes : shown.axes(for: style, positions: positionScale, values: valueScale)
+                    chart(of: shown, axes: screen)
+                }
+            }.chartExport(description?.title ?? values.title, table: table) { if plotted.positions.isEmpty { empty } else { picture(of: plotted, axes: axes) } }
+        }
     }
+
+    private var empty: some View { chartStyle.empty(symbol: "chart.xyaxis.line") }
 
     private var table: @Sendable () -> [[String]] {
         let locale = locale
@@ -100,110 +111,137 @@ public import SwiftUI
         return { [data] in data.table(positions: titles.0, series: titles.1, values: titles.2, includingGaps: true, locale: locale) }
     }
 
-    private func chart(of data: ChartData<Position>) -> some View {
-        let length = domains?.held.map(\.length) ?? visibleLength
-        let visible = length != nil && plot.origin == data.origin ? plot.visible : nil
+    private func chart(of data: ChartData<Position>, axes: ChartAxes) -> some View {
+        let domain = data.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
+        let viewport = style.lineOptions?.spacing != nil && plot.origin == data.origin && plot.projection == axes.position.projection ? plot.visible : nil
+        let visible = viewport.map { window in domain.map { window.clamped(to: $0) } ?? window } ?? domain
         let cached = picture?.input
         let reusable =
-            cached?.plot == plot && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle.marks
+            axes.isLinear && cached?.size == plot.size && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle.marks
             && cached?.data == data
-        let marks = marks(of: data, in: visible, size: plot.size, scale: displayScale, reusing: reusable ? cached?.drawing.rows : nil)
-        let bounds = domains?.held ?? bounds(of: marks, on: data, length: length)
-        let readings = SeriesReadings(data, text: text, style: style, visible: plot.frames?.interval(on: style.positionAxis), direction: direction, rows: marks.rows)
-        let margin = length == nil ? chartStyle.marks.margin : 0
-        let input =
-            isDrawable(marks.rows)
+        let (marks, bounds) = marks(of: data, on: axes, in: visible, size: plot.size, scale: displayScale, scrolling: true, reusing: reusable ? cached?.drawing.rows : nil)
+        let readings = SeriesReadings(
+            data, positions: positions, values: values, style: style, domain: domain == nil ? nil : positionDomain, calendar: calendar, visible: plot.frames?.interval(on: style.positionAxis),
+            direction: direction, rows: marks.rows)
+        let margin = margin(within: bounds)
+        let drawable = axes.isLinear && isDrawable(marks.rows)
+        let input: Input? =
+            drawable && plot.bounds == bounds && plot.origin == data.origin
             ? plot.frame.map { frame in
                 Input(
-                    data: data, plot: plot, visible: visible, drawing: marks.drawing(on: frame, over: plot.size, widenedBy: margin, palette: palette), configuration: configuration,
+                    data: data, size: plot.size, visible: visible, drawing: marks.drawing(on: frame, over: plot.size, widenedBy: margin, palette: palette), configuration: configuration,
                     device: target.map(ObjectIdentifier.init), direction: direction, scale: displayScale)
             } : nil
-        let current = picture.flatMap { picture in picture.id == invocation && picture.input == input ? picture : nil }
-        let inspected = presented(Chart { marks.content(current?.isPresented == true ? .captions : .drawn) }, of: data, within: bounds, onScroll: { place in move(to: place, on: data) })
-            .accessibilityRepresentation { presented(Chart { marks.content(.printed) }, of: data, within: bounds).accessibilityChartDescriptor(speech(of: data, within: bounds)) }.chartInspection(
-                readings, selection: selected,
-                drawing: { proxy, frames in
-                    measurement(of: data, within: bounds, on: proxy, frames: frames)
-                    frames.flatMap { frames in picture.map { picture in surface(picture, of: marks, on: data, within: bounds, in: frames, margin: margin).opacity(current == nil ? 0 : 1) } }
-                })
-        let pin = length == nil || plot.frames == nil ? nil : selected.wrappedValue.flatMap { data.positions.contains($0) ? $0 : nil }
-        return inspected.task(id: input) { await prepare(input) }.onDisappear { (plot, picture, invocation) = (Plot(), nil, nil) }.onChange(of: pin, initial: true) { _, position in
-            reveal(position, within: bounds)
+        let current = picture.flatMap { $0.input == input ? $0 : nil }
+        let graph = ChartAudioGraph(data: data, positions: positions, values: values, style: style, axes: axes, ranges: ranges(in: bounds))
+        let part: SeriesMarks<Position>.Part = current?.isPresented == true ? .captions : .drawn
+        let move = movement(on: data)
+        let screen = presented(Chart { marks.content(part) }, of: data, axes: axes, within: bounds, onScroll: move)
+        let accessible = screen.accessibilityRepresentation { presented(Chart { marks.content(.printed) }, of: data, axes: axes, within: bounds).modifier(graph) }
+        let inspected = accessible.chartInspection(
+            readings, selection: selected,
+            drawing: { proxy, frames in
+                measurement(of: data, axes: axes, within: bounds, on: proxy, frames: frames, move: move)
+                if let current, let frames { surface(current, of: marks, on: data, axes: axes, within: bounds, in: frames, margin: margin) }
+            })
+        let pin = selected.wrappedValue.flatMap { key in bounds.length != nil && plot.frames != nil && readings.positions.contains(key) ? key : nil }
+        return inspected.task(id: input) {
+            switch input {
+            case let input?: await prepare(input)
+            case nil where !drawable && picture != nil: picture = nil
+            case nil: ()
+            }
+        }.onDisappear { (plot, picture) = (Plot(), nil) }.onChange(of: pin, initial: true) { _, position in
+            let window = plot.origin == data.origin && plot.bounds == bounds && plot.projection == axes.position.projection ? plot.visible : nil
+            let place = position.flatMap(data.offset(of:))
+            move(Self.revealing(place, on: axes.position, within: bounds, visible: window))
         }
     }
 
-    private func picture(of data: ChartData<Position>) -> some View {
+    private func picture(of data: ChartData<Position>, axes: ChartAxes) -> some View {
         let export = chartStyle.export ?? ChartStyle.Export()
-        let marks = marks(of: data, in: nil, size: CGSize(width: export.width, height: export.height), scale: export.scale)
-        return presented(Chart { marks }, of: data, within: bounds(of: marks, on: data, length: nil))
+        let domain = data.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
+        let (marks, bounds) = marks(of: data, on: axes, in: domain, size: CGSize(width: export.width, height: export.height), scale: export.scale, scrolling: false)
+        return presented(Chart { marks }, of: data, axes: axes, within: bounds)
     }
 
-    private func marks(of data: ChartData<Position>, in visible: ClosedRange<Double>?, size: CGSize, scale: CGFloat, reusing cached: SeriesMarks<Position>.Slice? = nil) -> SeriesMarks<Position> {
+    private func marks(
+        of data: ChartData<Position>, on axes: ChartAxes, in visible: ClosedRange<Double>?, size: CGSize, scale: CGFloat, scrolling: Bool, reusing cached: SeriesMarks<Position>.Slice? = nil
+    ) -> (SeriesMarks<Position>, ChartDomains.Bounds) {
         let settings = chartStyle.marks
         let columns = settings.columns(for: data.series.count, across: size.width * scale)
-        let rows = cached ?? SeriesMarks<Position>.Slice(data, style: style, visible: visible, columns: columns, size: size, filling: settings.barFillRatio, symbolSize: settings.symbolSize)
-        return SeriesMarks(data, text: text, series: seriesTitle, style: style, guides: guides, rows: rows, differentiatesWithoutColor: differentiates, chartStyle: settings, theme: theme)
+        let held = (scrolling ? domains?.held : nil).flatMap { bounds in
+            let range = ranges(in: bounds)
+            return axes.position.admits(range.position.lowerBound) && axes.value.admits(range.value.lowerBound) ? bounds : nil
+        }
+        let initial = held ?? (axes.isLinear ? nil : bounds(of: data, axes: axes, scrolling: scrolling))
+        let range = initial.map(ranges(in:))
+        let positionFloor = axes.position.projection == .logarithmic ? range?.position.lowerBound : nil
+        let valueFloor = axes.value.projection == .logarithmic ? range?.value.lowerBound : nil
+        let rows =
+            cached
+            ?? SeriesMarks<Position>.Slice(
+                data, style: style, visible: visible, columns: columns, size: size, filling: settings.barFillRatio, symbolSize: settings.symbolSize, projection: axes.position.transform,
+                positionFloor: positionFloor, valueFloor: valueFloor)
+        let text = SeriesText(positions: positions, values: values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
+        let marks = SeriesMarks(data, text: text, series: seriesTitle, style: style, guides: guides, rows: rows, differentiatesWithoutColor: differentiates, chartStyle: settings, theme: theme)
+        return (marks, initial ?? bounds(of: data, axes: axes, scrolling: scrolling, bars: rows.span))
     }
 
-    private func presented(_ chart: some View, of data: ChartData<Position>, within bounds: ChartDomains.Bounds, onScroll: @escaping @MainActor (Double?) -> Void = { _ in }) -> some View {
-        scrolling(domained(chart, of: data, within: bounds), over: data, within: bounds, onScroll: onScroll).chartAppearance(for: data, positions: positions, values: values, style: style)
-    }
-
-    private func speech(of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> ChartSpeech {
-        data.speech(
-            as: text, style: style, columns: chartStyle.marks.columns(for: data.series.count, across: nil), range: style.positionAxis == .vertical ? bounds.x : bounds.y, description: description,
-            direction: direction)
+    private func presented(
+        _ chart: some View, of data: ChartData<Position>, axes: ChartAxes, within bounds: ChartDomains.Bounds, onScroll: @escaping @MainActor (Double?) -> Void = { _ in }
+    ) -> some View {
+        let range = ranges(in: bounds)
+        let appearance = ChartAppearance(
+            for: data, positions: positions, values: values, positionAxis: style.positionAxis, positionTicks: axes.position.ticks(in: range.position), valueTicks: axes.value.ticks(in: range.value))
+        return scrolling(domained(chart, of: data, axes: axes, within: bounds), over: data, within: bounds, onScroll: onScroll).modifier(appearance)
     }
 
     // --- [SCALES]
 
-    private func bounds(of marks: SeriesMarks<Position>, on data: ChartData<Position>, length: Double?) -> ChartDomains.Bounds {
-        let isBanded = data.isBanded(on: style.positionAxis)
-        let places = guides.compactMap { guide in data.place(of: guide.anchor, on: style.positionAxis) }
-        let (observed, startsAtZero): (ClosedRange<Double>?, Bool) =
-            switch style {
-            case .bars: (data.barEnds, true)
-            case .line(_, let area, _, _, _): (data.offsetRange, area)
-            case .points: (data.offsetRange, false)
-            }
-        let ends = [observed, positions.span].compactMap(\.self).flatMap { [$0.lowerBound, $0.upperBound] } + places.filter { !$0.isLevel }.map(\.place)
-        let extremes = marks.rows.span.map { [$0.lowerBound, $0.upperBound] } ?? [data.extremes?.min.value, data.extremes?.max.value].compactMap(\.self)
-        let levels = [values.span?.lowerBound, values.span?.upperBound, startsAtZero ? 0 : nil].compactMap(\.self)
-        let up = (places.filter(\.isLevel).map(\.place) + levels + extremes).extent
-        let across = isBanded ? -0.5...(Double(data.supplied.count) - 0.5) : ends.extent ?? 0...1
-        let limits = isBanded ? nil : domains?.limits
-        let offsets = data.positions.lazy.compactMap(data.offset(of:))
-        let ordinates = data.series.lazy.flatMap { $0.occurrences.lazy.compactMap(\.value) }
-        let position = (limits?.fitted(offsets, on: .horizontal, suggesting: across) ?? across).widened
-        let value = (valueDomain ?? limits?.fitted(ordinates, on: .vertical, suggesting: up) ?? up ?? 0...1).widened
+    private func margin(within bounds: ChartDomains.Bounds) -> CGFloat { bounds.length == nil && positionDomain == nil && valueDomain == nil ? chartStyle.marks.margin : 0 }
+
+    private func ranges(in bounds: ChartDomains.Bounds) -> (position: ClosedRange<Double>, value: ClosedRange<Double>) { style.positionAxis == .vertical ? (bounds.y, bounds.x) : (bounds.x, bounds.y) }
+
+    private func bounds(of data: ChartData<Position>, axes: ChartAxes, scrolling: Bool, bars: ClosedRange<Double>? = nil) -> ChartDomains.Bounds {
+        let (position, value) = data.ranges(
+            on: axes, style: style, positions: positions, values: values, positionDomain: positionDomain, valueDomain: valueDomain, guides: guides, bars: bars, limits: domains?.limits)
+        let spacing = scrolling ? style.lineOptions?.spacing : nil
+        let length = spacing.flatMap { data.scrollLength(in: position, on: axes.position, spacing: $0, width: plot.size.width, limit: chartStyle.maximumScrollWidth) }
         let isLevel = style.positionAxis == .vertical
-        return ChartDomains.Bounds(x: isLevel ? value : position, y: isLevel ? position : value, length: length, leading: length.map { _ in leading(on: data) })
+        let leading = length.map { _ in leading(on: data, within: position) }
+        return ChartDomains.Bounds(x: isLevel ? value : position, y: isLevel ? position : value, length: length, leading: leading)
     }
 
-    private func domained(_ chart: some View, of data: ChartData<Position>, within bounds: ChartDomains.Bounds) -> some View {
-        let isLevel = style.positionAxis == .vertical
-        let range = PlotDimensionScaleRange.plotDimension(padding: bounds.length == nil ? chartStyle.marks.margin / 2 : 0)
+    @ContentBuilder private func domained(_ chart: some View, of data: ChartData<Position>, axes: ChartAxes, within bounds: ChartDomains.Bounds) -> some View {
+        let domains = ranges(in: bounds)
+        let range = PlotDimensionScaleRange.plotDimension(padding: margin(within: bounds) / 2)
         let isInferred = style.usesNativeStack && valueDomain == nil
-        return positioned(leveled(chart, within: isInferred ? nil : isLevel ? bounds.x : bounds.y, over: range), of: data, within: isLevel ? bounds.y : bounds.x, over: range)
-    }
-
-    @ContentBuilder private func leveled(_ chart: some View, within domain: ClosedRange<Double>?, over range: PlotDimensionScaleRange) -> some View {
-        switch (style.positionAxis, domain) {
-        case (.horizontal, let domain?): chart.chartYScale(domain: domain, range: range, type: .linear)
-        case (.vertical, let domain?): chart.chartXScale(domain: domain, range: range, type: .linear)
-        case (.horizontal, nil): chart.chartYScale(range: range, type: .linear)
-        case (.vertical, nil): chart.chartXScale(range: range, type: .linear)
+        let levels = leveled(chart, within: isInferred ? nil : domains.value, over: range, type: axes.value.type)
+        let plot = positioned(levels, of: data, within: domains.position, over: range, type: axes.position.type)
+        switch (positionDomain, valueDomain) {
+        case (nil, nil): plot
+        default: plot.chartPlotStyle { $0.clipped() }
         }
     }
 
-    @ContentBuilder private func positioned(_ chart: some View, of data: ChartData<Position>, within domain: ClosedRange<Double>, over range: PlotDimensionScaleRange) -> some View {
+    @ContentBuilder private func leveled(_ chart: some View, within domain: ClosedRange<Double>?, over range: PlotDimensionScaleRange, type: ScaleType) -> some View {
+        switch (style.positionAxis, domain) {
+        case (.horizontal, let domain?): chart.chartYScale(domain: domain, range: range, type: type)
+        case (.vertical, let domain?): chart.chartXScale(domain: domain, range: range, type: type)
+        case (.horizontal, nil): chart.chartYScale(range: range, type: type)
+        case (.vertical, nil): chart.chartXScale(range: range, type: type)
+        }
+    }
+
+    @ContentBuilder private func positioned(_ chart: some View, of data: ChartData<Position>, within domain: ClosedRange<Double>, over range: PlotDimensionScaleRange, type: ScaleType) -> some View {
         switch (style.positionAxis, ChartData<Position>.isCategorical, ChartData<Position>.isDated) {
         case (.vertical, false, _): chart.chartYScale(domain: data.supplied.indices.reversed().map(ChartBand.init), range: range)
         case (.vertical, true, _): chart.chartYScale(domain: Array(data.supplied.reversed()), range: range)
         case (.horizontal, true, _): chart.chartXScale(domain: data.supplied.elements, range: range)
         case (.horizontal, false, true):
             chart.chartXScale(domain: Date(timeIntervalSinceReferenceDate: domain.lowerBound)...Date(timeIntervalSinceReferenceDate: domain.upperBound), range: range, type: .date)
-        case (.horizontal, false, false): chart.chartXScale(domain: domain, range: range, type: .linear)
+        case (.horizontal, false, false): chart.chartXScale(domain: domain, range: range, type: type)
         }
     }
 
@@ -217,51 +255,45 @@ public import SwiftUI
         }
     }
 
-    private func prepare(_ input: Input?) async {
-        let id = UUID()
-        invocation = id
-        switch input {
-        case nil: picture = nil
-        case let input?:
-            let result = await Result { () async throws(RenderingError) in
-                let selected: any MTLDevice =
-                    switch target {
-                    case let device?: device
-                    case nil: try Renderer.shared.device
-                    }
-                let previous = picture.flatMap { picture in picture.device === selected ? picture.columns : nil } ?? []
-                let made = try await input.drawing.prepared(on: selected, reusing: previous)
-                try RenderingError.checkCancellation()
-                return Picture(id: id, input: input, columns: made.columns, device: selected, layers: made.layers)
-            }
-            switch result {
-            case _ where Task.isCancelled || id != invocation: ()
-            case .success(let next): picture = next.layers.isEmpty ? nil : next
-            case .failure(let error):
-                picture = nil
-                failures?.found([error])
-            }
+    private func prepare(_ input: Input) async {
+        do throws(RenderingError) {
+            let device: any MTLDevice =
+                switch target {
+                case let device?: device
+                case nil: try Renderer.shared.device
+                }
+            let previous = picture.flatMap { $0.device === device ? $0.columns : nil } ?? []
+            let made = try await input.drawing.prepared(on: device, reusing: previous)
+            try RenderingError.checkCancellation()
+            picture = made.layers.isEmpty ? nil : Picture(input: input, columns: made.columns, device: device, layers: made.layers)
+        } catch where Task.isCancelled { return } catch {
+            picture = nil
+            failures?.found([error])
         }
     }
 
     private func present(_ result: Result<Void, RenderingError>?, of id: UUID) {
         let presented = result?.success != nil
         switch picture {
-        case let current? where current.id == id && invocation == id && current.isPresented != presented: withTransaction(Transaction(animation: nil)) { picture?.isPresented = presented }
+        case let current? where current.id == id && current.isPresented != presented: withTransaction(Transaction(animation: nil)) { picture?.isPresented = presented }
         default: ()
         }
     }
 
-    private func measurement(of data: ChartData<Position>, within bounds: ChartDomains.Bounds, on proxy: ChartProxy, frames: ChartPlotFrames?) -> some View {
+    private func measurement(
+        of data: ChartData<Position>, axes: ChartAxes, within bounds: ChartDomains.Bounds, on proxy: ChartProxy, frames: ChartPlotFrames?, move: @escaping @MainActor (Double?) -> Void
+    ) -> some View {
         let measured =
             frames.map { frames in
-                Plot(
-                    frames: frames, mapping: domains.map { _ in ChartDomains.Mapping(proxy, in: frames) }, bounds: domains == nil ? nil : bounds, frame: frame(of: data, in: frames, on: proxy),
-                    origin: data.origin, visible: bounds.length.flatMap { _ in [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.extent })
+                let frame = axes.isLinear ? frame(of: data, in: frames, on: proxy) : nil
+                let visible = bounds.length.flatMap { _ in [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.filter(axes.position.admits).extent }
+                return Plot(
+                    frames: frames, mapping: domains.map { _ in ChartDomains.Mapping(proxy, in: frames) }, bounds: bounds, frame: frame, origin: data.origin, projection: axes.position.projection,
+                    visible: visible)
             } ?? Plot()
         return Color.clear.onChange(of: measured, initial: true) {
-            plot = measured
-            domains?.measure(measured.mapping, bounds: bounds) { value in reveal(data.position(at: value), within: bounds) }
+            $plot.commit(measured)
+            domains?.measure(measured.mapping, bounds: bounds) { value in move(Self.revealing(value, on: axes.position, within: bounds, visible: measured.visible)) }
         }.onDisappear { domains?.measure(nil, bounds: bounds) { _ in } }
     }
 
@@ -277,9 +309,8 @@ public import SwiftUI
             switch center {
             case let middle? where ends.count == 2 && ends[0] != ends[1] && ends.allSatisfy(\.isFinite):
                 let axis = ChartAxis(from: ends[0], to: ends[1])
-                let share = (middle - axis.lowest) / (axis.highest - axis.lowest)
-                let error = abs(share - 0.5) * Double(abs(extent[1] - extent[0]) * displayScale)
-                return axis.lowest.isFinite && axis.highest.isFinite && error < 0.5 ? axis : nil
+                let pixels = Double(abs(extent[1] - extent[0]) * displayScale)
+                return axis.share(of: middle).flatMap { abs($0 - 0.5) * pixels < 0.5 ? axis : nil }
             case .some, nil: return nil
             }
         }
@@ -289,15 +320,16 @@ public import SwiftUI
     }
 
     private func surface(
-        _ picture: Picture, of marks: SeriesMarks<Position>, on data: ChartData<Position>, within bounds: ChartDomains.Bounds, in frames: ChartPlotFrames, margin: CGFloat
+        _ picture: Picture, of marks: SeriesMarks<Position>, on data: ChartData<Position>, axes: ChartAxes, within bounds: ChartDomains.Bounds, in frames: ChartPlotFrames, margin: CGFloat
     ) -> some View {
         let (ids, plot, shown) = (data.series.map(\.id), frames.plot, frames.visible.insetBy(dx: -margin, dy: -margin))
         let colors = palette.chartColors(for: ids, overrides: data.statedColors)
         func printed() -> some View {
-            domained(Chart { marks.content(.printed) }, of: data, within: bounds).chartForegroundStyleScale(domain: ids.map(ChartBand.init), range: colors).chartXAxis(.hidden).chartYAxis(.hidden)
-                .chartLegend(.hidden).frame(width: plot.width, height: plot.height).position(x: plot.width / 2 - shown.minX, y: plot.height / 2 - shown.minY).frame(
-                    width: shown.width, height: shown.height
-                ).clipped()
+            domained(Chart { marks.content(.printed) }, of: data, axes: axes, within: bounds).chartForegroundStyleScale(domain: ids.map(ChartBand.init), range: colors).chartXAxis(.hidden).chartYAxis(
+                .hidden
+            ).chartLegend(.hidden).frame(width: plot.width, height: plot.height).position(x: plot.width / 2 - shown.minX, y: plot.height / 2 - shown.minY).frame(
+                width: shown.width, height: shown.height
+            ).clipped()
         }
         return ZStack {
             PlotArea(
@@ -309,49 +341,52 @@ public import SwiftUI
 
     // --- [SCROLLING]
 
-    private var visibleLength: Double? {
-        let width = style.lineOptions?.spacing.flatMap { data.scrollWidth(spacing: $0, limit: chartStyle.maximumScrollWidth) }
-        let span = ChartData<Position>.isCategorical ? Double(data.positions.count) : data.offsetRange.map { $0.upperBound - $0.lowerBound }
-        return width.flatMap { width in plot.size.width > 0 && plot.size.width < width ? span.map { $0 * Double(plot.size.width / width) } : nil }
-    }
-
-    private var lead: Lead? {
+    private var lead: (key: Position.PrimitivePlottable, rest: Double)? {
         let stated = scroll?.wrappedValue
-        return stated == nil || scrolled?.key == stated ? scrolled : stated.map { key in Lead(key: key) }
+        return stated == nil || scrolled?.key == stated ? scrolled : stated.map { ($0, 0) }
     }
 
-    private var shown: ChartData<Position> { visibleLength == nil ? data : data.relative(to: lead?.key) }
-
-    private func leading(on data: ChartData<Position>) -> Double { lead.flatMap { lead in data.offset(of: lead.key).map { start in start + lead.rest } } ?? data.offsetRange?.lowerBound ?? 0 }
+    private func leading(on data: ChartData<Position>, within range: ClosedRange<Double>) -> Double {
+        let start = lead.flatMap { lead in data.offset(of: lead.key).map { $0 + lead.rest } }
+        return start.flatMap { range.contains($0) ? $0 : nil } ?? (ChartData<Position>.isCategorical ? 0 : range.lowerBound)
+    }
 
     @ContentBuilder private func scrolling(_ chart: some View, over data: ChartData<Position>, within bounds: ChartDomains.Bounds, onScroll: @escaping @MainActor (Double?) -> Void) -> some View {
-        switch (bounds.length, bounds.leading, bounds.leading.flatMap(data.position(at:))) {
-        case (let length?, let leading?, let key?):
+        switch (bounds.length, bounds.leading) {
+        case (let length?, let leading?):
             let scrollable = chart.chartScrollableAxes(.horizontal).chartXVisibleDomain(length: length)
-            if ChartData<Position>.isNumeric {
-                scrollable.chartScrollPosition(x: Binding(get: { leading }, set: { place in onScroll(place) }))
-            } else {
-                scrollable.chartScrollPosition(x: Binding(get: { key }, set: { key in onScroll(data.offset(of: key)) }))
+            switch (ChartData<Position>.isNumeric, data.position(at: leading)) {
+            case (true, _): scrollable.chartScrollPosition(x: Binding(get: { leading }, set: { place in onScroll(place) }))
+            case (false, let key?): scrollable.chartScrollPosition(x: Binding(get: { key }, set: { key in onScroll(data.offset(of: key)) }))
+            case (false, nil): chart
             }
         default: chart
         }
     }
 
-    private func move(to place: Double?, on data: ChartData<Position>) {
-        let key = place.flatMap(data.position(at:))
-        switch (place, key, key.flatMap(data.offset(of:))) {
-        case (let place?, let key?, let start?) where domains?.held == nil && plot.frames != nil:
-            scrolled = Lead(key: key, rest: place - start)
-            scroll?.commit(key)
-        default: ()
+    private func movement(on data: ChartData<Position>) -> @MainActor (Double?) -> Void {
+        { [weak domains, plot = $plot, scrolled = $scrolled, scroll] place in
+            let key = place.flatMap(data.position(at:))
+            switch (place, key, key.flatMap(data.offset(of:))) {
+            case (let place?, let key?, let start?) where domains?.held == nil && plot.wrappedValue.frames != nil:
+                let rest = place - start
+                switch scrolled.wrappedValue {
+                case (key, rest)?: break
+                default: scrolled.wrappedValue = (key, rest)
+                }
+                scroll?.commit(key)
+            default: ()
+            }
         }
     }
 
-    private func reveal(_ position: Position.PrimitivePlottable?, within bounds: ChartDomains.Bounds) {
-        let data = shown
-        let leading = leading(on: data)
-        let start = position.flatMap(data.offset(of:)).flatMap { place in bounds.length.flatMap { length in place < leading ? place : place > leading + length ? place - length : nil } }
-        move(to: ChartData<Position>.isCategorical ? start?.rounded(.up) : start, on: data)
+    private static func revealing(_ place: Double?, on scale: ChartScale<Double>, within bounds: ChartDomains.Bounds, visible: ClosedRange<Double>?) -> Double? {
+        switch (place, bounds.leading, bounds.length) {
+        case (let place?, let leading?, let length?) where ChartData<Position>.isCategorical:
+            place < leading ? place : place + 1 > leading + length ? min(place, (place + 1 - length).rounded(.up)) : nil
+        case (let place?, let leading?, let length?): scale.leading(for: place, after: leading, length: length, visible: visible, within: bounds.x)
+        default: nil
+        }
     }
 }
 
@@ -360,21 +395,37 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
     private let dimensions: (positions: ChartDimension<Position>, values: ChartDimension<Double>)
     private let style: SeriesPlotStyle
     private let calendar: Calendar
-    private var segments: [Position.PrimitivePlottable: [SeriesMarks<Position>.Mark]] = [:]
-    private var visible: ClosedRange<CGFloat>?
-    private var direction = LayoutDirection.leftToRight
+    public let positions: OrderedSet<Position.PrimitivePlottable>
+    private let segments: [Position.PrimitivePlottable: [SeriesMarks<Position>.Mark]]
+    private let visible: ClosedRange<CGFloat>?
+    private let direction: LayoutDirection
 
-    public init(_ data: ChartData<Position>, positions: ChartDimension<Position>, values: ChartDimension<Double>, style: SeriesPlotStyle = .line(), calendar: Calendar = .autoupdatingCurrent) {
-        (self.data, dimensions, self.style, self.calendar) = (data, (positions, values), style, calendar)
+    public init(
+        _ data: ChartData<Position>, positions: ChartDimension<Position>, values: ChartDimension<Double>, style: SeriesPlotStyle = .line(),
+        positionScale: ChartScale<Position.PrimitivePlottable> = .init(), valueScale: ChartScale<Double> = .init(), positionDomain: ClosedRange<Position.PrimitivePlottable>? = nil,
+        calendar: Calendar = .autoupdatingCurrent
+    ) {
+        let (plotted, axes) = data.projected(for: style, positions: positionScale, values: valueScale, within: positionDomain)
+        let domain = plotted.offsetRange(of: positionDomain, along: style.positionAxis, on: axes.position)
+        self.init(plotted, positions: positions, values: values, style: style, domain: domain == nil ? nil : positionDomain, calendar: calendar)
     }
 
-    init(_ data: ChartData<Position>, text: SeriesText<Position>, style: SeriesPlotStyle, visible: ClosedRange<CGFloat>?, direction: LayoutDirection, rows: SeriesMarks<Position>.Slice) {
-        self.init(data, positions: text.positions, values: text.values, style: style, calendar: text.calendar)
-        (self.visible, self.direction, segments) = (visible, direction, rows.segments)
+    init(
+        _ data: ChartData<Position>, positions: ChartDimension<Position>, values: ChartDimension<Double>, style: SeriesPlotStyle, domain: ClosedRange<Position.PrimitivePlottable>?, calendar: Calendar,
+        visible: ClosedRange<CGFloat>? = nil, direction: LayoutDirection = .leftToRight, rows: SeriesMarks<Position>.Slice? = nil
+    ) {
+        (self.data, dimensions, self.style, self.calendar) = (data, (positions, values), style, calendar)
+        let ordered = style.positionAxis == .vertical ? data.supplied : data.positions
+        self.positions =
+            domain.map { range in
+                let first = ordered.partitioningIndex { $0 >= range.lowerBound }
+                let end = ordered[first...].partitioningIndex { $0 > range.upperBound }
+                return first == ordered.startIndex && end == ordered.endIndex ? ordered : OrderedSet(ordered[first..<end])
+            } ?? ordered
+        (self.visible, self.direction, segments) = (visible, direction, rows?.segments ?? [:])
     }
 
     public var axes: Axis.Set { style.positionAxis == .vertical ? .vertical : .horizontal }
-    public var positions: OrderedSet<Position.PrimitivePlottable> { style.positionAxis == .vertical ? data.supplied : data.positions }
 
     public func position(at point: CGPoint, in proxy: ChartProxy) -> Position.PrimitivePlottable? {
         let axis = style.positionAxis
@@ -391,19 +442,28 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
 
     public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? {
         let axis = style.positionAxis
-        let bars = style.usesNativeStack ? nil : segments[position]
-        let spans = bars?.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { span in visible?.overlaps(span) != false }
-        let mark = data.isBanded(on: axis) ? data.interval(of: position, on: axis, in: proxy) : data.coordinate(of: position, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
-        let edges: [CGFloat] = (spans ?? [mark].compactMap(\.self)).flatMap { span in [span.lowerBound, span.upperBound] }
         let window: ClosedRange<CGFloat> = visible ?? -CGFloat.infinity...CGFloat.infinity
-        return (edges.allSatisfy(\.isFinite) ? edges.extent : nil).flatMap { ends -> CGFloat? in
+        func extent(of key: Position.PrimitivePlottable) -> ClosedRange<CGFloat>? {
+            let bars = style.usesNativeStack ? nil : segments[key]
+            switch bars {
+            case let bars?:
+                let spans = bars.compactMap { bar in data.interval(of: bar, on: axis, direction: direction, in: proxy) }.filter { window.overlaps($0) }
+                return spans.flatMap { [$0.lowerBound, $0.upperBound] }.extent
+            case nil where data.isBanded(on: axis): return data.interval(of: key, on: axis, in: proxy)
+            case nil: return data.coordinate(of: key, in: proxy).flatMap { place in place.isFinite ? place...place : nil }
+            }
+        }
+        return (positions.contains(position) ? extent(of: position) : nil).flatMap { ends in
             let shown = ends.clamped(to: window)
-            return window.overlaps(ends) ? shown.lowerBound / 2 + shown.upperBound / 2 : nil
+            let center = shown.lowerBound / 2 + shown.upperBound / 2
+            return window.overlaps(ends) && center.isFinite ? center : nil
         }
     }
 
+    private func sources(at position: Position.PrimitivePlottable) -> [ChartData<Position>.Reading]? { positions.contains(position) ? data.readings[position] : nil }
+
     public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
-        data.readings[position].map { bucket in
+        sources(at: position).map { bucket in
             let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied)
             let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
             let entries = bucket.map { source in
@@ -418,12 +478,12 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, Sen
         switch style {
         case .bars: []
         case .line, .points:
-            data.readings[position, default: []].compactMap { source in
+            sources(at: position)?.compactMap { source in
                 let item = data.series[source.series]
                 return item.occurrences[source.ordinal].value.flatMap { proxy.position(forY: $0) }.flatMap { coordinate in
                     proxy.foregroundStyle(for: ChartBand(item.id)).map { style in (coordinate: coordinate, style: style) }
                 }
-            }
+            } ?? []
         }
     }
 }

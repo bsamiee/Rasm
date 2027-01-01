@@ -20,38 +20,43 @@ extension PerceptualColor {
         public var parseStrategy: Self { self }
 
         public func format(_ color: PerceptualColor) -> String {
-            let bytes = color.bytes(gamut)
+            let bytes = color.encodedBytes(gamut)
             let showsOpacity =
                 switch opacity {
-                case .automatic: bytes.last != .max
+                case .automatic: bytes[3] != .max
                 case .always: true
                 case .never: false
                 }
-            return prefix + bytes.prefix(showsOpacity ? 4 : 3).hexEncodedString(uppercase: isUppercase)
+            return prefix + bytes.span.extracting(droppingLast: showsOpacity ? 0 : 1).hexEncodedString(uppercase: isUppercase)
         }
 
         public func parse(_ text: String) throws(ColorError) -> PerceptualColor {
-            switch PerceptualColor(text, after: [prefix, "#"], in: gamut) {
+            switch PerceptualColor(text, after: prefix, in: gamut) {
             case let color?: color
             case nil: throw .invalidHex(text)
             }
         }
     }
 
-    public init?(hex: String, gamut: Gamut = .sRGB) { self.init(hex, after: ["#"], in: gamut) }
+    public init?(hex: String, gamut: Gamut = .sRGB) { self.init(hex, after: "#", in: gamut) }
 
-    private init?(_ text: String, after prefixes: [String], in gamut: Gamut) {
+    private init?(_ text: String, after prefix: String, in gamut: Gamut) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = trimmed.dropFirst(prefixes.first { prefix in !prefix.isEmpty && trimmed.hasPrefix(prefix) }?.count ?? 0)
-        let digits: String? =
-            switch body.count {
-            case 3, 4: String(body.flatMap { digit in [digit, digit] })
-            case 6, 8: String(body)
-            default: nil
+        let offset =
+            switch trimmed.first {
+            case _ where !prefix.isEmpty && trimmed.hasPrefix(prefix): prefix.count
+            case "#": 1
+            default: 0
             }
-        let channels = digits.flatMap { digits in try? [UInt8](hexEncoded: digits) }?.map { byte in Double(byte) / Double(UInt8.max) }
-        switch channels {
-        case let channels?: self.init(gamut: gamut, encoded: SIMD3(channels.prefix(3)), alpha: channels.dropFirst(3).first ?? 1)
+        let body = trimmed.dropFirst(offset)
+        let digits: Substring
+        switch body.utf8.count {
+        case 3, 4: digits = Substring(body.lazy.flatMap { repeatElement($0, count: 2) })
+        case 6, 8: digits = body
+        default: return nil
+        }
+        switch try? [UInt8](hexEncoded: digits) {
+        case let bytes?: self.init(gamut: gamut, encodedBytes: SIMD3(bytes.prefix(3)), alpha: bytes.dropFirst(3).first ?? .max)
         case nil: return nil
         }
     }

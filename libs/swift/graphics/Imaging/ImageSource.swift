@@ -46,6 +46,14 @@ public enum ImageSource: Hashable, Sendable {
         case capture(orientation: CGImagePropertyOrientation? = nil, date: Date? = nil)
     }
 
+    public struct Animation: Equatable, Sendable {
+        public let timeline: ImageTimeline
+        public let frameIndices: [Int]
+        public let loopCount: Int?
+
+        public func frameIndex(at time: Duration) -> Int { frameIndices[timeline.index(at: time)] }
+    }
+
     private struct Selection: Sendable {
         var region: CGRect? = nil
         var longestSide: Int? = nil
@@ -66,6 +74,8 @@ public enum ImageSource: Hashable, Sendable {
     case data(Data)
     case movie(URL, at: Duration = .zero)
 
+    public static let readableTypes = Set<UTType>(imageTypes: CGImageSourceCopyTypeIdentifiers())
+
     package var fileVersion: Stat? { url.flatMap { url in [url].withSecurityScope { try? url.status()?.contentVersion } } }
 
     package var url: URL? {
@@ -78,20 +88,33 @@ public enum ImageSource: Hashable, Sendable {
     private var scope: [URL] { [url].compactMap(\.self) }
 
     private var endsWhole: Bool {
-        let length = 1 << 20
-        func isWhole(_ chunks: some Sequence<Data>) -> Bool {
-            chunks.lazy.reductions(JPEGScan()) { scan, bytes in bytes.reduce(into: scan) { scan, byte in scan.read(byte) } }.first(where: \.isFinished)?.isWhole ?? false
-        }
-        switch self {
-        case .data(let data): return isWhole(data.chunks(ofCount: length))
-        case .file(let url), .movie(let url, _):
-            let file = try? FileHandle(forReadingFrom: url)
-            defer { try? file?.close() }
-            return isWhole(AnyIterator { try? file?.read(upToCount: length) })
+        get throws(RenderingError) {
+            var scan = JPEGScan()
+            switch self {
+            case .data(let data): return scan.finished(in: data) && scan.isWhole
+            case .file(let url), .movie(let url, _):
+                let path = try read(FilePath(url))
+                return try RenderingError.bridging(as: RenderingError.interrupted) {
+                    let file = try FileDescriptor.open(path, .readOnly, options: .closeOnExec)
+                    return try file.closeAfter {
+                        let status = try file.stat()
+                        let block = max(1, status.preferredIOBlockSize)
+                        let finished = try stride(from: Int64.zero, to: status.size, by: block).contains { offset in
+                            try RenderingError.checkCancellation()
+                            let length = min(block, Int(status.size - offset))
+                            let bytes = try file.readData(fromAbsoluteOffset: offset, length: length)
+                            try RenderingError.require(bytes.count == length, .unreadable(url))
+                            return scan.finished(in: bytes)
+                        }
+                        return finished && scan.isWhole
+                    }
+                }
+            }
         }
     }
 
-    private func opened() throws(RenderingError) -> CGImageSource {
+    private func opened() throws(RenderingError) -> ImageContainer {
+        try RenderingError.checkCancellation()
         let reading = [kCGImageSourceShouldCache: false] as CFDictionary
         let source: CGImageSource? =
             switch self {
@@ -99,50 +122,103 @@ public enum ImageSource: Hashable, Sendable {
             case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
             case .movie: nil
             }
-        return try read(source.flatMap { source in CGImageSourceGetCount(source) > 0 ? source : nil })
-    }
-
-    private func frame(_ requested: Int?, of source: CGImageSource) throws(RenderingError) -> SourceFrame {
-        let index = requested ?? CGImageSourceGetPrimaryImageIndex(source)
-        try RenderingError.require((0..<CGImageSourceGetCount(source)).contains(index), .parameters)
-        let file = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
-        let images = file?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []
-        let contents = images.enumerated().first { position, image in (image[kCGImagePropertyImageIndex] as? Int ?? position) == index }?.element ?? [:]
-        return SourceFrame(source: source, index: index, properties: try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]), contents: contents)
+        let opened = try read(source)
+        let count = CGImageSourceGetCount(opened)
+        try RenderingError.require(count > 0, .unreadable(url))
+        return ImageContainer(source: opened, count: count)
     }
 
     private func read<Value>(_ value: Value?) throws(RenderingError) -> Value { try RenderingError.require(value, or: .unreadable(url)) }
 
-    private func withFrame<Value>(at index: Int?, _ body: (sending SourceFrame) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        try scope.withSecurityScope { () throws(RenderingError) in try body(frame(index, of: opened())) }
+    private func withFrame<Value>(at index: Int?, drawing: Bool = false, _ body: (sending SourceFrame) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        try scope.withSecurityScope { () throws(RenderingError) in
+            let container = try opened()
+            let position = try container.index(index)
+            let properties = try read(CGImageSourceCopyPropertiesAtIndex(container.source, position, nil) as? [CFString: Any])
+            let entry = ImageContainer.entries(in: container.properties).first { entry in entry.index == position }
+            let document: CGPDFDocument? =
+                switch (drawing, container.type, self) {
+                case (true, .pdf?, .file(let url)): try read(CGPDFDocument(url as CFURL))
+                case (true, .pdf?, .data(let data)): try read(CGDataProvider(data: data as CFData).flatMap { provider in CGPDFDocument(provider) })
+                default: nil
+                }
+            let pdf = try document.map { document throws(RenderingError) in (document, try read(document.page(at: position + 1))) }
+            return try body(SourceFrame(container: container, index: position, properties: properties, contents: entry?.contents ?? [:], pdf: pdf))
+        }
     }
 
     // --- [METADATA]
 
-    public func properties(at index: Int? = nil, assuming zone: TimeZone = .current) throws(RenderingError) -> ImageProperties {
-        try withFrame(at: index) { frame in
-            let exif = frame.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-            let tiff = frame.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-            let taken = exif[kCGImagePropertyExifDateTimeOriginal] as? String
-            let place: TimeZone? = (exif[kCGImagePropertyExifOffsetTimeOriginal] as? String).map(TimeZone.init(exifOffset:)) ?? zone
-            let type = frame.type
-            return ImageProperties(
-                type: type, pixelWidth: frame.width, pixelHeight: frame.height, orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating,
-                hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
-                isComplete: CGImageSourceGetStatusAtIndex(frame.source, frame.index) == .statusComplete && (type != .jpeg || endsWhole),
-                colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String, captured: taken.flatMap { text in place.flatMap { zone in try? Date(text, strategy: .exif(in: zone)) } },
-                camera: (tiff[kCGImagePropertyTIFFModel] ?? tiff[kCGImagePropertyTIFFMake]) as? String, lens: exif[kCGImagePropertyExifLensModel] as? String, auxiliaryKinds: frame.auxiliaryKinds,
-                frameIndex: frame.index, frameCount: CGImageSourceGetCount(frame.source))
+    public func frameCount() throws(RenderingError) -> Int { try scope.withSecurityScope { () throws(RenderingError) in try opened().count } }
+
+    public func animation() throws(RenderingError) -> Animation? {
+        try scope.withSecurityScope { () throws(RenderingError) in
+            let container = try opened()
+            let properties = container.properties as? [CFString: Any] ?? [:]
+            let sequenceKey: CFString = properties[kCGImagePropertyHEICSDictionary] == nil ? kCGImagePropertyAVISDictionary : kCGImagePropertyHEICSDictionary
+            let formats: [(dictionary: CFString, frames: CFString, loop: CFString, unclamped: CFString, delay: CFString)] = [
+                (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFFrameInfoArray, kCGImagePropertyGIFLoopCount, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+                (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGFrameInfoArray, kCGImagePropertyAPNGLoopCount, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+                (sequenceKey, kCGImagePropertyHEICSFrameInfoArray, kCGImagePropertyHEICSLoopCount, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+                (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPFrameInfoArray, kCGImagePropertyWebPLoopCount, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime)
+            ]
+            return try formats.first(where: { keys in properties[keys.dictionary] != nil }).flatMap { keys throws(RenderingError) -> Animation? in
+                let sequence = properties[keys.dictionary] as? [CFString: Any] ?? [:]
+                let frames = sequence[keys.frames] as? [[CFString: Any]] ?? []
+                let listed = frames.count == container.count || !frames.isEmpty && frames.allSatisfy { frame in frame[kCGImagePropertyImageIndex] is Int }
+                let positions = listed ? frames.indices : 0..<container.count
+                let limit = Double(Int64.max) / Double(positions.count)
+                let timed = try positions.map { position throws(RenderingError) -> (index: Int, duration: Duration)? in
+                    try RenderingError.checkCancellation()
+                    let timing = listed ? frames[position] : [:]
+                    let index = try container.index(timing[kCGImagePropertyImageIndex] as? Int ?? position)
+                    func delay() -> Double? {
+                        let details = CGImageSourceCopyPropertiesAtIndex(container.source, index, nil) as? [CFString: Any]
+                        let frame = details?[keys.dictionary] as? [CFString: Any]
+                        return frame?[keys.unclamped] as? Double ?? timing[keys.delay] as? Double ?? frame?[keys.delay] as? Double
+                    }
+                    return try (timing[keys.unclamped] as? Double ?? delay()).flatMap { seconds throws(RenderingError) in
+                        try RenderingError.require((0..<limit).contains(seconds), .unreadable(url))
+                        let duration = Duration.seconds(seconds)
+                        return duration > .zero ? (index, duration) : nil
+                    }
+                }.compacted()
+                var marks = timed.reductions(Duration.zero) { time, frame in time + frame.duration }
+                let end = marks.removeLast()
+                return marks.isEmpty ? nil : Animation(timeline: .frames(at: marks, until: end), frameIndices: timed.map(\.index), loopCount: sequence[keys.loop] as? Int)
+            }
         }
     }
 
-    public func metadata(at index: Int? = nil) throws(RenderingError) -> CGImageMetadata? { try withFrame(at: index) { frame in CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil) } }
+    public func properties(at index: Int? = nil, assuming zone: TimeZone = .current) throws(RenderingError) -> ImageProperties {
+        try withFrame(at: index) { frame throws(RenderingError) in
+            let exif = frame.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+            let tiff = frame.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+            let type = frame.container.type
+            let complete = CGImageSourceGetStatusAtIndex(frame.source, frame.index) == .statusComplete
+            return ImageProperties(
+                type: type, pixelWidth: frame.width, pixelHeight: frame.height, orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating,
+                hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false, isComplete: try complete && type == .jpeg ? endsWhole : complete,
+                colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String, captured: Date(exif: exif, assuming: zone),
+                camera: (tiff[kCGImagePropertyTIFFModel] ?? tiff[kCGImagePropertyTIFFMake]) as? String, lens: exif[kCGImagePropertyExifLensModel] as? String, auxiliaryKinds: frame.auxiliaryKinds,
+                frameIndex: frame.index, frameCount: frame.container.count)
+        }
+    }
+
+    public func metadata(at index: Int? = nil) throws(RenderingError) -> CGImageMetadata? {
+        try scope.withSecurityScope { () throws(RenderingError) in
+            let container = try opened()
+            return try CGImageSourceCopyMetadataAtIndex(container.source, container.index(index), nil)
+        }
+    }
 
     public func auxiliaryImage(_ kind: AuxiliaryImageKind, at index: Int? = nil) throws(RenderingError) -> AuxiliaryImage? {
-        try RenderingError.checkCancellation()
-        let image = try withFrame(at: index) { frame in frame.auxiliaryImage(kind) }
-        try RenderingError.checkCancellation()
-        return image
+        try scope.withSecurityScope { () throws(RenderingError) in
+            let container = try opened()
+            let info = try CGImageSourceCopyAuxiliaryDataInfoAtIndex(container.source, container.index(index), kind.identifier)
+            try RenderingError.checkCancellation()
+            return try info.map { info throws(RenderingError) in try read(AuxiliaryImage(info)) }
+        }
     }
 
     // --- [DECODING]
@@ -165,10 +241,10 @@ public enum ImageSource: Hashable, Sendable {
         case .file, .data:
             let stored = try await stored(index)
             let direct: CGImage? =
-                switch (stored.isDocument, selection.isWhole) {
-                case (true, _): try await page(stored, selection, within: memory).image
-                case (false, true): try await thumbnail(of: stored, longestSide: longestSide, range: range, allowsEmbedded: allowsEmbedded, within: memory)
-                case (false, false): nil
+                switch stored.paper {
+                case let paper?: try await page(stored, paper: paper, selection, within: memory)
+                case nil where selection.isWhole: try await thumbnail(of: stored, longestSide: longestSide, range: range, allowsEmbedded: allowsEmbedded, within: memory)
+                case nil: nil
                 }
             switch direct {
             case let image?: return image
@@ -193,8 +269,12 @@ public enum ImageSource: Hashable, Sendable {
         case .movie(let url, let time): picture = RasterRevision(try await moment(of: url, at: time, selection, within: memory).image)
         case .file, .data:
             let stored = try await stored(index)
-            try RenderingError.require(!stored.isDocument || content == .color, .unsupported, stating: "A page is drawn in color and holds no numbers")
-            picture = try await stored.isDocument ? RasterRevision(page(stored, selection, within: memory).image) : decoded(stored, selection, holds: content, within: memory).picture
+            switch stored.paper {
+            case let paper?:
+                try RenderingError.require(content == .color, .unsupported, stating: "A page is drawn in color and holds no numbers")
+                picture = RasterRevision(try await page(stored, paper: paper, selection, within: memory))
+            case nil: picture = try await decoded(stored, selection, holds: content, within: memory).picture
+            }
         }
         try RenderingError.checkCancellation()
         try RenderingError.require(version == nil || fileVersion == version, .cancelled)
@@ -202,19 +282,7 @@ public enum ImageSource: Hashable, Sendable {
     }
 
     private func stored(_ index: Int?) async throws(RenderingError) -> StoredPicture {
-        try await OperationQueue.reading.run { () throws(RenderingError) in
-            try withFrame(at: index) { frame throws(RenderingError) in
-                var selected = frame
-                let document: CGPDFDocument? =
-                    switch (selected.isDocument, self) {
-                    case (true, .file(let url)): CGPDFDocument(url as CFURL)
-                    case (true, .data(let data)): CGDataProvider(data: data as CFData).flatMap { provider in CGPDFDocument(provider) }
-                    default: nil
-                    }
-                selected.page = document?.page(at: selected.index + 1)
-                return try StoredPicture(selected, at: url)
-            }
-        }
+        try await OperationQueue.reading.run { () throws(RenderingError) in try withFrame(at: index, drawing: true) { frame throws(RenderingError) in try StoredPicture(frame, at: url) } }
     }
 
     private func reading<Value: Sendable>(_ stored: StoredPicture, _ body: @escaping @Sendable (SourceFrame) throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
@@ -280,12 +348,14 @@ public enum ImageSource: Hashable, Sendable {
                 var options = stored.options(decoding, holds: content)
                 options[kCGImageSourceSubsampleFactor] = factor
                 options[kCGImageSourcePrioritizeQuality] = factor == nil
+                options[kCGComputeHDRStats] = content == .color && (decoding?.isExtended ?? stored.layout.isFloating)
                 let image = try read(CGImageSourceCreateImageAtIndex(frame.source, frame.index, options as CFDictionary))
                 let needed = try memory.admit(image)
                 switch needed {
                 case ...share:
                     let tags = output == nil ? CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil).flatMap { metadata in CGImageMetadataCreateXMPData(metadata, nil) as Data? } : nil
-                    let picture = RasterRevision(image, holds: content, orientation: stored.orientation, tags: tags, auxiliaryImages: output == nil ? frame.companions : [:])
+                    let companions = try output == nil ? frame.companions : [:]
+                    let picture = RasterRevision(image, holds: content, orientation: stored.orientation, tags: tags, auxiliaryImages: companions)
                     return ((picture, reservation), needed)
                 default: return (nil, needed)
                 }
@@ -298,13 +368,7 @@ public enum ImageSource: Hashable, Sendable {
         return (picture.bounds == bounds ? picture : picture.spread(over: bounds, keeping: shown), reservation)
     }
 
-    private func page(_ stored: StoredPicture, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
-        let paper = try stored.frame.withLock { frame throws(RenderingError) in
-            let page = try read(frame.page)
-            let box = page.getBoxRect(.cropBox)
-            let size = page.rotationAngle.isMultiple(of: 180) ? box.size : CGSize(width: box.height, height: box.width)
-            return CGRect(origin: .zero, size: size)
-        }
+    private func page(_ stored: StoredPicture, paper: CGRect, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> CGImage {
         let area = paper.selecting(selection.region)
         try RenderingError.require(area.hasFinitePixels, .region)
         let (width, height) = try area.size.scaledPixels(by: selection.longestSide.map { side in CGFloat(side) / max(area.width, area.height) } ?? 1)
@@ -313,9 +377,9 @@ public enum ImageSource: Hashable, Sendable {
             selection.colorSpace.flatMap { space in layout.isFloating ? CGColorSpaceCreateExtendedLinearized(space) : CGColorSpaceCreateCopyWithStandardRange(space) }
             ?? (layout.isFloating || layout.isGray ? nil : CGColorSpace(name: CGColorSpace.sRGB)) ?? layout.colorSpace
         let reservation = try await memory.reserve(memory.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel))
-        let drawn = try await reading(stored) { [self] frame throws(RenderingError) in
+        return try await reading(stored) { [self] frame throws(RenderingError) in
             defer { extendLifetime(reservation) }
-            let page = try read(frame.page)
+            let page = try read(frame.pdf?.page)
             let context = try layout.context(width: width, height: height, in: space)
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -325,7 +389,6 @@ public enum ImageSource: Hashable, Sendable {
             context.drawPDFPage(page)
             return try read(context.makeImage())
         }
-        return (drawn, reservation)
     }
 
     private func moment(of url: URL, at time: Duration, _ selection: Selection, within memory: PixelBudget) async throws(RenderingError) -> (image: CGImage, reservation: Reservation) {
@@ -333,24 +396,37 @@ public enum ImageSource: Hashable, Sendable {
             let asset = AVURLAsset(url: url)
             let range = selection.range
             let (descriptions, natural) = try await RenderingError.bridging(as: RenderingError.interrupted) { try await read(asset.shownVideoTrack()).load(.formatDescriptions, .naturalSize) }
-            let isDeep = descriptions.contains { description in description.extensions[.bitsPerComponent]?.propertyListRepresentation as? Int ?? UInt8.bitWidth > UInt8.bitWidth }
+            let isDeep = descriptions.contains { description in description.videoComponentDepth > UInt8.bitWidth }
             let layout = (isDeep && range != .sdr ? BitmapLayout.rgba16Float : .rgba8).covering(range)
             let sizes = try (descriptions.isEmpty ? [natural] : descriptions.map { description in description.presentationDimensions() }).map { size throws(RenderingError) in
                 let (width, height) = try size.fittedPixels(longestSide: selection.maximumSide ?? .max)
                 return (width: width, height: height, bytesPerPixel: layout.bytesPerPixel)
             }
             let reservation = try await memory.reserve((selection.isWhole ? 1 : 2) * Int128(memory.admit(sizes)))
-            let image = try await RenderingError.bridging(as: RenderingError.interrupted) {
-                let generator = AVAssetImageGenerator(asset: asset)
+            try RenderingError.checkCancellation()
+            let answer = Deferred<CGImage, RenderingError>()
+            let request = Mutex(AVAssetImageGenerator(asset: asset))
+            request.withLock { generator in
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
                 generator.dynamicRangePolicy = range == .sdr ? .forceSDR : .matchSource
                 generator.maximumSize = selection.maximumSide.map { side in CGSize(width: side, height: side) } ?? .zero
-                return try await generator.image(at: CMTime(time)).image
+                generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(time))]) { _, image, _, result, error in
+                    switch (result, image) {
+                    case (.succeeded, let image?): answer.resolve(image)
+                    case (.cancelled, _): answer.resolve(with: .failure(.cancelled))
+                    default: answer.resolve(with: .failure(error.map { cause in RenderingError.interrupted(cause as NSError) } ?? .unreadable(url)))
+                    }
+                }
+            }
+            let outcome = await withTaskCancellationHandler {
+                await answer.wait()
+            } onCancel: {
+                request.withLock { generator in generator.cancelAllCGImageGeneration() }
             }
             try RenderingError.checkCancellation()
-            return (image, reservation)
+            return (try outcome.get(), reservation)
         }
     }
 
@@ -358,59 +434,28 @@ public enum ImageSource: Hashable, Sendable {
 
     @concurrent public func writeOriginal(to url: URL, as type: UTType, frames: Frames = .primary) async throws(RenderingError) {
         try await scope.withSecurityScope { () async throws(RenderingError) in
-            let source = try opened()
-            let count = CGImageSourceGetCount(source)
-            let indices =
-                switch frames {
-                case .primary: try [frame(nil, of: source).index]
-                case .index(let requested): try [frame(requested, of: source).index]
-                case .all: Array(0..<count)
-                }
-            let isCopy = indices.count == count && CGImageSourceGetType(source) as String? == type.identifier
-            let isSequence = indices.count > 1 && [UTType.heif, .heic, .heics].contains(type)
-            let options: CFDictionary? = isSequence ? [kCGImagePropertyPrimaryImage: CGImageSourceGetPrimaryImageIndex(source)] as CFDictionary : nil
-            let shared = indices.count == count ? [CGImageSourceCopyProperties(source, nil)].compactMap(\.self) : []
-            func encode(into destination: CGImageDestination, at _: URL) throws(RenderingError) {
-                let pictures = try indices.map { index throws(RenderingError) in
-                    try RenderingError.checkCancellation()
-                    return (index: index, companions: type.holdsAuxiliaryImages ? try frame(index, of: source).storedCompanions : [:])
-                }
-                shared.forEach { properties in CGImageDestinationSetProperties(destination, properties) }
-                pictures.forEach { index, companions in
-                    CGImageDestinationAddImageFromSource(destination, source, index, [kCGImageDestinationPreserveGainMap: true] as CFDictionary)
-                    companions.forEach { kind, image in CGImageDestinationAddAuxiliaryDataInfo(destination, kind.identifier, image.info) }
-                }
-                try destination.finish()
-            }
-            try await isCopy ? writeFile(at: url, copy) : withImageDestination(to: url, as: type, count: indices.count, options: options, encode)
+            let container = try opened()
+            let indices = try container.indices(frames)
+            try await indices.count == container.count && container.type == type ? writeFile(at: url, copy) : container.write(indices, to: url, as: type)
         }
     }
 
     @concurrent public func rewrite(to url: URL, _ edit: MetadataEdit? = nil, removingLocation: Bool = false) async throws(RenderingError) {
         try await scope.withSecurityScope { () async throws(RenderingError) in
-            let source = try opened()
-            let type = try read(CGImageSourceGetType(source).flatMap { identifier in UTType(identifier as String) })
-            var options: [CFString: Any] = [kCGImageMetadataShouldExcludeGPS: removingLocation]
-            switch edit {
-            case .tags(let metadata, let merging)?:
-                options[kCGImageDestinationMetadata] = metadata
-                options[kCGImageDestinationMergeMetadata] = merging
-            case .capture? where removingLocation:
-                try await writeFile(at: url) { file async throws(RenderingError) in
-                    try await rewrite(to: file, removingLocation: true)
-                    try await Self.file(file).rewrite(to: file, edit)
+            let container = try opened()
+            let type = try read(container.type)
+            try await withImageDestination(to: url, as: type, count: container.count) { destination, file throws(RenderingError) in
+                func intermediate(_ change: MetadataEdit?) throws(RenderingError) -> ImageContainer {
+                    let temporary = file.deletingLastPathComponent().appending(component: UUID().uuidString)
+                    let output = try RenderingError.require(CGImageDestinationCreateWithURL(temporary as CFURL, type.identifier as CFString, container.count, nil), or: .unwritten(nil))
+                    try container.rewrite(to: output, change, removingLocation: change == nil)
+                    return try Self.file(temporary).opened()
                 }
-                return
-            case .capture(let orientation, let date)?:
-                options[kCGImageDestinationOrientation] = orientation?.rawValue
-                options[kCGImageDestinationDateTime] = date
-            case nil: options[kCGImageDestinationMetadata] = removingLocation ? CGImageSourceCopyMetadataAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) : nil
-            }
-            try await withImageDestination(to: url, as: type, count: CGImageSourceGetCount(source)) { destination, _ throws(RenderingError) in
-                var failure: Unmanaged<CFError>?
-                let isWritten = unsafe CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &failure)
-                let cause = unsafe failure?.takeRetainedValue()
-                try RenderingError.require(isWritten, .unwritten(cause.map { error in error as any Error as NSError }))
+                switch edit {
+                case .capture? where removingLocation: try intermediate(nil).rewrite(to: destination, edit, removingLocation: false)
+                case .tags(_, true)? where removingLocation: try intermediate(edit).rewrite(to: destination, nil, removingLocation: true)
+                default: try container.rewrite(to: destination, edit, removingLocation: removingLocation)
+                }
             }
         }
     }
@@ -442,9 +487,15 @@ private struct JPEGScan {
     private var hasLight = false
 
     var isWhole: Bool { position == .ended }
-    var isFinished: Bool { position == .ended || position == .broken }
 
-    mutating func read(_ byte: UInt8) {
+    mutating func finished(in data: Data) -> Bool {
+        data.contains { byte in
+            read(byte)
+            return position == .ended || position == .broken
+        }
+    }
+
+    private mutating func read(_ byte: UInt8) {
         func segment(_ code: UInt8, left: Int) -> Position { left > 0 ? .segment(code, left: left) : code == 0xDA ? .light : .marker }
         let previous = position
         position =
@@ -474,15 +525,19 @@ private final class StoredPicture: Sendable {
     let height: Int
     let orientation: CGImagePropertyOrientation
     let layout: BitmapLayout
-    let isDocument: Bool
+    let paper: CGRect?
     let hasGainMap: Bool
     let companionBytes: Int
     let thumbnails: [SIMD2<Int>]
 
     init(_ selected: sending SourceFrame, at url: URL?) throws(RenderingError) {
-        (orientation, isDocument) = (selected.orientation, selected.isDocument)
+        orientation = selected.orientation
+        paper = selected.pdf.map { _, page in
+            let box = page.getBoxRect(.cropBox)
+            return CGRect(origin: .zero, size: page.rotationAngle.isMultiple(of: 180) ? box.size : CGSize(width: box.height, height: box.width))
+        }
         (width, height) = (selected.width, selected.height)
-        try RenderingError.require(isDocument || (width > 0 && height > 0), .unreadable(url))
+        try RenderingError.require(paper != nil || (width > 0 && height > 0), .unreadable(url))
         let gray = selected.properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String
         layout = BitmapLayout(.init(bits: selected.bits, isFloating: selected.isFloating), isGray: gray)
         hasGainMap = !selected.auxiliaryKinds.isDisjoint(with: AuxiliaryImageKind.gainMaps)
@@ -513,41 +568,129 @@ private final class StoredPicture: Sendable {
     }
 }
 
-private struct SourceFrame {
+private struct ImageContainer {
     let source: CGImageSource
+    let count: Int
+    var type: UTType? { (CGImageSourceGetType(source) as String?).flatMap { identifier in UTType(identifier: identifier, allowUndeclared: true) } }
+    var properties: CFDictionary? { CGImageSourceCopyProperties(source, nil) }
+
+    func index(_ requested: Int?) throws(RenderingError) -> Int {
+        let index = requested ?? CGImageSourceGetPrimaryImageIndex(source)
+        try RenderingError.require((0..<count).contains(index), .parameters)
+        return index
+    }
+
+    func indices(_ frames: ImageSource.Frames) throws(RenderingError) -> Range<Int> {
+        let position: Int
+        switch frames {
+        case .all: return 0..<count
+        case .primary: position = try index(nil)
+        case .index(let requested): position = try index(requested)
+        }
+        return position..<(position + 1)
+    }
+
+    func auxiliaryData(_ kind: AuxiliaryImageKind, at index: Int) throws(RenderingError) -> CFDictionary {
+        try RenderingError.checkCancellation()
+        return try RenderingError.require(CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind.identifier), or: .unreadable(nil, as: kind.identifier as String))
+    }
+
+    static func entries(in properties: CFDictionary?) -> some Sequence<(index: Int, contents: [CFString: Any])> {
+        let file = (properties as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
+        let images = file?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []
+        return images.enumerated().lazy.map { position, image in (index: image[kCGImagePropertyImageIndex] as? Int ?? position, contents: image) }
+    }
+
+    func write(_ indices: Range<Int>, to url: URL, as type: UTType) async throws(RenderingError) {
+        let sequence = indices.count > 1 && type.isHEIF
+        let options: CFDictionary? = sequence ? [kCGImagePropertyPrimaryImage: CGImageSourceGetPrimaryImageIndex(source)] as CFDictionary : nil
+        try await withImageDestination(to: url, as: type, count: indices.count, options: options) { destination, _ throws(RenderingError) in
+            let whole = indices.count == count
+            let paired = type.holdsAuxiliaryImages
+            let directory = whole || paired ? properties : nil
+            let companions = paired ? Self.companions(in: directory, at: indices) : [:]
+            let preserve = [kCGImageDestinationPreserveGainMap: true] as CFDictionary
+            switch directory {
+            case let directory? where whole: CGImageDestinationSetProperties(destination, directory)
+            default: break
+            }
+            try indices.forEach { index throws(RenderingError) in
+                try RenderingError.checkCancellation()
+                defer { CGImageSourceRemoveCacheAtIndex(source, index) }
+                CGImageDestinationAddImageFromSource(destination, source, index, preserve)
+                try companions[index]?.forEach { kind throws(RenderingError) in try CGImageDestinationAddAuxiliaryDataInfo(destination, kind.identifier, auxiliaryData(kind, at: index)) }
+            }
+            try RenderingError.checkCancellation()
+            try destination.finish()
+        }
+    }
+
+    func rewrite(to destination: CGImageDestination, _ edit: ImageSource.MetadataEdit?, removingLocation: Bool) throws(RenderingError) {
+        var options: [CFString: Any] = removingLocation ? [kCGImageMetadataShouldExcludeGPS: true] : [:]
+        switch edit {
+        case .tags(let metadata, let merging)?:
+            options[kCGImageDestinationMetadata] = try removingLocation ? metadata.withoutLocation : metadata
+            options[kCGImageDestinationMergeMetadata] = merging
+        case .capture(let orientation, let date)?:
+            options[kCGImageDestinationOrientation] = orientation?.rawValue
+            options[kCGImageDestinationDateTime] = date
+        case nil where removingLocation: options[kCGImageDestinationMetadata] = try CGImageSourceCopyMetadataAtIndex(source, index(nil), nil)?.withoutLocation
+        case nil: break
+        }
+        var failure: Unmanaged<CFError>?
+        let written = unsafe CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &failure)
+        let cause = unsafe failure?.takeRetainedValue()
+        try RenderingError.require(written, .unwritten(cause.map { error in error as any Error as NSError }))
+    }
+
+    private static func companions(in properties: CFDictionary?, at indices: Range<Int>) -> [Int: Set<AuxiliaryImageKind>] {
+        let selected = entries(in: properties).lazy.filter { entry in indices.contains(entry.index) }
+        let pairs = selected.compactMap { entry -> (Int, Set<AuxiliaryImageKind>)? in
+            let kinds = AuxiliaryImageKind.listed(in: entry.contents).subtracting(AuxiliaryImageKind.gainMaps)
+            return kinds.isEmpty ? nil : (entry.index, kinds)
+        }
+        return Dictionary(pairs, uniquingKeysWith: { first, next in first.union(next) })
+    }
+}
+
+private struct SourceFrame {
+    let container: ImageContainer
     let index: Int
     let properties: [CFString: Any]
     let contents: [CFString: Any]
-    var page: CGPDFPage? = nil
+    let pdf: (document: CGPDFDocument, page: CGPDFPage)?
 
-    var type: UTType? { (CGImageSourceGetType(source) as String?).flatMap { identifier in UTType(identifier) } }
-    var isDocument: Bool { type == .pdf }
+    var source: CGImageSource { container.source }
     var width: Int { properties[kCGImagePropertyPixelWidth] as? Int ?? 0 }
     var height: Int { properties[kCGImagePropertyPixelHeight] as? Int ?? 0 }
     var orientation: CGImagePropertyOrientation { (properties[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up }
     var bits: Int { max(1, properties[kCGImagePropertyDepth] as? Int ?? UInt8.bitWidth) }
     var isFloating: Bool { properties[kCGImagePropertyIsFloat] as? Bool ?? false }
-    var thumbnails: [SIMD2<Int>] { sizes(of: kCGImagePropertyThumbnailImages) }
+    var thumbnails: [SIMD2<Int>] {
+        (contents[kCGImagePropertyThumbnailImages] as? [[CFString: Any]] ?? []).map { entry in SIMD2(entry[kCGImagePropertyWidth] as? Int ?? 0, entry[kCGImagePropertyHeight] as? Int ?? 0) }
+    }
     var companionBytes: Int {
-        let pixels = sizes(of: kCGImagePropertyAuxiliaryData).lazy.map { size in Int128(max(0, size.x)) * Int128(max(0, size.y)) }
-        return Int(clamping: pixels.reduce(0) { total, area in total + Int128(Int(clamping: area)) } * Int128(MemoryLayout<Float>.stride))
-    }
-
-    var auxiliaryKinds: Set<AuxiliaryImageKind> {
         let listed = contents[kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []
-        return Set(listed.lazy.compactMap { entry in entry[kCGImagePropertyAuxiliaryDataType] as? String }.map { kind in AuxiliaryImageKind(kind as CFString) })
+        return Int(
+            clamping: listed.reduce(Int128.zero) { total, entry in
+                let width = Int128(max(0, entry[kCGImagePropertyWidth] as? Int ?? 0))
+                let height = Int128(max(0, entry[kCGImagePropertyHeight] as? Int ?? 0))
+                let pitch = Int128(entry[kCGImagePropertyBytesPerRow] as? Int ?? 0)
+                let row = min(Int128(Int.max), pitch > 0 ? pitch : width * Int128(MemoryLayout<Float>.stride))
+                return min(Int128(Int.max), total + row * height)
+            })
     }
 
-    var storedCompanions: [AuxiliaryImageKind: AuxiliaryImage] {
-        Dictionary(uniqueKeysWithValues: auxiliaryKinds.subtracting(AuxiliaryImageKind.gainMaps).compactMap { kind in auxiliaryImage(kind).map { image in (kind, image) } })
-    }
+    var auxiliaryKinds: Set<AuxiliaryImageKind> { AuxiliaryImageKind.listed(in: contents) }
 
-    var companions: [AuxiliaryImageKind: AuxiliaryImage] { storedCompanions.compactMapKeyedValues { kind, image in image.turned(by: orientation, as: kind) } }
-
-    func auxiliaryImage(_ kind: AuxiliaryImageKind) -> AuxiliaryImage? { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind.identifier).flatMap { info in AuxiliaryImage(info) } }
-
-    private func sizes(of list: CFString) -> [SIMD2<Int>] {
-        (contents[list] as? [[CFString: Any]] ?? []).map { entry in SIMD2(entry[kCGImagePropertyWidth] as? Int ?? 0, entry[kCGImagePropertyHeight] as? Int ?? 0) }
+    var companions: [AuxiliaryImageKind: AuxiliaryImage] {
+        get throws(RenderingError) {
+            try Dictionary(
+                uniqueKeysWithValues: auxiliaryKinds.subtracting(AuxiliaryImageKind.gainMaps).map { kind throws(RenderingError) in
+                    let info = try container.auxiliaryData(kind, at: index)
+                    return (kind, try AuxiliaryImage(info, turnedBy: orientation, as: kind))
+                })
+        }
     }
 }
 
@@ -556,7 +699,6 @@ private struct SourceFrame {
 extension OperationQueue {
     static let reading = {
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
         queue.qualityOfService = .userInitiated
         return queue
     }()
@@ -565,19 +707,20 @@ extension OperationQueue {
         try RenderingError.checkCancellation()
         let answer = Deferred<Value, RenderingError>()
         let operation = BlockOperation { answer.resolve(with: Result(catching: work)) }
-        addOperation(operation)
-        let outcome = await withTaskCancellationHandler {
-            await answer.outcome()
+        return try await withTaskCancellationHandler { () async throws(RenderingError) in
+            addOperation(operation)
+            return try await answer.value()
         } onCancel: {
             operation.cancel()
         }
-        return try (outcome ?? .failure(.cancelled)).get()
     }
 }
 
 extension TimeZone {
+    private nonisolated(unsafe) static let exifOffset = /([+\-])([0-9]{2}):([0-5][0-9])/
+
     fileprivate init?(exifOffset text: String) {
-        let parts = text.wholeMatch(of: /([+\-])(\d\d):([0-5]\d)/)
+        let parts = unsafe text.wholeMatch(of: Self.exifOffset)
         let minutes = parts.flatMap { parts in Int(parts.2).flatMap { hours in Int(parts.3).map { minutes in (parts.1 == "-" ? -1 : 1) * (hours * 60 + minutes) } } }
         switch minutes.flatMap({ minutes in TimeZone(secondsFromGMT: minutes * 60) }) {
         case let zone?: self = zone
@@ -586,10 +729,19 @@ extension TimeZone {
     }
 }
 
-extension ParseStrategy where Self == Date.ParseStrategy {
-    fileprivate static func exif(in zone: TimeZone) -> Self {
-        Self(
-            format: "\(year: .defaultDigits):\(month: .twoDigits):\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            locale: Locale(identifier: "en_US_POSIX"), timeZone: zone)
+extension Date {
+    fileprivate init?(exif: [CFString: Any], assuming zone: TimeZone) {
+        let place: TimeZone? = (exif[kCGImagePropertyExifOffsetTimeOriginal] as? String).map(TimeZone.init(exifOffset:)) ?? zone
+        switch (exif[kCGImagePropertyExifDateTimeOriginal] as? String, place) {
+        case (let text?, let place?):
+            let strategy = Date.ParseStrategy(
+                format:
+                    "\(year: .defaultDigits):\(month: .twoDigits):\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+                locale: Locale(identifier: "en_US_POSIX"), timeZone: place, isLenient: false)
+            let digits = (exif[kCGImagePropertyExifSubsecTimeOriginal] as? String)?.trimmingCharacters(in: .whitespaces)
+            let fraction = digits.flatMap { digits in digits.utf8.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) } ? TimeInterval("0.\(digits)") : nil }
+            do { self = try Date(text, strategy: strategy).addingTimeInterval(fraction ?? 0) } catch { return nil }
+        default: return nil
+        }
     }
 }

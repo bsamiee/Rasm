@@ -1,5 +1,7 @@
 internal import Algorithms
 public import Color
+internal import Concurrency
+internal import Encoding
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -42,13 +44,16 @@ internal import simd
         public let place: SIMD2<Float>
         public let spread: SIMD2<Float>
         public let peak: SIMD2<Float>
+        public let peakValue: Float
+        public let peakWeight: Float
 
         fileprivate init(_ columns: ArraySlice<SIMD4<Float>>) {
             func column(_ column: imaging_measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
             (mean, deviation, least, greatest) = (column(.mean), column(.deviation), column(.least), column(.greatest))
             let amount = column(.amount)
             (weight, count, share, coverage) = (amount.x, amount.y, amount.z, amount.w)
-            (place, spread, peak) = (column(.place).lowHalf, column(.place).highHalf, column(.peak).lowHalf)
+            let (location, maximum) = (column(.place), column(.peak))
+            (place, spread, peak, peakValue, peakWeight) = (location.lowHalf, location.highHalf, maximum.lowHalf, maximum.z, maximum.w)
         }
     }
 
@@ -61,42 +66,29 @@ internal import simd
         public let tones: [SIMD4<Float>]
         public let patches: [SIMD4<Float>]
 
-        fileprivate init(_ held: Held, to asked: PictureMeasurement) throws(RenderingError) {
-            let texels = try held.tables.mapValues { table throws(RenderingError) in try table.rgba32FloatTexels() }
-            func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
-            func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
-            let colors = table(.palette)
-            let half = colors.count / 2
-            (readings, followed, ranks, tones, patches) = (rows(.readings), rows(.followed), table(.ranks), table(.tones), table(.patches))
-            palette = zip(colors.prefix(half), colors.dropFirst(half)).filter { color, _ in color.w > 0 }.map { color, place in
-                (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
+        fileprivate init(_ held: Held, bins: [Range<Int>]) throws(RenderingError) {
+            func table(_ role: imaging_measurement_role) throws(RenderingError) -> [SIMD4<Float>] { try held.tables[role]?.rgba32FloatTexels() ?? [] }
+            func rows(_ role: imaging_measurement_role) throws(RenderingError) -> [Reading] { try table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
+            (readings, followed, ranks, tones, patches) = try (rows(.readings), rows(.followed), table(.ranks), table(.tones), table(.patches))
+            let colors = try table(.palette)
+            let columns = held.tables[.palette]?.width ?? 0
+            palette = zip(colors.prefix(columns), colors.dropFirst(columns)).compactMap { color, place in
+                color.w > 0 ? (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: place.lowHalf) : nil
             }
-            let offsets = asked.scopes.reductions(0) { start, scope in start + scope.bins }
-            tallies = try unsafe held.tallies?.withRows(of: UInt32.self) { counts in offsets.adjacentPairs().map { start, end -> [UInt32] in (start..<end).map { index in counts[index] } } } ?? []
+            tallies =
+                switch held.tallies {
+                case .bytes(let bytes, _, _)?: bins.map { range in range.map { index in bytes.span.bytes.load(fromByteOffset: index * MemoryLayout<UInt32>.stride, as: UInt32.self) } }
+                case .buffer(let buffer, _, _, _, _)?:
+                    try unsafe buffer.withRows(of: UInt32.self) { counts in bins.map { range in counts.extracting(range).withUnsafeBufferPointer { rows in unsafe Array(rows) } } }
+                default: []
+                }
         }
     }
 
     fileprivate struct Held {
         let tables: [imaging_measurement_role: any MTLTexture]
-        let tallies: (any MTLBuffer)?
-
-        init(_ asked: PictureMeasurement, on device: any MTLDevice) throws(RenderingError) {
-            let count = try asked.tallyCount(on: device)
-            let rows = SIMD2(Int(imaging_measured_columns), asked.rows.count)
-            let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
-                .readings: rows, .followed: asked.followed.map { _ in rows }, .ranks: asked.ranks.map { ranks in SIMD2(ranks.shares.count, 1) },
-                .palette: asked.palette.map { palette in SIMD2(Int(palette.count), 2) }, .tones: asked.tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) },
-                .patches: asked.patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
-            ]
-            tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in try device.texture(width: size.x, height: size.y, storage: .shared) }
-            tallies = count == 0 ? nil : try device.buffer(of: UInt32.self, count: count, options: .storageModeShared)
-        }
-
-        var resources: [imaging_measurement_role: Pass.Plan.Resource] {
-            var resources = tables.mapValues { table in Pass.Plan.Resource.texture(table) }
-            resources[.tallies] = tallies.map { counts in .buffer(counts) }
-            return resources
-        }
+        let tallies: Pass.Plan.Resource?
+        let passes: [Pass]
     }
 
     public var rows: [imaging_measured]
@@ -116,17 +108,16 @@ internal import simd
         of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], writing: [imaging_measurement_role: Pass.Plan.Resource] = [:],
         making: Set<imaging_measurement_role> = [], stream: Pass.Plan.Stream? = nil
     ) throws(RenderingError) -> Pass.Plan {
-        let bytes = try tallyCount(on: picture.device) * MemoryLayout<UInt32>.stride
-        let counts = [reading[.tallies], writing[.tallies].flatMap { counts in counts.buffer == nil ? nil : counts }].compactMap(\.self)
-        let available =
-            try counts.map { resource throws(RenderingError) -> Int in
-                switch resource {
-                case .buffer(let buffer, let offset, let length, _, _): offset < 0 ? 0 : max(0, min(length ?? .max, buffer.length - offset))
-                case .bytes(let bytes, _, _): bytes.count
-                case .texture, .destination, .expected: throw .unmet(.requiredInput)
-                }
-            }.min() ?? bytes
-        try RenderingError.require(available >= bytes, .capacity(bytes, limit: available))
+        let count = try tallyCount(on: picture.device)
+        try Self.requireTallies(reading[.tallies], count: count, on: picture.device)
+        try Self.requireTallies(writing[.tallies], count: count, on: picture.device)
+        return measured(of: picture, reading: reading, writing: writing, making: making, stream: stream)
+    }
+
+    private func measured(
+        of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource], writing: [imaging_measurement_role: Pass.Plan.Resource], making: Set<imaging_measurement_role>,
+        stream: Pass.Plan.Stream?
+    ) -> Pass.Plan {
         let read = reading.merging([.picture: .texture(picture)]) { _, scene in scene }
         return unsafe Pass.Plan(imaging_measurement_plan, size: picture.extent, reading: read, writing: writing, making: making, stream: stream, library: .imaging) { arena in
             let ranked = unsafe ranks.map { ranks in unsafe imaging_ranks(shares: arena.copy(ranks.shares), count: ranks.shares.count, order: ranks.order, lanes: ranks.takesLanes ? 1 : 0) }
@@ -147,22 +138,58 @@ internal import simd
     public func answers(
         of frames: [(picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource])], following stream: Pass.Plan.Stream? = nil, using renderer: Renderer
     ) async throws(RenderingError) -> [Answers] {
+        try RenderingError.checkCancellation()
         var asking = self
         asking.isSingleColumn = false
-        let held = try frames.map { _ throws(RenderingError) in try Held(asking, on: renderer.device) }
-        let passes = try zip(frames, held).map { frame, result throws(RenderingError) -> [Pass] in
-            let pass = Pass.plan(try asking.plan(of: frame.picture, reading: frame.reading, writing: result.resources, stream: stream))
-            switch (frame.reading[.tallies], result.tallies) {
-            case (.buffer(let buffer, let offset, _, _, _)?, let target?): return [pass, .copy(from: buffer, to: target, size: target.length, sourceOffset: offset)]
-            case (.bytes(let source, _, _)?, let target?):
-                let bytes = unsafe UnsafeMutableRawBufferPointer(start: target.contents(), count: target.length)
-                unsafe bytes.copyBytes(from: source.prefix(target.length))
-                return [pass]
-            default: return [pass]
+        let device = renderer.device
+        let table = SIMD2(Int(imaging_measured_columns), rows.count)
+        let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
+            .readings: table, .followed: followed.map { _ in table }, .ranks: ranks.map { SIMD2($0.shares.count, 1) }, .palette: palette.map { SIMD2(Int($0.count), 2) },
+            .tones: tiles.map { SIMD2(Int($0.columns), Int($0.rows)) }, .patches: patches.map { SIMD2(Int($0.columns), Int($0.rows)) }
+        ]
+        let requested = sizes.compactMapValues(\.self)
+        let count = try asking.tallyCount(on: device)
+        let longest = requested.values.lazy.map { $0.max() }.max() ?? 0
+        try RenderingError.require(longest <= device.maximumTexture2DExtent, .capacity(longest, limit: device.maximumTexture2DExtent))
+        try frames.forEach { frame throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            try RenderingError.require(frame.picture.device === device, .sameDevice)
+            try RenderingError.requireCompatible(frame.reading.values.compactMap(\.texture), frame.picture)
+            try Self.requireTallies(frame.reading[.tallies], count: count, on: device, forReadback: true)
+            try frame.reading.lazy.filter { requested[$0.key] != nil }.forEach { role, resource throws(RenderingError) in
+                try RenderingError.require([imaging_measurement_role.readings, .ranks, .palette].contains(role), .parameters)
+                let source = try RenderingError.require(resource.texture, or: .unmet(.requiredInput))
+                try RenderingError.require(source.extent == requested[role], .matchingExtent)
+                try RenderingError.require(source.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
             }
         }
-        _ = try await renderer.run(Array(passes.joined()))
-        return try held.map { held throws(RenderingError) in try Answers(held, to: asking) }
+        let held = try frames.map { frame throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            let tables = try requested.mapValues { size throws(RenderingError) in try device.texture(width: size.x, height: size.y, storage: .shared) }
+            let supplied = frame.reading[.tallies]
+            let tallies: Pass.Plan.Resource? =
+                switch supplied {
+                case _ where count == 0: nil
+                case .bytes?: supplied
+                default: .buffer(try device.buffer(of: UInt32.self, count: count, options: .storageModeShared))
+                }
+            var outputs = tables.filter { role, _ in frame.reading[role] == nil }.resources
+            outputs[.tallies] = supplied == nil ? tallies : nil
+            let measured: [Pass] = outputs.isEmpty ? [] : [.plan(asking.measured(of: frame.picture, reading: frame.reading, writing: outputs, making: [], stream: stream))]
+            let copies = tables.compactMap { role, table in frame.reading[role]?.texture.map { texture in Pass.copy(from: texture, to: table) } }
+            let counts: [Pass] =
+                switch (supplied, tallies?.buffer) {
+                case (.buffer(let buffer, let offset, _, _, _)?, let target?): [.copy(from: buffer, to: target, size: target.length, sourceOffset: offset)]
+                default: []
+                }
+            return Held(tables: tables, tallies: tallies, passes: measured + copies + counts)
+        }
+        _ = try await renderer.run(held.flatMap(\.passes))
+        let bins = scopes.reductions(0) { start, scope in start + scope.bins }.adjacentPairs().map { start, end in start..<end }
+        return try held.map { result throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            return try Answers(result, bins: bins)
+        }
     }
 
     public static func digest(of picture: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
@@ -175,12 +202,20 @@ internal import simd
     private func tallyCount(on device: any MTLDevice) throws(RenderingError) -> Int {
         let mostRows = Int(imaging_measurement_row_limit)
         try RenderingError.require((1...mostRows).contains(rows.count), .capacity(rows.count, limit: mostRows))
-        try RenderingError.require(ranks.map { ranks in (1...Int(imaging_ranks_limit)).contains(ranks.shares.count) } ?? true, .capacity(ranks?.shares.count ?? 0, limit: Int(imaging_ranks_limit)))
+        let shares = ranks?.shares ?? []
+        let limit = Int(imaging_ranks_limit)
+        try RenderingError.require(ranks == nil || (1...limit).contains(shares.count), .capacity(shares.count, limit: limit))
+        try RenderingError.require(shares.allSatisfy { (0...1).contains($0) }, .parameters)
+        try RenderingError.require(none: palette?.refusals ?? [])
+        try RenderingError.require(none: tiles?.refusals ?? [])
+        try RenderingError.require(none: patches?.refusals ?? [])
+        try RenderingError.require(tiles.map { $0.low <= $0.high } ?? true, .parameters)
         try RenderingError.require(scopes.count <= Int(imaging_scope_limit), .capacity(scopes.count, limit: Int(imaging_scope_limit)))
         let (sides, marks) = (1...imaging_scope_most_bins, scopes.lazy.map(\.marks.count).max() ?? 0)
         let isStated = scopes.allSatisfy { scope in
             let held = scope.drawing.scope
-            return sides.contains(held.columns) && sides.contains(held.rows) && (1...imaging_scope_planes).contains(held.planes) && scope.size.min() >= 0 && scope.size.max() <= Int(UInt32.max)
+            return sides.contains(held.columns) && sides.contains(held.rows) && (1...imaging_scope_planes).contains(held.planes)
+                && (scope.size == .zero || (scope.size.min() > 0 && scope.size.max() <= device.maximumTexture2DExtent))
         }
         try RenderingError.require(isStated, .parameters)
         try RenderingError.require(marks <= Int(imaging_scope_most_marks), .capacity(marks, limit: Int(imaging_scope_most_marks)))
@@ -188,6 +223,21 @@ internal import simd
         let bytes = count * MemoryLayout<UInt32>.stride
         try RenderingError.require(bytes <= device.maxBufferLength, .capacity(bytes, limit: device.maxBufferLength))
         return count
+    }
+
+    private static func requireTallies(_ held: Pass.Plan.Resource?, count: Int, on device: any MTLDevice, forReadback: Bool = false) throws(RenderingError) {
+        let needed = count * MemoryLayout<UInt32>.stride
+        let available: Int
+        switch held {
+        case nil: return
+        case .expected where !forReadback: return
+        case .buffer(let buffer, let offset, let length, _, _):
+            try RenderingError.require(buffer.device === device, .sameDevice)
+            available = try buffer.region(offset: offset, length: length).count
+        case .bytes(let bytes, _, _): available = bytes.count
+        default: throw .unmet(.requiredInput)
+        }
+        try RenderingError.require(needed <= available, .capacity(needed, limit: available))
     }
 }
 

@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
@@ -30,13 +31,11 @@ public import ShadingLayout
     public var exposure: Float = 20
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
-    public var authoredColors: [EffectColor] { pictures.authoredColors + scene.authoredColors }
+    public var drivers: EffectDriver { [pictures.drivers, scene.depth?.drivers ?? [], isMoving ? .clock : []] }
+    public var authoredColors: [EffectColor] { pictures.authoredColors + (scene.depth?.authoredColors ?? []) }
 
-    var readsContent: Bool { pictures.readsContent }
-
-    private var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
-    private var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
+    var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
+    var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
     private var excess: RenderingError.Refusal? { .count(way.count, within: (current == nil ? 2 : 0)...Int(field_tree_leaf_limit) / 2, at: "way", of: "waypoints") }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
@@ -47,15 +46,15 @@ public import ShadingLayout
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_aurora_role] = scene.depth == nil ? [.scene] : [.scene, .depth]
         let view = try scene.views(of: frame.pixels, in: frame).seen
-        let isBounded = !scene.readsContent && !readsContent
+        let isBounded = scene.depth?.source != .content && !pictures.readsContent
         return try isBounded ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given)) { _, _ in .expected }.reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Aurora", into: &graph) { light, target, graph throws(RenderingError) in
-            let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-            let given: [effect_aurora_role: Pass.Plan.Resource?] = .pictures([.scene: light, .depth: seen.depth])
-            let view = try scene.views(of: SIMD2(target.width, target.height), in: frame).seen
+            let depth = try graph.texture(laying: scene.depth?.holding(.data), over: textures, in: frame)
+            let given: [effect_aurora_role: Pass.Plan.Resource?] = .pictures([.scene: light, .depth: depth])
+            let view = try scene.views(of: target.extent, in: frame).seen
             let plan = try plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
                 .texture(try graph.opened(picture, over: textures, in: frame))
             }
@@ -70,27 +69,22 @@ public import ShadingLayout
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: excess)
         try RenderingError.require(none: unsafe effect_aurora.refusals(of: Double(samples), at: \.samples) + effect_aurora.refusals(of: Double(resolution), at: \.resolution))
-        let device = writing.values.lazy.compactMap(\.texture).first?.device
+        let device = writing.device(reading: given)
         let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
         let own = try stated.mapValues { picture throws(RenderingError) in try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) } }
         let reading = own.merging(given) { own, given in given ?? own }
         return unsafe Pass.Plan(effect_aurora_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary) { [self] arena in
-            var aurora = unsafe record(seen: view, at: time, encoding: encoding).held
-            unsafe aurora.way = arena.buffer(way.lazy.map(\.held))
-            return unsafe aurora
+            unsafe record(seen: view, at: time, encoding: encoding, in: arena).held
         }
     }
 
-    @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
-        var aurora = unsafe effect_aurora()
-        unsafe (aurora.way_count, aurora.curtains) = (UInt32(clamping: way.count), form)
-        unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
-        unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
-        unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
-        unsafe aurora.area = current.map { current in SIMD4(Float(current.ground.midX), Float(current.ground.midY), Float(current.ground.width / 2), Float(current.ground.height / 2)) } ?? .zero
-        unsafe (aurora.exposure, aurora.samples, aurora.resolution) = (exposure, UInt32(clamping: samples), UInt32(clamping: resolution))
-        unsafe (aurora.view, aurora.source, aurora.destination) = (view, encoding, encoding)
-        return unsafe aurora
+    @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding, in arena: RecordArena? = nil) -> effect_aurora {
+        let ground = current?.ground ?? .zero
+        let area = SIMD4<Double>(ground.midX, ground.midY, ground.width / 2, ground.height / 2)
+        return unsafe effect_aurora(
+            way: arena?.buffer(way.lazy.map(\.held)), way_count: UInt32(clamping: way.count), curtains: form, green: packed_float3(green), red: packed_float3(red), nitrogen: packed_float3(nitrogen),
+            seconds: time, seed: .init(seed: seed, stream: "sky"), axis: packed_float3(axis), area: SIMD4<Float>(area), radius: radius, exposure: exposure, samples: UInt32(clamping: samples),
+            resolution: UInt32(clamping: resolution), view: view, source: encoding, destination: encoding)
     }
 }
 
@@ -98,9 +92,9 @@ public import ShadingLayout
 
 extension [field_waypoint] {
     public static func curtains(through strokes: [SIMD2<Float>]...) -> Self {
-        strokes.reduce(into: []) { way, stroke in
-            let first = way.count
-            way += stroke.enumerated().map { index, place in
+        let offsets = strokes.lazy.reductions(0) { first, stroke in first + stroke.count }
+        return zip(strokes, offsets).flatMap { stroke, first in
+            stroke.enumerated().map { index, place in
                 field_waypoint(
                     position: packed_float3(x: place.x, y: 0, z: place.y), width: 0, facing: packed_float3(x: 0, y: 1, z: 0), pressure: 1, from: index == 0 ? field_none : UInt32(first + index - 1),
                     smoothness: 1)

@@ -10,41 +10,48 @@ internal import AppKit
         let claim: (phase: GlobalHotKey.Phase, shortcut: SystemShortcut)?
     }
 
+    @MainActor private final class Monitors {
+        var stop: (@MainActor () -> Void)?
+
+        isolated deinit { stop?() }
+    }
+
     private(set) var isListening = false
 
     private let operations: HotKeyDispatcher.Operations
     private let accepts: @MainActor (SystemShortcut) -> Bool
-    private let send: @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void
+    private let send: @MainActor (SystemShortcut?, (GlobalHotKey.Phase, SystemShortcut)?) -> Void
     private var keys = PhysicalKeys()
     private var pending: Observation?
-    private var claims: [CGKeyCode: SystemShortcut] = [:] { didSet { track(isListening) } }
-    private var stop: (@MainActor () -> Void)?
+    private var claims: [CGKeyCode: SystemShortcut] = [:]
+    private var monitors: Monitors?
 
-    init(operations: HotKeyDispatcher.Operations, accepts: @escaping @MainActor (SystemShortcut) -> Bool, send: @escaping @MainActor (GlobalHotKey.Phase, SystemShortcut) -> Void) {
+    init(operations: HotKeyDispatcher.Operations, accepts: @escaping @MainActor (SystemShortcut) -> Bool, send: @escaping @MainActor (SystemShortcut?, (GlobalHotKey.Phase, SystemShortcut)?) -> Void) {
         (self.operations, self.accepts, self.send) = (operations, accepts, send)
     }
-
-    isolated deinit { stop?() }
 
     // --- [MONITORS]
 
     func track(_ active: Bool) {
-        switch (stop, active || !claims.isEmpty) {
+        switch (monitors, active || !claims.isEmpty) {
         case (nil, true):
             keys = PhysicalKeys(modifiers: operations.heldModifiers())
-            stop = installed()
-        case (.some, false):
+            let pair = Monitors()
+            pair.stop = installed(pair)
+            monitors = pair.stop == nil ? nil : pair
+        case (let pair?, false):
             pending = nil
             keys = PhysicalKeys()
-            stop.take()?()
+            monitors = nil
+            pair.stop.take()?()
         default: break
         }
-        isListening = active && stop != nil
+        isListening = active && monitors != nil
     }
 
-    private func installed() -> (@MainActor () -> Void)? {
-        operations.local { [weak self] event in self?.takes(event) == true }.flatMap { local in
-            switch operations.tracking({ [weak self] in self?.drain() }) {
+    private func installed(_ pair: Monitors) -> (@MainActor () -> Void)? {
+        operations.local { [weak self, weak pair] event in self?.takes(event, from: pair) == true }.flatMap { local in
+            switch operations.tracking({ [weak self, weak pair] in self?.drain(pair) }) {
             case let tracking?:
                 return { @MainActor in
                     local()
@@ -57,21 +64,29 @@ internal import AppKit
         }
     }
 
-    private func takes(_ event: NSEvent) -> Bool {
+    private func takes(_ event: NSEvent, from pair: Monitors?) -> Bool {
+        switch pair {
+        case let pair? where pair === monitors: break
+        default: return false
+        }
         let passed = pending?.event === event
         commit(pending.take())
-        let current = passed ? nil : observation(of: event)
+        let current = passed || pair !== monitors ? nil : observation(of: event)
         commit(current)
         return current?.claim != nil
     }
 
-    private func drain() {
+    private func drain(_ pair: Monitors?) {
         sequence(state: ()) { [self] _ -> Observation? in
+            switch pair {
+            case let pair? where pair === monitors && pair.stop != nil: break
+            default: return nil
+            }
             let event = operations.nextEvent(false)
             switch event {
             case let event? where pending?.event === event: return nil
+            case _ where pending != nil: return pending.take()
             default:
-                commit(pending.take())
                 let observed = event.flatMap(observation(of:))
                 pending = observed?.claim == nil ? observed : nil
                 return observed?.claim != nil && operations.nextEvent(true) === event ? observed : nil
@@ -89,7 +104,7 @@ internal import AppKit
         var next = keys
         let key = event.keyCode
         next.updateModifiers(keyCode: key, flags: event.modifierFlags, isFlagsChanged: event.type == .flagsChanged)
-        let prior = event.type == .keyDown && !event.isARepeat ? claims[key] : nil
+        let prior = event.type == .keyDown && !event.isARepeat ? next.hardwareKey(for: key).flatMap { claims[$0] } : nil
         let claim: (GlobalHotKey.Phase, SystemShortcut)?
         switch event.type {
         case .keyDown where event.isARepeat: claim = next.hardwareKey(for: key).flatMap { claims[$0] }.map { (.repeated, $0) }
@@ -104,24 +119,30 @@ internal import AppKit
     }
 
     private func commit(_ observed: Observation?) {
-        func take(_ claim: (GlobalHotKey.Phase, SystemShortcut)?) {
-            switch claim {
-            case (let phase, let shortcut)?:
-                claims[shortcut.keyCode] = phase == .released ? nil : shortcut
-                send(phase, shortcut)
+        switch observed {
+        case let observed?:
+            keys = observed.keys
+            switch observed.prior {
+            case let prior?: claims[prior.keyCode] = nil
+            case nil where observed.claim == nil: return
             case nil: break
             }
+            switch observed.claim {
+            case (let phase, let shortcut)?: claims[shortcut.keyCode] = phase == .released ? nil : shortcut
+            case nil: break
+            }
+            track(isListening)
+            send(observed.prior, observed.claim)
+        case nil: break
         }
-        keys = observed?.keys ?? keys
-        take(observed?.prior.map { (.released, $0) })
-        take(observed?.claim)
     }
 
     // --- [CLEANUP]
 
     func cancel() {
         pending = nil
-        keys.releaseAll()
+        keys = isListening ? PhysicalKeys(modifiers: operations.heldModifiers()) : PhysicalKeys()
         claims.removeAll()
+        track(isListening)
     }
 }

@@ -13,47 +13,62 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         fileprivate let index: UInt32
         fileprivate let generation: UInt32
         fileprivate let pool: UInt64
-
-        fileprivate var missing: HandlePoolError { .missingHandle(index: index, generation: generation) }
     }
 
     private let serial = nextPoolSerial.wrappingAdd(1, ordering: .relaxed).oldValue
     public let capacity: Int
 
-    public private(set) var count = 0
-    private var values = UniqueArray<Value?>()
-    private var generations = UniqueArray<UInt32>()
-    private var vacancies = UniqueArray<UInt32>()
+    private var storage = UniqueArray<Value>()
+    private var slots = UniqueArray<(generation: UInt32, position: UInt32)>()
+    private var order = UniqueArray<UInt32>()
 
     public init(capacity: Int = .max) { self.capacity = min(max(0, capacity), Int(UInt32.max) + 1) }
 
-    public var isEmpty: Bool { count == 0 }
-    public var handles: [Handle] { values.indices.compactMap { index in values[index] != nil ? handle(at: index) : nil } }
+    private var retired: Int { slots.count - order.count }
+    public var freeCapacity: Int { capacity - retired - count }
+    public var count: Int { storage.count }
+    public var isEmpty: Bool { storage.isEmpty }
+    public var handles: [Handle] { storage.indices.map { handle(at: $0) } }
+    public var values: Span<Value> { storage.span }
 
-    // --- [LOOKUPS]
+    // --- [LOOKUPS] ---------------------------------------------------------------------
 
-    public borrowing func contains(_ handle: Handle) -> Bool { (try? slotIndex(for: handle)) != nil }
+    public borrowing func contains(_ handle: Handle) -> Bool { position(of: handle).success != nil }
 
-    public borrowing func read<Result: ~Copyable>(_ handle: Handle, _ body: (borrowing Value) -> Result) throws(HandlePoolError) -> Result {
-        let index = try slotIndex(for: handle)
-        return switch values[index] {
-        case let value?: body(value)
-        case nil: throw handle.missing
+    private borrowing func position(of handle: Handle) -> Result<Int, HandlePoolError> {
+        switch handle.pool {
+        case serial:
+            let slot = slots[Int(handle.index)]
+            return slot.generation == handle.generation ? .success(Int(slot.position)) : .failure(.missingHandle(index: handle.index, generation: handle.generation))
+        default: return .failure(.mismatchedPool(expected: serial, actual: handle.pool))
         }
     }
 
-    // --- [MUTATIONS]
+    public borrowing func read<Result: ~Copyable>(_ handle: Handle, _ body: (borrowing Value) -> Result) throws(HandlePoolError) -> Result { body(storage[try position(of: handle).get()]) }
+
+    public borrowing func forEach<Failure: Error>(_ body: (Handle, borrowing Value) throws(Failure) -> Void) throws(Failure) {
+        try storage.indices.forEach { position throws(Failure) in try body(handle(at: position), storage[position]) }
+    }
+
+    // --- [MUTATIONS] -------------------------------------------------------------------
+
+    public mutating func reserveCapacity(_ minimumCapacity: Int) {
+        let limit = min(max(0, minimumCapacity), capacity - retired)
+        storage.reserveCapacity(limit)
+        order.reserveCapacity(limit)
+        slots.reserveCapacity(limit + retired)
+    }
 
     public mutating func insert(_ value: consuming Value) throws(HandlePoolError) -> Handle {
         let handle = try reserve()
-        values[Int(handle.index)] = consume value
+        storage.append(consume value)
         return handle
     }
 
     public mutating func insert(_ make: (Handle) throws(HandlePoolError) -> Value) throws(HandlePoolError) -> Handle {
         let handle = try reserve()
         do throws(HandlePoolError) {
-            values[Int(handle.index)] = try make(handle)
+            storage.append(try make(handle))
             return handle
         } catch {
             vacate(handle)
@@ -62,57 +77,49 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
     }
 
     public mutating func mutate<Result: ~Copyable>(_ handle: Handle, _ body: (inout Value) -> Result) throws(HandlePoolError) -> Result {
-        var value = try extract(handle)
-        let output = body(&value)
-        values[Int(handle.index)] = consume value
-        return output
+        let position = try position(of: handle).get()
+        return body(&storage[position])
     }
 
     public mutating func take(_ handle: Handle) throws(HandlePoolError) -> Value {
-        let value = try extract(handle)
+        let position = try position(of: handle).get()
+        let tail = storage.removeLast()
+        order.swapAt(position, count)
+        slots[Int(order[position])].position = UInt32(position)
         vacate(handle)
-        return value
+        return position == count ? consume tail : exchange(&storage[position], with: consume tail)
     }
 
     public mutating func remove(_ handle: Handle) throws(HandlePoolError) { _ = try take(handle) }
 
-    // --- [SLOTS]
+    public mutating func takeAll() -> Self { exchange(&self, with: Self(capacity: capacity)) }
 
-    private borrowing func handle(at index: Int) -> Handle { Handle(index: UInt32(index), generation: generations[index], pool: serial) }
+    // --- [SLOTS] -----------------------------------------------------------------------
 
-    private borrowing func slotIndex(for handle: Handle) throws(HandlePoolError) -> Int {
-        try HandlePoolError.require(handle.pool == serial, .mismatchedPool(expected: serial, actual: handle.pool))
-        let index = Int(handle.index)
-        try HandlePoolError.require(generations[index] == handle.generation, handle.missing)
-        return index
-    }
-
-    private mutating func extract(_ handle: Handle) throws(HandlePoolError) -> Value {
-        let index = try slotIndex(for: handle)
-        return try HandlePoolError.require(values[index].take(), or: handle.missing)
+    private borrowing func handle(at position: Int) -> Handle {
+        let index = order[position]
+        return Handle(index: index, generation: slots[Int(index)].generation, pool: serial)
     }
 
     private mutating func reserve() throws(HandlePoolError) -> Handle {
-        let index: Int
-        switch vacancies.popLast() {
-        case let vacated?: index = Int(vacated)
-        case nil:
-            try HandlePoolError.require(values.count < capacity, .capacityExhausted(limit: capacity))
-            index = values.count
-            values.append(nil)
-            generations.append(1)
+        switch count {
+        case order.count:
+            try HandlePoolError.require(slots.count < capacity, .capacityExhausted(limit: capacity))
+            order.append(UInt32(slots.count))
+            slots.append((1, UInt32(count)))
+        default: slots[Int(order[count])].position = UInt32(count)
         }
-        count += 1
-        return handle(at: index)
+        return handle(at: count)
     }
 
     private mutating func vacate(_ handle: Handle) {
-        count -= 1
         let generation = handle.generation &+ 1
-        generations[Int(handle.index)] = generation
+        slots[Int(handle.index)].generation = generation
         switch generation {
-        case 0: return
-        default: vacancies.append(handle.index)
+        case .zero:
+            order.swapAt(count, order.count - 1)
+            order.removeLast()
+        default: break
         }
     }
 }

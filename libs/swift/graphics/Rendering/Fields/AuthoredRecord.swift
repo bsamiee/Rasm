@@ -68,7 +68,32 @@ public struct AuthoredRecord: Equatable, Sendable {
             switch content {
             case .refused(let refusal): [refusal]
             case .rows(let rows, _, _): rows.refusals
-            case .field, .following, .picture: read?.refusals ?? []
+            case .field, .following, .picture: []
+            }
+        }
+
+        fileprivate func hash(into hasher: inout Hasher) {
+            hasher.combine(offset)
+            hasher.combine(row)
+            switch content {
+            case .refused(let refusal):
+                hasher.combine(refusal.place)
+                hasher.combine(refusal.row)
+                hasher.combine(refusal.value)
+                hasher.combine(refusal.description)
+            case .field(let field): hasher.combine(field)
+            case .picture(let picture): hasher.combine(picture)
+            case .rows(let rows, let count, let slot):
+                hasher.combine(count)
+                hasher.combine(slot.first)
+                hasher.combine(slot.count)
+                hasher.combine(slot.offset)
+                hasher.combine(slot.row.stride)
+                hasher.combine(bytes: rows.bytes.bytes)
+            case .following(let following, let lanes, let scalar):
+                hasher.combine(following)
+                hasher.combine(lanes)
+                hasher.combine(scalar)
             }
         }
 
@@ -90,7 +115,6 @@ public struct AuthoredRecord: Equatable, Sendable {
     package let layout: RecordLayout
     package let bytes: Data
     package let members: [Member]
-    package let refusals: [RenderingError.Refusal]
     private let own: [RenderingError.Refusal]
 
     public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], storage: RecordStorage<Record>? = nil) {
@@ -99,19 +123,70 @@ public struct AuthoredRecord: Equatable, Sendable {
         self.init(name: String(describing: Record.self), layout: layout, stating: layout.owned(values), parts, refusals: layout.unowned(in: values, supplying: parts.supplied))
     }
 
-    init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = []) {
+    init(name: String, layout: RecordLayout, stating bytes: Data, _ members: [Member], refusals: [RenderingError.Refusal] = [], at place: String = "") {
         var held = bytes
-        let own = unsafe held.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: name) }
+        let own = unsafe held.withUnsafeMutableBytes { record in unsafe layout.hold(in: record, at: place.isEmpty ? name : place) }
         self.init(name, layout, held, members, own: own + refusals)
     }
 
     private init(_ name: String, _ layout: RecordLayout, _ bytes: Data, _ members: [Member], own: [RenderingError.Refusal]) {
         (self.name, self.layout, self.bytes, self.members, self.own) = (name, layout, bytes, members, own)
-        refusals = own + members.flatMap(\.refusals)
+    }
+
+    package var refusals: [RenderingError.Refusal] {
+        var result = own
+        var visited: Set<ObjectIdentifier> = []
+        var pending = Array(members.reversed())
+        while let member = pending.popLast() {
+            switch member.read {
+            case let field? where visited.insert(field.identity).inserted:
+                result.append(contentsOf: field.record.own)
+                pending.append(contentsOf: field.record.members.reversed())
+            default: result.append(contentsOf: member.refusals)
+            }
+        }
+        return result
+    }
+
+    var refusal: RenderingError.Refusal? {
+        func preventsDrawing(_ refusal: RenderingError.Refusal) -> Bool {
+            switch refusal.reason {
+            case .outside: false
+            default: true
+            }
+        }
+        return own.first(where: preventsDrawing) ?? members.lazy.flatMap(\.refusals).first(where: preventsDrawing)
     }
 
     package var reads: [Field] { members.compactMap(\.read) }
     package var pictures: [FieldPicture] { members.compactMap(\.picture) }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(bytes.count)
+        hasher.combine(bytes: bytes.bytes)
+        hasher.combine(own.count)
+        own.forEach { refusal in hasher.combine(refusal.description) }
+        hasher.combine(members.count)
+        members.forEach { member in member.hash(into: &hasher) }
+    }
+
+    func matches(_ other: Self, reading pair: (Field, Field) -> Void) -> Bool {
+        func matches(_ left: Member, _ right: Member) -> Bool {
+            switch (left.content, right.content) {
+            case (.field(let first), .field(let second)):
+                pair(first, second)
+                return left.offset == right.offset && left.row == right.row
+            case (.following(let first, let lanes, let scalar), .following(let second, let count, let type)):
+                pair(first.field, second.field)
+                return left.offset == right.offset && left.row == right.row && lanes == count && scalar == type && first.lane == second.lane && first.reach == second.reach
+                    && first.response == second.response
+            default: return left == right
+            }
+        }
+        return name == other.name && bytes == other.bytes && own == other.own && layout == other.layout
+            && (members.isTriviallyIdentical(to: other.members) || members.count == other.members.count && members.elementsEqual(other.members, by: matches))
+    }
 
     package func adding(_ member: Member) -> Self { Self(name, layout, bytes, members + [member], own: own) }
     package func adding<Record: BitwiseCopyable>(_ member: FieldMember<Record>) -> Self { adding(member.part) }
@@ -222,7 +297,9 @@ extension FieldMember: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let (name, layout) = (String(describing: Record.self), RecordLayout(of: Record.self))
+        let path = DesignParts.path(for: encoder.codingPath)
+        let name = path.isEmpty ? String(describing: Record.self) : path
+        let layout = RecordLayout(of: Record.self)
         let stated = try layout.stated(Data(count: layout.stride), [part], of: name, by: DesignParts.of(encoder.userInfo))
         try RenderingError.require(stated.entries?.isEmpty == false, .unfit, at: name, stating: "A number in a row of \(name) is stated with its list, and not alone")
         try stated.encode(to: encoder)

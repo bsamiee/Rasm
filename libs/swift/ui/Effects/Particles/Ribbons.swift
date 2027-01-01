@@ -10,7 +10,6 @@ internal import ShadingLayout
 internal import SwiftUI
 internal import Vector
 internal import VectorLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -114,13 +113,9 @@ internal import simd
             speeds: colors?.scale ?? shading_value_scale(), blend: colors?.blend ?? .linear, knots: UInt32(knots.count), root: frame.context.straight(root, in: space),
             tip: frame.context.straight(tip, in: space), stations: UInt32(stations), taper: Float(taper), fading: Float(fading), share: share
         ).held
-        let view: vector_ribbon_view
-        switch box.camera {
-        case let camera?:
-            let (placement, clip) = (try camera.flatView(of: picture), try camera.matrix.columns)
-            view = vector_ribbon_view(transform: packed_float4x4(rows: clip), extent: extent, scale: extent.y / placement.camera.lens.size.y, nearest: 0x1p-20, moving: 1)
-        case nil: view = vector_ribbon_view(over: extent, scale: extent.min())
-        }
+        let view =
+            try box.camera.map { camera throws(RenderingError) in try vector_ribbon_view(viewing: camera.flatView(of: picture), clip: camera.matrix) }
+            ?? vector_ribbon_view(over: extent, scale: extent.min())
         let joints = try graph.buffer(of: vector_joint.self, count: count * stations, label: "Effects.Ribbons.Joints")
         let lengths = try graph.buffer(of: Float.self, count: count * stations, label: "Effects.Ribbons.Lengths")
         let paths = try graph.buffer(of: vector_ribbon_path.self, count: count, label: "Effects.Ribbons.Paths")

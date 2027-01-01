@@ -45,7 +45,7 @@ public enum ProcessExit: Equatable, Sendable {
 }
 
 extension ProcessExit {
-    init(reaping pid: pid_t, seenBy watch: FileDescriptor?) {
+    fileprivate init(reaping pid: pid_t, seenBy watch: FileDescriptor?) {
         var status: Int32 = 0
         let reaped = try? fileCall(retryingInterrupts: true) { unsafe waitpid(pid, &status, 0) }
         let seen = watch.flatMap { queue -> Self? in
@@ -62,17 +62,13 @@ extension ProcessExit {
             }
     }
 
-    private static func openQueue() throws(Errno) -> OwnedFileDescriptor {
-        let owner = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { kqueue() }))
-        try owner.descriptor.preventInheritance()
-        return owner
-    }
+    private static func openQueue() throws(Errno) -> OwnedFileDescriptor { OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { kqueue() })) }
 
-    static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
+    fileprivate static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
         try Errno.require(pid > 0, .noSuchProcess)
         let owner = try openQueue()
         let (queue, notes) = (owner.descriptor.rawValue, NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL))
-        do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: queue) } catch where error == .permissionDenied { try register(pid, notes: notes, on: queue) }
+        do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: queue) } catch .permissionDenied, .notPermitted { try register(pid, notes: notes, on: queue) }
         return owner
     }
 
@@ -95,37 +91,46 @@ extension ProcessExit {
     }
 
     static func awaitGroup(_ group: pid_t, sending signal: () throws(ProcessError) -> Void) async throws(ProcessError) {
-        switch Result(catching: openQueue) {
-        case .failure(let error):
-            try signal()
-            throw .system(error)
-        case .success(let owner):
-            defer { extendLifetime(owner) }
-            let queue = owner.descriptor
-            let watched = Result { () throws(Errno) in
-                try ProcessInstance.living(inGroup: group).map { member in
-                    let failure = Errno.failure { () throws(Errno) in
-                        try register(member.pid, notes: NOTE_EXIT | UInt32(NOTE_EXITSTATUS), on: queue.rawValue)
-                        try Errno.require(member.presence() != .replaced, .noSuchProcess)
-                    }
-                    return (member, failure)
+        func leader() throws(ProcessError) -> ProcessInstance? {
+            do throws(Errno) {
+                _ = try TerminationStatus.unreaped(group, options: WNOHANG)
+                return try ProcessInstance.record(of: group, includingEnded: true).instance
+            } catch .noChildProcess, .noSuchProcess { return nil } catch { throw .system(error) }
+        }
+        let child = try leader()
+        func prepare<Value: ~Copyable>(_ operation: @autoclosure () throws(Errno) -> Value) throws(ProcessError) -> Value? {
+            do throws(Errno) { return try operation() } catch {
+                switch try leader() {
+                case let current? where current == child:
+                    try signal()
+                    throw .system(error)
+                default: return nil
                 }
             }
-            try signal()
-            let registrations = try watched.mapError(ProcessError.system).get()
-            let pending = Set(
-                registrations.compactMap { member, failure in
-                    let current = getpgid(member.pid)
-                    return failure == nil && (current == group || current < 0) ? member.pid : nil
-                })
-            switch pending.count {
-            case 0: break
-            default:
-                let watch = observe(pending, on: queue)
-                defer { await watch.end() }
-                _ = try await watch.exit.wait().mapError(ProcessError.system).get()
+        }
+        while let child, let members = try prepare(ProcessInstance.living(inGroup: group)), !members.isEmpty, let owner = try prepare(openQueue()) {
+            defer { extendLifetime(owner) }
+            let queue = owner.descriptor
+            let registrations = members.map { member in
+                let failure = Errno.failure { () throws(Errno) in
+                    try register(member.pid, notes: NOTE_EXIT, on: queue.rawValue)
+                    try Errno.require(member.presence() != .replaced, .noSuchProcess)
+                }
+                return (pid: member.pid, failure: failure)
             }
-            try registrations.compactMap { _, failure in failure }.first { $0 != .noSuchProcess }.map(ProcessError.system)?.raise()
+            switch try leader() {
+            case child?: try signal()
+            default: return
+            }
+            let pending = Set(
+                registrations.compactMap { pid, failure in
+                    let current = getpgid(pid)
+                    return failure == nil && (current == group || current < 0) ? pid : nil
+                })
+            let watch = pending.isEmpty ? nil : observe(pending, on: queue)
+            defer { await watch?.end() }
+            _ = try await watch?.exit.wait().mapError(ProcessError.system).get()
+            try registrations.lazy.compactMap(\.failure).first { $0 != .noSuchProcess }.map(ProcessError.system)?.raise()
         }
     }
 
@@ -148,11 +153,39 @@ extension ProcessExit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ProcessInstance {
+    static func ownChild(_ pid: pid_t) throws(Errno) -> (process: Self, exit: Deferred<ProcessExit, Never>) {
+        @Sendable func pending() -> Result<TerminationStatus?, Errno> { Result { () throws(Errno) in try TerminationStatus.unreaped(pid, options: WNOHANG) } }
+        let watch = try? ProcessExit.openWatch(of: pid).relinquish()
+        let exit = Deferred<ProcessExit, Never>()
+        let reaper: any DispatchSourceProtocol & Sendable =
+            switch watch {
+            case let queue?: DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global(qos: .utility))
+            case nil: DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+            }
+        reaper.setRegistrationHandler {
+            switch pending() {
+            case .success(.some), .failure(.noChildProcess): reaper.cancel()
+            case .success(nil), .failure: break
+            }
+        }
+        reaper.setEventHandler { reaper.cancel() }
+        reaper.setCancelHandler { exit.resolve(ProcessExit(reaping: pid, seenBy: watch)) }
+        defer { reaper.activate() }
+        do throws(Errno) { return (try record(of: pid, includingEnded: true).instance, exit) } catch {
+            switch pending() {
+            case .success(nil): kill(pid, SIGKILL)
+            case .success(.some), .failure: break
+            }
+            throw error
+        }
+    }
+
     public func waitForExit() async throws(Errno) -> ProcessExit {
         try Errno.require(!Task.isCancelled, .canceled)
         try Errno.require(pid > 0, .noSuchProcess)
         do throws(Errno) {
             let watch = try ProcessExit.openWatch(of: pid)
+            defer { extendLifetime(watch) }
             switch try presence() {
             case .replaced, .gone: return .unobserved(nil)
             case .zombie:
@@ -162,10 +195,7 @@ extension ProcessInstance {
                 }
             case .living:
                 let observed = ProcessExit.observe([pid], on: watch.descriptor)
-                defer {
-                    await observed.end()
-                    extendLifetime(watch)
-                }
+                defer { await observed.end() }
                 return try await (observed.exit.outcome() ?? .failure(.canceled)).get()
             }
         } catch where error == .noSuchProcess { return try await unobservedExit() }
@@ -190,7 +220,10 @@ extension ProcessInstance {
 }
 
 extension TerminationStatus {
-    init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) }
+    init(waitStatus status: Int32) {
+        let signal = status & _WSTOPPED
+        self = signal == 0 ? .exited(Code(UInt8(truncatingIfNeeded: status >> UInt8.bitWidth))) : .signaled(signal)
+    }
 
     static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
         try Errno.require(pid > 0, .noSuchProcess)
@@ -212,13 +245,17 @@ extension TerminationStatus {
             pipes.forEach { pipe in pipe.finish(throwing: reportingExitSeparately ? nil : status.failure) }
             exit.resolve(with: status)
         }
-        source.setRegistrationHandler { do throws(Errno) { try pending(for: child).map { status in finish(.success(status)) } } catch { finish(.failure(error)) } }
-        source.setEventHandler {
-            switch exit.result {
-            case nil: finish(Result { () throws(Errno) in try Errno.require(unreaped(child.value), or: .noChildProcess) })
-            case .some: ()
-            }
+        @Sendable func report(_ options: Int32) {
+            do throws(Errno) {
+                switch try unreaped(child.value, options: options) {
+                case let status?: finish(.success(status))
+                case nil where options & WNOHANG != 0: break
+                case nil: finish(.failure(.noChildProcess))
+                }
+            } catch { finish(.failure(error)) }
         }
+        source.setRegistrationHandler { report(WNOHANG) }
+        source.setEventHandler { (exit.isResolved ? nil : report)?(0) }
         return (exit, monitor(source))
     }
 }

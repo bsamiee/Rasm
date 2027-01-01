@@ -53,6 +53,7 @@ public struct ViewportLines: Sendable {
     private struct Topology: Sendable {
         let record: viewport_topology
         let edges: any MTLBuffer
+        let marks: (any MTLBuffer)?
         let attributes: (any MTLBuffer)?
         let reads: [PassResourceUsage]
 
@@ -62,10 +63,11 @@ public struct ViewportLines: Sendable {
                 (row.sides, row.marks, row.attributes) = (sides?.gpuAddress ?? 0, marks?.gpuAddress ?? 0, attributes?.gpuAddress ?? 0)
             }
             self.edges = edges
+            self.marks = marks
             self.attributes = attributes
             let access = ResourceAccess.read(stages: .dispatch)
             let rows = try PassResourceUsage(buffer: edges, offset: 0, length: written * MemoryLayout<viewport_edge>.stride, access: access)
-            let flags = try marks.map { marks throws(RenderingError) in try PassResourceUsage(buffer: marks, offset: 0, length: written * MemoryLayout<UInt32>.stride, access: access) }
+            let flags = try marks.map { marks throws(RenderingError) in try PassResourceUsage(buffer: marks, offset: 0, length: Int(drawn) * MemoryLayout<UInt32>.stride, access: access) }
             reads = [rows, flags].compactMap(\.self) + [sides, attributes].compactMap(\.self).map { buffer in PassResourceUsage(resource: buffer, access: access) }
         }
 
@@ -76,25 +78,37 @@ public struct ViewportLines: Sendable {
             let isValued = [0, mesh.vertices].contains(attributes.count) && attributes.allSatisfy(\.isFinite)
             try RenderingError.require(room > 0 && isValued && lines.allSatisfy { pair in pair.max() < mesh.vertices }, .parameters)
             try RenderingError.require(room < Int(UInt32.max), .capacity(room, limit: Int(UInt32.max) - 1))
-            let edges = try device.buffer(of: viewport_edge.self, count: room, options: .storageModeShared, label: "Viewport.LineEdges")
-            let sides = try corners == 0 ? nil : device.buffer(of: UInt32.self, count: corners, options: .storageModeShared, label: "Viewport.LineSides")
-            let marks: (any MTLBuffer)? = try lines.isEmpty ? nil : device.buffer(of: UInt32.self, count: room, options: .storageModeShared, label: "Viewport.LineMarks")
-            let values: (any MTLBuffer)? = try attributes.isEmpty ? nil : device.buffer(copying: attributes.span, label: "Viewport.LineAttributes")
-            defer { extendLifetime(mesh) }
-            let counts = try lines.withUnsafeBufferPointer { pairs throws(RenderingError) in
-                try unsafe pairs.withMemoryRebound(to: UInt32.self) { ends throws(RenderingError) in
-                    var source = try unsafe viewport_mesh(
-                        positions: mesh.rows(at: body.positions, count: mesh.vertices).baseAddress, triangles: mesh.rows(at: body.triangles, count: corners).baseAddress, lines: ends.baseAddress,
-                        normals: mesh.rows(at: body.normals, count: body.by_vertex.contains(.normals) ? mesh.vertices : corners).baseAddress,
-                        slots: mesh.rows(at: body.slots, count: mesh.triangles).baseAddress, parts: mesh.rows(at: body.parts, count: mesh.triangles).baseAddress, vertex_count: UInt32(mesh.vertices),
-                        triangle_count: UInt32(mesh.triangles), line_count: UInt32(lines.count), by_vertex: body.by_vertex)
-                    return unsafe viewport_edges_write(
-                        &source, edges.contents().bindMemory(to: viewport_edge.self, capacity: room), sides?.contents().bindMemory(to: UInt32.self, capacity: corners),
-                        marks?.contents().bindMemory(to: UInt32.self, capacity: room))
+            self = try withExtendedLifetime(mesh) { () throws(RenderingError) in
+                @unsafe func pointer<Row: BitwiseCopyable>(_ address: UInt64) throws(RenderingError) -> UnsafePointer<Row>? {
+                    try unsafe ViewportMesh.column(at: address, in: mesh.buffers).map { place throws(RenderingError) in
+                        try RenderingError.require(place.buffer.storageMode == .shared, .storageMode(.shared))
+                        let start = unsafe place.buffer.contents() + place.offset
+                        try RenderingError.require(Int(bitPattern: start).isMultiple(of: MemoryLayout<Row>.alignment), .region)
+                        return unsafe UnsafePointer(start.assumingMemoryBound(to: Row.self))
+                    }
                 }
+                let positions: UnsafePointer<packed_float3>? = try unsafe pointer(body.positions)
+                let triangles: UnsafePointer<UInt32>? = try unsafe pointer(body.triangles)
+                let normals: UnsafePointer<packed_float3>? = try unsafe pointer(body.normals)
+                let slots: UnsafePointer<UInt32>? = try unsafe pointer(body.slots)
+                let parts: UnsafePointer<UInt32>? = try unsafe pointer(body.parts)
+                let edges = try device.buffer(of: viewport_edge.self, count: room, options: .storageModeShared, label: "Viewport.LineEdges")
+                let sides = try corners == 0 ? nil : device.buffer(of: UInt32.self, count: corners, options: .storageModeShared, label: "Viewport.LineSides")
+                let marks: (any MTLBuffer)? = try lines.isEmpty ? nil : device.buffer(of: UInt32.self, count: room, options: .storageModeShared, label: "Viewport.LineMarks")
+                let counts = lines.withUnsafeBufferPointer { pairs in
+                    unsafe pairs.withMemoryRebound(to: UInt32.self) { ends in
+                        var source = unsafe viewport_mesh(
+                            positions: positions, triangles: triangles, lines: ends.baseAddress, normals: normals, slots: slots, parts: parts, vertex_count: UInt32(mesh.vertices),
+                            triangle_count: UInt32(mesh.triangles), line_count: UInt32(lines.count), by_vertex: body.by_vertex)
+                        return unsafe viewport_edges_write(
+                            &source, edges.contents().bindMemory(to: viewport_edge.self, capacity: room), sides?.contents().bindMemory(to: UInt32.self, capacity: corners),
+                            marks?.contents().bindMemory(to: UInt32.self, capacity: room))
+                    }
+                }
+                try RenderingError.require(counts.written > 0 && counts.drawn <= counts.written && counts.written <= room, .parameters)
+                let values: (any MTLBuffer)? = try attributes.isEmpty ? nil : device.buffer(copying: attributes.span, label: "Viewport.LineAttributes")
+                return try Self(edges: edges, drawn: counts.drawn, written: Int(counts.written), sides: sides, marks: marks, attributes: values)
             }
-            try RenderingError.require(counts.written > 0 && counts.drawn <= counts.written && counts.written <= room, .parameters)
-            try self.init(edges: edges, drawn: counts.drawn, written: Int(counts.written), sides: sides, marks: marks, attributes: values)
         }
     }
 
@@ -110,19 +124,12 @@ public struct ViewportLines: Sendable {
         try RenderingError.require(count < Int(viewport_turning), .capacity(count, limit: Int(viewport_turning) - 1))
         let edges = count - lines.count { line in !line.isEmpty }
         try RenderingError.require(origin.isFinite && edges > 0, .parameters)
-        let places = try device.buffer(writing: count, as: packed_float3.self, label: "Viewport.LinePoints") { output throws(RenderingError) in
-            try lines.joined().forEach { point throws(RenderingError) in
-                try RenderingError.require(point.isFinite, .parameters)
-                output.append(packed_float3(point))
-            }
-        }
+        let places = try device.vectors(lines.joined(), count: count, label: "Viewport.LinePoints")
+        let starts = lines.lazy.reductions(UInt32.zero) { offset, line in offset + UInt32(line.count) }
+        let runs = starts.adjacentPairs().lazy.map { first, end -> Range<UInt32> in first..<end }
+        let pairs = runs.lazy.map { $0.adjacentPairs() }.joined()
         let connections = try device.buffer(writing: edges, as: viewport_edge.self, label: "Viewport.LineEdges") { output in
-            zip(lines, lines.lazy.reductions(0) { offset, line in offset + line.count }).forEach { line, start in
-                line.indices.dropFirst().forEach { index in
-                    let end = UInt32(start + index)
-                    output.append(viewport_edge(ends: (end - 1, end), faces: (none, none)))
-                }
-            }
+            pairs.forEach { ends in output.append(viewport_edge(ends: ends, faces: (none, none))) }
         }
         let mesh = try ViewportMesh(positions: places, from: origin)
         (meshes, topologies) = ([mesh], [try Topology(edges: connections, drawn: UInt32(edges), written: edges)])
@@ -142,7 +149,7 @@ public struct ViewportLines: Sendable {
     }
 }
 
-// --- [SAMPLES]
+// --- [SAMPLES] -------------------------------------------------------------------------
 
 extension ViewportLines {
     struct Window {
@@ -155,6 +162,7 @@ extension ViewportLines {
         private let aside: SIMD2<Float>
         private let eye: SIMD3<Float>
         private let forward: SIMD3<Float>
+        private let baseline: SIMD4<Float>
         private let near: Float
         private let spacing: Float
 
@@ -172,6 +180,7 @@ extension ViewportLines {
             eye = simd_make_float3(axes.3)
             forward = -simd_make_float3(axes.2)
             sizes = SIMD4(simd_length(simd_make_float3(rows[0])), simd_length(simd_make_float3(rows[1])), simd_length(simd_make_float3(rows[3])), simd_length(forward))
+            baseline = sizes * simd_length(eye) + SIMD4(1, 1, 0, abs(near))
             self.spacing = spacing
         }
 
@@ -182,7 +191,7 @@ extension ViewportLines {
 
         func samples(_ first: SIMD4<Float>, _ second: SIMD4<Float>, _ third: SIMD4<Float>? = nil, reach: Float) -> Int {
             let magnitude = simd_max(simd_abs(first), simd_max(simd_abs(second), simd_abs(third ?? first)))
-            let error = (sizes * (reach + simd_length(eye)) + magnitude + SIMD4(1, 1, 0, abs(near))) * Self.rounding
+            let error = (baseline + sizes * reach + magnitude) * Self.rounding
             let saturated = Int(viewport_most_samples)
             func inside(_ point: SIMD4<Float>) -> SIMD4<Float> {
                 let side = (point.z + error.z) * wide + aside
@@ -211,16 +220,17 @@ extension ViewportLines {
             let box = third.map { last in simd_max(pair, simd_max(edge(first, last), edge(second, last))) } ?? pair
             let depth = min(first.z, second.z, third?.z ?? first.z) - error.z
             let visibleDepth = depth > 0 ? depth : near - error.w - error.z
-            let limit = wide + aside / visibleDepth
-            let length = simd_min(box.lowHalf, limit) + simd_min(box.highHalf, limit)
-            let span = simd_max(length + Self.rounding * limit, .zero) * extent / 2
-            let count = (simd_length(span) * (1 + Self.rounding) / spacing).rounded(.up)
-            return switch (first.isFinite && second.isFinite && third?.isFinite != false && error.isFinite, box.isFinite) {
-            case (true, _) where box.max() == -.infinity: 1
-            case (true, true) where visibleDepth > 0 && length.min() < -Self.rounding * limit.max(): 1
-            case (true, true) where visibleDepth > 0 && count < Float(saturated): max(1, Int(count))
-            default: saturated
+            func covering(_ bounds: SIMD4<Float>) -> Int {
+                let limit = wide + (aside + error.lowHalf + wide * error.z) / visibleDepth
+                let length = simd_min(bounds.lowHalf, limit) + simd_min(bounds.highHalf, limit)
+                let span = simd_max(length + Self.rounding * limit, .zero) * extent / 2
+                let count = (simd_length(span) * (1 + Self.rounding) / spacing).rounded(.up)
+                return length.min() < -Self.rounding * limit.max() ? 1 : count < Float(saturated) ? max(1, Int(count)) : saturated
             }
+            let finite = first.isFinite && second.isFinite && third?.isFinite != false && error.isFinite
+            let outside = finite && box.max() == -.infinity
+            let measurable = finite && box.isFinite && visibleDepth > 0
+            return outside ? 1 : measurable ? covering(box) : saturated
         }
     }
 
@@ -232,69 +242,97 @@ extension ViewportLines {
 
         static let empty = Self(segments: 0, samples: 0, pieces: 0, longest: 0)
 
-        func adding(_ other: Self, joining: Bool = false) -> Self {
+        func adding(_ other: Self, after preceding: Int = 0) -> Self {
             let sum = min(pieces + other.pieces, Int(UInt32.max))
             return Self(
-                segments: min(segments + other.segments, Int(UInt32.max)), samples: min(samples + other.samples, Int(UInt32.max)), pieces: sum, longest: joining ? sum : max(longest, other.longest))
+                segments: min(segments + other.segments, Int(UInt32.max)), samples: min(samples + other.samples, Int(UInt32.max)), pieces: sum,
+                longest: max(longest, min(preceding + other.longest, sum)))
         }
     }
 
-    private func capacity(of body: viewport_body, at index: Int, in window: Window, levels: [viewport_level], splitting: Bool, stations: Int, tolerance: Float) throws(RenderingError) -> Capacity {
+    private func capacity(
+        of body: viewport_body, at index: Int, in window: Window, levels: [viewport_level], kinds: viewport_line_flags, stations: Int, tolerance: Float
+    ) throws(RenderingError) -> Capacity {
         let (mesh, topology) = (meshes[index], topologies[index])
-        defer { extendLifetime(mesh) }
+        let open = kinds.contains(.boundary)
+        let folded = !kinds.isDisjoint(with: [.contour, .crease]) || body.parts != 0 && kinds.contains(.object) || body.slots != 0 && kinds.contains(.material)
+        let marked = kinds.contains(.mark) && topology.marks != nil
+        let edgeCount = marked || open || folded && mesh.triangles > 0 ? Int(topology.record.drawn_edges) : 0
+        let faces = levels.contains { level in level.field != .attribute || topology.attributes != nil } ? mesh.triangles : 0
+        let vertices = edgeCount + faces > 0 ? mesh.vertices : 0
         let axes = mesh.axes
         let (start, size) = (SIMD3<Float>(body.origin), simd_length(SIMD3(simd_length(axes[0]), simd_length(axes[1]), simd_length(axes[2]))))
         let offset = simd_length(start)
-        let points: UnsafeBufferPointer<packed_float3> = try unsafe mesh.rows(at: body.positions, count: mesh.vertices)
-        func place(_ index: Int) -> (scene: SIMD3<Float>, reach: Float) {
-            let point = unsafe SIMD3<Float>(points[index])
-            return (axes * point + start, size * simd_length(point) + offset)
+        let points = try unsafe mesh.withRows(at: body.positions, count: vertices, of: packed_float3.self) { positions throws(RenderingError) in
+            try positions.indices.map { index throws(RenderingError) in
+                let point = SIMD3<Float>(positions[index])
+                let scene = axes * point + start
+                let reach = size * simd_length(point) + offset
+                try RenderingError.require(scene.isFinite && reach.isFinite, .parameters)
+                return (projected: window.projected(scene), placed: SIMD4(scene, reach))
+            }
         }
-        let reach = (0..<mesh.vertices).reduce(Float.zero) { reach, index in
-            let point = place(index)
-            return point.scene.isFinite && point.reach.isFinite ? max(reach, point.reach) : .infinity
-        }
-        try RenderingError.require(reach.isFinite, .parameters)
         func room(_ count: Int, _ a: Int, _ b: Int, _ c: Int? = nil) -> Capacity {
-            let (first, second, third) = (place(a), place(b), c.map(place))
-            let reach = max(first.reach, second.reach, third?.reach ?? 0)
-            let samples = window.samples(window.projected(first.scene), window.projected(second.scene), third.map { window.projected($0.scene) }, reach: reach)
+            let (first, second, third) = (points[a], points[b], c.map { index in points[index] })
+            let reach = max(first.placed.w, second.placed.w, third?.placed.w ?? 0)
+            let samples = window.samples(first.projected, second.projected, third?.projected, reach: reach)
             let joints = count * (stations == 0 ? 1 : (samples + stations - 1) / stations)
             return Capacity(segments: count, samples: count * samples, pieces: joints, longest: joints)
         }
-        let lines = try unsafe topology.edges.withRows(of: viewport_edge.self, count: Int(topology.record.drawn_edges)) { edges in
-            let runs = edges.indices.reduce((complete: Capacity.empty, current: Capacity.empty)) { runs, index in
+        func along(_ edges: Span<viewport_edge>, _ marks: Span<UInt32>) -> Capacity {
+            let connected = mesh.triangles > 0 || topology.marks != nil
+            return edges.indices.reduce((total: Capacity.empty, chain: 0)) { runs, index in
                 let edge = edges[index]
-                let count = splitting && edge.faces.0 != UInt32(viewport_none) && edge.faces.1 != UInt32(viewport_none) ? 3 : 1
-                let next = room(count, Int(edge.ends.0), Int(edge.ends.1))
-                let joined = mesh.triangles > 0 || topology.record.marks != 0 || index == 0 || edges[index - 1].ends.1 == edge.ends.0
-                return joined ? (complete: runs.complete, current: runs.current.adding(next, joining: true)) : (complete: runs.complete.adding(runs.current), current: next)
-            }
-            return runs.complete.adding(runs.current)
+                let paired = edge.faces.0 != UInt32(viewport_none) && edge.faces.1 != UInt32(viewport_none)
+                let draws = (paired ? folded : open) || (!marks.isEmpty && marks[index] != 0)
+                let count = paired && kinds.contains(.contour) ? 3 : 1
+                let next = draws ? room(count, Int(edge.ends.0), Int(edge.ends.1)) : .empty
+                let preceding = connected || index == 0 || edges[index - 1].ends.1 == edge.ends.0 ? runs.chain : 0
+                return (runs.total.adding(next, after: preceding), min(preceding + next.pieces, Int(UInt32.max)))
+            }.total
         }
-        let corners: UnsafeBufferPointer<UInt32> = try unsafe mesh.rows(at: body.triangles, count: 3 * mesh.triangles)
-        return try levels.map { level throws(RenderingError) -> Capacity in
-            func crossing(slack: Float, _ value: (Int) -> Float) -> Capacity {
-                (0..<mesh.triangles).reduce(Capacity.empty) { held, face in
-                    let (a, b, c) = unsafe (Int(corners[3 * face]), Int(corners[3 * face + 1]), Int(corners[3 * face + 2]))
-                    let (x, y, z) = (value(a), value(b), value(c))
-                    let count = level.crossings(from: min(x, y, z) - slack, to: max(x, y, z) + slack)
-                    return count == 0 ? held : held.adding(room(count, a, b, c), joining: true)
-                }
+        let lines = try unsafe topology.edges.withRows(of: viewport_edge.self, count: edgeCount) { edges throws(RenderingError) in
+            switch topology.marks {
+            case let buffer? where marked && !(open && folded): try unsafe buffer.withRows(of: UInt32.self, count: edges.count) { marks in along(edges, marks) }
+            default: along(edges, Span())
             }
+        }
+        let planes = levels.filter { level in level.field == .distance }.map { level in
             let origin = SIMD3<Float>(level.plane.origin)
             let normal = simd_cross(SIMD3<Float>(level.plane.across), SIMD3<Float>(level.plane.up))
-            return switch level.field {
-            case .distance:
-                crossing(slack: (reach + simd_length(origin)) * simd_length(normal) * Window.rounding) { index in simd_dot(normal, place(index).scene - origin) + (level.cut == 0 ? 0 : tolerance) }
-            case .attribute: try unsafe topology.attributes?.withRows(of: Float.self, count: mesh.vertices) { values in crossing(slack: 0) { index in values[index] } } ?? .empty
-            case .facing, .light: crossing(slack: 1 + Window.rounding) { _ in 0 }
+            let shift = level.cut == 0 ? 0 : tolerance
+            let slope = simd_length(normal) * Window.rounding
+            let slack = simd_length(origin) * slope + shift * Window.rounding
+            return (level: level, origin: origin, normal: normal, slope: slope, slack: slack, shift: shift)
+        }
+        let attributes = levels.filter { level in level.field == .attribute }
+        let cosine = levels.reduce(0) { count, level in level.field == .facing || level.field == .light ? count + level.crossings(from: -1 - Window.rounding, to: 1 + Window.rounding) : count }
+        return try unsafe mesh.withRows(at: body.triangles, count: 3 * faces, of: UInt32.self) { corners throws(RenderingError) in
+            func crossing(_ values: Span<Float>) -> Capacity {
+                (0..<faces).reduce(lines) { held, face in
+                    let (a, b, c) = (Int(corners[3 * face]), Int(corners[3 * face + 1]), Int(corners[3 * face + 2]))
+                    let reach = max(points[a].placed.w, points[b].placed.w, points[c].placed.w)
+                    let measured = planes.reduce(cosine) { count, plane in
+                        func value(_ vertex: Int) -> Float { simd_dot(plane.normal, simd_make_float3(points[vertex].placed) - plane.origin) + plane.shift }
+                        let (x, y, z) = (value(a), value(b), value(c))
+                        let slack = plane.slack + plane.slope * reach
+                        return count + plane.level.crossings(from: min(x, y, z) - slack, to: max(x, y, z) + slack)
+                    }
+                    let count =
+                        values.isEmpty
+                        ? measured : attributes.reduce(measured) { count, level in count + level.crossings(from: min(values[a], values[b], values[c]), to: max(values[a], values[b], values[c])) }
+                    return count == 0 ? held : held.adding(room(count, a, b, c), after: held.pieces)
+                }
             }
-        }.reduce(lines) { total, level in total.adding(level, joining: true) }
+            return switch topology.attributes {
+            case let buffer? where !attributes.isEmpty: try unsafe buffer.withRows(of: Float.self, count: vertices) { values in crossing(values) }
+            default: crossing(Span())
+            }
+        }
     }
 }
 
-// --- [DRAWING]
+// --- [DRAWING] -------------------------------------------------------------------------
 
 extension ViewportLines {
     public func drafted(
@@ -303,10 +341,13 @@ extension ViewportLines {
         heights: (any MTLTexture)? = nil, into picture: any MTLTexture, load: MTLLoadAction = .load
     ) -> Pass {
         .recorded("Viewport.Lines", filling: picture) { graph throws(RenderingError) in
-            let order = try ViewportMesh.selection(shown, in: meshes, on: picture.device)
+            let (indices, instances) = try ViewportMesh.instances(shown, in: meshes, on: picture.device)
+            let bodyLimit = picture.device.maxBufferLength / MemoryLayout<viewport_body>.stride
+            try RenderingError.require(instances.count <= bodyLimit, .capacity(instances.count, limit: bodyLimit))
             try RenderingError.require(none: viewport_lines.refusals(of: Double(rules.count), at: \.pens))
             try surface?.points.requireGrid(over: picture)
             try surface?.identities?.requireFormat(.rg32Uint)
+            try RenderingError.requireMatchingExtent([surface?.identities].compactMap(\.self), picture)
             let camera = try RenderingError.require(camera ?? surface?.camera, or: .unmet(.requiredInput))
             let (view, extent) = (try camera.views(over: picture.extent), SIMD2<Float>(picture.extent))
             let lens = view.whole.camera.lens
@@ -315,37 +356,39 @@ extension ViewportLines {
                 let row = rule.pens
                 return row.indices.lazy.map { index in row[index]?.scaled(across: camera.pixel, of: dimensions) }
             }
-            let reach = try pens.map { pen throws(RenderingError) in try pen?.reach(in: extent) ?? .zero }.reduce(.zero) { reach, pen in simd_max(reach, pen) }
+            let reach = try pens.folded(from: SIMD2<Float>.zero) { held, pen throws(RenderingError) in simd_max(held, try pen?.reach(in: extent) ?? .zero) }
             let style = lines.held
             let (margin, wide, spacing) = (max(reach.x + 2, style.margin), max(reach.y, style.reach), viewport_lines.held(lines.spacing / camera.pixel, at: \.spacing))
             let cut = try section.record(seen: view.local, from: camera.origin)
             let kinds = rules.reduce(viewport_line_flags()) { held, rule in held.union(rule.kinds) }
-            let own = section.planes.indices.map { index in UInt32(index + 1) }.filter { cut in kinds.contains(.cut) && !levels.contains { level in level.cut == cut } }
-            let requested = levels + own.map { cut in viewport_level(.distance, as: .cut, cut: cut) }
+            let planeCount: UInt32 = kinds.contains(.cut) ? cut.cut.count : 0
+            let missing = (1..<(planeCount + 1)).compactMap { (index: UInt32) -> viewport_level? in levels.contains { $0.cut == index } ? nil : viewport_level(.distance, as: .cut, cut: index) }
+            let requested = levels + missing
             try RenderingError.require(none: viewport_lines.refusals(of: Double(requested.count), at: \.levels))
             let shift = levelOrigin.map { origin in origin - camera.origin } ?? .zero
-            let crossings = try requested.map { level throws(RenderingError) in try level.placed(in: section, from: camera.origin, shifting: shift) }
-            let active = crossings.filter { level in level.count > 0 && kinds.contains(level.kind) }
+            let active = try requested.map { level throws(RenderingError) in try level.placed(in: section, from: camera.origin, shifting: shift) }.filter { level in
+                level.count > 0 && kinds.contains(level.kind)
+            }
             let window = try Window(of: view.local, margin: margin, reach: wide, spacing: spacing)
             let isFading = pens.contains { pen in (pen?.sketch?.fading ?? 0) > 0 }
             let stations = min(Int(lines.stations == 0 && isFading ? fadingStations : lines.stations), Int(viewport_most_samples))
-            let selected = try order.uniqued().map { index throws(RenderingError) in
+            let selected = try indices.map { index throws(RenderingError) in
                 let mesh = meshes[index]
                 let body = try mesh.placed(from: camera.origin)
-                let space = try capacity(of: body, at: index, in: window, levels: active, splitting: kinds.contains(.contour), stations: stations, tolerance: cut.tolerance)
+                let space = try capacity(of: body, at: index, in: window, levels: active, kinds: kinds, stations: stations, tolerance: cut.tolerance)
                 let count = SIMD3(Int(topologies[index].record.drawn_edges), mesh.triangles, mesh.vertices)
                 return (index: index, body: body, space: space, count: count)
             }
-            let lookup = selected.count == order.count ? [:] : Dictionary(uniqueKeysWithValues: selected.lazy.map { row in (row.index, row) })
-            let rowsInOrder = lookup.isEmpty ? selected : order.compactMap { index in lookup[index] }
+            let order = instances.isEmpty ? selected.indices : instances.indices
+            let rowsInOrder = order.lazy.map { offset in selected[instances.isEmpty ? offset : Int(instances[offset])] }
             let room = rowsInOrder.reduce(Capacity.empty) { room, row in room.adding(row.space) }
             let (segments, samples, total) = (max(1, room.segments), max(1, room.samples), max(1, room.pieces))
             let depth = view.local.depth
             let signed = depth.reciprocal == 0 && -style.bias * min(depth.offset, depth.offset + depth.scale) >= 0x1p20
             let runs = surface == nil && section.planes.isEmpty && !signed ? segments : samples
             let limit = Int(UInt32.max) - 1
-            let starts = rowsInOrder.reductions(SIMD3<Int>.zero) { sum, row in (sum &+ row.count).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: limit + 1)) }
-            let whole = starts[order.count]
+            let starts = Array(rowsInOrder.reductions(SIMD3<Int>.zero) { sum, row in (sum &+ row.count).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: limit + 1)) })
+            let whole = starts[rowsInOrder.count]
             try RenderingError.require(segments <= Int(viewport_most_segments), .capacity(segments, limit: Int(viewport_most_segments)))
             try RenderingError.require(samples <= limit / 2, .capacity(samples, limit: limit / 2))
             try RenderingError.require(whole.x + whole.y <= limit && whole.z <= limit / rules.count, .parameters)
@@ -365,19 +408,22 @@ extension ViewportLines {
                 }
                 return viewport_pen(kinds: rule.kinds, visible: stroke(first), hidden: stroke(first + 1), within: stroke(first + 2))
             }
-            let placed = zip(order, starts).map { index, start in
-                topologies[index].record.with { row in (row.first_edge, row.first_triangle, row.first_vertex) = (UInt32(start.x), UInt32(start.y), UInt32(start.z)) }
+            let placed = zip(rowsInOrder, starts).map { item, start in
+                topologies[item.index].record.with { row in (row.first_edge, row.first_triangle, row.first_vertex) = (UInt32(start.x), UInt32(start.y), UInt32(start.z)) }
             }
             let settings = style.with { row in
-                (row.section, row.bodies, row.pens, row.levels) = (cut, UInt32(order.count), UInt32(rows.count), UInt32(crossings.count))
+                (row.section, row.bodies, row.pens, row.levels) = (cut, UInt32(rowsInOrder.count), UInt32(rows.count), UInt32(active.count))
                 (row.edges, row.triangles, row.vertices) = (UInt32(whole.x), UInt32(whole.y), UInt32(whole.z))
                 (row.segments, row.samples, row.joints, row.ribbons) = (UInt32(segments), UInt32(samples), UInt32(total + segments), UInt32(runs))
                 (row.spacing, row.margin, row.reach, row.stations) = (spacing, margin, wide, UInt32(stations))
             }
 
-            let columns = selected.flatMap { row in topologies[row.index].reads }
-            let model: [viewport_drawing_role: Pass.Plan.Resource?] = [
-                .bodies: .array(rowsInOrder.map(\.body), accesses: selected.flatMap { row in meshes[row.index].reads }), .topologies: .array(placed, accesses: columns)
+            let bodies: [viewport_body] = rowsInOrder.map(\.body)
+            let bodyRows = try graph.scratch.allocate(bodies.span)
+            let topologyRows = try graph.scratch.allocate(placed.span)
+            let model: [viewport_drawing_role: Pass.Plan.Resource] = [
+                .bodies: .buffer(bodyRows.buffer, offset: bodyRows.offset, length: bodyRows.byteCount, accesses: indices.flatMap { index in meshes[index].reads }),
+                .topologies: .buffer(topologyRows.buffer, offset: topologyRows.offset, length: topologyRows.byteCount, accesses: indices.flatMap { index in topologies[index].reads })
             ]
             func column<Row: BitwiseCopyable>(_ type: Row.Type, count: UInt32, label: String) throws(RenderingError) -> (write: Pass.Plan.Resource, read: Pass.Argument) {
                 let buffer = try graph.buffer(of: type, count: Int(count), label: label)
@@ -392,18 +438,19 @@ extension ViewportLines {
             let written: [viewport_drawing_role: Pass.Plan.Resource] = [
                 .joints: joints.write, .distances: distances.write, .paths: paths.write, .ribbons: ribbons.write, .counts: .buffer(totals.buffer, offset: totals.offset, length: totals.byteCount)
             ]
-            let inputs = Pass.Plan.Role.numbered(model).merging(surface?.surfaceInputs ?? [:]) { model, _ in model }
+            var visible = surface?.points.bound(viewport_surface_role.positions, .depths) ?? [:]
+            visible[.identities] = surface?.identities
+            let inputs = Pass.Plan.Role.numbered(model).merging(surface?.writing(visible) ?? [:]) { model, _ in model }
             try graph.encode(
                 unsafe Pass.Plan(viewport_drawing_plan, size: picture.extent, reading: inputs, writing: Pass.Plan.Role.numbered(written), library: EffectLibrary.planLibrary) { arena in
-                    unsafe viewport_drawing(lines: settings, pens: arena.copy(rows), levels: arena.buffer(crossings))
+                    unsafe viewport_drawing(lines: settings, pens: arena.copy(rows), levels: arena.buffer(active))
                 })
 
             let paints = pens.compactMap(\.self).flatMap { pen in chain(CollectionOfOne(pen.color), pen.materials) }
-            let drawn = VectorRibbons(
+            let drawn = try VectorRibbons(
                 strokes: pens.map { pen in VectorRibbons.Stroke(width: pen?.width ?? 0, style: pen?.style ?? .standard, sketch: pen?.sketch, medium: pen?.medium) }, paints: paints,
-                joined: VectorRibbons.Joined(paths: paths.read, joints: joints.read, distances: distances.read),
-                view: vector_ribbon_view(transform: packed_float4x4(rows: window.clip.columns), extent: extent, scale: extent.y / view.local.camera.lens.size.y, nearest: 0x1p-20, moving: 1),
-                page: page, heights: heights, gathers: pens.contains { pen in pen?.medium != nil } || paints.contains { paint in paint.w < 1 }, hasHalos: rules.contains { rule in rule.halo != nil })
+                joined: VectorRibbons.Joined(paths: paths.read, joints: joints.read, distances: distances.read), view: vector_ribbon_view(viewing: view.local, clip: window.clip), page: page,
+                heights: heights, gathers: pens.contains { pen in pen?.medium != nil } || paints.contains { paint in paint.w < 1 }, hasHalos: rules.contains { rule in rule.halo != nil })
             let first = try RenderingError.require(MemoryLayout<viewport_line_counts>.offset(of: \.drawn), or: .unmet(.parameters))
             let slice = VectorRibbons.Slice(ribbons: ribbons.read, grid: .indirect(arguments: totals.buffer, offset: totals.offset + first), pieces: (longest: room.longest + 1, total: total + runs))
             try graph.encode(drawn.pass([slice], into: picture, load: load, label: "Viewport.Ink", graph: &graph))

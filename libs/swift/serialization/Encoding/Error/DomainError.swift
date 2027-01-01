@@ -47,7 +47,7 @@ extension Error {
 
     public static func require(_ condition: Bool, _ failure: @autoclosure () -> Self) throws(Self) { try (condition ? nil : failure())?.raise() }
 
-    public static func require<Value: ~Copyable>(_ value: consuming Value?, or failure: @autoclosure () -> Self) throws(Self) -> Value {
+    @_lifetime(copy value) public static func require<Value: ~Copyable & ~Escapable>(_ value: consuming Value?, or failure: @autoclosure () -> Self) throws(Self) -> Value {
         switch consume value {
         case let value?: value
         case nil: throw failure()
@@ -58,4 +58,12 @@ extension Error {
     package static func failure(of body: () async throws(Self) -> Void) async -> Self? { await Result(catching: body).failure }
 }
 
-extension Sequence { package func forEach<Failure: Error>(_ body: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try body(element) } } }
+extension Sequence {
+    package func forEach<Failure: Error>(_ body: (Element) throws(Failure) -> Void) throws(Failure) { for element in self { try body(element) } }
+
+    package func folded<Value, Failure: Error>(from start: Value, _ step: (Value, Element) throws(Failure) -> Value) throws(Failure) -> Value {
+        var value = start
+        try forEach { element throws(Failure) in value = try step(value, element) }
+        return value
+    }
+}

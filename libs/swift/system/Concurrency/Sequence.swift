@@ -10,10 +10,10 @@ extension Sequence where Element: Sendable {
         outputs.reserveCapacity(underestimatedCount)
         try await traverse(
             maxConcurrent: maxConcurrent, transform,
-            where: { element in
+            reusing: { element in
                 let existing = cached(element)
                 outputs.append(existing)
-                return existing == nil
+                return existing
             }, receive: { offset, output in outputs[offset] = .some(output) })
         return outputs.compactMap(\.self)
     }
@@ -23,32 +23,31 @@ extension Sequence where Element: Sendable {
     }
 
     private func traverse<Output: Sendable, E: Error>(
-        maxConcurrent: Int?, _ transform: @escaping @Sendable (Element) async throws(E) -> Output, where needsWork: (Element) -> Bool = { _ in true }, receive: (Int, Output) -> Void
+        maxConcurrent: Int?, _ transform: @escaping @Sendable (Element) async throws(E) -> Output, reusing cached: (Element) -> Output? = { _ in nil }, receive: ((Int, Output)) -> Void
     ) async throws(E) {
         let width = maxConcurrent ?? ProcessInfo.processInfo.activeProcessorCount
         precondition(width > 0, "Concurrent work requires a positive limit")
-        let completed: Result<Void, E> = await withTaskGroup(of: (Int, Result<Output, E>).self) { group in
-            let pending = AnyIterator(enumerated().makeIterator())
-            func start(_ count: Int, in group: inout TaskGroup<(Int, Result<Output, E>)>) {
-                withoutActuallyEscaping(needsWork) { needsWork in
-                    pending.lazy.filter { needsWork($0.element) }.prefix(count).forEach { offset, element in
-                        group.addTask { (offset, await Result { () async throws(E) in try await transform(element) }) }
-                    }
+        try await withTaskGroup(of: Result<(Int, Output), E>.self) { group -> Result<Void, E> in
+            var active = 0
+            func drain(to count: Int) async throws(E) {
+                while active > count, let result = await group.next() {
+                    try receive(result.get())
+                    active -= 1
                 }
             }
-            start(width, in: &group)
-            while let (offset, result) = await group.next() {
-                switch result {
-                case .success(let output):
-                    receive(offset, output)
-                    start(1, in: &group)
-                case .failure(let failure):
-                    group.cancelAll()
-                    return .failure(failure)
+
+            do throws(E) {
+                for (offset, element) in enumerated() where cached(element) == nil {
+                    group.addTask { await Result { () async throws(E) in (offset, try await transform(element)) } }
+                    active += 1
+                    try await drain(to: width - 1)
                 }
+                try await drain(to: 0)
+                return .success(())
+            } catch {
+                group.cancelAll()
+                return .failure(error)
             }
-            return .success(())
-        }
-        try completed.get()
+        }.get()
     }
 }

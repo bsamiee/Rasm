@@ -39,10 +39,15 @@ struct Value_grid {
 
 struct Stacked_atlas {
     metal::texture2d<half> image;
-    float2 size;
-    float2 sheet;
+    float2 cell;
 
-    auto level(const float2 uv) const -> float { return size.y > 0.0F ? float(image.sample(unit_linear, metal::clamp(uv * size, 0.5F, size - 0.5F) / sheet).a) : 0.0F; }
+    auto sample(const float2 uv, const float2 origin, const float2 size, const bool smooth = true) const -> half4 {
+        const float2 inset = metal::min(0.5F / float2(texture_extent(image)), 0.5F * size);
+        const float2 at = origin + metal::clamp(uv * size, inset, size - inset);
+        return smooth ? image.sample(unit_linear, at) : image.sample(unit_nearest, at);
+    }
+
+    auto level(const float2 uv, const bool smooth) const -> float { return cell.x > 0.0F ? float(sample(uv, float2(0.0F), cell, smooth).a) : 0.0F; }
 };
 
 template <typename Read>
@@ -80,7 +85,7 @@ struct Layer_pair {
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
-    auto guided(const float2 uv, const bool smooth) const -> float4 { return guides.count != 0U ? guides(uv, smooth) : float4(lane.level(uv), 0.0F, 0.0F, 1.0F); }
+    auto guided(const float2 uv, const bool smooth) const -> float4 { return guides.count != 0U ? guides(uv, smooth) : float4(lane.level(uv, smooth), 0.0F, 0.0F, 1.0F); }
 
     template <typename Geometry, typename Endpoint>
     [[gnu::always_inline]] auto draw(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Endpoint endpoint) const -> half4 {
@@ -101,36 +106,32 @@ template <typename Geometry>
     const half4 gray,
     const half4 red,
     const metal::texture2d<half> image,
+    const float2 cell,
     const float3 layout) -> half4 {
     const bool pictured = layout.x > 0.0F;
     const bool arriving = layout.x < 0.0F;
-    const float separation = layout.y;
+    const float2 separation = layout.yz;
     const bool mirrored = scene.frame.mirrored != 0U;
     const float2 pixel = swiftui_pixel_size(position);
-    const float2 extent = metal::max(bounds.zw - float2(0.0F, metal::abs(separation)), pixel);
+    const float2 extent = metal::max(bounds.zw - metal::abs(separation), pixel);
     const auto shown = [&] {
         const float2 seen = (position - bounds.xy) / extent;
         const shading_color_encoding encoding = swiftui_display_encoding(gray, red);
-        const float2 whole = metal::ceil(extent);
-        const float2 guide(whole.x, layout.z);
-        const Stacked_atlas lane{image, guide, guide + float2(0.0F, pictured ? whole.y : 0.0F)};
+        const Stacked_atlas lane{image, cell};
         const float2 inset = 0.5F * metal::min(extent, pixel);
-        const float2 start(0.0F, pictured ? guide.y / lane.sheet.y : 0.0F);
-        const float2 texels = float2(texture_extent(image));
-        const float2 size = (1.0F - start) * texels;
-        const float2 scale = pictured ? float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size))) : float2(1.0F);
+        const bool guided = cell.x > 0.0F;
+        const float2 size = guided ? cell : float2(1.0F);
+        const float2 scale = pictured && !guided ? float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(float2(texture_extent(image))))) : float2(1.0F);
         const auto read = [&](const float2 place, const bool incoming) {
             const auto page = [&] {
-                const float2 origin = bounds.xy + float2(0.0F, metal::max(incoming ? -separation : separation, 0.0F));
+                const float2 origin = bounds.xy + metal::max(incoming ? -separation : separation, float2(0.0F));
                 return layer.sample(origin + metal::clamp(place * extent, inset, extent - inset));
             };
             const auto target = [&] {
                 const float2 at = metal::fma(metal::saturate(place) - 0.5F, scale, float2(0.5F));
-                const float2 texel = 0.5F / texels;
-                const auto sampled = [&] { return image.sample(unit_linear, metal::clamp(metal::mix(start, float2(1.0F), at), start + texel, 1.0F - texel)); };
-                return metal::all(at == metal::saturate(at)) ? sampled() : half4(display_encoded(scene.frame.surround, encoding));
+                return metal::all(at == metal::saturate(at)) ? lane.sample(at, 1.0F - size, size) : half4(display_encoded(scene.frame.surround, encoding));
             };
-            const bool local = incoming ? arriving || separation != 0.0F : !arriving;
+            const bool local = incoming ? arriving || metal::any(separation != 0.0F) : !arriving;
             return local ? page() : pictured ? target() : half4(0.0H);
         };
         const Transition_location at{.uv = transition_oriented(seen, mirrored), .extent = extent, .pixel = pixel};
@@ -165,11 +166,12 @@ template <typename Geometry>
     const half4 gray,
     const half4 red,
     const metal::texture2d<half> image,
+    const float2 cell,
     const float3 layout) {
     const auto unchanged = [&] { return layer.sample(position); };
     return load_record<effect_transition_scene>(record, size, unchanged, [&](const thread effect_transition_scene& scene) {
         const auto shown = [&](const thread Geometry& geometry) __attribute__((always_inline)) {
-            return viewed<Geometry>(position, layer, bounds, scene, geometry, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, gray, red, image, layout);
+            return viewed<Geometry>(position, layer, bounds, scene, geometry, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, gray, red, image, cell, layout);
         };
         if constexpr (metal::is_same_v<Geometry, effect_transition_scene>) {
             return shown(scene);
@@ -242,11 +244,11 @@ template <typename Geometry>
                     const bool mirrored = scene.frame.mirrored != 0U;
                     const shading_color_encoding encoding = swiftui_display_encoding(gray, red);
                     const auto read = [&](const float2 uv, const bool incoming) { return incoming != leaving ? letter(metal::mix(low, high, uv) + (seen - held) * extent) : half4(0.0H); };
-                    const Layer_pair<decltype(read)> pictures{read, encoding, mirrored, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, {image, guide, guide}};
+                    const Layer_pair<decltype(read)> pictures{read, encoding, mirrored, {moves, move_count, move_grid}, {guides, guide_count, guide_grid}, {image, guide}};
                     const Transition_location at{.uv = transition_oriented(held, mirrored), .extent = extent, .pixel = pixel};
                     return pictures.draw(scene, scene, at, [&](const bool to) { return to != leaving ? float4(letter(local)) : float4(0.0F); });
                 };
-                return load_record<effect_transition_scene>(change, change_size, dimmed, played);
+                return here <= 0.0F ? half4(0.0H) : here >= 1.0F ? unchanged() : load_record<effect_transition_scene>(change, change_size, dimmed, played);
             };
             return line.first < line.last && line.last <= slots ? containing(places, line.first, line.last, axes.x, shown) : unchanged();
         };

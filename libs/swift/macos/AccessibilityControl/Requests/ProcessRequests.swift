@@ -1,10 +1,11 @@
 internal import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-package import Concurrency
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import Dispatch
 internal import Encoding
 internal import Foundation
+internal import OrderedCollections
 package import Processes
 internal import Synchronization
 internal import System
@@ -13,42 +14,43 @@ internal import System
 
 package final class ProcessRequests: Sendable {
     private struct RequestContext: Sendable {
-        let admission: Deferred<Void, AccessibilityError>
-        let worker: ProcessRequests
-        let deadline: ContinuousClock.Instant?
+        let request: RequestSchedule.Request
         let owner: ProcessInstance?
         let thread = ObjectIdentifier(Thread.current)
 
-        var id: ObjectIdentifier { ObjectIdentifier(admission) }
+        var worker: ProcessRequests { request.worker }
+        var id: ObjectIdentifier { request.id }
 
-        func requireAdmission(on expected: ProcessRequests) throws(AccessibilityError) {
-            let isAdmitted = worker === expected && thread == ObjectIdentifier(Thread.current) && ProcessRequests.schedule.withLock { $0.active[id]?.destroyed.isEmpty == true }
-            try AccessibilityError.require(isAdmitted, .notOpen)
-        }
-
-        func requireTime(until end: ContinuousClock.Instant?) throws(AccessibilityError) {
+        @discardableResult func requireAdmission(
+            on expected: ProcessRequests, reserving lease: RequestSchedule.Lease? = nil, until limit: ContinuousClock.Instant? = nil
+        ) throws(AccessibilityError) -> (end: ContinuousClock.Instant?, start: ContinuousClock.Instant, allowance: Duration?) {
+            try AccessibilityError.require(worker === expected && thread == ObjectIdentifier(Thread.current), .notOpen)
             try worker.check(owner)
-            try AccessibilityError.require(end.map { worker.currentInstant() < $0 } ?? true, .system(.timedOut))
-        }
-
-        func reserve(_ element: AXUIElement, until end: ContinuousClock.Instant?) throws(AccessibilityError) -> ContinuousClock.Instant? {
-            let bound =
-                element == ProcessRequests.system ? end : try ProcessRequests.schedule.withLock { held throws(AccessibilityError) in try held.reserve(AXElementHandle(element), for: id, until: end) }
-            return [bound, deadline].compactMap(\.self).min()
+            let bound = try ProcessRequests.schedule.withLock { held throws(AccessibilityError) in try held.reserve(lease, for: id, until: limit) }
+            let end = ProcessRequests.earlier(bound, request.deadline)
+            let start = worker.currentInstant()
+            let allowance = end.map { start.duration(to: $0) }
+            try AccessibilityError.require(allowance.map { $0 > .zero } ?? true, .system(.timedOut))
+            return (end, start, allowance)
         }
 
         func configure(_ element: AXUIElement, until limit: ContinuousClock.Instant?) throws(AccessibilityError) -> ContinuousClock.Instant? {
-            try requireAdmission(on: worker)
-            let end = try reserve(element, until: limit)
-            try requireTime(until: end)
-            switch element {
-            case ProcessRequests.system: return end
-            default:
-                let allowance = end.map { worker.currentInstant().duration(to: $0) }
-                try AccessibilityError.require(allowance.map { $0 > .zero } ?? true, .system(.timedOut))
+            let target = RequestSchedule.Lease.reservation(for: element)
+            let (end, _, allowance) = try requireAdmission(on: worker, reserving: target, until: limit)
+            switch target {
+            case nil: break
+            case let lease?:
                 try worker.setTimeout(allowance ?? .zero, on: element).check()
-                ProcessRequests.schedule.withLock { $0.active[id]?.leases[ObjectIdentifier(element)]?.isConfigured = true }
-                return end
+                ProcessRequests.schedule.withLock { $0.active[id]?.leases[lease.id]?.isConfigured = true }
+            }
+            return end
+        }
+
+        func restore(_ leases: some Sequence<RequestSchedule.Lease>) -> AXError {
+            leases.lazy.filter(\.isConfigured).reduce(AXError.success) { first, lease in
+                let live = ProcessRequests.schedule.withLock { $0.active[id]?.destroyed.contains(lease.handle) == false }
+                let status = live ? worker.setTimeout(.zero, on: lease.handle.element) : .success
+                return first == .success ? status : first
             }
         }
     }
@@ -67,7 +69,7 @@ package final class ProcessRequests: Sendable {
     static let system = AXUIElementCreateSystemWide()
 
     private let state: Mutex<State>
-    private let drained = Deferred<[@Sendable () async -> Void], Never>()
+    private let drained = Deferred<Void, Never>()
     private let stall: @Sendable () throws(AccessibilityError) -> Duration?
     let capacity: Int
     private let pause: @Sendable (ContinuousClock.Instant) async throws(CancellationError) -> Void
@@ -101,17 +103,24 @@ package final class ProcessRequests: Sendable {
 
     // --- [DEADLINES]
 
-    package static var deadline: ContinuousClock.Instant? { [current?.deadline, enclosingDeadline].compactMap(\.self).min() }
+    package static var deadline: ContinuousClock.Instant? { current?.request.deadline ?? enclosingDeadline }
     static var currentWorker: ProcessRequests? { current?.worker }
 
+    static func earlier(_ first: ContinuousClock.Instant?, _ second: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
+        switch (first, second) {
+        case (let lhs?, let rhs?): min(lhs, rhs)
+        case (nil, _): second
+        case (_, nil): first
+        }
+    }
+
     static func deadline(after timeout: Duration, startingAt start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
-        [timeout == .zero ? nil : start.advanced(by: timeout), deadline].compactMap(\.self).min()
+        timeout == .zero ? deadline : earlier(start.advanced(by: timeout), deadline)
     }
 
     static func withDeadline<Value, Failure: Error>(_ end: ContinuousClock.Instant?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
-        let bound = [end, deadline].compactMap(\.self).min()
-        let outcome = await $current.withValue(nil) { await $enclosingDeadline.withValue(bound) { await Result(catching: body) } }
-        return try outcome.get()
+        let bound = earlier(end, deadline)
+        return try await $current.withValue(nil) { await $enclosingDeadline.withValue(bound) { await Result(catching: body) } }.get()
     }
 
     // --- [LIFETIME]
@@ -149,47 +158,59 @@ package final class ProcessRequests: Sendable {
         let timeout = options.timeout ?? policy.messagingTimeout
         try AccessibilityError.require(timeout >= .zero, .init(.illegalArgument))
         let deadline = Self.deadline(after: timeout, startingAt: options.start ?? currentInstant())
-        let admission = Deferred<Void, AccessibilityError>()
         let response = Deferred<Value, AccessibilityError>()
-        let request = RequestSchedule.Request(on: self, precedence: options.priority, target: options.target, until: deadline, admission: admission) { [self] permit in
-            let outcome = permit.flatMap {
-                defer { release(admission) }
-                return execute(admission, until: deadline, options, operation)
+        let request = RequestSchedule.Request(on: self, precedence: options.priority, target: options.target, until: deadline) { [self] permit in
+            let outcome = permit.flatMap { request in
+                defer { release(request) }
+                return execute(request, options, operation)
             }
             response.resolve(with: outcome)
         }
-        let ready = try Self.schedule.withLock { $0.submit(request, waiting: true) }?.get() != nil
+        let admission = try Self.schedule.withLock { held throws(AccessibilityError) -> Deferred<Void, AccessibilityError>? in
+            try held.submit(request, waiting: true)?.get()
+            return held.waiting[request.id]?.admission
+        }
         let expiry = deadline.map { end in
             Task.detached { [self] in
                 try await pause(end)
-                release(admission, rejecting: .system(.timedOut))
+                release(request, rejecting: .system(.timedOut))
             }
         }
         defer {
             expiry?.cancel()
             _ = await expiry?.result
         }
-        return try await withTaskCancellationHandler {
-            let permit: Result<Void, AccessibilityError> = ready ? .success(()) : await admission.outcome() ?? .failure(.cancelled)
-            switch permit {
-            case .failure(let reason): return Result<Value, AccessibilityError>.failure(reason)
-            case .success: break
-            }
-            let cancellationRegistered = Deferred<Void, Never>()
-            let run: @Sendable () async -> Void = {
-                _ = await cancellationRegistered.outcome()
-                Self.schedule.withLock { $0.active[ObjectIdentifier(admission)]?.pending.take() }?(.success(()))
-            }
-            let runner: any TaskExecutor = options.registrar ?? options.executor ?? options.priority.executor
-            let job = pid == calls.localPID && options.registrar == nil ? Task { @MainActor in await run() } : Task(executorPreference: runner) { await run() }
-            return await withTaskCancellationHandler {
-                cancellationRegistered.resolve()
-                return await response.wait()
+        switch admission {
+        case let queued?:
+            try await withTaskCancellationHandler {
+                await queued.wait()
             } onCancel: {
-                job.cancel()
+                self.release(request, rejecting: .cancelled)
+            }.get()
+        case nil: break
+        }
+        @Sendable func run(_ candidate: RequestSchedule.Request?, isolation _: isolated (any Actor)? = #isolation) async {
+            while let candidate, let phase = Self.schedule.withLock({ $0.active[candidate.id]?.claim() }) {
+                switch phase {
+                case .registering(let start?): _ = await start.wait()
+                case .running:
+                    candidate.complete?(.success(candidate))
+                    return
+                case .registering(nil), .ready: return
+                }
+            }
+        }
+        let runner: any TaskExecutor = options.registrar ?? options.executor ?? options.priority.executor
+        let job =
+            pid == calls.localPID && options.registrar == nil ? Task { @MainActor [weak request] in await run(request) } : Task(executorPreference: runner) { [weak request] in await run(request) }
+        return try await withTaskCancellationHandler {
+            await Task.withPriorityForwarded(to: job) {
+                Self.schedule.withLock { $0.active[request.id]?.dispatch() }?.resolve()
+                return await response.wait()
             }
         } onCancel: {
-            self.release(admission, rejecting: .cancelled)
+            job.cancel()
+            self.release(request, rejecting: .cancelled)
         }.get()
     }
 
@@ -198,44 +219,34 @@ package final class ProcessRequests: Sendable {
         case let context?:
             return Result { () throws(AccessibilityError) in
                 try context.requireAdmission(on: self)
-                try context.requireTime(until: context.deadline)
                 return try operation()
             }
         case nil:
             let deadline = Self.deadline(after: policy.messagingTimeout, startingAt: currentInstant())
             let request = RequestSchedule.Request(on: self, precedence: .high, until: deadline)
             let ready = Self.schedule.withLock { $0.submit(request, waiting: false) }
-            defer { release(request.admission) }
-            let run: @Sendable () -> Result<Value, AccessibilityError> = { [self] in execute(request.admission, until: deadline, .init(call: call), operation) }
-            return (ready ?? .failure(.system(.wouldBlock))).flatMap { pid == calls.localPID ? CFRunLoopGetMain().run(run) : run() }
+            return (ready ?? .failure(.system(.wouldBlock))).flatMap {
+                defer { release(request) }
+                let run: @Sendable () -> Result<Value, AccessibilityError> = { [self] in execute(request, .init(call: call), operation) }
+                return pid == calls.localPID ? CFRunLoopGetMain().run(run) : run()
+            }
         }
     }
 
-    private func release(_ admission: Deferred<Void, AccessibilityError>, rejecting reason: AccessibilityError? = nil) {
-        let id = ObjectIdentifier(admission)
-        let outcome = reason.map(Result<Void, AccessibilityError>.failure) ?? .success(())
-        let (released, pending) = Self.schedule.withLock { held in
-            let running = held.active[id]
-            return (reason == nil || running == nil || running?.pending != nil ? held.release(id) : (removed: nil, settled: []), running?.pending)
-        }
-        released.settled.forEach { $0.request.admission.resolve(with: $0.outcome) }
-        admission.resolve(with: outcome)
-        pending?(outcome)
-        extendLifetime(released)
+    private func release(_ request: RequestSchedule.Request, rejecting reason: AccessibilityError? = nil) {
+        let released = Self.schedule.withLock { $0.release(request.id, rejecting: reason) }
+        released.settled.forEach { $0.deliver() }
+        extendLifetime(released.removed)
         finishIfDrained()
     }
 
-    private func execute<Value: Sendable>(
-        _ admission: Deferred<Void, AccessibilityError>, until deadline: ContinuousClock.Instant?, _ options: RequestOptions, _ operation: () throws(AccessibilityError) -> Value
-    ) -> Result<Value, AccessibilityError> {
+    private func execute<Value: Sendable>(_ request: RequestSchedule.Request, _ options: RequestOptions, _ operation: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError> {
         let start = currentInstant()
         let revision = state.withLock(\.circuit.revision)
-        let context = RequestContext(admission: admission, worker: self, deadline: deadline, owner: options.owner)
+        let context = RequestContext(request: request, owner: options.owner)
         do throws(AccessibilityError) {
             try context.requireAdmission(on: self)
-            try context.requireTime(until: deadline)
             try (options.ignoresCircuit ? nil : obstruction(at: start))?.raise()
-            try context.requireTime(until: deadline)
             try context.requireAdmission(on: self)
         } catch {
             record(error)
@@ -243,27 +254,23 @@ package final class ProcessRequests: Sendable {
         }
         let outcome = Self.$current.withValue(context) { Result(catching: operation) }
         let elapsed = start.duration(to: currentInstant())
-        let request = Self.schedule.withLock { $0.active[context.id] }
-        let resets =
-            request?.configured.compactMap { element -> AXError? in
-                let destroyed = Self.schedule.withLock { $0.active[context.id]?.destroyed.contains(AXElementHandle(element)) == true }
-                return destroyed ? nil : setTimeout(.zero, on: element)
-            } ?? []
+        let active = Self.schedule.withLock { $0.active[context.id] }
+        let reset = active.map { context.restore($0.leases.values) }
         let failure = outcome.failure?.cause
-        let isSilent = request?.reply == nil && (failure == .unanswered || failure == .unansweredMayHaveRun)
-        let isUnresponsive = request?.isUnresponsive == true || isSilent && (Self.isSlow(elapsed, within: deadline.map { start.duration(to: $0) }) || hasMeasuredStall)
+        let isSilent = active?.reply == nil && (failure == .unanswered || failure == .unansweredMayHaveRun)
+        let isUnresponsive = active?.isUnresponsive == true || isSilent && (Self.isSlow(elapsed, within: request.deadline.map { start.duration(to: $0) }) || hasMeasuredStall)
         record(isUnresponsive ? .unanswered : nil)
         do throws(AccessibilityError) {
-            switch (request?.command, request?.reply, options.call) {
+            switch (active?.command, active?.reply, options.call) {
             case (.cannotComplete?, _, _): try AccessibilityError.require(options.registrar != nil && failure == nil, .unansweredMayHaveRun)
             case (.some, _, _) where failure == .notOpen || failure == .unanswered: try requireLiving(options.owner)
             case (.some, _, _), (nil, nil, .action): ()
             case (nil, _, _):
                 try check(options.owner)
-                try (failure == nil ? resets.first { $0 != .success } : nil)?.check()
+                try (failure == nil ? reset : nil)?.check()
             }
         } catch { return .failure(error) }
-        let hasRecovered = failure == nil && request?.reply == .success && request?.isTimely == true && !Task.isCancelled
+        let hasRecovered = failure == nil && active?.reply == .success && active?.isTimely == true && !Task.isCancelled
         state.withLock { $0.circuit.recover(since: hasRecovered ? revision : nil) }
         return outcome
     }
@@ -289,9 +296,10 @@ package final class ProcessRequests: Sendable {
     private static func isSlow(_ elapsed: Duration, within allowance: Duration?) -> Bool { allowance.map { $0 > .zero && elapsed >= $0 / 2 } == true }
 
     private func record(_ error: AccessibilityError?) {
-        let now = currentInstant()
         switch error?.cause {
-        case .unresponsive?, .unanswered?: state.withLock { $0.circuit.fail(at: now) }
+        case .unresponsive?, .unanswered?:
+            let now = currentInstant()
+            state.withLock { $0.circuit.fail(at: now) }
         default: ()
         }
     }
@@ -300,8 +308,7 @@ package final class ProcessRequests: Sendable {
 
     package func timed(_ element: AXUIElement, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> AXUIElement {
         let context = try Self.current.required(or: .notOpen)
-        try context.requireAdmission(on: self)
-        try context.requireTime(until: context.reserve(element, until: deadline))
+        try context.requireAdmission(on: self, reserving: RequestSchedule.Lease.reservation(for: element), until: deadline)
         return element
     }
 
@@ -314,11 +321,7 @@ package final class ProcessRequests: Sendable {
         let writer = call == .action ? worker : nil
         writer?.forget([element])
         defer { writer?.forget([element]) }
-        try context.requireTime(until: end)
-        try context.requireAdmission(on: worker)
-        let start = worker.currentInstant()
-        let allowance = end.map { start.duration(to: $0) }
-        try AccessibilityError.require(allowance.map { $0 > .zero } ?? true, .system(.timedOut))
+        let (_, start, allowance) = try context.requireAdmission(on: worker, until: end)
         let answer = try operation()
         let now = worker.currentInstant()
         let isLate = end.map { $0 <= now } == true
@@ -328,8 +331,12 @@ package final class ProcessRequests: Sendable {
     }
 
     static func replied(_ answer: AXError, call: AccessibilityCall = .read, slow: Bool? = nil, late: Bool = false) {
-        let isStalled = answer == .cannotComplete && current?.worker.hasMeasuredStall == true
-        schedule.withLock { held in current.flatMap { held.active[$0.id]?.record(answer, call: call, slow: slow, stalled: isStalled, late: late) } }
+        switch current {
+        case let context?:
+            let stalled = answer == .cannotComplete && context.worker.hasMeasuredStall
+            schedule.withLock { $0.active[context.id]?.record(answer, call: call, slow: slow, stalled: stalled, late: late) }
+        case nil: break
+        }
     }
 
     static func copyAttributes(of element: AXUIElement, _ names: CFArray, into output: inout CFArray?) -> AXError { (current?.worker.calls ?? .live).copyAttributes(element, names, &output) }
@@ -359,8 +366,9 @@ package final class ProcessRequests: Sendable {
     }
 
     static func destroy(_ handle: AXElementHandle, forgottenBy workers: some Sequence<ProcessRequests>) {
-        schedule.withLock { $0.destroy(handle) }
+        let settled = schedule.withLock { $0.rejectPending(destroying: handle) }
         workers.forEach { $0.forget([handle.element]) }
+        settled.forEach { $0.deliver() }
     }
 
     func read(
@@ -390,27 +398,35 @@ package final class ProcessRequests: Sendable {
 
     func beginShutdown(_ reason: AccessibilityError) -> (() -> Void)? {
         let callbacks = state.withLock { held in
-            let isFirst = held.termination == nil
+            let callbacks = held.termination == nil ? exchange(&held.onClose, with: [:]).values : nil
             held.termination = held.termination ?? reason
             held.roles.removeAll()
-            return isFirst ? exchange(&held.onClose, with: [:]).values : nil
+            return callbacks
         }
         return callbacks.map { callbacks in
             { [self] in
-                Self.schedule.withLock { $0.remove(self) }.forEach { release($0.admission, rejecting: reason) }
+                Self.schedule.withLock { $0.rejectPending() }.forEach { $0.deliver() }
                 callbacks.forEach { $0.finish(reason) }
-                state.withLock { $0.joins = callbacks.map(\.join) }
+                let joins = callbacks.map(\.join)
+                state.withLock { $0.joins = joins }
                 finishIfDrained()
             }
         }
     }
 
-    package func finish() async { await withTaskCancellationShield { await drained.wait().get().concurrentForEach { await $0() } } }
+    package func finish() async { _ = await drained.wait() }
 
     private func finishIfDrained() {
-        let joins = state.withLock(\.joins)
-        let isDrained = joins != nil && Self.schedule.withLock { $0.activeCounts[ObjectIdentifier(self)] == nil }
-        (isDrained ? drained : nil)?.resolve(joins ?? [])
+        let ready = state.withLock { $0.joins != nil } && Self.schedule.withLock { $0.activeCounts[ObjectIdentifier(self)] == nil }
+        switch ready ? state.withLock({ $0.joins.take() }) : nil {
+        case nil: break
+        case let jobs? where jobs.isEmpty: drained.resolve()
+        case let jobs?:
+            Task.detached { [drained] in
+                await jobs.concurrentForEach { await $0() }
+                drained.resolve()
+            }
+        }
     }
 }
 

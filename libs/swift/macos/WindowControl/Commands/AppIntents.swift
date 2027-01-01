@@ -2,6 +2,7 @@ public import AppIntents
 internal import Desktop
 public import Foundation
 internal import MemberwiseInit
+internal import Search
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,11 +34,9 @@ internal import Tagged
 public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
 
-    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { WindowCommandEntity.catalog.filter { [wanted = Set(identifiers)] entity in wanted.contains(entity.id) } }
+    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { allEntities().identified(by: identifiers) { $0.id } }
 
-    public func entities(matching text: String) -> [WindowCommandEntity] {
-        WindowCommandEntity.catalog.filter { entity in entity.title.localizedStandardContains(text) || entity.id.localizedStandardContains(text) }
-    }
+    public func entities(matching text: String) -> [WindowCommandEntity] { allEntities().matching(text) { SearchableCandidate(title: $0.title, keywords: [$0.id]) } }
 
     public func allEntities() -> [WindowCommandEntity] { WindowCommandEntity.catalog }
 }
@@ -72,10 +71,10 @@ public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
     public init() {}
 
-    public func entities(for identifiers: [WindowEntity.ID]) async -> [WindowEntity] { await allEntities().filter { [wanted = Set(identifiers)] window in wanted.contains(window.id) } }
+    public func entities(for identifiers: [WindowEntity.ID]) async -> [WindowEntity] { await controller.snapshot.windows.identified(by: identifiers, using: \.instance).compactMap(WindowEntity.init) }
 
     public func entities(matching text: String) async -> [WindowEntity] {
-        await allEntities().filter { window in window.title.localizedStandardContains(text) || window.app.localizedStandardContains(text) }
+        await controller.snapshot.windows.matching(text) { SearchableCandidate(title: $0.title, subtitle: $0.appName) }.compactMap(WindowEntity.init)
     }
 
     public func allEntities() async -> [WindowEntity] { await controller.snapshot.windows.compactMap(WindowEntity.init) }
@@ -109,11 +108,37 @@ public struct WorkspaceLayoutEntityQuery: EntityStringQuery, EnumerableEntityQue
     public init() {}
 
     public func entities(for identifiers: [WorkspaceLayoutEntity.ID]) async -> [WorkspaceLayoutEntity] {
-        await allEntities().filter { [wanted = Set(identifiers)] layout in wanted.contains(layout.id) }
+        await controller.snapshot.workspaceLayouts.identified(by: identifiers) { $0.id.rawValue }.map(WorkspaceLayoutEntity.init)
     }
 
-    public func entities(matching text: String) async -> [WorkspaceLayoutEntity] { await allEntities().filter { layout in layout.name.localizedStandardContains(text) } }
+    public func entities(matching text: String) async -> [WorkspaceLayoutEntity] {
+        await controller.snapshot.workspaceLayouts.matching(text) { SearchableCandidate(title: $0.name) }.map(WorkspaceLayoutEntity.init)
+    }
+
     public func allEntities() async -> [WorkspaceLayoutEntity] { await controller.snapshot.workspaceLayouts.map(WorkspaceLayoutEntity.init) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Array {
+    fileprivate func identified<ID: Hashable>(by identifiers: [ID], using identifier: (Element) -> ID?) -> Self {
+        filter { [wanted = Set(identifiers)] in identifier($0).map(wanted.contains) == true }
+    }
+
+    fileprivate func matching(_ text: String, by candidate: (Element) -> SearchableCandidate) -> Self {
+        let matcher = SearchMatcher(text, matching: .words, folding: .localizedSearch)
+        return matcher.isEmpty
+            ? self
+            : matcher.withMatching { _, match in
+                compactMap { entry -> (entry: Element, distance: Double)? in
+                    let fields = candidate(entry)
+                    var contains: Bool {
+                        fields.title.localizedStandardContains(text) || fields.subtitle?.localizedStandardContains(text) == true || fields.keywords.contains { $0.localizedStandardContains(text) }
+                    }
+                    return match(fields).map { (entry, $0.distance) } ?? (contains ? (entry, .infinity) : nil)
+                }.sorted(using: KeyPathComparator(\.distance)).map(\.entry)
+            }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -196,7 +221,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
 
     public static var parameterSummary: some ParameterSummary { Summary("Switch to workspace \(\.$workspaceSlot)") }
 
-    @Parameter(title: "Workspace", description: "The number of the workspace, from 1.", controlStyle: .stepper, inclusiveRange: (1, 99)) public var workspaceSlot: Int
+    @Parameter(title: "Workspace", description: "The number of the workspace, from 1.") public var workspaceSlot: Int
     @Dependency private var controller: WindowController
 
     public init() {}

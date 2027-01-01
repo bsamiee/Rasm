@@ -62,7 +62,8 @@ public struct NumericScale: Hashable, Sendable {
     }
 
     public private(set) var range: ClosedRange<Double>
-    public private(set) var isEmpty = false
+    public var isEmpty: Bool { admittedBounds == nil }
+    private var admittedBounds: ClosedRange<Double>?
     private(set) var hasMinimum: Bool
     private(set) var hasMaximum: Bool
     public let neutralReach: Double
@@ -110,7 +111,7 @@ public struct NumericScale: Hashable, Sendable {
         origin = hasMinimum ? domain.lowerBound : min(0, domain.upperBound)
         reference = neutral.flatMap { domain ~= $0 ? $0 : nil }
         self.neutralReach = neutralReach
-        isEmpty = !admitsStop
+        admittedBounds = selectedBounds
     }
 
     // --- [LIMITS]
@@ -118,22 +119,34 @@ public struct NumericScale: Hashable, Sendable {
     package static func empty(at value: Double) -> Self {
         let point = value.isFinite ? value : 0
         var scale = Self(in: point...point)
-        scale.isEmpty = true
+        scale.admittedBounds = nil
         return scale
     }
 
     public var neutral: Double? { reference.flatMap { range.contains($0) && (!isRequired || isStop($0)) ? $0 : nil } }
     public var isBounded: Bool { hasMinimum && hasMaximum }
-    package var canMove: Bool { !isEmpty && advance(range.lowerBound, by: -.infinity) != advance(range.upperBound, by: .infinity) }
+    public var canMove: Bool { movementBounds != nil }
+    var movementBounds: ClosedRange<Double>? { admittedBounds.flatMap { $0.lowerBound < $0.upperBound ? $0 : nil } }
     var requiresProjection: Bool { position == .logarithmic || isRequired || reach > 0 || neutral != nil && neutralReach > 0 }
-    private var admitsStop: Bool { !isRequired || candidates(near: range.lowerBound).contains(where: range.contains) }
+
+    private var selectedBounds: ClosedRange<Double>? {
+        func endpoint(_ value: Double) -> Double? {
+            let nearest = closest(candidates(near: value), to: value)
+            return isRequired ? nearest : nearest ?? value
+        }
+        return switch (choices, step) {
+        case (nil, nil): range
+        case _ where !snaps: range
+        default: endpoint(range.lowerBound).flatMap { lower in endpoint(range.upperBound).map { upper in lower...upper } }
+        }
+    }
 
     public func restricted(to limits: ClosedRange<Double>?) -> Self {
         limits.map { limits in
             var scale = self
             scale.range = clamp(limits.lowerBound)...clamp(limits.upperBound)
             (scale.hasMinimum, scale.hasMaximum) = (hasMinimum || limits.lowerBound.isFinite, hasMaximum || limits.upperBound.isFinite)
-            scale.isEmpty = isEmpty || !range.overlaps(limits) || !scale.admitsStop
+            scale.admittedBounds = isEmpty || !range.overlaps(limits) ? nil : scale.selectedBounds
             return scale
         } ?? self
     }
@@ -199,7 +212,7 @@ public struct NumericScale: Hashable, Sendable {
 
     public func snap(_ value: Double) -> Double { snap(value, bypassingAttraction: false) }
 
-    package func snap(_ value: Double, bypassingAttraction isBypassed: Bool) -> Double {
+    public func snap(_ value: Double, bypassingAttraction isBypassed: Bool) -> Double {
         let value = clamp(value)
         let attracted = isBypassed || isEmpty ? nil : attraction(to: value)
         return isRequired ? nearestStop(to: attracted ?? value) : attracted ?? (snaps && !isBypassed ? nearestStop(to: value) : value)
@@ -212,7 +225,7 @@ public struct NumericScale: Hashable, Sendable {
         return closest(nearby.filter { abs(fraction(of: $0, in: domain) - place) <= reach } + [reference].compacted(), to: value)
     }
 
-    func isEndOrNeutral(_ value: Double) -> Bool { !isEmpty && [advance(value, by: -.infinity), advance(value, by: .infinity), neutral].contains(value) }
+    func isEndOrNeutral(_ value: Double) -> Bool { !isEmpty && (value == neutral || value == admittedBounds?.lowerBound || value == admittedBounds?.upperBound) }
     func isStop(_ value: Double) -> Bool {
         !isEmpty && range.contains(value) && (candidates(near: value).contains(value) || !isRequired && Choices.values(attractions).neighbors(of: value).contains(value))
     }
@@ -231,9 +244,12 @@ public struct NumericScale: Hashable, Sendable {
     // --- [INDICES]
 
     private var lastInterval: (start: Double, extent: ClosedRange<Double>)? {
-        let last = index(of: domain.upperBound)
-        let start = last.rounded(.down)
-        return step != nil && last.isFinite && start < last ? (start, gridStop(at: start)...domain.upperBound) : nil
+        step.flatMap { _ in
+            let last = index(of: domain.upperBound)
+            let start = last.rounded(.down)
+            let lower = start < last ? gridStop(at: start) : domain.upperBound
+            return lower < domain.upperBound ? (start, lower...domain.upperBound) : nil
+        }
     }
 
     func coordinate(of value: Double) -> Double {
@@ -285,15 +301,22 @@ public struct NumericScale: Hashable, Sendable {
         let isWhole = steps == steps.rounded() && snaps && (step != nil || choices != nil)
         return switch steps {
         case _ where isEmpty || steps.isNaN || steps == 0: value
-        case _ where steps.isInfinite: isWhole ? nearestStop(to: steps) : clamp(steps)
+        case _ where steps.isInfinite: (steps < 0 ? admittedBounds?.lowerBound : admittedBounds?.upperBound) ?? value
         case _ where isWhole: nearestStop(to: stop(steps, from: value))
         case _ where isRequired: nearestStop(to: travelling(from: value, by: steps))
         default: travelling(from: value, by: steps)
         }
     }
 
-    package func neighbor(of value: Double, by steps: Double) -> Double? {
-        let next = advance(value, by: steps)
+    public func neighbor(of value: Double, by steps: Double) -> Double? { neighbor(of: value, by: steps, bypassingAttraction: false) }
+
+    func neighbor(of value: Double, by steps: Double, bypassingAttraction isBypassed: Bool) -> Double? {
+        let next =
+            switch (isRequired, isBypassed) {
+            case (true, _) where abs(steps) < 1: advance(value, by: steps.rounded(.awayFromZero))
+            case (false, true): travelling(from: value, by: steps)
+            default: advance(value, by: steps)
+            }
         return !isEmpty && (steps > 0 ? !(next <= value) : steps < 0 && !(next >= value)) ? next : nil
     }
 
@@ -376,10 +399,7 @@ public struct NumericScale: Hashable, Sendable {
 
     // --- [ROUNDING]
 
-    func fractionDigits(around value: Double) -> Int {
-        let gaps = [-1, 1].compactMap { neighbor(of: value, by: $0) }.map { abs($0 - value) }
-        return Int(min(max(places(of: min(increment, gaps.min() ?? increment)) + 1, 0), places(of: .leastNonzeroMagnitude)))
-    }
+    func fractionDigits(for gap: Double) -> Int { Int(min(max(places(of: min(increment, gap)) + 1, 0), places(of: .leastNonzeroMagnitude))) }
 
     private func places(of unit: Double) -> Double { (-log10(abs(unit))).rounded(.up) }
 

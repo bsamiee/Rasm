@@ -140,8 +140,8 @@ extension ActionStep {
 
         static func aimed(within frame: CGRect?, at activation: CGPoint?) -> Self? {
             switch (frame, activation) {
-            case (let frame?, let point?) where !frame.isEmpty && frame.contains(point) && Float(point.x).isFinite && Float(point.y).isFinite: Self(at: SIMD2(point.x, point.y))
-            case (let frame?, _) where !frame.isEmpty && Float(frame.midX).isFinite && Float(frame.midY).isFinite: Self(at: SIMD2(frame.midX, frame.midY))
+            case (let frame?, let point?) where frame.isFiniteNonEmpty && frame.contains(point) && Float(point.x).isFinite && Float(point.y).isFinite: Self(at: SIMD2(point.x, point.y))
+            case (let frame?, _) where frame.isFiniteNonEmpty && Float(frame.midX).isFinite && Float(frame.midY).isFinite: Self(at: SIMD2(frame.midX, frame.midY))
             default: nil
             }
         }

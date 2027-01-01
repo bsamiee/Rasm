@@ -5,6 +5,7 @@ internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Encoding
+internal import MacOSSPI
 internal import MemberwiseInit
 package import OrderedCollections
 internal import System
@@ -22,13 +23,16 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
     public var details: Set<Detail> = []
     public var counting: [NSAccessibility.Attribute] = []
     public var checkingSettable: [NSAccessibility.Attribute] = []
-    @Init(.public) private var rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = [:]
-    @Init(.public) fileprivate var rolesByDetail: [Detail: Set<NSAccessibility.Role>] = [:]
+    public var rolesByAttribute: [NSAccessibility.Attribute: Set<NSAccessibility.Role>] = [:]
+    public var rolesByDetail: [Detail: Set<NSAccessibility.Role>] = [:]
     public var retryingOmissions: Bool = false
     public var excludingProtectedContent: Bool = false
     public var excludingActionDescriptions: Set<NSAccessibility.Action> = []
 
-    var protectionAttributes: OrderedSet<NSAccessibility.Attribute> { excludingProtectedContent ? contentProtectionAttributes : [] }
+    @Init(.ignore) fileprivate var relationship: NSAccessibility.Attribute?
+
+    fileprivate var protectionAttributes: OrderedSet<NSAccessibility.Attribute> { excludingProtectedContent ? contentProtectionAttributes : [] }
+    var requestsMetadata: Bool { !details.isEmpty || !counting.isEmpty || !checkingSettable.isEmpty }
 
     var requiredAttributes: OrderedSet<NSAccessibility.Attribute> {
         let readsRole = !rolesByAttribute.isEmpty || !rolesByDetail.isEmpty || details.contains(.rowCount)
@@ -39,11 +43,10 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
 
     func requiring(_ name: NSAccessibility.Attribute) -> Self {
         var request = self
-        request.attributes = attributes.map { $0.contains(name) ? $0 : $0 + [name] }
+        request.relationship = name
         request.rolesByAttribute[name] = nil
         return request
     }
-
 }
 
 @MemberwiseInit(.public) public struct ElementMetadata: Equatable, Sendable {
@@ -117,12 +120,12 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     public var settable: Bool? { metadata.settable?.success }
 
     public var rows: Int? {
-        let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
-        let counted = metadata.counts[collection]?.success ?? observations.first { $0.name == collection }?.count
-        return switch (metadata.rowCount, collection) {
-        case (let sampled?, _): sampled.success
-        case (nil, .rows): values[.rowCount]?.index ?? counted
-        default: counted
+        switch metadata.rowCount {
+        case let sampled?: return sampled.success
+        case nil:
+            let collection = role?.rowAttribute ?? .rows
+            let reported = collection == .rows ? values[.rowCount]?.index : nil
+            return reported ?? metadata.counts[collection]?.success ?? observations.first { $0.name == collection }?.count
         }
     }
 
@@ -131,11 +134,11 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     public var isProtected: Result<Bool, AccessibilityError> { protection ?? .failure(.missing) }
     public var canDisclose: Bool { isProtected == .success(false) }
 
-    package static func protection(in fields: [Field]) -> Result<Bool, AccessibilityError>? {
-        let probes = fields.filter { contentProtectionAttributes.contains($0.name) }
-        let answers = probes.map(\.protection)
+    static func protection(in fields: [Field]) -> Result<Bool, AccessibilityError>? {
+        let probes = fields.lazy.filter { contentProtectionAttributes.contains($0.name) }
+        let answers: [Result<Bool, AccessibilityError>] = probes.map(\.protection)
         return switch answers.first(where: { $0 != .success(false) }) {
-        case _ where probes.isEmpty: nil
+        case _ where answers.isEmpty: nil
         case _ where answers.contains(.success(true)): .success(true)
         case let failure?: failure
         case nil: contentProtectionAttributes.isSubset(of: probes.lazy.map(\.name)) ? .success(false) : .failure(.missing)
@@ -220,16 +223,49 @@ extension ElementSnapshot where Reference == Element {
         _ key: KeyPath<Element.Names, Attribute<Value, Access>>, occurrence: Int = 0, file: StaticString = #fileID, line: UInt = #line
     ) throws(AccessibilityError) -> Value {
         let attribute = Element.names[keyPath: key]
-        let sample = Result { () throws(AccessibilityError) in
-            let matches = observations.indices.lazy.filter { observations[$0].name == attribute.name }
-            let index = try (occurrence < 0 ? nil : matches.dropFirst(occurrence).first).required(or: .missing)
+        let matches = observations.indices.lazy.filter { observations[$0].name == attribute.name }
+        let index = occurrence < 0 ? nil : matches.dropFirst(occurrence).first
+        return try attribute.decoded(sample(at: index), file: file, line: line).get()
+    }
+
+    public func values<each Value: Sendable, each Access: Sendable>(
+        _ keys: repeat KeyPath<Element.Names, Attribute<each Value, each Access>>, file: StaticString = #fileID, line: UInt = #line
+    ) throws(AccessibilityError) -> (repeat each Value) { try values(repeat Element.names[keyPath: each keys], file: file, line: line) }
+
+    public func values<each Value: Sendable, each Access: Sendable>(
+        _ attributes: repeat Attribute<each Value, each Access>, file: StaticString = #fileID, line: UInt = #line
+    ) throws(AccessibilityError) -> (repeat each Value) {
+        let replies = observations(repeat each attributes, file: file, line: line)
+        return (repeat try (each replies).get())
+    }
+
+    public func observations<each Value: Sendable, each Access: Sendable>(
+        _ keys: repeat KeyPath<Element.Names, Attribute<each Value, each Access>>, file: StaticString = #fileID, line: UInt = #line
+    ) -> (repeat Result<each Value, AccessibilityError>) { observations(repeat Element.names[keyPath: each keys], file: file, line: line) }
+
+    public func observations<each Value: Sendable, each Access: Sendable>(
+        _ attributes: repeat Attribute<each Value, each Access>, file: StaticString = #fileID, line: UInt = #line
+    ) -> (repeat Result<each Value, AccessibilityError>) {
+        var positions = Dictionary(grouping: observations.indices.reversed()) { observations[$0].name }
+        func decode<Output, Mode>(_ key: Attribute<Output, Mode>) -> Result<Output, AccessibilityError> { key.decoded(sample(at: positions[key.name]?.popLast()), file: file, line: line) }
+        return (repeat decode(each attributes))
+    }
+
+    private func sample(at position: Int?) -> Result<AttributeValue<Element>, AccessibilityError> {
+        Result { () throws(AccessibilityError) in
+            let index = try position.required(or: .missing)
             let field = observations[index]
-            try (field.error ?? field.referenceErrors.min { left, right in left.key < right.key }?.value ?? unpositionedReferenceFailures[index]?.first)?.raise()
-            let value = try field.observation.requiredValue()
-            try field.requireCompleteness()
+            let value = try field.requiredValue(unpositioned: unpositionedReferenceFailures[index]?.first)
+            switch value {
+            case .list(let items):
+                try field.countError?.raise()
+                let total = field.count ?? .max
+                try AccessibilityError.require(field.offset >= 0 && field.offset <= total && items.count <= total - field.offset, .malformed)
+                try AccessibilityError.require(field.offset == 0 && (field.count ?? items.count) == items.count, .incomplete(.array))
+            default: break
+            }
             return value
         }
-        return try attribute.decoded(sample, file: file, line: line).get()
     }
 }
 
@@ -272,16 +308,11 @@ extension ElementSnapshot.Field {
         }
     }
 
-    fileprivate func requireCompleteness() throws(AccessibilityError) {
-        switch observation {
-        case .value(.list(let items)):
-            try countError?.raise()
-            let total = count ?? .max
-            try AccessibilityError.require(offset >= 0 && offset <= total && items.count <= total - offset, .malformed)
-            try AccessibilityError.require(offset == 0 && (count ?? items.count) == items.count, .incomplete(.array))
-        default: break
-        }
+    func requiredValue(unpositioned failure: AccessibilityError? = nil) throws(AccessibilityError) -> AttributeValue<Reference> {
+        try (error ?? referenceErrors.min { left, right in left.key < right.key }?.value ?? failure)?.raise()
+        let value = try observation.requiredValue()
         try AccessibilityError.require(!truncated, .incomplete(.array))
+        return value
     }
 
     // --- [PROJECTIONS]
@@ -336,10 +367,18 @@ extension AXUIElement {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AttributeValue {
-    var snapshotRole: NSAccessibility.Role? { self[case: \.text].flatMap { $0.isEmpty ? nil : NSAccessibility.Role(rawValue: $0) } }
+    var snapshotRole: NSAccessibility.Role? {
+        switch self {
+        case .text(let role) where !role.isEmpty: NSAccessibility.Role(rawValue: role)
+        default: nil
+        }
+    }
 
     var section: ElementSnapshot<Element>.Section? {
-        self[case: \.record].map { fields in .init(uniqueID: fields["SectionUniqueID"], description: fields["SectionDescription"]?.string, object: fields["SectionObject"]?.element) }
+        switch self {
+        case .record(let fields): .init(uniqueID: fields[ax_section_unique_id_key()], description: fields[ax_section_description_key()]?.string, object: fields[ax_section_object_key()]?.element)
+        default: nil
+        }
     }
 }
 
@@ -363,7 +402,7 @@ extension AXUIElement.Attributes {
         let role = snapshotRole
         let requested = request.attributes.map { Set($0) }
         let probes = request.protectionAttributes
-        let visible = fields.lazy.filter { probes.contains($0.name) || requested?.contains($0.name) != false && request.applies($0.name, to: role) }
+        let visible = fields.lazy.filter { $0.name == request.relationship || probes.contains($0.name) || requested?.contains($0.name) != false && request.applies($0.name, to: role) }
         let observations: [ElementSnapshot<AXElementHandle>.Field] = visible.map { field in
             let sampled = confirmation?[field.name] ?? field
             let counted = metadata.counts[field.name]
@@ -380,17 +419,23 @@ extension Element {
         try await client.snapshots([(element: self, request: request)], priority: priority, timeout: timeout, file: file, line: line)[0].get()
     }
 
-    func bindings(for references: OrderedSet<AXElementHandle>) -> [AXElementHandle: Result<Element, AccessibilityError>] {
-        Dictionary(
-            uniqueKeysWithValues: references.map { handle in
-                let binding = Result { () throws(AccessibilityError) in
-                    try AccessibilityError.checkCancellation()
-                    let bound = try client.bind(handle.element)
-                    try AccessibilityError.require(bound == self || handle.element != element, .noSuchProcess)
-                    return bound == self ? self : bound
-                }
-                return (handle, binding)
-            })
+    func bindings(
+        for references: OrderedSet<AXElementHandle>, until deadline: ContinuousClock.Instant? = nil, allowing: (@Sendable (Element) -> Bool)? = nil
+    ) -> [AXElementHandle: Result<Element, AccessibilityError>] {
+        func hasTime() -> Bool { deadline.map { client.currentInstant() < $0 } ?? true }
+        let admitted = references.lazy.prefix(while: { _ in hasTime() }).compactMap { handle -> (AXElementHandle, Result<Element, AccessibilityError>)? in
+            let binding = Result { () throws(AccessibilityError) in
+                try AccessibilityError.checkCancellation()
+                let bound = try client.bind(handle.element)
+                try AccessibilityError.require(bound == self || handle.element != element, .noSuchProcess)
+                return bound == self ? self : bound
+            }
+            return switch binding {
+            case .success(let target) where !hasTime() || allowing?(target) == false: nil
+            default: (handle, binding)
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: admitted)
     }
 }
 
@@ -440,20 +485,23 @@ extension AXUIElement {
     ) throws(AccessibilityError) -> (element: ElementSnapshot<AXElementHandle>, role: NSAccessibility.Role??) {
         let required = request.requiredAttributes
         let recovery = AttributeRecovery(retryingOmissions: request.retryingOmissions, protecting: request.excludingProtectedContent)
+        let narrows = knownRole != nil && request.attributes != nil && !request.rolesByAttribute.isEmpty
         let sampling = try sampled(
             protecting: request.excludingProtectedContent,
             reading: { opening throws(AccessibilityError) -> (Attributes, [NSAccessibility.Attribute]?) in
                 let advertised = request.attributes == nil ? try attributeNames() : nil
-                let requested = advertised ?? request.attributes?.filter { request.applies($0, to: knownRole) } ?? []
-                let names = requested + required.subtracting(requested)
+                let available = advertised ?? request.attributes ?? []
+                let requested = narrows ? available.filter { request.applies($0, to: knownRole) } : available
+                let names = requested + (request.relationship.map { requested.contains($0) ? [] : [$0] } ?? []) + required.subtracting(requested)
                 let probe = names == contentProtectionAttributes.elements ? opening : nil
                 let batch = probe ?? attributes(names, recovery: recovery, required: Set(required), advertised: advertised)
                 return (try batch.answered(), advertised)
             },
             extending: { batch, advertised -> (content: ElementMetadata?, isExtended: Bool) in
-                let needsRead = request.attributes?.contains { batch[$0] == nil && request.applies($0, to: batch.snapshotRole) } == true
-                let metadata = needsRead ? nil : snapshotMetadata(for: request, from: batch, advertised: advertised).metadata
-                return (metadata, !needsRead && metadata != ElementMetadata())
+                let role = batch.snapshotRole
+                let needsRead = narrows && knownRole != role && request.attributes?.contains { batch[$0] == nil && request.applies($0, to: role) } == true
+                let metadata = !needsRead && request.requestsMetadata ? snapshotMetadata(for: request, from: batch, advertised: advertised).metadata : ElementMetadata()
+                return (needsRead ? nil : metadata, metadata != ElementMetadata())
             })
         try AccessibilityError.checkCancellation()
         switch sampling {
@@ -469,12 +517,21 @@ extension AXUIElement {
     package func snapshotMetadata(
         for request: ElementSnapshotRequest, from batch: Attributes, limit: Int = .max, advertised: [NSAccessibility.Attribute]? = nil, excluding: Set<NSAccessibility.Attribute> = []
     ) -> (metadata: ElementMetadata, truncated: Bool) {
+        let limit = max(0, limit)
         let role = batch.snapshotRole
         func requested(_ detail: ElementSnapshotRequest.Detail) -> Bool { request.details.contains(detail) && (role.map { request.rolesByDetail[detail]?.contains($0) ?? true } ?? true) }
         func read<Value>(_ include: Bool, _ operation: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? { include ? Result(catching: operation) : nil }
-        func page<Value>(_ result: Result<[Value], AccessibilityError>?) -> Result<[Value], AccessibilityError>? { result?.map { Array($0.prefix(limit)) } }
+        func page<Value>(_ result: Result<[Value], AccessibilityError>?) -> Result<[Value], AccessibilityError>? { result?.map { $0.count > limit ? Array($0.prefix(limit)) : $0 } }
         func readings<Key: Hashable, Value>(_ names: some Sequence<Key>, _ read: (Key) throws(AccessibilityError) -> Value) -> [Key: Result<Value, AccessibilityError>] {
             Dictionary(uniqueKeysWithValues: names.map { name in (name, Result { () throws(AccessibilityError) in try read(name) }) })
+        }
+        func count(_ name: NSAccessibility.Attribute) throws(AccessibilityError) -> Int {
+            let field = batch[name]
+            try field?.countError?.raise()
+            return switch field?.count {
+            case let total?: total
+            case nil: try attributeCount(name)
+            }
         }
         let attributes = read(requested(.attributeNames)) { () throws(AccessibilityError) in
             let available =
@@ -482,7 +539,7 @@ extension AXUIElement {
                 case let names?: names
                 case nil: try attributeNames()
                 }
-            return OrderedSet(available).subtracting(excluding).sorted { left, right in left.rawValue < right.rawValue }
+            return Set(available).subtracting(excluding).sorted { left, right in left.rawValue < right.rawValue }
         }
         let parameters = read(requested(.parameterizedAttributes)) { () throws(AccessibilityError) in try parameterizedAttributes().sorted { left, right in left.rawValue < right.rawValue } }
         let descriptions = requested(.actionDescriptions)
@@ -490,14 +547,14 @@ extension AXUIElement {
         let names = page(offered)
         let lengths = [attributes?.success?.count, parameters?.success?.count, offered?.success?.count]
         let described = descriptions ? names?.success?.filter { !request.excludingActionDescriptions.contains($0) } : nil
-        let counts = readings(OrderedSet(request.counting), attributeCount)
+        let counts = readings(OrderedSet(request.counting), count)
         let writable = OrderedSet(request.checkingSettable).union(requested(.settableValue) ? [.value] : [])
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
-        let reported = collection == .rows ? batch[.rowCount]?.observation.projected?.index : nil
+        let reported = collection == .rows ? batch[.rowCount].flatMap { $0.error == nil && !$0.truncated ? $0.observation.projected?.index : nil } : nil
         let metadata = ElementMetadata(
             actions: names, descriptions: described.map { readings($0, description(of:)) }, attributeNames: page(attributes), parameterizedAttributeNames: page(parameters),
             window: read(requested(.window)) { () throws(AccessibilityError) in try drawingWindow() }, writability: readings(writable, isSettable), counts: counts,
-            rowCount: requested(.rowCount) ? reported.map(Result.success) ?? counts[collection] ?? Result { () throws(AccessibilityError) in try attributeCount(collection) } : nil)
+            rowCount: requested(.rowCount) ? reported.map(Result.success) ?? counts[collection] ?? Result { () throws(AccessibilityError) in try count(collection) } : nil)
         return (metadata, lengths.contains { ($0 ?? 0) > limit })
     }
 
@@ -510,9 +567,7 @@ extension AXUIElement {
         let (total, countError) = (count?.success, count?.failure)
         let start = limit.map { _ in min(max(0, offset), total ?? .max) } ?? 0
         func counted(_ field: ElementSnapshot<AXElementHandle>.Field, error: AccessibilityError? = nil) -> ElementSnapshot<AXElementHandle>.Field {
-            .init(
-                name: name, observation: field.observation, count: field.count ?? total ?? field.observation.projected?.element.map { _ in 1 }, offset: start, error: error, countError: countError,
-                truncated: field.truncated)
+            .init(name: name, observation: field.observation, count: total ?? field.count, offset: start, error: error, countError: countError, truncated: field.truncated)
         }
         do throws(AccessibilityError) {
             switch (limit, countError?.cause) {

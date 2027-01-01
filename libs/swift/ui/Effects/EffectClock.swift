@@ -5,30 +5,39 @@ internal import Containers
 struct EffectClock: Editable, Equatable, Sendable {
     private var elapsed = 0.0
     private var resumed: Double?
-    private var boundary = 0.0
     private var held: Double?
     private(set) var last: Double?
 
-    var isRunning: Bool { resumed != nil }
+    var isRunning: Bool { held == nil && resumed != nil }
 
-    func time(at moment: @autoclosure () -> Double) -> Double {
-        let running: Double = resumed.map { start in max(0, max(moment(), boundary) - start) } ?? 0
-        return held ?? elapsed + running
+    static func periods(through time: Double, at rate: Double) -> Double {
+        let nearest = (time * rate).rounded()
+        return rate > 0 && nearest / rate > time ? nearest - 1 : nearest
     }
 
-    func moment(of time: Double) -> Double? { resumed.map { start in start + time - elapsed } }
+    static func periods(through time: Double, every duration: Double) -> Double {
+        let nearest = (time / duration).rounded()
+        return nearest * duration > time ? nearest - 1 : nearest
+    }
+
+    func time(at moment: @autoclosure () -> Double) -> Double { held ?? elapsed + (resumed.map { start in max(0, moment() - start) } ?? 0) }
+
+    func moment(of time: Double) -> Double? {
+        held == nil
+            ? resumed.map { start in
+                let moment = start + (time - elapsed)
+                return self.time(at: moment) < time ? moment.nextUp : moment
+            } : nil
+    }
 
     func holding(_ time: Double?) -> Self { with { clock in clock.held = time } }
-    func reaching(_ moment: Double) -> Self { with { clock in clock.boundary = max(boundary, moment) } }
     func resting() -> Self { isRunning ? running(false, at: last ?? 0) : self }
 
-    func running(_ isRunning: Bool, at moment: Double) -> Self {
-        let now = max(moment, boundary)
-        return with { clock in (clock.elapsed, clock.resumed) = (time(at: now), isRunning ? now : nil) }
-    }
+    func running(_ isRunning: Bool, at moment: Double) -> Self { with { clock in (clock.elapsed, clock.resumed) = (time(at: moment), isRunning ? moment : nil) } }
 
     func showing(at moment: Double, isRunning: Bool) -> (clock: Self, step: Double) {
-        let next = isRunning ? self.isRunning ? self : running(true, at: moment) : resting()
-        return (next.with { clock in clock.last = moment }, isRunning && self.isRunning ? max(0, moment - (last ?? moment)) : 0)
+        let runs = isRunning && held == nil
+        let next = runs == self.isRunning ? self : runs ? running(true, at: moment) : resting()
+        return (next.with { $0.last = moment }, runs && self.isRunning ? max(0, moment - (last ?? moment)) : 0)
     }
 }

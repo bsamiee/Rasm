@@ -6,8 +6,14 @@ import { sdk } from '#/sdk';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_ERROR, OS_LOG_TYPE_FAULT } = sdk.constants;
-const { darwin_unified_log_privacy_private, darwin_unified_log_privacy_public } = sdk.enumerations.darwin_unified_log_privacy;
-const PRIVACY = { private: darwin_unified_log_privacy_private, public: darwin_unified_log_privacy_public };
+const { darwin_unified_log_privacy } = sdk.enumerations;
+const PRIVACY = {
+    private: darwin_unified_log_privacy.darwin_unified_log_privacy_private,
+    public: darwin_unified_log_privacy.darwin_unified_log_privacy_public,
+    privateHash: darwin_unified_log_privacy.darwin_unified_log_privacy_private_hash,
+    sensitive: darwin_unified_log_privacy.darwin_unified_log_privacy_sensitive,
+    sensitiveHash: darwin_unified_log_privacy.darwin_unified_log_privacy_sensitive_hash,
+};
 const LOG_TYPES = { Trace: OS_LOG_TYPE_DEBUG, Debug: OS_LOG_TYPE_DEBUG, Info: OS_LOG_TYPE_INFO, Warn: OS_LOG_TYPE_DEFAULT, Error: OS_LOG_TYPE_ERROR, Fatal: OS_LOG_TYPE_FAULT, All: undefined, None: undefined } satisfies Record<LogLevel.LogLevel, number | undefined>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,9 +27,9 @@ const toText = (text: string) => text.replaceAll('\0', '\uFFFD');
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const make = Effect.gen(function* () {
-    const [{ functions }, handles, privacy] = yield* Effect.all([Ffi, Ffi.scopedStack, Privacy]);
+    const [{ functions }, handles, privacy] = yield* Effect.all([Ffi, Ffi.scopedStack, Effect.map(Privacy, (mode) => PRIVACY[mode])]);
     const subsystems = new Map<string, Map<string, bigint>>();
-    const write = (handle: bigint, type: number, text: string) => !handles.disposed && functions.darwin_unified_log_write(handle, type, toText(text), PRIVACY[privacy]);
+    const write = (handle: bigint, type: number, text: string) => !handles.disposed && functions.darwin_unified_log_write(handle, type, toText(text), privacy);
     return {
         open: Effect.fnUntraced(function* (subsystem: string) {
             yield* subsystem.includes('\0') ? Effect.fail(PlatformError.badArgument({ module: SystemLog.key, method: 'open', description: 'subsystem contains NUL byte' })) : Effect.void;

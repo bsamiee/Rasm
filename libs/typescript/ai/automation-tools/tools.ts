@@ -166,8 +166,10 @@ const isObject = Schema.is(ViewSubject.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
 const refusals = (issues: Record.ReadonlyRecord<string, string | false>) => Record.toEntries(issues).flatMap(([field, issue]) => (issue === false ? [] : [{ path: [field], issue }]));
 
+const { still, recording } = Capture.fields.mode.cases;
+const RecordingOptions = recording.mapFields(Struct.omit(['_tag', 'duration', 'keyFrameLimit', 'movie']));
+
 const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.literals)[number][]>) => {
-    const { still, recording } = Capture.fields.mode.cases;
     const identified = subjects.literals.filter(isIdentified);
     const objects = identified.some(isObject);
     const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
@@ -180,20 +182,25 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
         in: Schema.optionalKey(WindowTarget),
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
-        annotations: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.annotationStyle.schema]).annotate({ description: 'Draws each control frame and reference. Pass true for defaults or specify sRGB colors and font size in points.' })),
+        annotations: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.annotationStyle.schema]).annotate({ description: 'Draws control frames and references. Pass true for defaults or set sRGB colors, font size, line width and horizontal padding in points.' })),
         names: Schema.optionalKey(Schema.Union([Schema.Boolean, still.fields.labelPolicy.schema]).annotate({ description: 'Names unlabeled controls from their image on this Mac. Pass true for defaults or specify crop margin in points, concurrency and instructions.' })),
         text: still.fields.text.annotate({ description: 'Reads on-screen text with clickable coordinates' }),
         duration: Schema.optionalKey(recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
         keyFrameLimit: Schema.optionalKey(recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
+        ...RecordingOptions.fields,
         movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter((input) => {
-            const { of, id, annotations = false, names = false, text = false, duration, keyFrameLimit, movie } = input;
+            const { of, id, annotations = false, names = false, text = false, duration } = input;
             const capture = { annotations, names, text };
             return refusals({
                 ...Record.map(capture, (requested) => requested !== false && isObject(of) && 'not taken with of:"object"'),
                 duration: duration !== undefined && (Object.values(capture).some(Boolean) || isObject(of)) && `not taken with ${DISJUNCTION.format([...Struct.keys(capture), ...(objects ? ['of:"object"'] : [])])}`,
-                ...(duration === undefined && { keyFrameLimit: keyFrameLimit !== undefined && 'takes duration', movie: movie !== undefined && 'takes duration' }),
+                ...(duration === undefined &&
+                    Struct.Record(
+                        Struct.keys(recording.fields).filter((field) => field in input),
+                        'takes duration',
+                    )),
                 id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${choices}`,
                 ...Record.map({ in: input.in, space: input.space }, (value) => value !== undefined && !isRectangle(of) && 'takes a rectangle in of'),
             });
@@ -370,7 +377,7 @@ const act = Tool.make('act', {
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
-        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
+        record: Schema.optionalKey(Schema.Union([Schema.Boolean, RecordingOptions]).annotate({ description: 'Returns key frames of the run. Pass true for defaults or choose whether to show the cursor and mouse clicks.' })),
         movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
         observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request what was copied.' }),
     }),

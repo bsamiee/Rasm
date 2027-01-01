@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Concurrency
 internal import Containers
 internal import Encoding
 internal import MemberwiseInit
@@ -93,22 +94,38 @@ extension VectorNode {
 }
 
 public final class VectorDrawing: Sendable {
-    final class Counts: Sendable {
-        let words: [UInt32]
+    fileprivate enum Block: Sendable {
+        case rows([SIMD4<UInt32>])
+        case uploaded(any MTLBuffer, [PassResourceUsage])
 
-        init(_ words: [UInt32]) { self.words = words }
+        func read<Value>(_ body: (Span<SIMD4<UInt32>>) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+            switch self {
+            case .rows(let rows): try body(rows.span)
+            case .uploaded(let buffer, _): try unsafe buffer.withRows(of: SIMD4<UInt32>.self, body)
+            }
+        }
+    }
+
+    final class Storage: Sendable {
+        fileprivate let block: Mutex<Block>
+        fileprivate let upload = AsyncLock()
+        fileprivate let preparation = Mutex<VectorScene.Preparation?>(nil)
+        let images: [any MTLTexture]
+        let counts: Mutex<[UInt32]>
+
+        fileprivate init(_ block: [SIMD4<UInt32>], images: [any MTLTexture], after previous: Storage?) {
+            self.block = Mutex(.rows(block))
+            self.images = images
+            counts = Mutex(previous?.counts.withLock { $0 } ?? [])
+        }
     }
 
     public let changed: vector_change
     public let inks: UInt32
     public let process: vector_process
 
-    let block: [SIMD4<UInt32>]
-    let images: [any MTLTexture]
-    let counts: Mutex<Counts?>
-
-    private let nodes: [vector_node]
-    private let upload = Mutex<Pass.Plan.Resource?>(nil)
+    let storage: Storage
+    private let nodes: [(id: UInt32, count: UInt32)]
 
     public init(
         _ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil
@@ -116,10 +133,19 @@ public final class VectorDrawing: Sendable {
         self.inks = inks
         self.process = process
         let rows = try VectorRows(nodes, inks: inks)
-        self.nodes = rows.nodes
-        images = rows.tables.images.uniqued(on: ObjectIdentifier.init)
-        counts = Mutex(previous?.counts.withLock { counts in counts })
-        (block, changed) = try rows.written(in: encoding, process: process, after: previous?.block ?? [])
+        let index = previous?.nodes ?? []
+        let same = rows.nodes.elementsEqual(index) { node, entry in node.id == entry.id && node.count == entry.count }
+        self.nodes = same ? index : rows.nodes.map { node in (node.id, node.count) }
+        let images = rows.images.values.elements
+        let prior = previous?.storage.block.withLock { $0 } ?? .rows([])
+        (storage, changed) = try prior.read { held throws(RenderingError) in
+            let (block, change) = try rows.written(in: encoding, process: process, after: held)
+            let matches = change.isEmpty && held.count == block.count && held.indices.allSatisfy { index in held[index] == block[index] }
+            return switch previous?.storage {
+            case let last? where matches && images.elementsEqual(last.images, by: ===): (last, change)
+            case let last: (Storage(block, images: images, after: last), change)
+            }
+        }
     }
 
     public var nodeCount: Int { nodes.count }
@@ -131,26 +157,35 @@ public final class VectorDrawing: Sendable {
         }
     }
 
-    func resource(on device: any MTLDevice) throws(RenderingError) -> Pass.Plan.Resource {
-        let prior = upload.withLock(\.self)
-        switch prior {
-        case let ready? where ready.buffer?.device === device: return ready
-        default: break
-        }
-        let reads = try images.map { image throws(RenderingError) in
-            try RenderingError.require(image.device === device, .sameDevice)
-            try RenderingError.require(image.textureType == .type2D, .textureType(.type2D))
-            try RenderingError.require(image.allows(.shaderRead), .textureUsage(.shaderRead))
-            return PassResourceUsage(resource: image, access: .read(stages: .dispatch))
-        }
-        let made = Pass.Plan.Resource.buffer(try device.buffer(copying: block.span, label: "VectorDrawing"), accesses: reads)
-        defer { extendLifetime((prior, made)) }
-        return upload.withLock { held in
+    func preparation(for views: [VectorView], memory: UInt64?) -> VectorScene.Preparation {
+        let (ready, displaced) = storage.preparation.withLock { held -> (VectorScene.Preparation, VectorScene.Preparation?) in
             switch held {
-            case let ready? where ready.buffer?.device === device: return ready
+            case let prior? where prior.memory == memory && (prior.views.isTriviallyIdentical(to: views) || prior.views == views): return (prior, nil)
             default:
-                held = held?.buffer === prior?.buffer ? made : held
-                return made
+                let made = VectorScene.Preparation(views, memory: memory)
+                return (made, exchange(&held, with: made))
+            }
+        }
+        extendLifetime(displaced)
+        return ready
+    }
+
+    func uploaded(on device: any MTLDevice) async throws(RenderingError) -> (any MTLBuffer, [PassResourceUsage]) {
+        try await storage.upload.withLock { () async throws(RenderingError) in
+            switch storage.block.withLock({ $0 }) {
+            case .uploaded(let buffer, let reads) where buffer.device === device: return (buffer, reads)
+            case let prior:
+                let reads = try storage.images.map { image throws(RenderingError) in
+                    try RenderingError.require(image.device === device, .sameDevice)
+                    try RenderingError.require(image.textureType == .type2D, .textureType(.type2D))
+                    try RenderingError.require(image.allows(.shaderRead), .textureUsage(.shaderRead))
+                    try RenderingError.require(image.pixelFormat.layout.sampled == .float, .parameters)
+                    return PassResourceUsage(resource: image, access: .read(stages: .dispatch))
+                }
+                let made = try prior.read { rows throws(RenderingError) in try device.buffer(copying: rows, label: "VectorDrawing") }
+                try RenderingError.checkCancellation()
+                extendLifetime(storage.block.withLock { exchange(&$0, with: .uploaded(made, reads)) })
+                return (made, reads)
             }
         }
     }
@@ -165,13 +200,16 @@ struct VectorRows {
 
     private(set) var paths: OrderedSet<VectorPath> = []
     private(set) var nodes: [vector_node] = []
-    fileprivate private(set) var tables = VectorPaintTables()
+    fileprivate private(set) var images: OrderedDictionary<ObjectIdentifier, any MTLTexture> = [:]
     private var shapes: [vector_shape] = []
     private var groups: [vector_group] = []
     private var instances: [vector_instances] = []
     private var placements: [vector_placement] = []
     private var strokes: [VectorStroke] = []
     private var paints: [vector_paint] = []
+    private var stops: [vector_stop] = []
+    private var meshPoints: [vector_mesh_point] = []
+    private var sites: [vector_color_site] = []
     private var levels: [Float] = []
 
     private let inks: UInt32
@@ -181,6 +219,7 @@ struct VectorRows {
         self.inks = inks
         try RenderingError.require(inks <= vector_drawing.ink_limit, .capacity(Int(inks), limit: Int(vector_drawing.ink_limit)))
         extraRows = max(Int(inks) - 1, 0) / 3
+        self.nodes.reserveCapacity(nodes.count)
         var steps: [Step] = [.siblings(nodes[...])]
         while let step = steps.popLast() {
             let place = self.nodes.count
@@ -216,45 +255,60 @@ struct VectorRows {
         }
     }
 
-    func written(in encoding: shading_color_encoding, process: vector_process, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
-        try RecordArena.with { arena throws(RenderingError) in
-            let (pens, dashes, stations) = try VectorStroke.columns(of: strokes)
-            let paths = try unsafe VectorPath.lent(paths.elements, by: arena)
-            let drawing = unsafe arena.value(
-                vector_drawing(
-                    paths: paths, nodes: arena.buffer(nodes), node_count: nodes.count, shapes: arena.buffer(shapes), shape_count: shapes.count, groups: arena.buffer(groups), group_count: groups.count,
-                    instances: arena.buffer(instances), instances_count: instances.count, placements: arena.buffer(placements), placement_count: placements.count, strokes: arena.buffer(pens),
-                    stroke_count: pens.count, dashes: arena.buffer(dashes), dash_count: dashes.count, stations: arena.buffer(stations), station_count: stations.count, paints: arena.buffer(paints),
-                    paint_count: paints.count, stops: arena.buffer(tables.stops), stop_count: tables.stops.count, mesh_points: arena.buffer(tables.meshPoints),
-                    mesh_point_count: tables.meshPoints.count, sites: arena.buffer(tables.sites), site_count: tables.sites.count, levels: arena.buffer(levels), level_count: levels.count, images: nil,
-                    image_count: 0, encoding: encoding, inks: inks, process: process))
-            var changed = vector_change()
-            let stride = MemoryLayout<SIMD4<UInt32>>.stride
-            func fill(_ capacity: Int) throws(RenderingError) -> (block: [SIMD4<UInt32>], needed: Int) {
-                var block = [SIMD4<UInt32>](repeating: .zero, count: capacity)
+    func written(in encoding: shading_color_encoding, process: vector_process, after previous: Span<SIMD4<UInt32>>) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
+        let (pens, dashes, stations) = try VectorStroke.columns(of: strokes)
+        @unsafe func draw(
+            _ paths: vector_paths, _ node: UnsafePointer<vector_node>, _ shape: UnsafePointer<vector_shape>, _ group: UnsafePointer<vector_group>, _ copies: UnsafePointer<vector_instances>,
+            _ placement: UnsafePointer<vector_placement>, _ stroke: UnsafePointer<vector_stroke>, _ dash: UnsafePointer<Float>, _ station: UnsafePointer<vector_station>,
+            _ paint: UnsafePointer<vector_paint>, _ stop: UnsafePointer<vector_stop>, _ point: UnsafePointer<vector_mesh_point>, _ site: UnsafePointer<vector_color_site>, _ level: UnsafePointer<Float>
+        ) throws(RenderingError) -> ([SIMD4<UInt32>], vector_change) {
+            var drawing = unsafe vector_drawing(
+                paths: paths, nodes: node, node_count: nodes.count, shapes: shape, shape_count: shapes.count, groups: group, group_count: groups.count, instances: copies,
+                instances_count: instances.count, placements: placement, placement_count: placements.count, strokes: stroke, stroke_count: pens.count, dashes: dash, dash_count: dashes.count,
+                stations: station, station_count: stations.count, paints: paint, paint_count: paints.count, stops: stop, stop_count: stops.count, mesh_points: point,
+                mesh_point_count: meshPoints.count, sites: site, site_count: sites.count, levels: level, level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks,
+                process: process)
+            return try unsafe Self.write(&drawing, after: previous)
+        }
+        return try RecordArena.with { arena throws(RenderingError) in
+            try unsafe VectorPath.withPaths(paths.elements, by: arena) { paths throws(RenderingError) in
+                try unsafe draw(paths, nodes, shapes, groups, instances, placements, pens, dashes, stations, paints, stops, meshPoints, sites, levels)
+            }
+        }
+    }
+
+    @unsafe private static func write(_ drawing: UnsafePointer<vector_drawing>, after previous: Span<SIMD4<UInt32>>) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
+        let stride = MemoryLayout<SIMD4<UInt32>>.stride
+        var changed = vector_change()
+        var needed = previous.count
+        func fill(_ capacity: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
+            try unsafe Array(unsafeUninitializedCapacity: capacity) { block, count throws(RenderingError) in
+                let room = UnsafeMutableRawBufferPointer(block)
                 let bytes = try unsafe RenderingError.written { refusal in
-                    block.withUnsafeMutableBytes { room in
-                        previous.withUnsafeBytes { held in
-                            unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room.isEmpty ? nil : room.baseAddress, room.count, refusal)
-                        }
+                    previous.withUnsafeBytes { held in unsafe vector_drawing_write(drawing, held.isEmpty ? nil : held.baseAddress, &changed, room.isEmpty ? nil : room.baseAddress, room.count, refusal)
                     }
                 }
-                let (rows, tail) = bytes.quotientAndRemainder(dividingBy: stride)
-                let needed = rows + (tail == 0 ? 0 : 1)
-                try RenderingError.require(needed > 0 && needed <= Int.max / stride, .parameters)
-                return (needed > capacity ? [] : needed == capacity ? block : Array(block.prefix(needed)), needed)
+                try RenderingError.require(bytes > 0 && bytes.isMultiple(of: stride), .unavailable(.plan))
+                needed = bytes / stride
+                count = needed <= capacity ? needed : 0
             }
-            let first = try fill(previous.count)
-            let final = try first.block.isEmpty ? fill(first.needed) : first
-            try RenderingError.require(final.block.count == final.needed, .unavailable(.plan))
-            return (block: final.block, changed: changed)
         }
+        let first = try fill(needed)
+        let block = try first.isEmpty ? fill(needed) : first
+        try RenderingError.require(!block.isEmpty, .unavailable(.plan))
+        return (block, changed)
     }
 
     private static func push<Row>(_ row: Row, onto rows: inout [Row]) throws(RenderingError) -> UInt32 {
         let index = try UInt32(rows: rows.count, adding: 1)
         rows.append(row)
         return index
+    }
+
+    private static func push<Row>(_ batch: [Row], onto rows: inout [Row]) throws(RenderingError) -> (first: UInt32, count: UInt32) {
+        let first = try UInt32(rows: rows.count, adding: batch.count)
+        rows.append(contentsOf: batch)
+        return (first, UInt32(batch.count))
     }
 
     private mutating func append(_ shape: VectorShape) throws(RenderingError) -> UInt32 {
@@ -265,28 +319,56 @@ struct VectorRows {
         let record = vector_shape(
             path: try append(shape.path), stroke: stroke, paint: try UInt32(rows: paints.count, adding: 1 + extraRows), overprint: shape.overprint, fill_rule: shape.fillRule,
             paint_space: shape.paintSpace)
-        try chain(CollectionOfOne(shape.paint), later).forEach { plate throws(RenderingError) in paints.append(try plate.record(into: &tables)) }
+        try chain(CollectionOfOne(shape.paint), later).forEach { plate throws(RenderingError) in try append(plate) }
         let blank = paints[paints.count - 1].with { row in row.tint = SIMD4(0, 0, 0, row.tint.w) }
         paints += repeatElement(blank, count: extraRows - later.count)
         return try Self.push(record, onto: &shapes)
     }
 
+    private mutating func append(_ paint: VectorPaint) throws(RenderingError) {
+        var record = vector_paint()
+        (record.frame, record.tint, record.sweep) = (paint.frame, paint.tint, 1)
+        func ramp(_ gradient: VectorPaint.Gradient, _ kind: vector_paint_kind) throws(RenderingError) {
+            (record.first, record.count) = try Self.push(gradient.stops, onto: &stops)
+            (record.kind, record.across, record.mixing, record.smoothness) = (kind, gradient.across, gradient.mixing, gradient.smoothness)
+        }
+        switch paint.style {
+        case .solid: record.kind = .solid
+        case .linear(let gradient): try ramp(gradient, .linear)
+        case .radial(let gradient, let focalPoint, let focalRadius):
+            try ramp(gradient, .radial)
+            (record.focal_point, record.focal_radius) = (focalPoint, focalRadius)
+        case .conic(let gradient, let sweep):
+            try ramp(gradient, .conic)
+            record.sweep = sweep
+        case .mesh(let points, let columns, let smoothness, let mixing):
+            (record.first, record.count) = try Self.push(points, onto: &meshPoints)
+            (record.kind, record.columns, record.smoothness, record.mixing) = (.mesh, try UInt16(rows: columns), smoothness, mixing)
+        case .freeform(let colors, let mixing):
+            (record.first, record.count) = try Self.push(colors, onto: &sites)
+            (record.kind, record.mixing) = (.freeform, mixing)
+        case .image(let texture, let across, let down):
+            images[ObjectIdentifier(texture)] = texture
+            (record.kind, record.across, record.down) = (.image, across, down)
+            record.image.handle = texture.gpuResourceID.handle
+        }
+        paints.append(record)
+    }
+
     private mutating func append(_ group: VectorGroup) throws(RenderingError) -> UInt32 {
         let mask = group.mask ?? VectorGroup.Mask([])
         let clip = try group.clip.map { clip throws(RenderingError) in try append(clip) } ?? UInt32(vector_shape.absent_index)
+        let curve = try Self.push(mask.curve, onto: &levels)
         let record = vector_group(
             clip: clip, clip_rule: group.clipRule, knockout: group.knockout, isolated: group.isIsolated ? 1 : 0, opacity_is_shape: group.opacityIsShape ? 1 : 0, mask_source: mask.source,
-            mask_inverted: mask.isInverted ? 1 : 0, mask_count: 0, first_level: try UInt32(rows: levels.count, adding: mask.curve.count), level_count: UInt32(mask.curve.count),
-            mask_backdrop: mask.backdrop, mask_weights: packed_float3(mask.weights))
-        levels += mask.curve
+            mask_inverted: mask.isInverted ? 1 : 0, mask_count: 0, first_level: curve.first, level_count: curve.count, mask_backdrop: mask.backdrop, mask_weights: packed_float3(mask.weights))
         return try Self.push(record, onto: &groups)
     }
 
     private mutating func append(_ copies: VectorInstances) throws(RenderingError) -> UInt32 {
+        let run = try Self.push(copies.placements, onto: &placements)
         let record = vector_instances(
-            first_placement: try UInt32(rows: placements.count, adding: copies.placements.count), placement_count: UInt32(copies.placements.count), step: copies.step, step_count: copies.stepCount,
-            column: copies.column, row: copies.row, row_shift: copies.rowShift)
-        placements += copies.placements
+            first_placement: run.first, placement_count: run.count, step: copies.step, step_count: copies.stepCount, column: copies.column, row: copies.row, row_shift: copies.rowShift)
         return try Self.push(record, onto: &instances)
     }
 
@@ -303,11 +385,6 @@ extension vector_change {
     public func union(_ other: Self) -> Self {
         let corners = SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf))
         let joined = Self(bounds: corners, margin: max(margin, other.margin), viewport_margin: max(viewport_margin, other.viewport_margin))
-        return switch (isEmpty, other.isEmpty) {
-        case (true, true): .empty
-        case (true, false): other
-        case (false, true): self
-        case (false, false): joined
-        }
+        return isEmpty ? (other.isEmpty ? .empty : other) : (other.isEmpty ? self : joined)
     }
 }

@@ -1,12 +1,11 @@
 public import AppKit
-package import Foundation
-private import Keyboard
-package import SwiftUI
+internal import Foundation
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 open class SurfacePanelWindow: NSPanel {
-    enum EscapeOwner: Int { case recording, contact, pointerLock }
+    enum EscapeOwner: Comparable { case recording, contact, pointerLock }
 
     private struct EscapeClaim {
         weak var monitor: EventMonitor?
@@ -14,11 +13,7 @@ open class SurfacePanelWindow: NSPanel {
         let accepts: @MainActor (NSEvent) -> Bool
     }
 
-    private struct EscapeTarget: Equatable {
-        let responder: ObjectIdentifier?
-        let trap: ObjectIdentifier?
-        let owner: UUID?
-    }
+    private struct EscapeAction { weak var slot: EscapeSlot? }
 
     public var allowsKeyFocus = true
     public var allowsMainFocus = false
@@ -29,9 +24,11 @@ open class SurfacePanelWindow: NSPanel {
     var onLayout: (@MainActor () -> Void)?
     var acceptsPress: (@MainActor (NSEvent) -> Bool)?
     var editingRegion: CGRect?
+    var presentationID: UUID?
     private var shadowRefresh: Task<Void, Never>?
     private var escapeClaims: [EscapeClaim] = []
-    private var focusedEscape: (owner: UUID, action: @MainActor () -> Bool)?
+    private var escapeActions: [EscapeAction] = []
+    private var forwardingEscape = false
 
     public override var canBecomeKey: Bool { allowsKeyFocus }
     public override var canBecomeMain: Bool { allowsMainFocus }
@@ -65,57 +62,67 @@ open class SurfacePanelWindow: NSPanel {
 
     // --- [ESCAPE]
 
-    private var defersEscape: Bool { attachedSheet != nil || hasMarkedText }
-    private var isEditingText: Bool { (firstResponder as? NSTextView)?.isEditable == true || (firstResponder as? NSControl)?.currentEditor() != nil }
-
-    private var escapeTarget: EscapeTarget? {
-        let trap = FocusModalityTracker.attached(to: self)?.activeTrap(in: self)
-        let isReached = trap.map { root in FocusTrap.containsResponder(firstResponder, inside: root) } != false
-        return defersEscape || isEditingText
-            ? nil : EscapeTarget(responder: firstResponder.map(ObjectIdentifier.init), trap: trap.map(ObjectIdentifier.init), owner: isReached ? focusedEscape?.owner : nil)
+    private var defersEscape: Bool {
+        isBlockedByModalInput || hasMarkedText || NSTextInputContext.isComposing || (firstResponder as? NSTextView)?.isEditable == true || (firstResponder as? NSControl)?.currentEditor() != nil
     }
 
     func registerEscapeMonitor(_ monitor: EventMonitor, for owner: EscapeOwner, accepting accepts: @escaping @MainActor (NSEvent) -> Bool) {
-        escapeClaims = (escapeClaims.filter { claim in claim.monitor !== monitor } + [EscapeClaim(monitor: monitor, owner: owner, accepts: accepts)]).filter { claim in claim.monitor?.isActive == true
-        }
+        escapeClaims.removeAll { $0.monitor === monitor || $0.monitor?.isActive != true }
+        escapeClaims.append(EscapeClaim(monitor: monitor, owner: owner, accepts: accepts))
     }
 
-    func acceptsEscape(_ event: NSEvent, for monitor: EventMonitor) -> Bool { !defersEscape && !isEditingText && claimant(of: event) === monitor }
+    func acceptsEscape(_ event: NSEvent, for monitor: EventMonitor) -> Bool { !defersEscape && claimant(of: event) === monitor }
 
-    package func setEscapeAction(_ action: (@MainActor () -> Bool)?, for owner: UUID) {
-        focusedEscape = action.map { action in (owner, action) } ?? (focusedEscape?.owner == owner ? nil : focusedEscape)
-    }
+    fileprivate func register(_ slot: EscapeSlot) { escapeActions.append(EscapeAction(slot: slot)) }
+    fileprivate func unregister(_ slot: EscapeSlot) { escapeActions.removeAll { $0.slot == nil || $0.slot === slot } }
 
-    func retireEscapeActions() { (focusedEscape, escapeClaims) = (nil, []) }
+    func retireEscapeActions() { (escapeActions, escapeClaims, presentationID) = ([], [], nil) }
 
-    func handleMonitoredEscape(_ event: NSEvent, while isCurrent: () -> Bool) -> Bool {
-        let reached = isCurrent() && event.isUnmodified && claimant(of: event) == nil ? escapeTarget : nil
-        return reached.map { target in
-            let handled = target.owner != nil && focusedEscape?.action() == true
-            return handled || !isCurrent() || escapeTarget != target || handleEscape()
-        } ?? false
+    func handleMonitoredEscape(_ event: NSEvent, while isCurrent: () -> Bool = { true }) -> Bool {
+        event.isUnmodifiedEscape && isCurrent() && claimant(of: event) == nil && handleEscape(while: isCurrent)
     }
 
     public override func keyDown(with event: NSEvent) {
-        switch CGKeyCode(event.keyCode) {
-        case Key.Special.escape.codes.key where event.isUnmodified: handleEscape { super.keyDown(with: event) }
+        switch event.type {
+        case .keyDown where handleMonitoredEscape(event): ()
+        case .keyDown where event.isUnmodifiedEscape:
+            forwardingEscape = true
+            defer { forwardingEscape = false }
+            super.keyDown(with: event)
         default: super.keyDown(with: event)
         }
     }
 
-    public override func cancelOperation(_ sender: Any?) { handleEscape { super.cancelOperation(sender) } }
-
-    @discardableResult func handleEscape(or forward: () -> Void = {}) -> Bool {
-        switch onEscapeKey {
-        case let consume? where !defersEscape && consume(): return true
-        case .some, nil:
-            forward()
-            return false
+    public override func cancelOperation(_ sender: Any?) {
+        switch NSApp?.currentEvent {
+        case _ where forwardingEscape: super.cancelOperation(sender)
+        case let event? where handleMonitoredEscape(event): ()
+        case let event? where event.isUnmodifiedEscape: super.cancelOperation(sender)
+        case _ where handleEscape(while: { true }): ()
+        default: super.cancelOperation(sender)
         }
     }
 
+    private var activeTrap: NSView? { FocusModalityTracker.attached(to: self)?.activeTrap(in: self) }
+
+    private func handleEscape(while isCurrent: () -> Bool) -> Bool {
+        let responder = firstResponder
+        let trap = activeTrap
+        let presentation = presentationID
+        func focused() -> EscapeSlot? {
+            let inside = trap.map { FocusTrap.containsResponder(responder, inside: $0) } != false
+            return inside ? escapeActions.reversed().lazy.compactMap(\.slot).first { $0.belongs(to: self, inside: trap) } : nil
+        }
+        func offer() -> Bool {
+            let owner = focused()
+            return owner?.action?() == true || !isCurrent() || presentation != presentationID || firstResponder !== responder || activeTrap !== trap || owner !== focused() || defersEscape
+                || onEscapeKey?() == true
+        }
+        return !defersEscape && offer()
+    }
+
     private func claimant(of event: NSEvent) -> EventMonitor? {
-        escapeClaims.reversed().lazy.filter { claim in claim.monitor?.isActive == true && claim.accepts(event) }.min { first, second in first.owner.rawValue < second.owner.rawValue }?.monitor
+        escapeClaims.reversed().lazy.filter { claim in claim.monitor?.isActive == true && claim.accepts(event) }.min { first, second in first.owner < second.owner }?.monitor
     }
 
     // --- [PRESS]
@@ -142,47 +149,47 @@ open class SurfacePanelWindow: NSPanel {
 }
 
 @MainActor private final class EscapeSlot {
-    private let owner = UUID()
     private weak var anchor: NSView?
+    private var presentation: UUID?
     private weak var panel: SurfacePanelWindow?
-    private var observation: WindowObservation?
-    private var action: (@MainActor () -> Bool)?
+    private(set) var action: (@MainActor () -> Bool)?
 
-    func update(_ action: (@MainActor () -> Bool)?, from anchor: NSView, in window: NSWindow?) {
-        let panel = action == nil ? nil : window as? SurfacePanelWindow
-        switch window {
-        case nil where self.anchor !== anchor: ()
-        case _ where self.panel === panel: self.action = panel == nil ? nil : action
-        default:
-            self.panel?.setEscapeAction(nil, for: owner)
-            self.panel = panel
-            self.action = panel == nil ? nil : action
-            observation = panel.map { panel in
-                WindowObservation(for: panel) { [weak self] event, _ in
-                    switch event {
-                    case .becameKey: self?.register()
-                    default: ()
-                    }
-                }
-            }
-            register()
-        }
-        self.anchor = window == nil ? self.anchor : anchor
+    isolated deinit { panel?.unregister(self) }
+
+    func belongs(to panel: SurfacePanelWindow, inside trap: NSView?) -> Bool {
+        self.panel === panel && presentation == panel.presentationID
+            && anchor.map { anchor in (unsafe anchor.window) === panel && !anchor.isHiddenOrHasHiddenAncestor && trap.map { anchor.isDescendant(of: $0) } != false } == true
     }
 
-    private func register() { panel?.setEscapeAction(action.map { _ in { @MainActor [weak self] in self?.action?() == true } }, for: owner) }
+    func update(_ action: @escaping @MainActor () -> Bool, from anchor: NSView, in window: NSWindow?, presentation: UUID?) {
+        let panel = window as? SurfacePanelWindow
+        switch window {
+        case nil where self.anchor !== anchor: return
+        case _ where self.panel === panel && self.presentation == presentation: ()
+        default:
+            self.panel?.unregister(self)
+            (self.panel, self.presentation) = (panel, presentation)
+            panel?.register(self)
+        }
+        (self.anchor, self.action) = (anchor, panel == nil ? nil : action)
+    }
 }
 
-private struct EscapeActionModifier: ViewModifier {
-    let action: (@MainActor () -> Bool)?
+private struct EscapeRegistration: View {
+    let action: @MainActor () -> Bool
 
+    @Environment(\.dismissPanel) private var dismissal
     @State private var slot = EscapeSlot()
 
-    func body(content: Content) -> some View { content.windowAnchor(followsLayout: false) { anchor, window in slot.update(action, from: anchor, in: window) } }
+    var body: some View {
+        Color.clear.windowAnchor(followsLayout: false) { [slot, action, dismissal] anchor, window in slot.update(action, from: anchor, in: window, presentation: dismissal?.presentationID) }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSEvent { var isUnmodified: Bool { modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) } }
 
-extension View { package func escapeAction(_ action: (@MainActor () -> Bool)?) -> some View { modifier(EscapeActionModifier(action: action)) } }
+extension View {
+    public func escapeAction(_ action: (@MainActor () -> Bool)?) -> some View { background { action.map { EscapeRegistration(action: $0).allowsHitTesting(false).accessibilityHidden(true) } } }
+}

@@ -25,12 +25,9 @@ public struct RecordStorage<Record>: Sendable {
         let text = Data(declaration.utf8)
         let name = String(describing: Record.self)
         let (size, stride, alignment) = (MemoryLayout<Record>.size, MemoryLayout<Record>.stride, MemoryLayout<Record>.alignment)
-        let measured = Result { () throws(RenderingError) -> RecordLayout in try RecordDeclaration.layout(reading: text, as: name, size: size, stride: stride, alignment: alignment) }
-        layout =
-            switch measured {
-            case .success(let read): read
-            case .failure(let error): RecordLayout(refused: error.refusal ?? .init(.malformed, at: name, stating: error.localizedDescription), size: size, stride: stride, alignment: alignment)
-            }
+        do throws(RenderingError) { layout = try RecordDeclaration.layout(reading: text, as: name, size: size, stride: stride, alignment: alignment) } catch {
+            layout = RecordLayout(refused: error.refusal ?? .init(.malformed, at: name, stating: error.localizedDescription), size: size, stride: stride, alignment: alignment)
+        }
     }
 
     public init(fields: [Member]) throws(RenderingError) where Record: BitwiseCopyable {
@@ -42,7 +39,7 @@ public struct RecordStorage<Record>: Sendable {
     }
 
     public init<let count: Int, Element: BitwiseCopyable>(repeating element: RecordStorage<Element>) throws(RenderingError) where Record == InlineArray<count, Element> {
-        try RenderingError.require(none: [element.layout.refusal].compactMap(\.self))
+        try element.layout.refusal.map(RenderingError.refused)?.raise()
         layout = RecordLayout(repeating: element.layout, count: count)
     }
 
@@ -67,7 +64,7 @@ private struct RecordDeclaration: Decodable {
 
         struct Alternative: Decodable {
             let path: String
-            let value: String
+            let value: JSONValue
         }
 
         let name: String
@@ -96,12 +93,18 @@ private struct RecordDeclaration: Decodable {
     let parameters: [RecordParameter]
 
     static func layout(reading text: Data, as name: String, size: Int, stride: Int, alignment: Int) throws(RenderingError) -> RecordLayout {
-        let declaration = try RenderingError.bridging(
-            as: { error in .refused(.init(.malformed, stating: "The listing cannot be read: \(error)")) }, { try JSONDecoder().decode(Self.self, from: text) })
-        let matches = declaration.imported.map { $0 == name } ?? (declaration.root.caseInsensitiveCompare(name) == .orderedSame)
-        let record = try RenderingError.require(declaration.records[declaration.root], or: .refused(.init(.absent, at: declaration.root, stating: "The root record is missing")))
-        try RenderingError.require(matches && (record.size, record.stride, record.alignment) == (size, stride, alignment), .unfit, at: name, stating: "The listing of \(name) measures another layout")
-        return try declaration.layout(of: declaration.root).described(by: declaration.parameters)
+        let declaration: Self = try RenderingError.catching(
+            JSONDecoder().decode(Self.self, from: text),
+            as: { (error: any Error) in
+                let path = DesignParts.path(for: (error as? DecodingError)?.codingPath ?? [])
+                return .refused(.init(.malformed, at: path.isEmpty ? nil : path, stating: "The listing cannot be read: \(error)"))
+            })
+        let root = declaration.root
+        let record = try RenderingError.require(declaration.records[root], or: .refused(.init(.absent, at: root, stating: "The root record is missing")))
+        let matches = declaration.imported.map { imported in imported == name } ?? (root.caseInsensitiveCompare(name) == .orderedSame)
+        let measured = (record.size, record.stride, record.alignment) == (size, stride, alignment)
+        try RenderingError.require(matches && measured, .unfit, at: name, stating: "The listing of \(name) measures another layout")
+        return try declaration.layout(of: root).described(by: declaration.parameters)
     }
 
     private func layout(of type: String, within open: Set<String> = []) throws(RenderingError) -> RecordLayout {
@@ -126,7 +129,7 @@ private struct RecordDeclaration: Decodable {
             let condition = try member.when.map { when throws(RenderingError) in
                 let unknown = RenderingError.refused(.init(.unknown, at: "\(type).\(member.name)", stating: "\(member.name) names no choice between its alternatives"))
                 let tag = try RenderingError.require(record.fields.first { other in other.name == when.path }, or: unknown)
-                let value = try RenderingError.require(Int128(when.value), or: unknown)
+                let value = try RenderingError.require(when.value.listedInteger, or: unknown)
                 return RecordLayout.Condition(name: when.path, place: try place(of: tag, allowing: value, or: unknown), values: value...value)
             }
             let layout = try layout(of: member, within: path)
@@ -188,7 +191,7 @@ private struct RecordDeclaration: Decodable {
             default: throw .refused(.init(.unknown, at: member.name, stating: "No representation is declared for \(member.name)"))
             }
         let packed = Int128(lanes) * Int128(width)
-        let fits = packed == Int128(size) || lanes == 3 && size == 4 * width
+        let fits = packed == Int128(size) || lanes == 3 && Int128(size) == 4 * Int128(width)
         try RenderingError.require(lanes > 0 && fits, .unfit, at: member.name, stating: "\(lanes) lanes do not fill the \(size) bytes of \(member.name)")
         return RecordLayout(scalar, width: width, count: lanes, size: size, alignment: member.alignment)
     }
@@ -214,7 +217,10 @@ extension RecordLayout {
 
     init<Element>(measuring type: Element.Type) {
         func whole<Number: FixedWidthInteger>(_: Number.Type) -> Self { Self(.whole(Number.self), width: MemoryLayout<Number>.size) }
-        func choice<Choice: NativeChoice>(_: Choice.Type) -> Self { whole(Choice.RawValue.self) }
+        func choice<Choice: NativeChoice>(_: Choice.Type) -> Self {
+            let raw = Self(measuring: Choice.RawValue.self)
+            return raw.size == MemoryLayout<Choice>.size ? raw : Self(refused: .init(.unfit, at: String(describing: type), stating: "\(type) does not store a \(Choice.RawValue.self)"))
+        }
         func vector<Vector: SIMD>(_: Vector.Type) -> Self {
             let lane = Self(measuring: Vector.Scalar.self)
             return Self(

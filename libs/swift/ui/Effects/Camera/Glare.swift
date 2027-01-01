@@ -45,26 +45,25 @@ internal import SwiftUI
     public var authoredColors: [EffectColor] { [tint] + inputs.flatMap(\.authoredColors) }
 
     private func record(
-        in frame: EffectFrame, stored encoding: shading_color_encoding = .init()
-    ) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double, refusals: [RenderingError.Refusal], excess: RenderingError?) {
+        in frame: EffectFrame, stored encoding: shading_color_encoding? = nil
+    ) -> (glare: imaging_glare, stated: [(cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal])], excess: RenderingError?) {
         let (side, turned) = (Float(frame.pixels(.share(1))), max(Float(frame.pixels(radian)), .leastNormalMagnitude))
         let least = imaging_glare_lobe.held(minimumPixels / max(side, 1), at: \.core)
-        let stated = causes.map { cause in cause.stated(in: frame, minimum: least) }
-        let spreads = stated.map { part in imaging_glare_caused(part.cause, side, turned) }
-        let lobes = spreads.reductions(0) { held, spread in held + Int(spread.count) }.dropFirst()
+        let stated = causes.enumerated().map { index, cause in cause.stated(at: index, in: frame, minimum: least) }
         let (most, room) = (Int(imaging_glare_lobe_limit), Int(imaging_glare_cause_limit))
-        let crowded = lobes.enumerated().first { index, count in index >= room || count > most }
-        let glare = imaging_glare(
-            spreads.reduce(.init(), imaging_glare_with), through: air.map { air in imaging_glare_air(extinction: .init(air.extinction), distance: air.meters, asymmetry: air.asymmetry) } ?? .clear,
-            radian: turned, above: threshold, knee: knee, tint: SIMD3(tint.sRGB(in: frame.context).shone(by: 1)), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil,
-            restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
-        let longest = Double(max(frame.bounds.width, frame.bounds.height))
-        let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
-        let excess = crowded.map { index, count in
-            RenderingError.refused(
-                .init(.outside(0...Double(most)), at: "causes[\(index)]", stating: "One glare takes \(room) causes and \(most) lobes, and this cause brings it to \(index + 1) and \(count)"))
+        let spreads = stated.prefix(room + 1).map { part in imaging_glare_caused(part.cause, side, turned) }
+        let counts = spreads.lazy.reductions(0) { total, spread in total + Int(spread.count) }.dropFirst()
+        let excess = counts.enumerated().firstNonNil { index, count -> RenderingError.Refusal? in
+            let place = "causes[\(index)]"
+            let crowded = RenderingError.Refusal.count(index + 1, within: 0...room, at: place, of: "causes")
+            return crowded ?? .count(count, within: 0...most, at: place, of: "lobes")
         }
-        return (glare, stated.map(\.cause), min(reach, longest), stated.flatMap(\.refusals), excess)
+        let spread = encoding == nil ? spreads.reduce(imaging_glare_spread(), imaging_glare_with) : .init()
+        let glare = imaging_glare(
+            spread, through: air.map { air in imaging_glare_air(extinction: .init(air.extinction), distance: air.meters, asymmetry: air.asymmetry) } ?? .clear, radian: turned, above: threshold,
+            knee: knee, tint: SIMD3(tint.sRGB(in: frame.context).shone(by: 1)), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil, restraint: UInt32(clamping: restraint),
+            from: encoding ?? .init(), to: encoding ?? .init())
+        return (glare, stated, excess.map(RenderingError.refused))
     }
 
     // --- [VIEWS]
@@ -72,10 +71,14 @@ internal import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw { frame.context.reduceHighlightingEffects ? .unchanged : spread(in: frame) }
 
     private func spread(in frame: EffectFrame) -> EffectDraw {
-        let (glare, _, reach, refusals, excess) = record(in: frame)
+        let (glare, stated, excess) = record(in: frame)
+        let longest = Double(max(frame.bounds.width, frame.bounds.height))
+        let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
         let depth = Varying(1, follows: air?.depth).members(at: \effect_glare.meters, reach: .element)
         let members = Varying(1, follows: from).members(at: \effect_glare.from, reach: .element) + dirt.members(at: \effect_glare.glare.dirt) + depth
-        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true, refusal: excess, refusals: refusals)
+        return EffectDraw(
+            effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(min(reach, longest))), dithers: true, refusal: excess,
+            refusals: stated.flatMap(\.refusals))
     }
 
     // --- [TEXTURES]
@@ -96,24 +99,21 @@ internal import SwiftUI
     }
 
     private func spread(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let encoding = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding
         let read = try fields.mapValues { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) }
-        let far = try frame.survey.map { survey throws(RenderingError) -> [imaging_glare_role: Pass.Plan.Resource] in
-            .pictures(try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph))
-        }
-        try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in
-            let light: [imaging_glare_role: Pass.Plan.Resource?] = .pictures(read.merging([.scene: input]) { _, light in light })
+        try textures.filter(in: frame, into: &graph) { input, output, graph throws(RenderingError) in
+            let encoding = frame.context.working(for: input).displayEncoding
+            var light: [imaging_glare_role: Pass.Plan.Resource?] = .pictures(read)
+            light[.scene] = .texture(input)
             let picture: [imaging_glare_role: Pass.Plan.Resource] = [.picture: .texture(output)]
-            return switch (frame.survey, far) {
-            case (let survey?, let far?) where survey.isTaken:
-                [
-                    .plan(try plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: far)),
-                    .plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))
-                ]
-            case (let survey?, let far?):
-                [.plan(try plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(far.mapValues(Optional.some)) { _, far in far }, writing: picture))]
-            case (nil, _), (_, nil): [.plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))]
+            switch frame.survey {
+            case nil: return [.plan(try plan(in: frame, stored: encoding, reading: light, writing: picture))]
+            case let survey?:
+                let far = try textures.standing(Self.self, [imaging_glare_role.far: .rgba16Float], size: survey.small, in: graph)
+                return try survey.isTaken
+                    ? [
+                        .plan(plan(in: frame.covering(survey.size), stored: encoding, over: survey.size, halved: survey.halvings, reading: light, writing: .pictures(far))),
+                        .plan(plan(in: frame, stored: encoding, reading: light, writing: picture))
+                    ] : [.plan(plan(in: frame, stored: encoding, halved: survey.halvings, reading: light.merging(.pictures(far)) { _, far in far }, writing: picture))]
             }
         }
     }
@@ -122,44 +122,51 @@ internal import SwiftUI
         in frame: EffectFrame, stored encoding: shading_color_encoding = .init(), size: SIMD2<Int>? = nil, over whole: SIMD2<Int>? = nil, halved halvings: Int = 0,
         reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
     ) throws(RenderingError) -> Pass.Plan {
-        let (glare, causes, _, _, excess) = record(in: frame, stored: encoding)
+        let (glare, stated, excess) = record(in: frame, stored: encoding)
         try excess?.raise()
         let part = frame.part ?? (.init(), whole.map { size in shading_kernel_origin(size) } ?? .init())
-        return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
+        return glare.held.plan(size: size, by: stated.map(\.cause), reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
     }
 }
 
 extension Glare.Cause {
-    fileprivate func stated(in frame: EffectFrame, minimum least: Float) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
+    fileprivate func stated(at position: Int, in frame: EffectFrame, minimum least: Float) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
         let side = frame.shortSide
         let shareOfSide = { (length: EffectLength) in Float(frame.points(length) / side) }
         let length = { (length: EffectLength) in max(shareOfSide(length), least) }
         let lengths = { (size: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(length(size) * channels, SIMD3(repeating: least))) }
+        func hold<Record: ListedRecord & BitwiseCopyable>(_ record: inout Record) -> [RenderingError.Refusal] {
+            Record.layout.hold(&record).map { refusal in
+                let owner = "causes[\(position)]"
+                let member = refusal.place?.trimmingPrefix("\(Record.self).")
+                return .init(refusal.reason, at: member.map { name in "\(owner).\(name)" } ?? owner, row: refusal.row, value: refusal.value, stating: refusal.description)
+            }
+        }
         var cause = imaging_glare_cause()
         switch self {
         case .halo(let share, let reach, let core, let falloff, let channels):
-            let halo = imaging_glare_halo(share: packed_float3(share), reach: lengths(reach, channels), core: length(core), falloff: falloff)
-            (cause.kind, cause.halo) = (.halo, halo.held)
-            return (cause, side * Double(SIMD3<Float>(cause.halo.reach).max()), halo.refusals)
+            (cause.kind, cause.halo) = (.halo, .init(share: .init(share), reach: lengths(reach, channels), core: length(core), falloff: falloff))
+            let refusals = hold(&cause.halo)
+            return (cause, side * Double(SIMD3<Float>(cause.halo.reach).max()), refusals)
         case .soft(let share, let deviation, let channels):
-            let soft = imaging_glare_soft(share: packed_float3(share), deviation: lengths(deviation, channels))
-            (cause.kind, cause.soft) = (.soft, soft.held)
-            return (cause, 4 * side * Double(SIMD3<Float>(cause.soft.deviation).max()), soft.refusals)
+            (cause.kind, cause.soft) = (.soft, .init(share: .init(share), deviation: lengths(deviation, channels)))
+            let refusals = hold(&cause.soft)
+            return (cause, 4 * side * Double(SIMD3<Float>(cause.soft.deviation).max()), refusals)
         case .film(let share, let base, let index, let meters, let thickness):
             let span = imaging_glare_film.held(meters, at: \.side)
             let depth = max(thickness + span * shareOfSide(base), span * least)
-            let film = imaging_glare_film(share: packed_float3(share), thickness: depth, index: index, side: meters)
-            (cause.kind, cause.film) = (.film, film.held)
-            return (cause, nil, film.refusals)
+            (cause.kind, cause.film) = (.film, .init(share: .init(share), thickness: depth, index: index, side: meters))
+            let refusals = hold(&cause.film)
+            return (cause, nil, refusals)
         case .eye(let years):
-            let eye = imaging_glare_eye(years: years)
-            (cause.kind, cause.eye) = (.eye, eye.held)
-            return (cause, nil, eye.refusals)
+            (cause.kind, cause.eye) = (.eye, .init(years: years))
+            let refusals = hold(&cause.eye)
+            return (cause, nil, refusals)
         case .lobe(let share, let core, let slope, let hole, let reach):
             let isEndless = slope > 2 && frame.points(reach) <= 0
-            let lobe = imaging_glare_lobe(share: packed_float3(share), core: length(core), slope: slope, hole: shareOfSide(hole), reach: isEndless ? 0 : length(reach))
-            (cause.kind, cause.lobe) = (.lobe, lobe.held)
-            return (cause, isEndless ? nil : side * Double(cause.lobe.reach), lobe.refusals)
+            (cause.kind, cause.lobe) = (.lobe, .init(share: .init(share), core: length(core), slope: slope, hole: shareOfSide(hole), reach: isEndless ? 0 : length(reach)))
+            let refusals = hold(&cause.lobe)
+            return (cause, isEndless ? nil : side * Double(cause.lobe.reach), refusals)
         }
     }
 }
@@ -169,7 +176,9 @@ extension Glare.Cause {
 extension SurfaceEffect where Self == Glare {
     public static var halation: Self {
         let glare = unsafe imaging_glare_scene.halation.glare
-        let edge = Glare.Cause.soft(share: SIMD3(imaging_glare_soft.redEdge.share), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35))
+        let soft = imaging_glare_cause.halation.soft
+        let widths = SIMD3<Float>(soft.deviation)
+        let edge = Glare.Cause.soft(share: SIMD3(soft.share), deviation: .share(Double(widths.x)), channels: widths / widths.x)
         return Self(causes: [edge], threshold: glare.threshold, knee: glare.knee)
     }
 }

@@ -175,7 +175,7 @@ const sdk = {
     enumerations: {
         darwin_vision_status: { darwin_vision_status_pending: 0, darwin_vision_status_ready: 1, darwin_vision_status_failed: 2 },
         darwin_cf_integer_representation: { darwin_cf_integer_representation_invalid: 0, darwin_cf_integer_representation_signed: 1, darwin_cf_integer_representation_unsigned: 2 },
-        darwin_unified_log_privacy: { darwin_unified_log_privacy_private: 0, darwin_unified_log_privacy_public: 1 },
+        darwin_unified_log_privacy: { darwin_unified_log_privacy_private: 0, darwin_unified_log_privacy_public: 1, darwin_unified_log_privacy_private_hash: 2, darwin_unified_log_privacy_sensitive: 3, darwin_unified_log_privacy_sensitive_hash: 4 },
         p_stat: { SIDL: 1, SRUN: 2, SSLEEP: 3, SSTOP: 4, SZOMB: 5 },
         ri_flags: { RU_PROC_RUNS_RESLIDE: 1 },
         kern_return_t: {
@@ -660,6 +660,7 @@ const sdk = {
         CFStringCreateWithBytes: { arguments: ['pointer', 'pointer', 'i64', 'u32', 'u8'], return: 'pointer', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFStringCreateWithBytes' },
         CFStringCreateExternalRepresentation: { arguments: ['pointer', 'pointer', 'u32', 'u8'], return: 'pointer', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFStringCreateExternalRepresentation' },
         CFNumberCreate: { arguments: ['pointer', 'i64', 'pointer'], return: 'pointer', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFNumberCreate' },
+        CFNumberIsFloatType: { arguments: ['pointer'], return: 'u8', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFNumberIsFloatType' },
         CFNumberGetValue: { arguments: ['pointer', 'i64', 'pointer'], return: 'u8', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFNumberGetValue' },
         CFBooleanGetValue: { arguments: ['pointer'], return: 'u8', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFBooleanGetValue' },
         CFDateCreate: { arguments: ['pointer', 'f64'], return: 'pointer', image: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation', symbol: 'CFDateCreate' },
@@ -694,6 +695,8 @@ const sdk = {
         darwin_vision_document_start: { arguments: ['pointer', 'pointer', 'u64', 'pointer'], return: 'pointer', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_document_start' },
         darwin_vision_text_start: { arguments: ['pointer', 'pointer', 'u64', 'pointer'], return: 'pointer', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_text_start' },
         darwin_vision_request_copy_result: { arguments: ['pointer', 'pointer'], return: 'u8', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_copy_result' },
+        darwin_vision_request_copy_data: { arguments: ['pointer', 'pointer'], return: 'u8', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_copy_data' },
+        darwin_vision_request_cancel: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_cancel' },
         darwin_vision_request_close: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_close' },
         darwin_notify_relay: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_notify_relay' },
         darwin_low_power_mode_read: { arguments: [], return: 'bool', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_low_power_mode_read' },

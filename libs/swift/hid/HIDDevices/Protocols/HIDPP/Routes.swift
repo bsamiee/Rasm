@@ -25,6 +25,7 @@ extension HIDPP {
         private let isBluetooth: Bool
         private var serial: Data?
         private var directDevice: HIDConnection.Target?
+        private var pairedBeforeObservation: Set<HIDConnection.Target>?
 
         static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
             func reports(_ type: HIDReportType) -> [Frame] { Frame.allCases.filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0.rawValue)) == $0.length } }
@@ -33,6 +34,8 @@ extension HIDPP {
             return input.isEmpty || output.isEmpty || usages.isEmpty
                 ? nil : Self(input: input, receiver: Receiver.Kind(descriptor.productID), output: output, isBluetooth: usages.contains { $0.usage?.page == 0xFF43 })
         }
+
+        var targets: Set<HIDConnection.Target> { Set(positions.values.map(\.target)).union(devices.keys) }
 
         func accepts(_ target: HIDConnection.Target) -> Bool { target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true }
 
@@ -71,6 +74,14 @@ extension HIDPP {
 
         private func vacancy(_ index: UInt8, on id: Tagged<HIDConnection, UUID>) -> Position { Position(target: HIDConnection.Target(endpoint: id, address: index, position: index)) }
 
+        mutating func beginLinkObservation() { pairedBeforeObservation = Set(positions.values.lazy.filter { $0.pairing != nil }.map(\.target)) }
+
+        mutating func record(_ flags: Notifications) { pairedBeforeObservation = Notifications.switches.allSatisfy { flags.value($0.field) == true } ? pairedBeforeObservation : nil }
+
+        func tracks(_ target: HIDConnection.Target) -> Bool {
+            target.position.flatMap { positions[$0] }.map { ($0.target == target || $0.device == target) && pairedBeforeObservation?.contains($0.target) == false } == true
+        }
+
         // --- [EXPIRY]
 
         mutating func record(_ index: UInt8, pairing: Pairing?, occupancy: Slot.Occupancy, link: Slot.Link) -> Set<HIDConnection.Target> {
@@ -95,8 +106,8 @@ extension HIDPP {
             let isDirect = target == directDevice
             switch target {
             case endpoint:
-                let expired = Set(positions.values.map(\.target)).union(devices.keys).union([endpoint])
-                (positions, devices, directDevice, serial) = ([:], [:], nil, nil)
+                let expired = targets.union([endpoint])
+                (positions, devices, directDevice, serial, pairedBeforeObservation) = ([:], [:], nil, nil, nil)
                 return expired
             case _ where isDirect:
                 directDevice = nil
@@ -110,6 +121,7 @@ extension HIDPP {
             let old = positions[index]
             let expired = Set([old?.target, old?.device].compactMap(\.self))
             positions[index] = old.map { vacancy(index, on: $0.target.connectionID) }
+            pairedBeforeObservation?.subtract(expired)
             expired.forEach { devices[$0] = nil }
             return expired
         }
@@ -117,24 +129,37 @@ extension HIDPP {
         // --- [INPUT]
 
         mutating func receive(_ report: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification {
-            let address = report.wireBytes.dropFirst().first ?? 0
-            let isMessage = HIDPP.isMessage(report)
-            let link = isMessage && report.id?.rawValue == Frame.short.rawValue ? receiver?.link(report[2], report[3], payload: report.wireBytes.dropFirst(Frame.headerLength)) : nil
-            switch (isMessage, link, positions[address]) {
-            case (false, _, _): return .init(target: endpoint)
-            case (true, let link?, let position?):
-                let productID = link == .unknown ? nil : report.word(at: 5, .littleEndian)
+            let frame = report.id.flatMap { Frame(rawValue: $0.rawValue) }
+            switch frame {
+            case nil: return .init(target: endpoint)
+            case let frame? where report.type != .input || report.wireBytes.count != frame.length || !input.contains(frame): return .init()
+            case .some: break
+            }
+            let (address, index, function) = (report[1], report[2], report[3])
+            let channel = report.word(at: 2)
+            let link = frame == .short ? receiver?.link(index, function, payload: report.wireBytes.dropFirst(Frame.headerLength)) : nil
+            switch (link, positions[address]) {
+            case (let link?, let position?):
+                let productID = link == .unknown ? nil : report.word(at: Frame.headerLength + 1, .littleEndian)
                 let expired = link == .unknown || link != position.link || productID != position.productID ? expire(address) : []
                 positions[address]?.link = link
                 positions[address]?.productID = productID
                 let event = Event(target: endpoint, address: address, kind: .link(position: address, state: link, productID: productID))
-                return .init(target: endpoint, notification: event, channel: report.word(at: 2), expired: expired)
-            case (true, _, let position):
-                let occupant = (receiver == nil ? directDevice : position?.device).flatMap { $0.address == address ? $0 : nil }
-                let event = occupant.flatMap { occupant in devices[occupant]?.decode(report).map { Event(target: occupant, address: address, kind: $0) } }
-                let isRestarted = if case .wireless(let status, let request, _)? = event?.kind { status == 1 || request == 1 } else { false }
-                let expired = isRestarted ? occupant.map { expire($0, endpoint: endpoint) } ?? [] : []
-                return .init(target: occupant, notification: event, channel: report.word(at: 2), isReply: event == nil, expired: expired)
+                return .init(target: positions[address]?.target, notification: event, channel: channel, expired: expired)
+            case (.some, nil): return .init()
+            case (nil, _): break
+            }
+            let occupant = (receiver == nil ? directDevice : positions[address]?.device).flatMap { $0.address == address ? $0 : nil }
+            switch (occupant, occupant.flatMap({ devices[$0] })) {
+            case (let target?, let directory?) where directory.isNotification(report):
+                let event = directory.decode(report).map { Event(target: target, address: address, kind: $0) }
+                let expired: Set<HIDConnection.Target> =
+                    switch event?.kind {
+                    case .wireless(let status, let request, _)? where status == 1 || request == 1: expire(target, endpoint: endpoint)
+                    default: []
+                    }
+                return .init(target: target, notification: event, channel: channel, expired: expired)
+            default: return .init(target: occupant, channel: channel, isReply: true)
             }
         }
 
@@ -196,15 +221,34 @@ extension HIDPP {
     }
 }
 
+extension HIDPP.Directory {
+    fileprivate func isNotification(_ report: HIDReport) -> Bool {
+        let (index, function) = (report[2], report[3])
+        let feature = byIndex[index]
+        let supported =
+            switch (index, feature?.id, function >> 4) {
+            case (0, _, _), (0x8F, _, _), (0xFF, _, _): false
+            case (0x40..., nil, _): false
+            case (_, HIDPP.Control.featureID, 0...2), (_, HIDPP.Thumbwheel.featureID, 0): report.wireBytes.count == HIDPP.Frame.long.length
+            default: true
+            }
+        return !version.isLegacy && version.protocolNumber >= 2 && function & 0x0F == 0 && supported
+    }
+}
+
 extension HIDConnection.State {
     mutating func admit(_ request: HIDReport, for purpose: HIDConnection.Purpose, to target: HIDConnection.Target, restoring: Bool) throws(DeviceError) {
         switch session {
-        case var owner as HIDPP.Session where HIDPP.isMessage(request):
+        case var owner as HIDPP.Session where purpose.operation != .query && HIDPP.isMessage(request):
             let command = owner.command(request, to: target, at: endpoint)
-            try claims.admit(command, request: request, claim: purpose.claim, restoring: restoring)
-            let profile = owner.devices[command.device]?.byIndex[command.index]?.id == 0x8100
-            switch (profile, command.function) {
-            case (true, 1), (true, 3), (true, 6...8), (true, 0x0C):
+            let fields = purpose.operation == .edit ? purpose.fields as? [HIDPP.Field] : nil
+            try claims.admit(command, request: request, claim: purpose.claim, restoring: restoring, fields: fields ?? [])
+            let directory = owner.devices[command.device]
+            switch (directory?.byIndex[command.index]?.id, command.function) {
+            case (HIDPP.Hosts.featureID, HIDPP.Hosts.switchFunction), (HIDPP.Control.featureID, HIDPP.Control.resetFunction): try DeviceError.require(!claims.hasClaims(on: command.device), .busy)
+            case (nil, HIDPP.Hosts.switchFunction) where directory != nil && command.index != 0 && directory?.indices[HIDPP.Hosts.featureID] == nil:
+                try DeviceError.require(!claims.hasClaims(on: command.device), .busy)
+            case (0x8100, 1), (0x8100, 3), (0x8100, 6...8), (0x8100, 0x0C):
                 owner.devices[command.device]?.profileRevision += 1
                 session = owner
             default: ()

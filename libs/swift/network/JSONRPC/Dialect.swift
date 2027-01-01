@@ -1,4 +1,5 @@
 internal import Encoding
+internal import Foundation
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,13 +40,14 @@ internal import MemberwiseInit
     }
 
     func control(_ method: String, in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.Member? {
+        func matches(_ name: String?) -> Bool { name?.utf8.elementsEqual(method.utf8) == true }
         do {
-            return switch UTF8Key(method) {
-            case let name where name == controls.cancel: try .interrupt(target(in: fields))
-            case let name where name == controls.acknowledge: try .acknowledge(target(in: fields))
-            case UTF8Key("@effect/rpc/Ping") where rules == .effect: .ping
-            case UTF8Key("@effect/rpc/Pong") where rules == .effect: .pong
-            case UTF8Key("@effect/rpc/Eof") where rules == .effect: .eof
+            return switch rules {
+            case _ where matches(cancel): try .interrupt(target(in: fields))
+            case _ where matches(acknowledge): try .acknowledge(target(in: fields))
+            case .effect where matches("@effect/rpc/Ping"): .ping
+            case .effect where matches("@effect/rpc/Pong"): .pong
+            case .effect where matches("@effect/rpc/Eof"): .eof
             default: nil
             }
         } catch let error as DecodingError { return .malformedControl(error) }
@@ -53,22 +55,25 @@ internal import MemberwiseInit
 
     private func target(in fields: KeyedDecodingContainer<Envelope.Key>) throws(any Error) -> Envelope.ID {
         let params = try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params)
-        let id = try params.allKeys.first { UTF8Key($0.stringValue) == controls.idKey }.map { try params.decode(Envelope.ID.self, forKey: $0) }
-        return try DecodingError.require(id.flatMap { rules.allows($0) ? $0 : nil }, or: .dataCorrupted(.init(codingPath: params.codingPath, debugDescription: "Invalid control target \(idKey)")))
+        let key = StringCodingKey(stringValue: idKey)
+        try DecodingError.require(
+            params.allKeys.contains { $0.stringValue.utf8.elementsEqual(idKey.utf8) }, .keyNotFound(key, .init(codingPath: params.codingPath, debugDescription: "Missing control target")))
+        let id = try params.decode(Envelope.ID.self, forKey: key)
+        try DecodingError.require(rules.allows(id), .dataCorruptedError(forKey: key, in: params, debugDescription: "Invalid control target"))
+        return id
     }
 }
 
 extension Dialect.Rules {
     func allows(_ id: Envelope.ID) -> Bool {
         switch (self, id.value) {
-        case (_, .array), (_, .object), (_, .bool): false
         case (_, .string): true
-        case (.languageServer, .integer(let value)): Int32(exactly: value) != nil
-        case (.languageServer, _): false
-        case (_, .integer), (_, .unsignedInteger): true
-        case (.modelContext, _): false
-        case (_, .null): true
-        case (_, .number(let value)): value.rounded(.towardZero) != value
+        case (.languageServer, let value): value.whole(as: Int32.self) != nil
+        case (.modelContext, let value): value.whole(as: Int128.self) != nil || value.whole(as: UInt128.self) != nil
+        case (_, .integer), (_, .unsignedInteger), (_, .null): true
+        case (_, .number(let value)): value.isFinite && value.rounded(.towardZero) != value
+        case (_, .decimal(let value)): value.isFinite && value.exponent < 0
+        case (_, .array), (_, .object), (_, .bool): false
         }
     }
 

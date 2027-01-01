@@ -4,6 +4,8 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import CoreBluetooth
+internal import CoreFoundation
 internal import CoreGraphics
 public import Darwin
 internal import Dispatch
@@ -13,9 +15,11 @@ public import Foundation
 internal import Host
 internal import IOKit.hidsystem
 internal import MacOSSPI
+public import Network
 public import Processes
 internal import Subprocess
 internal import System
+internal import dnssd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,6 +32,41 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
         case unavailable
     }
 
+    private final class BluetoothRequest: NSObject, CBCentralManagerDelegate, Sendable {
+        private let states = AsyncStream<CBManagerState>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+        static var pending: BluetoothRequest? {
+            let key = "NSBluetoothAlwaysUsageDescription"
+            let purpose: String? =
+                switch Permission.responsible {
+                case (getpid(), _)?: Bundle.main.object(forInfoDictionaryKey: key) as? String
+                case (_, let process?)?:
+                    try? process.read {
+                        let app = NSRunningApplication(processIdentifier: process.pid)
+                        let owner = app?.bundleURL ?? app?.executableURL ?? (try? URL(filePath: process.executable(), directoryHint: .notDirectory))
+                        return owner.flatMap { CFBundleCopyInfoDictionaryForURL($0 as CFURL) as? [String: Any] }?[key] as? String
+                    }
+                default: nil
+                }
+            return purpose?.isEmpty == false && CBManager.authorization == .notDetermined && !Task.isCancelled ? BluetoothRequest() : nil
+        }
+
+        func run() async {
+            let manager = CBCentralManager(delegate: self, queue: Permission.promptQueue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            defer {
+                manager.delegate = nil
+                states.continuation.finish()
+                extendLifetime(self)
+            }
+            _ = await states.stream.first { state in state != .unknown && state != .resetting || CBManager.authorization != .notDetermined }
+        }
+
+        func centralManagerDidUpdateState(_ central: CBCentralManager) { states.continuation.yield(central.state) }
+    }
+
+    public static let privacySettingsURL =
+        URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") ?? URL(filePath: "/System/Applications/System Settings.app", directoryHint: .isDirectory)
+
     public let id: String
     public let title: LocalizedStringResource
     public let settingsURL: URL
@@ -39,7 +78,7 @@ public struct Permission: CustomStringConvertible, Identifiable, Sendable {
 
     public init(_ id: String, title: LocalizedStringResource, pane: String, service: String? = nil, status: @escaping @Sendable () -> Status, request: (@Sendable () async -> Void)? = nil) {
         (self.id, self.title, self.service, read, ask) = (id, title, service, status, request)
-        settingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)") ?? URL(filePath: "/System/Applications/System Settings.app")
+        settingsURL = Self.privacySettingsURL.appending(queryItems: [URLQueryItem(name: pane, value: nil)])
     }
 
     private init(
@@ -87,6 +126,17 @@ extension Permission.Status {
             }
     }
 
+    init(_ access: CBManagerAuthorization) {
+        self =
+            switch access {
+            case .allowedAlways: .granted
+            case .denied: .denied
+            case .restricted: .restricted
+            case .notDetermined: .notDetermined
+            @unknown default: .unavailable
+            }
+    }
+
     init(_ access: EPDeveloperToolStatus) {
         self =
             switch access {
@@ -124,12 +174,12 @@ extension Permission.Status {
 extension Permission {
     public static let all: [Self] = [
         .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder,
-        .networkVolumes, .removableVolumes
+        .networkVolumes, .removableVolumes, .bluetooth
     ]
 
     private static let responsible = (try? ProcessInstance.responsible(for: getpid())).map { pid in (pid: pid, instance: try? ProcessInstance(of: pid)) }
 
-    private static let prompting = AsyncLock()
+    static let prompting = AsyncLock()
     private static let promptQueue = DispatchSerialQueue(label: String(reflecting: Permission.self))
 
     // --- [INPUT]
@@ -185,6 +235,20 @@ extension Permission {
 
     private static func capture(_ id: String, _ service: tcc_service_identifier, _ media: AVMediaType, title: LocalizedStringResource, pane: String) -> Self {
         Self(id, service, title: title, pane: pane, status: { _ in Status(AVCaptureDevice.authorizationStatus(for: media)) }, request: { _ = await AVCaptureDevice.requestAccess(for: media) })
+    }
+
+    // --- [CONNECTIVITY]
+
+    public static let bluetooth = Self(
+        "bluetooth", .bluetooth_always, title: .init("Bluetooth", bundle: .module), pane: "Privacy_Bluetooth", status: { _ in Status(CBManager.authorization) },
+        request: { await BluetoothRequest.pending?.run() })
+
+    public static func localNetworkStatus(error: NWError? = nil, unsatisfiedReason: NWPath.UnsatisfiedReason? = nil) -> Status? {
+        switch (error, unsatisfiedReason) {
+        case (_, .localNetworkDenied?), (.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))?, _): .denied
+        case (.dns(DNSServiceErrorType(kDNSServiceErr_NoAuth))?, _): .unavailable
+        default: nil
+        }
     }
 
     // --- [APPLICATIONS]
@@ -251,7 +315,7 @@ extension Permission {
 
     package func restricting(_ status: Status) -> Status { status.restricting(if: isRestricted) }
 
-    package func missing(when status: Status) -> PrivacyError? { missing(when: status, to: Self.responsibleName()) }
+    public func missing(when status: Status) -> PrivacyError? { missing(when: status, to: Self.responsibleName()) }
 
     func missing(when reading: Status? = nil, to name: @autoclosure () -> String?) -> PrivacyError? {
         switch reading ?? status() {
@@ -263,12 +327,23 @@ extension Permission {
         }
     }
 
-    private static func responsibleName() -> String? { responsible?.instance.flatMap { process in try? process.read { ProcessInstance.name(of: process.pid) } } }
+    private static func responsibleName() -> String? { try? responsible?.instance?.name() }
 
     // --- [OBSERVATION]
 
     public static func observe(_ permissions: Set<Self>, requiringAll: Bool = false) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
         try observe(permissions, requiringAll: requiringAll, name: notificationName(for:), readings: DarwinNotification.readings(after:_:))
+    }
+
+    public static func observe(
+        _ permissions: Set<Self>, requiringAll: Bool = false, refreshingOn events: some AsyncSequence<Void, Never> & Sendable
+    ) throws(PrivacyError) -> (changes: some AsyncSequence<[Self: Status], Never> & Sendable, unobserved: Set<Self>) {
+        try observe(permissions, requiringAll: requiringAll, name: notificationName(for:)) { names, read throws(HostError) in
+            let notifications = try DarwinNotification.deliveries(of: names)
+            let refreshes = merge(notifications.map { _ in false }, events.map { _ in true })
+            let snapshots = chain(CollectionOfOne(true).async, refreshes).map { requested in (requested: requested, values: read()) }.prefix { _ in !Task.isCancelled }
+            return snapshots.removeDuplicates { previous, next in !next.requested && previous.values == next.values }.map(\.values).singleReader()
+        }
     }
 
     static func observe<Changes: AsyncSequence<[Self: Status], Never> & Sendable>(
@@ -279,8 +354,10 @@ extension Permission {
         let unobserved = permissions.filter { permission in permission.service.flatMap { service in names[service] } == nil }
         try (requiringAll ? unobserved.first : nil).map(PrivacyError.notificationUnavailable)?.raise()
         let changes = try PrivacyError.catching(
-            readings(Set(names.values)) { Dictionary(uniqueKeysWithValues: permissions.lazy.map { permission in (permission, permission.status(for: nil, restricted: restricted(permission))) }) },
-            as: PrivacyError.host)
+            readings(Set(names.values)) {
+                let pending = permissions.lazy.filter { _ in !Task.isCancelled }
+                return Dictionary(uniqueKeysWithValues: pending.map { permission in (permission, permission.status(for: nil, restricted: restricted(permission))) })
+            }, as: PrivacyError.host)
         return (changes, unobserved)
     }
 

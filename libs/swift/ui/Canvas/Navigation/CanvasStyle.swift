@@ -6,7 +6,6 @@ public import Foundation
 public import Imaging
 public import Interface
 internal import MemberwiseInit
-public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,7 +35,7 @@ public import SwiftUI
     public var grid: CanvasGridPolicy = CanvasGridPolicy.standard
     public var wheelPolicy: CanvasWheelPolicy = CanvasWheelPolicy.standard
     public var deceleration: DecelerationCurve = DecelerationCurve()
-    public var coastStopThreshold: Double = 0.5
+    public var coastStopThreshold: Double = DecelerationCurve.defaultStopThreshold
     public var touchReleaseWindow: Duration = VelocityEstimator.Method.window().span
     public var overscan: CGFloat = 0.5
     public var panDrag: Drag.Configuration? = nil
@@ -60,9 +59,9 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct CanvasGridPolicy: Equatable, Sendable {
     public static let standard = Self()
-    public static let pixelGrid = Self(pattern: unsafe .init(.grid), width: 1, opacity: 0.315)
+    public static let pixelGrid = Self(pattern: .grid, width: 1, opacity: 0.315)
 
-    public var pattern: Ornament.Pattern = unsafe .init(.dots)
+    public var pattern: Ornament.Pattern = .dots
     public var spacing: CGFloat = 24
     public var minimumSpacing: CGFloat = 12
     public var width: CGFloat = 2
@@ -74,9 +73,14 @@ public import SwiftUI
     public func worldStep(in viewport: CanvasViewport) -> CGFloat {
         let pitch = spacing.isFinite && spacing > 0 ? spacing : Self.standard.spacing
         let smallest = minimumSpacing.isFinite && minimumSpacing > 0 ? minimumSpacing : Self.standard.minimumSpacing
-        let doublings = max(0, ceil(log2(smallest) - log2(pitch * viewport.scale)))
-        let step = pitch * exp2(doublings)
-        return showsUnits(at: viewport.scale) ? 1 : step.isFinite ? step : pitch
+        let limit = CGFloat.greatestFiniteMagnitude
+        switch min(smallest / viewport.scale, limit) {
+        case _ where showsUnits(at: viewport.scale): return 1
+        case let minimum where minimum > pitch:
+            let exponent = minimum.exponent + (pitch.significand < minimum.significand ? 1 : 0)
+            return CGFloat(sign: .plus, exponent: min(exponent, limit.exponent), significand: pitch.significand)
+        default: return pitch
+        }
     }
 
     func showsUnits(at scale: CGFloat) -> Bool { scale.isFinite && scale >= unitMinimumZoom }
@@ -93,4 +97,4 @@ extension EnvironmentValues {
 
 extension View { public func canvasStyle(_ style: CanvasStyle) -> some View { environment(\.canvasStyle, style) } }
 
-extension [CGFloat] { var visible: Self { filter { length in length.isFinite && length >= 0.1 } } }
+extension [CGFloat] { var visible: Self { filter { $0.isFinite && $0 > 0 } } }

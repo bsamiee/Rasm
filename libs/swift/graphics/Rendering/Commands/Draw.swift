@@ -43,6 +43,15 @@ extension Pass.Draw {
 }
 
 extension Pass.MeshGrid {
+    func encode(_ groups: (mesh: MTLSize, object: MTLSize), in encoder: any MTL4RenderCommandEncoder) {
+        switch self {
+        case .threads(let threads): encoder.drawMeshThreads(threadsPerGrid: threads, threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
+        case .threadgroups(let count): encoder.drawMeshThreadgroups(threadgroupsPerGrid: count, threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
+        case .indirect(let buffer, let offset):
+            encoder.drawMeshThreadgroups(indirectBuffer: buffer.gpuAddress + UInt64(offset), threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
+        }
+    }
+
     func launch(
         on pipeline: any MTLRenderPipelineState, mesh: MTLSize?, object: MTLSize?, hasObject: Bool
     ) throws(RenderingError) -> (groups: (mesh: MTLSize, object: MTLSize), fetched: [PassResourceUsage]) {
@@ -56,17 +65,22 @@ extension Pass.MeshGrid {
             mesh: try resolved(mesh, pipeline.requiredThreadsPerMeshThreadgroup.nonempty, most: pipeline.maxTotalThreadsPerMeshThreadgroup),
             object: try hasObject ? resolved(object, pipeline.requiredThreadsPerObjectThreadgroup.nonempty, most: pipeline.maxTotalThreadsPerObjectThreadgroup) : .one
         )
-        let most = hasObject ? .infinity : Double(pipeline.maxTotalThreadgroupsPerMeshGrid)
+        let unit = hasObject ? groups.object : groups.mesh
+        func accepts(_ count: MTLSize, partial: Bool = false) -> Bool {
+            count.isCountable(by: partial ? .one : unit) && (hasObject || count.width <= pipeline.maxTotalThreadgroupsPerMeshGrid / count.height / count.depth)
+        }
         switch self {
         case .threads(let threads):
-            let drawn = MTLSize((threads.sides &- 1) / groups.mesh.sides &+ 1)
-            try RenderingError.require(threads.isCountable() && drawn.count <= most, .parameters)
+            try RenderingError.require(threads.isCountable(), .parameters)
+            let drawn = hasObject ? (threads.sides &- 1) / unit.sides &+ 1 : threads.sides / unit.sides
+            try RenderingError.require(accepts(MTLSize(drawn), partial: hasObject), .parameters)
             return (groups, [])
         case .threadgroups(let count):
-            try RenderingError.require(count.isCountable(by: hasObject ? groups.object : groups.mesh) && count.count <= most, .parameters)
+            try RenderingError.require(accepts(count), .parameters)
             return (groups, [])
         case .indirect(let arguments, let offset):
             try RenderingError.require(pipeline.device.supportsFamily(.apple9), .deviceFamily(.apple9))
+            try RenderingError.require(arguments.device === pipeline.device, .sameDevice)
             return (groups, [try PassResourceUsage(arguments: MTLDispatchThreadgroupsIndirectArguments.self, in: arguments, at: offset, stages: hasObject ? .object : .mesh)])
         }
     }

@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
@@ -32,7 +31,7 @@ package import Rendering
         }
 
         fileprivate static func children(of windows: IdentifiedArrayOf<WindowRecord>) -> [CGWindowID: [CGWindowID]] {
-            Dictionary(grouping: windows.compactMap { row in row.parentID.map { ($0, row.id) } }, by: \.0).mapValues { $0.map(\.1) }
+            Dictionary(grouping: windows.lazy.compactMap { row in row.parentID.map { ($0, row.id) } }, by: \.0).mapValues { $0.map(\.1) }
         }
 
         package static func descendants(of id: CGWindowID, in children: [CGWindowID: [CGWindowID]]) -> some Sequence<CGWindowID> {
@@ -57,7 +56,7 @@ package import Rendering
 
     package static var sharedQueue: Result<ImagingQueue, RenderingError> { Result { () throws(RenderingError) in try Renderer.shared.imageContext() } }
 
-    private var imaging: ImagingQueue { get throws(WindowServerError) { try WindowServerError.catching { try (imagingQueue.map(Result.success) ?? Self.sharedQueue).get() } } }
+    private var imaging: ImagingQueue { get throws(WindowServerError) { try WindowServerError.catching { try imagingQueue ?? Self.sharedQueue.get() } } }
 
     private func marking(_ screenshot: Screenshot) -> Screenshot { marksTransient ? screenshot.marked(by: source.markTransient) : screenshot }
 
@@ -78,7 +77,7 @@ package import Rendering
             case nil: try connection.transport.processInstance(pid)
             }
         }
-        return Shot(options: options, includeChildWindows: includingChildren, turns: turns, catalog: catalog?.screen, family: family, connection: connection, owners: owners)
+        return Shot(options: options, includeChildWindows: includingChildren, turns: turns, family: family, connection: connection, owners: owners)
     }
 
     private func family(of id: CGWindowID, ownerPID: pid_t?, in catalog: Catalog?) throws(WindowServerError) -> [WindowRecord] {
@@ -89,8 +88,8 @@ package import Rendering
             }
         let root = try WindowServerError.require(windows[id: id], or: .absent)
         try WindowServerError.require(ownerPID == nil || root.ownerPID == ownerPID, .absent)
-        let children = includesChildWindows ? catalog?.children ?? Catalog.children(of: windows) : [:]
-        return [root] + Catalog.descendants(of: id, in: children).compactMap { windows.index(id: $0) }.sorted().map { windows[$0] }
+        let children = includesChildWindows ? Catalog.descendants(of: id, in: catalog?.children ?? Catalog.children(of: windows)).lazy.compactMap { windows.index(id: $0) }.sorted() : []
+        return [root] + children.lazy.map { windows[$0] }
     }
 
     // --- [CAPTURE]
@@ -110,45 +109,44 @@ package import Rendering
         try WindowServerError.require(region?.isFiniteNonEmpty != false, .init(CGError.illegalArgument))
         try WindowServerError.require(method != .backingStore || options.canUseBackingStore, .refused)
         let family = try family(of: windowID, ownerPID: ownerPID, in: catalog)
-        let targets = family.map(\.id)
         let shot = try shot(of: family, options: options, includingChildren: includesChildWindows && family.count == 1, catalog: catalog)
         let captured: (screenshot: Screenshot, bounds: CGRect)
         switch method {
-        case .backingStore: captured = try await backingStore(targets, region: region, shot: shot)
+        case .backingStore: captured = try await backingStore(region: region, shot: shot)
         case .screenCaptureKit, .automatic:
-            let screen = await Result { () async throws(WindowServerError) in try await source.screenCaptureKit(targets, region, shot) }
+            let screen = await Result { () async throws(WindowServerError) in try await source.screenCaptureKit(catalog?.screen, region, shot) }
             try WindowServerError.checkCancellation()
-            captured = try await Self.first(try screen.get(), or: try await backingStore(targets, region: region, shot: shot)) { error in
+            captured = try await Self.first(try screen.get(), or: try await backingStore(region: region, shot: shot)) { error in
                 method == .automatic && options.canUseBackingStore && error.canRetryBackingStore
             }
         }
         try WindowServerError.checkCancellation()
         let screenshot = marking(captured.screenshot)
-        return CapturedWindowFrame(windowID: windowID, image: screenshot.image, hdrImage: screenshot.hdrImage, bounds: captured.bounds, children: Array(targets.dropFirst()))
+        return CapturedWindowFrame(windowID: windowID, image: screenshot.image, hdrImage: screenshot.hdrImage, bounds: captured.bounds, children: family.dropFirst().map(\.id))
     }
 
-    private func backingStore(_ ids: [CGWindowID], region: CGRect?, shot: Shot) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
+    private func backingStore(region: CGRect?, shot: Shot) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
         try WindowServerError.checkCancellation()
-        let shots = try await turns.take { () async throws(WindowServerError) -> [(window: WindowRecord, image: CGImage)] in
-            try connection.withCaptureConnection { (query: Int32) throws(WindowServerError) -> [(window: WindowRecord, image: CGImage)] in
+        let shots = try await turns.take { () async throws(WindowServerError) -> [(image: CGImage, frame: CGRect)] in
+            try connection.withCaptureConnection { (query: Int32) throws(WindowServerError) -> [(image: CGImage, frame: CGRect)] in
                 try shot.requireCurrentOwners(using: connection.transport)
-                let records = try WindowServerError.require(connection.transport.windows(query, .ids(ids), false, []), or: .unanswered)
+                let records = try WindowServerError.require(connection.transport.windows(query, .ids(shot.family.map(\.id)), false, []), or: .unanswered)
                 try shot.confirm(IdentifiedArray(records) { first, _ in first })
                 return try shot.family.map { window throws(WindowServerError) in
                     try WindowServerError.checkCancellation()
                     let images = source.backingStore([window.id], backingStoreOptions, query)
                     try WindowServerError.require(images.count == 1, .noBackingStore)
-                    return (window, images[0])
+                    return (images[0], window.bounds)
                 }
             }
         }
         let root = try WindowServerError.require(shots.first, or: .noBackingStore)
-        let coverage = shots.map(\.window.bounds).filter(\.isFiniteNonEmpty).reduce(CGRect.null) { joint, frame in joint.union(frame) }
+        let coverage = shots.lazy.map(\.frame).filter(\.isFiniteNonEmpty).reduce(CGRect.null) { joint, frame in joint.union(frame) }
         let viewport = region.map(coverage.intersection) ?? coverage
-        let density = try WindowServerError.require(backingPixelScale(for: root.image, in: root.window.bounds), or: .noBackingStore)
+        let density = try WindowServerError.require(backingPixelScale(for: root.image, in: root.frame), or: .noBackingStore)
         let fitted = try WindowServerError.require(fittedPixelSize(for: viewport, at: shot.options.scale ?? density, longestSide: shot.options.longestSide), or: .init(CGError.illegalArgument))
-        let layers = chain([root], shots.dropFirst().reversed()).map { window, image in (image: image, frame: window.bounds) }
-        let composed = try composite(layers, in: viewport, scale: fitted.scale)
+        let layers = chain(shots.prefix(1), shots.dropFirst().reversed())
+        let composed = try composite(layers, in: viewport, size: fitted)
         let alpha = try await rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1
         try WindowServerError.require(alpha > 0, .noBackingStore)
         return (Screenshot(image: composed, hdrImage: nil), viewport)
@@ -250,25 +248,29 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
     fileprivate var canUseBackingStore: Bool { ignoresShadows && dynamicRange == .sdr && !showsCursor && displayIntent == nil && ignoresClipping == nil }
 }
 
-@MemberwiseInit(.package) public struct Screenshot: Sendable {
+public struct Screenshot: Sendable {
     public let image: CGImage
     public let hdrImage: CGImage?
 
     fileprivate func marked(by mark: (CGImage) -> Void) -> Self {
-        [image, hdrImage].compactMap(\.self).forEach(mark)
+        mark(image)
+        switch hdrImage {
+        case let high?: mark(high)
+        case nil: break
+        }
         return self
     }
 }
 
 extension Screenshot {
-    fileprivate init(joining parts: [(screenshot: Screenshot, frame: CGRect)], in frame: CGRect, scale: CGFloat) throws(WindowServerError) {
-        image = try composite(parts.map { part in (part.screenshot.image, part.frame) }, in: frame, scale: scale)
-        let high = parts.compactMap { part in part.screenshot.hdrImage.map { ($0, part.frame) } }
-        hdrImage = high.count == parts.count ? try composite(high, in: frame, scale: scale) : nil
+    fileprivate init(joining parts: [(screenshot: Screenshot, frame: CGRect)], in frame: CGRect, size: (width: Int, height: Int, scale: CGFloat)) throws(WindowServerError) {
+        image = try composite(parts.lazy.map { part in (image: part.screenshot.image, frame: part.frame) }, in: frame, size: size)
+        let high = parts.lazy.compactMap { part in part.screenshot.hdrImage.map { (image: $0, frame: part.frame) } }
+        hdrImage = parts.allSatisfy { $0.screenshot.hdrImage != nil } ? try composite(high, in: frame, size: size) : nil
     }
 }
 
-@MemberwiseInit(.package) public struct CapturedWindowFrame: Sendable {
+public struct CapturedWindowFrame: Sendable {
     public let windowID: CGWindowID
     public let image: CGImage
     public let hdrImage: CGImage?
@@ -308,7 +310,6 @@ struct Shot: Sendable {
     let options: CaptureOptions
     let includeChildWindows: Bool
     let turns: CaptureTurns
-    var catalog: Result<CaptureService.Screen, WindowServerError>?
     var family: [WindowRecord] = []
     var connection: ServerConnection?
     var owners: [ProcessInstance] = []
@@ -316,7 +317,8 @@ struct Shot: Sendable {
     // --- [SELECTION]
 
     func requireCurrentOwners(using transport: ServerTransport) throws(WindowServerError) {
-        try owners.forEach { owner throws(WindowServerError) in try WindowServerError.require(transport.processInstance(owner.pid) == owner, .noSuchProcess) }
+        let current = try WindowServerError.catching { try owners.allSatisfy { try transport.processInstance($0.pid) == $0 } }
+        try WindowServerError.require(current, .noSuchProcess)
     }
 
     func confirm(_ current: IdentifiedArrayOf<WindowRecord>, selecting windows: [SCWindow] = []) throws(WindowServerError) {
@@ -325,30 +327,33 @@ struct Shot: Sendable {
         try windows.requireCurrent { current[id: $0] }
     }
 
-    func capture(windows ids: [CGWindowID], area: CGRect?) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
+    func capture(in area: CGRect?, using catalog: Result<CaptureService.Screen, WindowServerError>?) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
         let content =
             switch catalog {
             case let cached?: try cached.get()
             case nil: try await CaptureService.Screen(turns.shareableContent())
             }
-        let found = try family.map { record throws(WindowServerError) -> SCWindow? in
-            switch try content.window(record.id, ownedBy: record.ownerPID) {
-            case let window? where !record.matches(window): throw .absent
-            case let window: window
+        let found = try WindowServerError.catching {
+            try family.compactMap { record -> SCWindow? in
+                switch try content.window(record.id, ownedBy: record.ownerPID) {
+                case let window? where !record.matches(window): throw WindowServerError.absent
+                case let window: window
+                }
             }
-        }.compactMap(\.self)
-        let coverage = found.map(\.frame).reduce(CGRect.null) { joint, frame in joint.union(frame) }
+        }
+        try WindowServerError.require(found.count == family.count, .noBackingStore)
+        let coverage = found.reduce(CGRect.null) { joint, window in joint.union(window.frame) }
         let frame = area.map(coverage.intersection) ?? coverage
-        switch (found.first, found.count == ids.count, frame.isFiniteNonEmpty) {
-        case (_, false, _): throw .noBackingStore
-        case (let window?, true, true) where ids.count == 1:
+        try WindowServerError.require(frame.isFiniteNonEmpty, .absent)
+        switch found.first {
+        case let window? where found.count == 1:
             let filter = SCContentFilter(desktopIndependentWindow: window)
             return (try await capture([(filter, frame, .window(window))], in: frame, windows: found, fallbackDisplays: content.displays), frame)
-        case (.some, true, true) where found.allSatisfy(\.isOnScreen) && covers(found.map { $0.frame.intersection(frame) }, on: content.displays):
+        case .some where found.allSatisfy(\.isOnScreen) && covers(found.map { $0.frame.intersection(frame) }, on: content.displays):
             let parts = screenRegions(of: frame, on: content.displays) { display in SCContentFilter(display: display, including: found) }
             return (try await capture(parts, in: frame, windows: found), frame)
-        case (.some, true, true): throw .noBackingStore
-        default: throw .absent
+        case .some: throw .noBackingStore
+        case nil: throw .absent
         }
     }
 
@@ -371,7 +376,7 @@ struct Shot: Sendable {
             default: try await regions.concurrentMap(take)
             }
         try WindowServerError.checkCancellation()
-        return try Screenshot(joining: shots, in: frame, scale: fitted.scale)
+        return try Screenshot(joining: shots, in: frame, size: fitted)
     }
 
     func capture(screen region: CGRect) async throws(WindowServerError) -> Screenshot {
@@ -399,7 +404,10 @@ struct Shot: Sendable {
         }
         let failure: WindowServerError
         switch attempt {
-        case .success(let screenshot?): return output == region ? screenshot : try Screenshot(joining: [(screenshot, output)], in: region, scale: density)
+        case .success(let screenshot?) where output == region: return screenshot
+        case .success(let screenshot?):
+            let fitted = try WindowServerError.require(fittedPixelSize(for: region, at: density, longestSide: nil), or: .init(CGError.illegalArgument))
+            return try Screenshot(joining: [(screenshot, output)], in: region, size: fitted)
         case .success(nil): failure = .absent
         case .failure(let error) where error.canRetryBackingStore: failure = error
         case .failure(let error): throw error
@@ -448,28 +456,26 @@ struct WindowCaptureSource: Sendable {
 
     static let live = Self(
         backingStore: { windows, options, connection in
-            switch unsafe (SLSHWCaptureWindowList, Int32(exactly: windows.count)) {
-            case (let capture?, let count?):
-                let captured = unsafe capture(connection, windows, count, options.rawValue)?.takeRetainedValue() as? [AnyObject]
-                return switch captured {
-                case let items? where items.count == 1 && CFGetTypeID(items[0]) == CGImage.typeID: [unsafe unsafeDowncast(items[0], to: CGImage.self)]
-                default: []
-                }
+            switch copySkyLightWindowImages(connection: connection, windows: windows.span, options: options.rawValue) {
+            case let images? where CFArrayGetCount(images) == 1:
+                defer { extendLifetime(images) }
+                return unsafe CFArrayGetValueAtIndex(images, 0).map { pointer in
+                    let object = unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+                    return CFGetTypeID(object) == CGImage.typeID ? [unsafe unsafeDowncast(object, to: CGImage.self)] : []
+                } ?? []
             default: return []
             }
-        }, screenCaptureKit: { windows, area, shot async throws(WindowServerError) in try await shot.capture(windows: windows, area: area) },
+        }, screenCaptureKit: { catalog, area, shot async throws(WindowServerError) in try await shot.capture(in: area, using: catalog) },
         markTransient: { image in _ = CGImageSetCachingFlags?(image, transientCaching) })
 
     let backingStore: @Sendable (_ windows: [CGWindowID], _ options: BackingStoreOptions, _ connection: Int32) -> [CGImage]
-    let screenCaptureKit: @Sendable (_ windows: [CGWindowID], _ area: CGRect?, _ shot: Shot) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect)
+    let screenCaptureKit: @Sendable (Result<CaptureService.Screen, WindowServerError>?, CGRect?, Shot) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect)
     let markTransient: @Sendable (CGImage) -> Void
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowServerError {
-    package var isCircuitOpen: Bool { errors.contains { failure in failure.is(\.circuitOpen) } }
-
     package var canRetryBackingStore: Bool {
         switch self {
         case .noBackingStore: true
@@ -578,34 +584,31 @@ private func covers(_ regions: [CGRect], on displays: [SCDisplay]) -> Bool {
     return requested.subtracting(shown).isEmpty
 }
 
-private func composite(_ layers: [(image: CGImage, frame: CGRect)], in frame: CGRect, scale: CGFloat) throws(WindowServerError) -> CGImage {
+private func composite(_ layers: some Collection<(image: CGImage, frame: CGRect)>, in frame: CGRect, size: (width: Int, height: Int, scale: CGFloat)) throws(WindowServerError) -> CGImage {
     try WindowServerError.checkCancellation()
-    let size = fittedPixelSize(for: frame, at: scale, longestSide: nil)
-    switch (layers.first, layers.count, size) {
-    case (let only?, 1, let size?) where only.frame == frame && only.image.width == size.width && only.image.height == size.height: return only.image
-    case (.some, _, let size?):
+    switch layers.first {
+    case nil: throw .absent
+    case let only? where only.frame == frame && only.image.width == size.width && only.image.height == size.height && layers.dropFirst().isEmpty: return only.image
+    case .some:
         let place = CGAffineTransform(scaleX: CGFloat(size.width) / frame.width, y: CGFloat(size.height) / frame.height)
         let canvas = try WindowServerError.require(
             CGContext(width: size.width, height: size.height) { _, chosen in
                 unsafe chosen.hasPremultipliedAlpha = true
                 return false
             }, or: .rendering(.renderFailed(nil)))
-        let visible = try layers.map { layer throws(WindowServerError) -> (image: CGImage, frame: CGRect)? in
-            let size = CGSize(width: layer.image.width, height: layer.image.height)
-            return switch frame.capturePixels(in: layer.frame, size: size, aligning: .alignAllEdgesInward) {
-            case nil: nil
-            case let crop? where crop.pixels == CGRect(origin: .zero, size: size): layer
-            case let crop?: (try WindowServerError.require(layer.image.cropping(to: crop.pixels), or: .rendering(.renderFailed(nil))), crop.frame)
+        let visible = layers.lazy.compactMap { layer in
+            let extent = CGRect(x: 0, y: 0, width: layer.image.width, height: layer.image.height)
+            return frame.capturePixels(in: layer.frame, size: extent.size, aligning: .alignAllEdgesInward).map { crop in
+                (image: layer.image, pixels: crop.pixels == extent ? nil : crop.pixels, frame: crop.frame)
             }
-        }.compactMap(\.self)
+        }
         try WindowServerError.require(!visible.isEmpty, .init(CGError.illegalArgument))
         try visible.forEach { layer throws(WindowServerError) in
             try WindowServerError.checkCancellation()
+            let image = try layer.pixels.map { pixels throws(WindowServerError) in try WindowServerError.require(layer.image.cropping(to: pixels), or: .rendering(.renderFailed(nil))) }
             let target = layer.frame.flippedTopLeft(in: frame).applying(place)
-            canvas.draw(layer.image, in: NSIntegralRectWithOptions(target, .alignAllEdgesNearest))
+            canvas.draw(image ?? layer.image, in: NSIntegralRectWithOptions(target, .alignAllEdgesNearest))
         }
         return try WindowServerError.require(canvas.makeImage(), or: .rendering(.renderFailed(nil)))
-    case (nil, _, _): throw .absent
-    case (.some, _, nil): throw WindowServerError(CGError.illegalArgument)
     }
 }

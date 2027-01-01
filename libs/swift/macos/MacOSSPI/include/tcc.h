@@ -31,7 +31,8 @@ CF_ASSUME_NONNULL_BEGIN
     X(system_policy_documents_folder, SystemPolicyDocumentsFolder) \
     X(system_policy_downloads_folder, SystemPolicyDownloadsFolder) \
     X(system_policy_network_volumes, SystemPolicyNetworkVolumes) \
-    X(system_policy_removable_volumes, SystemPolicyRemovableVolumes)
+    X(system_policy_removable_volumes, SystemPolicyRemovableVolumes) \
+    X(bluetooth_always, BluetoothAlways)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,8 +63,9 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
     static const CFStringRef _Nullable* const _Nullable names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME)};
 #undef TCC_SERVICE_NAME
 
-    const CFStringRef _Nullable* const _Nullable name = (size_t)service < sizeof(names) / sizeof(*names) ? names[service] : nullptr;
-    return name != nullptr ? *name : nullptr;
+    constexpr int32_t count = sizeof(names) / sizeof(*names);
+    const CFStringRef _Nullable* const _Nullable address = service >= 0 && service < count ? names[service] : nullptr;
+    return address != nullptr ? *address : nullptr;
 }
 
 #undef TCC_SERVICE_IDENTIFIERS

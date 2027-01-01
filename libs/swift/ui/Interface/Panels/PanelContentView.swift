@@ -199,8 +199,6 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
         untinted.tint = nil
         shell = PanelShell(chrome: untinted, isNative: native != nil, hosting: hosting)
         shell.onCornersChange = { [weak box] corners in box?.corners = corners }
-        window.contentView = shell
-        observer.synchronize()
     }
 
     // --- [MEASURING]
@@ -213,15 +211,15 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
         window.assign(profile.styleMask, to: \.styleMask)
         window.assign(profile.level, to: \.level)
         window.assign(profile.collectionPolicy, to: \.collectionBehavior)
-        window.allowsKeyFocus = profile.keyFocus != .never
-        window.becomesKeyOnlyIfNeeded = profile.keyFocus != .whenShown
-        window.allowsMainFocus = profile.allowsMainWindow
+        window.assign(profile.keyFocus != .never, to: \.allowsKeyFocus)
+        window.assign(profile.keyFocus != .whenShown, to: \.becomesKeyOnlyIfNeeded)
+        window.assign(profile.allowsMainWindow, to: \.allowsMainFocus)
         window.assign(ignoresPointer, to: \.ignoresMouseEvents)
-        window.hidesOnDeactivate = profile.hidesOnDeactivate
-        window.worksWhenModal = profile.worksWhenModal
-        window.allowsToolTipsWhenApplicationIsInactive = profile.allowsInactiveToolTips
-        window.acceptsMouseMovedEvents = profile.prefersMouseMovedEvents
-        window.hasShadow = profile.chrome.hasShadow
+        window.assign(profile.hidesOnDeactivate, to: \.hidesOnDeactivate)
+        window.assign(profile.worksWhenModal, to: \.worksWhenModal)
+        window.assign(profile.allowsInactiveToolTips, to: \.allowsToolTipsWhenApplicationIsInactive)
+        window.assign(profile.prefersMouseMovedEvents, to: \.acceptsMouseMovedEvents)
+        window.assign(profile.chrome.hasShadow, to: \.hasShadow)
         hosting.acceptsFirstMouseClick = profile.usesFirstMouse
     }
 
@@ -246,7 +244,11 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
         receiver?.install(handling, for: types)
     }
 
-    func observe(_ receive: @escaping @MainActor (WindowEvent) -> Void) { observation = WindowObservation(observer) { event, _ in receive(event) } }
+    func attach(_ receive: @escaping @MainActor (WindowEvent) -> Void) {
+        observation = WindowObservation(observer) { event, _ in receive(event) }
+        window.contentView = shell
+        observer.synchronize()
+    }
 
     // --- [POINTER]
 
@@ -266,11 +268,21 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
 
     func retire() {
         observation = nil
-        receiver?.finishDrag()
         (window.onLayout, window.onClickOutsideTextInput, window.inheritActivation, window.acceptsPress, window.onEscapeKey) = (nil, nil, nil, nil, nil)
         window.retireEscapeActions()
         shell.onCornersChange = nil
+        hosting.hitRegion = nil
+        receiver.take()?.finishDrag()
         shell.detachContent()
+        switch window.contentView {
+        case let content? where content === shell:
+            window.contentView = nil
+            switch window.contentView {
+            case nil: window.glassChanged(to: nil)
+            case .some: ()
+            }
+        case .some, nil: ()
+        }
     }
 }
 

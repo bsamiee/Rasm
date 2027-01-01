@@ -186,7 +186,7 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 
 ## [06]-[EFFECTS]
 
-Return decisions and effect descriptions as values. Execute independent operations through a supplied dependency. The [Concurrency collection extension](../../libs/swift/system/Concurrency/Collection.swift) bounds concurrent work and returns results in input order.
+Return decisions and effect descriptions as values. Execute independent operations through a supplied dependency. The [Concurrency sequence extension](../../libs/swift/system/Concurrency/Sequence.swift) bounds concurrent work and returns results in input order.
 
 ```swift
 import Concurrency

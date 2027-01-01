@@ -21,6 +21,13 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         case fade
         case ink(grain: Float, softness: Float = 0.16)
         case picture(PictureTransition<FlatGeometry>)
+
+        fileprivate var picture: PictureTransition<FlatGeometry>? {
+            switch self {
+            case .picture(let transition): transition
+            case .fade, .ink: nil
+            }
+        }
     }
 
     @MemberwiseInit(.public) public struct Profile: Equatable, Sendable {
@@ -65,7 +72,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let arguments: [Shader.Argument]
     }
 
-    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil, nil, image: EffectDraw.blank, layout: .float2(CGSize.zero))
+    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil, nil, image: EffectDraw.blank, cell: .zero)
 
     public let lines: [Line]
     public private(set) var elapsed: Float
@@ -100,7 +107,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
 
     public func appearance(at rank: Int) -> GlyphField.Appearance {
         let held = record(of: profile).held
-        let shown = held.shown(at: held.time(of: rank))
+        let shown = held.shown(at: held.time(of: rank)).unitClamped
         let way: SIMD2<Float> = (1 - shown) * across
         return GlyphField.Appearance(shown: shown, shift: held.rise * way, blur: held.blur * way, grain: held.grain, softness: held.softness)
     }
@@ -118,80 +125,80 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
             lines: 0)
     }
 
+    private func playback(in budget: EffectBudget, pixel: CGFloat) -> (record: effect_text_transition, picture: PictureTransition<FlatGeometry>?) {
+        let stopped = budget.transitionDuration == 0
+        let look = stopped || budget.prefersTransitionCrossfade ? Profile.fade : profile
+        var held = record(of: look, pixel: Float(pixel)).held
+        held.stagger = stopped ? 0 : held.stagger
+        held.elapsed = stopped ? (held.elapsed < held.duration / 2 ? 0 : held.duration) : held.elapsed
+        return (held, look.change.picture)
+    }
+
     // --- [DRAWING]
 
     public func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        let policy = context.environment.motionPolicy
-        let look: Profile = policy.permitsMotion ? profile : .fade
-        let picture = look.change.picture
-        let pixel = context.environment.pixelLength
-        let held = record(of: look, pixel: Float(pixel)).held
+        let environment = context.environment
+        let budget = EffectBudget.resolve(activity: environment.renderActivity, motionPolicy: environment.motionPolicy, configuration: environment.effectBudgets)
+        let pixel = environment.pixelLength
+        let (held, picture) = playback(in: budget, pixel: pixel)
         let shaded = picture != nil || held.blur > 0 || held.grain > 0
         func ranked<Part, Slices: Collection<Text.Layout.RunSlice>>(_ parts: some Sequence<Part>, slices: (Part) -> Slices, characters: (Part) -> [Text.Layout.CharacterIndex]) -> [Letter]? {
+            let ordered = held.stagger > 0 || picture != nil
             let groups = parts.compactMap { part -> (slices: Slices, indices: [Text.Layout.CharacterIndex])? in
                 let drawn = slices(part)
-                return drawn.isEmpty ? nil : (drawn, characters(part))
+                return drawn.isEmpty ? nil : (drawn, ordered ? characters(part) : [])
             }
-            let ranks = GlyphField.ranks(groups.lazy.map(\.indices))
+            let ranks = ordered && held.time(of: groups.count - 1) < 1 ? GlyphField.ranks(groups.lazy.map(\.indices)) : [:]
             let last = ranks.values.max() ?? 0
-            let pieces = groups.map { slices, indices in
+            lazy var pieces = groups.map { slices, indices in
                 let rank = indices.first.flatMap { index in ranks[index] } ?? last
-                let time = held.time(of: rank)
-                return (slices: slices, rank: rank, time: time, shown: held.shown(at: time))
+                return (slices: slices, rank: rank, time: held.time(of: rank))
             }
-            let settled = pieces.allSatisfy { $0.shown == 1 }
-            return settled
-                ? nil
-                : pieces.lazy.chunked { first, second in first.time == second.time && (picture == nil || first.rank == second.rank) }.map { chunk in
+            return held.time(of: last) >= 1
+                ? (leaves ? [] : nil)
+                : pieces.lazy.chunked { first, second in first.time == second.time && (picture == nil || first.rank == second.rank) }.compactMap { chunk in
                     let first = chunk[chunk.startIndex]
-                    let slices = chunk.flatMap(\.slices)
+                    let shown = held.shown(at: first.time).unitClamped
+                    lazy var slices = chunk.flatMap(\.slices)
                     lazy var bounds = slices.reduce(CGRect.null) { frame, slice in frame.union(slice.typographicBounds.rect) }
-                    let line = shaded && first.time > 0 && first.time < 1 ? line(around: bounds, rank: first.rank, pixel: pixel) : nil
-                    return Letter(slices: slices, shown: first.shown, line: line)
+                    let line = shaded && shown > 0 && shown < 1 ? line(around: bounds, rank: first.rank, pixel: pixel) : nil
+                    return shown > 0 ? Letter(slices: slices, shown: shown, line: line) : nil
                 }
         }
         let letters: [Letter]? =
             switch unit {
-            case _ where !policy.permitsCrossfade: (elapsed >= held.duration / 2) == leaves ? [] : nil
+            case _ where held.elapsed <= 0: leaves ? nil : []
+            case _ where held.stagger == 0 && held.elapsed >= held.duration: leaves ? [] : nil
             case .letter: ranked(layout.joined().joined(), slices: CollectionOfOne.init, characters: \.characterIndices)
             case .run: ranked(layout.joined(), slices: \.self, characters: \.characterIndices)
             case .line: ranked(layout, slices: { line in line.joined() }, characters: { line in line.flatMap(\.characterIndices) })
             }
         switch letters {
         case nil: layout.forEach { line in context.draw(line) }
-        case let letters?: draw(letters, using: held, picture: picture, in: context)
+        case let letters?: draw(letters, using: held, picture: picture, budget: budget, in: context)
         }
     }
 
-    private func draw(_ letters: [Letter], using held: effect_text_transition, picture: PictureTransition<FlatGeometry>?, in context: GraphicsContext) {
-        let rise: Float
-        let applied: (record: effect_text_transition, scene: Played?)?
-        do throws(RenderingError) {
-            let scene = try picture.flatMap { picture throws(RenderingError) -> Played? in
-                let moving = letters.compactMap(\.line)
-                return try moving.first.map { _ throws(RenderingError) in
-                    let own = EffectContext(resolving: context.environment, authoredColors: picture.authoredColors, time: Double(elapsed))
-                    return try resolved(picture, over: moving, in: EffectFrame(size: .zero, context: own))
-                }
+    private func draw(_ letters: [Letter], using ink: consuming effect_text_transition, picture: PictureTransition<FlatGeometry>?, budget: EffectBudget, in context: GraphicsContext) {
+        let scene = picture.flatMap { picture -> Played? in
+            let moving = letters.lazy.map(\.line).compacted()
+            lazy var frame = EffectFrame(size: .zero, context: .init(resolving: context.environment, authoredColors: picture.authoredColors), budget: budget)
+            do throws(RenderingError) { return try moving.isEmpty ? nil : resolved(picture, over: moving, in: frame) } catch {
+                context.environment.effectFailures?.found([error])
+                return nil
             }
-            var ink = held
-            rise = scene == nil ? exchange(&ink.rise, with: 0) : 0
-            applied = (ink, scene)
-        } catch {
-            context.environment.effectFailures?.found([error])
-            (rise, applied) = (0, nil)
         }
+        let rise = scene == nil ? exchange(&ink.rise, with: 0) : 0
         letters.forEach { letter in
             switch letter.shown {
-            case 0: break
             case 1: letter.slices.forEach { slice in context.draw(slice) }
             case let shown:
                 let moved = rise * (1 - shown) * across
                 var group = context
                 group.translateBy(x: CGFloat(moved.x), y: CGFloat(moved.y))
-                switch (letter.line, applied) {
-                case (let line?, let ink?):
-                    let (filter, reach) = shader(of: [line], using: ink.record, played: ink.scene)
+                switch letter.line {
+                case let line? where scene != nil || picture == nil:
+                    let (filter, reach) = shader(of: CollectionOfOne(line), using: ink, played: scene)
                     group.addFilter(.layerShader(filter, maxSampleOffset: reach))
                 default: group.opacity *= Double(shown)
                 }
@@ -205,20 +212,22 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let within = 0..<max(0, Float(axis == .vertical ? frame.bounds.width : frame.bounds.height))
         let first = lines.partitioningIndex { $0.span.upperBound > within.lowerBound }
         let seen = lines[first...].prefix { $0.span.overlaps(within) }.map { line in Line(line, spanning: line.span.clamped(to: within)) }
-        do throws(RenderingError) {
-            return try seen.first.map { _ throws(RenderingError) -> InlinePass in
-                let size = seen.reduce(Int128(MemoryLayout<effect_text_transition>.stride)) { size, line in
-                    size + Int128(MemoryLayout<effect_text_line>.stride) + Int128(line.slots.count) * Int128(MemoryLayout<effect_text_slot>.stride)
-                }
-                try RenderingError.require(size <= Int32.max, .capacity(Int(clamping: size), limit: Int(Int32.max)))
-                let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
-                let played = try look.change.picture.map { picture throws(RenderingError) in try resolved(picture, over: seen, in: frame) }
-                var held = record(of: look, pixel: Float(frame.pixelSpan)).held
-                held.lines = UInt32(seen.count)
-                let (shader, reach) = shader(of: seen, using: held, played: played)
-                return .layer(shader, maxSampleOffset: reach)
-            } ?? .disabled
-        } catch { return .unsupported(error) }
+        func layer() throws(RenderingError) -> InlinePass {
+            let size = seen.reduce(Int128(MemoryLayout<effect_text_transition>.stride)) { size, line in
+                size + Int128(MemoryLayout<effect_text_line>.stride) + Int128(line.slots.count) * Int128(MemoryLayout<effect_text_slot>.stride)
+            }
+            try RenderingError.require(size <= Int32.max, .capacity(Int(clamping: size), limit: Int(Int32.max)))
+            let (record, picture) = playback(in: frame.budget, pixel: frame.pixelSpan)
+            let played = try picture.flatMap { picture throws(RenderingError) -> Played? in
+                let moving = seen.lazy.flatMap(\.slots).map { record.time(of: $0.rank) }.contains { $0 > 0 && $0 < 1 }
+                return try moving ? resolved(picture, over: seen, in: frame) : nil
+            }
+            var held = record
+            held.lines = UInt32(seen.count)
+            let (shader, reach) = shader(of: seen, using: held, played: played)
+            return .layer(shader, maxSampleOffset: reach)
+        }
+        do throws(RenderingError) { return try seen.isEmpty ? .disabled : layer() } catch .unmet(.measuredField(let name)) { return .awaitingField(name) } catch { return .unsupported(error) }
     }
 
     // --- [SHADERS]
@@ -229,23 +238,24 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         return axis == .vertical ? Line(span: right, slots: [Slot(span: down, rank: rank)]) : Line(span: down, slots: [Slot(span: right, rank: rank)])
     }
 
-    private func resolved(_ transition: PictureTransition<FlatGeometry>, over lines: [Line], in frame: EffectFrame) throws(RenderingError) -> Played {
+    private func resolved(_ transition: PictureTransition<FlatGeometry>, over lines: some Collection<Line>, in frame: EffectFrame) throws(RenderingError) -> Played {
         let height = lines.lazy.map(\.span.length).max() ?? 1
         let width = lines.lazy.flatMap(\.slots).map(\.span.length).max() ?? 1
         let extent = pointwiseMax(axis == .vertical ? SIMD2(height, width) : SIMD2(width, height), frame.pixelSize.extent)
         let size = CGSize(width: CGFloat(extent.x), height: CGFloat(extent.y))
-        let posed = try transition.posed(in: TransitionStage(progress: 0.5, frame: EffectFrame(size: size, context: frame.context, budget: frame.budget)))
+        var local = EffectFrame(size: size, context: frame.context, budget: frame.budget).at(Double(elapsed))
+        local.grids = frame.grids
+        let posed = try transition.posed(in: TransitionStage(progress: 0.5, frame: local))
         let stated = posed.record.scene.frame.side
         let side: Float? = transition.measuresPoints ? nil : stated > 0 ? stated : 1
         var record = posed.record
         record.scene.frame.side = side.map { side in side * extent.min() / max(height, .leastNormalMagnitude) } ?? extent.min()
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
-        let (image, layout) = posed.field.map { ($0, size) } ?? (EffectDraw.blank, .zero)
-        let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: image, layout: .float2(layout))
+        let fields = TransitionFieldGrid.arguments(transition.motion, transition.guide?.input.grid, image: posed.field ?? EffectDraw.blank, cell: posed.field == nil ? .zero : .square(1))
         return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: [.data(RecordRows([record.scene]).bytes)] + fields)
     }
 
-    private func shader(of lines: [Line], using record: effect_text_transition, played: Played?) -> (shader: Shader, reach: CGSize) {
+    private func shader(of lines: some Collection<Line>, using record: effect_text_transition, played: Played?) -> (shader: Shader, reach: CGSize) {
         let firsts = lines.lazy.reductions(0) { first, line in first + line.slots.count }
         let rows = zip(lines, firsts).map { line, first in
             effect_text_line(start: line.span.lowerBound, end: line.span.upperBound, side: played?.side ?? line.span.length, first: UInt32(first), last: UInt32(first + line.slots.count))
@@ -262,18 +272,9 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
     }
 }
 
-extension TextTransition.Change {
-    fileprivate var picture: PictureTransition<FlatGeometry>? {
-        switch self {
-        case .picture(let transition): transition
-        case .fade, .ink: nil
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_text_transition { fileprivate func time(of rank: Int) -> Float { Float(min(max((Double(elapsed) - Double(stagger) * Double(rank)) / Double(duration), 0), 1)) } }
+extension effect_text_transition { fileprivate func time(of rank: Int) -> Float { Float((Double(elapsed) - Double(stagger) * Double(rank)) / Double(duration)).unitClamped } }
 
 extension Range<Float> { fileprivate var length: Float { upperBound - lowerBound } }
 

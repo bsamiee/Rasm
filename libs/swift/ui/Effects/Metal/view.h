@@ -66,13 +66,14 @@ template <typename Effect, bool Varied>
     const device void* const placement,
     const int placement_size) {
     constexpr int probes = 2;
+    const float2 pitch = swiftui_pixel_size(position);
     const auto original = [&] { return view_content(input, position); };
     const auto laid = [&](const thread effect_placement& placed, const Placed_rows rows) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
         const Site site{
             bounds,
             position,
-            swiftui_pixel_size(position),
+            pitch,
             encoding,
             placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{},
             float4(0.0F),

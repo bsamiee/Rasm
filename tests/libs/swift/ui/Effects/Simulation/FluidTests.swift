@@ -64,17 +64,17 @@ struct FluidTests {
         expectNoDifference(error?.refusal?.row, 1)
     }
 
-    @Test func aFluidSleepsByTheReadingOfTheStepBeforeItAlone() {
+    @Test func aFluidSleepsByTheReadingOfTheStepBeforeItAlone() throws {
         let steps = (0..<3).map { index in SimulationStep(index: index, time: Double(index) / 60, seconds: index > 0 ? 1.0 / 60 : 0) }
         let activity = FluidActivity()
         activity.expect(steps[0])
         activity.answer(steps[0], with: [1])
-        expectNoDifference(activity.awake(before: steps[1]), [1])
+        expectNoDifference(try activity.awake(before: steps[1]), [1])
         activity.expect(steps[1])
         activity.answer(steps[0], with: [9])
-        expectNoDifference(activity.awake(before: steps[2]), [])
+        expectNoDifference(try activity.awake(before: steps[2]), [])
         activity.answer(steps[1], with: [2])
-        expectNoDifference(activity.awake(before: steps[2]), [2])
-        expectNoDifference(activity.awake(before: SimulationStep(index: 2, time: 5, seconds: 1.0 / 60)), [])
+        expectNoDifference(try activity.awake(before: steps[2]), [2])
+        expectNoDifference(try activity.awake(before: SimulationStep(index: 2, time: 5, seconds: 1.0 / 60)), [])
     }
 }

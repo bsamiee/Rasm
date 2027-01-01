@@ -20,22 +20,15 @@ package final class AttributeDecoding {
 
     func beginField() { (remaining, hasCutField) = (itemLimit, false) }
 
-    func admitsPage() -> Bool {
-        cut(depthLimit == 0)
-        return depthLimit > 0
-    }
+    func admitsPage() -> Bool { !cut(ancestry.count >= depthLimit) }
 
     func descend(into container: CFTypeRef, _ read: () -> AttributeValue<AXElementHandle>?) -> AttributeValue<AXElementHandle>? {
         let identity = ObjectIdentifier(container)
-        switch (ancestry.contains(identity), ancestry.count < depthLimit) {
-        case (true, _): return nil
-        case (false, false):
-            cut(true)
-            return .truncated
-        case (false, true):
-            ancestry.insert(identity)
+        switch ancestry.update(with: identity) {
+        case .some: return nil
+        case nil:
             defer { ancestry.remove(identity) }
-            return read()
+            return cut(ancestry.count > depthLimit) ? .truncated : read()
         }
     }
 
@@ -47,5 +40,8 @@ package final class AttributeDecoding {
         return admitted
     }
 
-    private func cut(_ isCut: Bool) { (hasCutField, truncated) = (hasCutField || isCut, truncated || isCut) }
+    @discardableResult private func cut(_ isCut: Bool) -> Bool {
+        (hasCutField, truncated) = (hasCutField || isCut, truncated || isCut)
+        return isCut
+    }
 }

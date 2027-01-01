@@ -1,4 +1,3 @@
-internal import Containers
 internal import Instrumentation
 internal import MetricKit
 internal import Synchronization
@@ -10,14 +9,38 @@ internal import struct os.OSSignposter
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class SignpostTracer: Tracer {
+    private enum Active: InstrumentationContextKey { struct Value: Sendable { weak var span: Span? } }
+
+    fileprivate struct Interval: Sendable {
+        private static let name: StaticString = "span"
+        let signposter: OSSignposter
+        let state: OSSignpostIntervalState
+
+        static func begin(_ operation: String, on signposter: OSSignposter) -> Self? {
+            signposter.isEnabled ? Self(signposter: signposter, state: signposter.beginInterval(name, id: signposter.makeSignpostID(), "\(operation, privacy: .public)")) : nil
+        }
+
+        func end() { signposter.endInterval(Self.name, state) }
+    }
+
     final class Span: Tracing.Span {
+        private let span: any Tracing.Span
+        private let intervals: (points: Interval?, metrics: Interval?)?
         private let ended = Atomic(false)
-        let span: any Tracing.Span
-        let intervals: (points: (signposter: OSSignposter, state: OSSignpostIntervalState), metrics: (signposter: OSSignposter, state: OSSignpostIntervalState))?
 
-        init(span: any Tracing.Span, intervals: ((OSSignposter, OSSignpostIntervalState), (OSSignposter, OSSignpostIntervalState))?) { (self.span, self.intervals) = (span, intervals) }
+        fileprivate init(span: any Tracing.Span, intervals: (points: Interval?, metrics: Interval?)? = nil) {
+            self.span = span
+            self.intervals = intervals
+        }
 
-        var context: InstrumentationContext { span.context }
+        deinit { (intervals == nil ? nil : finish())?.end() }
+
+        var context: InstrumentationContext {
+            var context = span.context
+            context[Active.self] = intervals != nil && isRecording ? .init(span: self) : nil
+            return context
+        }
+
         var isRecording: Bool { !ended.load(ordering: .acquiring) && span.isRecording }
 
         var operationName: String {
@@ -38,39 +61,49 @@ final class SignpostTracer: Tracer {
             span.recordError(error, attributes: attributes, at: instant())
         }
 
-        func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
-            let active = ended.exchange(true, ordering: .acquiringAndReleasing) ? nil : span
-            switch intervals {
-            case (let points, let metrics)? where active != nil:
-                points.signposter.endInterval("span", points.state)
-                metrics.signposter.endInterval("span", metrics.state)
-            default: break
-            }
-            active?.end(at: instant())
+        func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) { finish()?.end(at: instant()) }
+
+        private func finish() -> (any Tracing.Span)? {
+            let active = !ended.exchange(true, ordering: .acquiringAndReleasing)
+            let open = active ? intervals : nil
+            open?.points?.end()
+            open?.metrics?.end()
+            return active ? span : nil
         }
     }
 
     private let signposter: OSSignposter
     private let tracer: any Tracer
-    private let reported: Mutex<BoundedCache<String, OSSignposter>>
+    private let capacity: Int
+    private let categories = Mutex<[String: OSSignposter]>([:])
 
-    init(signposter: OSSignposter, tracer: any Tracer, capacity: Int) {
-        (self.signposter, self.tracer) = (signposter, tracer)
-        reported = Mutex(BoundedCache(capacity: capacity))
-    }
+    init(signposter: OSSignposter, tracer: any Tracer, capacity: Int) { (self.signposter, self.tracer, self.capacity) = (signposter, tracer, capacity) }
 
     func startSpan<Instant: TracerInstant>(
         _ operationName: String, context: @autoclosure () -> InstrumentationContext, ofKind kind: SpanKind, at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
     ) -> Span {
-        let metrics = reported.value(forKey: operationName) { OSSignposter(logHandle: MetricManager.logHandle(category: operationName)) }
-        func begin(_ signposter: OSSignposter) -> (signposter: OSSignposter, state: OSSignpostIntervalState) {
-            (signposter: signposter, state: signposter.beginInterval("span", id: signposter.makeSignpostID(), "\(operationName, privacy: .public)"))
+        let metrics = categories.withLock { registered -> OSSignposter? in
+            switch registered[operationName] {
+            case let existing?: return existing
+            case nil where registered.count < capacity:
+                let admitted = OSSignposter(logHandle: MetricManager.logHandle(category: operationName))
+                registered[operationName] = admitted
+                return admitted
+            case nil: return nil
+            }
         }
-        let intervals = (begin(signposter), begin(metrics))
+        let intervals = (points: Interval.begin(operationName, on: signposter), metrics: metrics.flatMap { Interval.begin(operationName, on: $0) })
         return Span(span: tracer.startSpan(operationName, context: context(), ofKind: kind, at: instant(), function: function, file: fileID, line: line), intervals: intervals)
     }
 
-    func activeSpan(identifiedBy context: InstrumentationContext) -> Span? { tracer.activeSpan(identifiedBy: context).map { span in Span(span: span, intervals: nil) } }
+    func activeSpan(identifiedBy context: InstrumentationContext) -> Span? {
+        tracer.activeSpan(identifiedBy: context).flatMap { span in
+            switch context[Active.self] {
+            case let active?: active.span.flatMap { $0.isRecording ? $0 : nil }
+            case nil: Span(span: span)
+            }
+        }
+    }
 
     @available(*, deprecated) func forceFlush() { tracer.forceFlush() }
 

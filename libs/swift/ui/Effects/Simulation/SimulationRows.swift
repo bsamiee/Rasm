@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Encoding
+internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
@@ -176,7 +177,7 @@ extension KeyedDecodingContainer {
     }
 }
 
-extension AuthoredRecord { func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } } }
+extension AuthoredRecord { func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.bytes.unsafeLoadUnaligned(as: Record.self) } }
 
 extension Field {
     fileprivate func framed(over extent: SIMD2<Float>) -> (isShared: Bool, fields: [Field]) {
@@ -191,7 +192,7 @@ extension Field {
                 }
             }
             let isLaid = offsets.contains { offset in
-                let basis = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
+                let basis = record.bytes.bytes.load(fromByteOffset: offset, as: UInt32.self)
                 return basis == field_basis.frame.rawValue || basis == field_basis.side.rawValue
             }
             return (true, isDrawn || isLaid || children.contains { child in !child.fields.isEmpty } ? [self] : [])

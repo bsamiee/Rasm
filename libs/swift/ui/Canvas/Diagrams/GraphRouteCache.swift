@@ -1,7 +1,6 @@
 internal import CoreGraphics
 internal import Encoding
 internal import Interface
-internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,8 +19,6 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
     public func outcome(for edgeID: EdgeID, request: GraphRouteRequest? = nil) -> Result<GraphEdgeRoute, GraphRouteFailure>? {
         entries[edgeID].flatMap { entry in request == nil || entry.request == request ? entry.outcome : nil }
     }
-
-    private func route(for edgeID: EdgeID) -> GraphEdgeRoute? { outcome(for: edgeID)?.success }
 
     public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure> {
         switch entries[edgeID] {
@@ -45,7 +42,8 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
             outcome(for: id, request: request) == nil && previous?.outcome(for: id, request: request) == nil
         }
         let completed = unanswered.compactMap { id, request in
-            request.route(previous: route(for: id) ?? previous?.route(for: id)) { Task.isCancelled }.map { outcome in (id, Entry(request: request, outcome: outcome)) }
+            let prior = entries[id]?.outcome.success ?? previous?.entries[id]?.outcome.success
+            return request.route(previous: prior) { Task.isCancelled }.map { outcome in (id, Entry(request: request, outcome: outcome)) }
         }
         var found = Self()
         found.entries = Dictionary(uniqueKeysWithValues: completed)
@@ -54,26 +52,30 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
 
     mutating func add(_ found: Self, for requests: GraphRouteRequests<EdgeID>) {
         let pending = requests.pending
-        let current = found.entries.lazy.compactMap { id, entry in pending[id] == entry.request ? (id, entry) : nil }
-        entries.merge(current) { held, resolved in held.request == resolved.request ? held : resolved }
+        let current = found.entries.filter { id, entry in pending[id] == entry.request }
+        entries.merge(current) { held, resolved in held.request == resolved.request && held.outcome.success != nil ? held : resolved }
     }
 }
 
 struct GraphRouteRequests<EdgeID: Hashable & Sendable>: Equatable, Sendable {
-    private final class Settled: Sendable {
-        let requests: [EdgeID: GraphRouteRequest]
-        let reach: SpatialIndex<EdgeID>
-
-        init(_ requests: [EdgeID: GraphRouteRequest]) {
-            self.requests = requests
-            reach = SpatialIndex(requests.map { id, request in (id: id, bounds: request.reach) })
-        }
-    }
-
-    private let settled: Settled
+    private let revision = GraphRevision()
+    private let settled: [EdgeID: GraphRouteRequest]
+    private let reach: SpatialIndex<EdgeID>
     var moved: [EdgeID: GraphRouteRequest] = [:]
 
-    init(_ requests: [EdgeID: GraphRouteRequest]) { settled = Settled(requests) }
+    init(_ requests: [EdgeID: GraphRouteRequest]) {
+        settled = requests
+        reach = SpatialIndex(requests.lazy.map { id, request in (id: id, bounds: request.reach) })
+    }
+
+    private init(updating prior: Self, with changes: [EdgeID: GraphRouteRequest?]) {
+        let replacements = changes.compactMapValues(\.self)
+        let kept = changes.count == replacements.count ? prior.settled : prior.settled.filter { !changes.keys.contains($0.key) }
+        settled = kept.merging(replacements) { _, new in new }
+        var index = prior.reach
+        index.update(changes.lazy.map { id, request in (id: id, bounds: request?.reach ?? .null) })
+        reach = index
+    }
 
     var atRest: Self {
         var settled = self
@@ -81,43 +83,19 @@ struct GraphRouteRequests<EdgeID: Hashable & Sendable>: Equatable, Sendable {
         return settled
     }
 
-    var pending: [EdgeID: GraphRouteRequest] { moved.isEmpty ? settled.requests : moved }
+    var pending: [EdgeID: GraphRouteRequest] { moved.isEmpty ? settled : moved }
 
-    subscript(id: EdgeID) -> GraphRouteRequest? { moved[id] ?? settled.requests[id] }
+    subscript(id: EdgeID) -> GraphRouteRequest? { moved[id] ?? settled[id] }
 
-    func edges(near rect: CGRect) -> Set<EdgeID> { rect.isNull ? [] : settled.reach.ids(intersecting: rect).union(moved.keys) }
+    func edges(near rect: CGRect) -> Set<EdgeID> { rect.isNull ? [] : reach.ids(intersecting: rect).union(moved.keys) }
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.settled === rhs.settled && lhs.moved == rhs.moved }
-}
-
-@MainActor struct GraphRouteSearch<EdgeID: Hashable & Sendable>: DynamicProperty {
-    @State private var live: GraphRouteRequests<EdgeID>?
-    @State private var settled = GraphRouteCache<EdgeID>()
-    @State private var moved = GraphRouteCache<EdgeID>()
-
-    func outcome(for id: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure>? { moved.outcome(for: id, request: request) ?? settled.outcome(for: id, request: request) }
-
-    func update(_ requests: GraphRouteRequests<EdgeID>) {
-        switch live?.atRest {
-        case requests.atRest: moved.prune(keeping: requests.moved.keys)
-        default:
-            settled.add(moved, for: requests.atRest)
-            settled.prune(keeping: requests.atRest.pending.keys)
-            moved = .init()
+    func updating(_ affected: Set<EdgeID>, request: (EdgeID) -> GraphRouteRequest?) -> Self {
+        let changes = affected.compactMap { id -> (EdgeID, GraphRouteRequest?)? in
+            let next = request(id)
+            return settled[id] == next ? nil : (id, next)
         }
-        live = requests
+        return changes.isEmpty ? atRest : Self(updating: self, with: Dictionary(uniqueKeysWithValues: changes))
     }
 
-    func settle(_ requests: GraphRouteRequests<EdgeID>) async {
-        let found = await settled.resolving(requests.atRest)
-        settled.add(found, for: live?.atRest ?? requests.atRest)
-    }
-
-    func follow(_ requests: GraphRouteRequests<EdgeID>) async {
-        let found = await requests.moved.isEmpty ? .init() : moved.resolving(requests, previous: settled)
-        switch live {
-        case let current? where !current.moved.isEmpty: moved.add(found, for: current)
-        case .some, nil: ()
-        }
-    }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision === rhs.revision && lhs.moved == rhs.moved }
 }

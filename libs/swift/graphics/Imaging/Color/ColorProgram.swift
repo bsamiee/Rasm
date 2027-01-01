@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
@@ -75,6 +74,15 @@ extension ImageColorStep {
     }
 
     public static func cube(
+        _ lattice: ImageColorTable, size: Int, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0,
+        color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display
+    ) throws(RenderingError) -> Self {
+        try RenderingError.require(ColorCube.fits(size: size, count: lattice.count) && ColorCube.isDomain(minimum, maximum), .parameters)
+        let record = imaging_cube(size: size, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)
+        return Self(.cube, record, reading: [(\imaging_cube.lattice, lattice.texture)], in: space)
+    }
+
+    public static func cube(
         _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0, color: Float = 0,
         extended: Bool = true, in space: imaging_working_space = .display
     ) throws(RenderingError) -> Self {
@@ -100,16 +108,22 @@ public struct ImageColorProgram: Sendable {
         let most = Int(imaging_color_program_limit.steps.rawValue)
         try RenderingError.require(steps.count <= most, .capacity(steps.count, limit: most))
         try RenderingError.require(none: steps.lazy.compactMap(\.refusal))
-        let starts = steps.reductions(0) { start, step in start + RecordArena.aligned(step.bytes.count) }
-        let length = starts.last ?? 0
-        try RenderingError.require(length <= Int(UInt32.max), .capacity(length, limit: Int(UInt32.max)))
-        textures = zip(starts, steps).flatMap { start, step in step.reads.lazy.map { read in imaging_color_texture(offset: UInt32(start + read.offset), solid: read.solid) } }
-        reads = steps.flatMap { step in step.reads.lazy.map(\.texture) }
-        var packed = Data(capacity: length)
-        zip(steps, starts.dropFirst()).forEach { step, end in
+        let size = steps.reduce((bytes: 0, textures: 0)) { size, step in (size.bytes + RecordArena.aligned(step.bytes.count), size.textures + step.reads.count) }
+        try RenderingError.require(size.bytes <= Int(UInt32.max), .capacity(size.bytes, limit: Int(UInt32.max)))
+        var packed = Data(capacity: size.bytes)
+        var bindings: [imaging_color_texture] = []
+        var inputs: [any MTLTexture] = []
+        bindings.reserveCapacity(size.textures)
+        inputs.reserveCapacity(size.textures)
+        steps.forEach { step in
+            step.reads.forEach { read in
+                bindings.append(imaging_color_texture(offset: UInt32(packed.count + read.offset), solid: read.solid))
+                inputs.append(read.texture)
+            }
             packed.append(step.bytes)
-            packed.count = end
+            packed.count = RecordArena.aligned(packed.count)
         }
+        (textures, reads) = (bindings, inputs)
         (bytes, count, self.alpha) = (packed, steps.count, (alpha, outputAlpha ?? alpha))
     }
 

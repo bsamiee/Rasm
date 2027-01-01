@@ -154,18 +154,12 @@ struct WindowServerSession: Sendable {
     }
 
     @MainActor private static func request(_ command: SystemWindowCommand, of application: RunningApplication, whileCurrent isCurrent: @Sendable () -> Bool) throws(ApplicationError) {
-        try application.requireLive()
-        try ApplicationError.checkCancellation()
         try ApplicationError.require(isCurrent(), .cancelled)
-        let isAccepted =
-            switch command {
-            case .hide: application.application.isHidden || application.application.hide()
-            case .quit: application.application.terminate()
-            case .close, .fullscreen, .minimize, .minimizeOthers, .unminimize: false
-            }
-        let refused = isAccepted ? nil : application
-        try refused?.requireLive()
-        try ApplicationError.require(refused == nil, .refused)
+        switch command {
+        case .hide: try application.setHidden(true)
+        case .quit: try application.requestTermination()
+        case .close, .fullscreen, .minimize, .minimizeOthers, .unminimize: throw .refused
+        }
     }
 
     private func write(_ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
@@ -207,9 +201,11 @@ struct WindowServerSession: Sendable {
         case .wallpaper:
             let isCurrent = { !Task.isCancelled && display?.isRetired != true }
             do throws(WindowServerError) {
-                let palette = try await isCurrent() ? palette(on: display, whileCurrent: isCurrent) : nil
-                return isCurrent() ? palette?.accent.color : nil
-            } catch {
+                try WindowServerError.require(isCurrent(), .cancelled)
+                let palette = try await palette(on: display, whileCurrent: isCurrent)
+                try WindowServerError.require(isCurrent(), .cancelled)
+                return palette?.accent.color
+            } catch .cancelled { return nil } catch {
                 logger.debug("Wallpaper palette unavailable: \(String(describing: error), privacy: .public)")
                 return nil
             }
@@ -230,35 +226,38 @@ struct WindowServerSession: Sendable {
 
 extension WorkspaceLaunchTarget {
     func launch(fallbackBundleID: String) async throws(ApplicationError) -> ProcessInstance {
-        let workspace = NSWorkspace.shared
-        let fallback = { workspace.urlForApplication(withBundleIdentifier: fallbackBundleID) }
-        let (named, documents, arguments): (URL?, [URL], [String]) =
-            switch self {
-            case .appBundle(let bundleID): (workspace.urlForApplication(withBundleIdentifier: bundleID) ?? (bundleID == fallbackBundleID ? nil : fallback()), [], [])
-            case .file(let url), .url(let url): (fallback(), [url], [])
-            case .executable(let url, let arguments): (url, [], arguments)
-            }
-        let application = named ?? documents.first.flatMap(workspace.urlForApplication(toOpen:))
-        let kind = try ApplicationError.catching { try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType }
-        try ApplicationError.checkCancellation()
-        switch (application, kind, self) {
-        case (let bundle?, .applicationBundle, _):
-            return try await Installation(at: bundle).open(documents: documents, stateRestoration: .restore) { configuration in
-                configuration.arguments = arguments
-                configuration.activates = false
-                configuration.promptsUserIfNeeded = false
-                configuration.addsToRecentItems = false
-            }.process
-        case (let executable?, _, .executable):
-            let path = try ApplicationError.require(FilePath(executable), or: .noExecutable)
-            return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments).process }
-        case (.some, _, _): throw .noExecutable
-        case (nil, _, _):
-            let document = try ApplicationError.require(documents.first, or: .absent)
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            let application = try await ApplicationError.catching { try await workspace.open(document, configuration: configuration) }
-            return try RunningApplication(application).process
+        @MainActor func configure(_ configuration: NSWorkspace.OpenConfiguration) {
+            (configuration.activates, configuration.promptsUserIfNeeded, configuration.addsToRecentItems) = (false, false, false)
+            configuration.allowsRunningApplicationSubstitution = false
         }
+        try ApplicationError.checkCancellation()
+        let (application, documents, arguments): (Installation, [URL], [String])
+        switch self {
+        case .appBundle(let bundleID):
+            switch try await Installation.read(bundleIdentifier: bundleID) {
+            case let preferred?: application = preferred
+            case nil where bundleID != fallbackBundleID: application = try await ApplicationError.require(Installation.read(bundleIdentifier: fallbackBundleID), or: .absent)
+            case nil: throw .absent
+            }
+            (documents, arguments) = ([], [])
+        case .file(let url), .url(let url):
+            switch try await Installation.read(bundleIdentifier: fallbackBundleID) {
+            case let selected?: (application, documents, arguments) = (selected, [url], [])
+            case nil: return try await Installation.open(url, configure: configure).process
+            }
+        case .executable(let url, let parameters):
+            let kind = try ApplicationError.catching { try url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType }
+            switch kind {
+            case let kind? where kind.conforms(to: .applicationBundle): (application, documents, arguments) = (try await Installation.read(at: url), [], parameters)
+            default:
+                let path = try ApplicationError.require(FilePath(url), or: .noExecutable)
+                try ApplicationError.checkCancellation()
+                return try ApplicationError.catching(ProcessInstance.spawn(executable: path, arguments: parameters).process, as: ApplicationError.system)
+            }
+        }
+        return try await application.open(documents: documents, stateRestoration: .restore) { configuration in
+            configure(configuration)
+            configuration.arguments = arguments
+        }.process
     }
 }

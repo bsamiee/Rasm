@@ -9,7 +9,11 @@ public import Encoding
 
     public var errorDescription: String? {
         switch self {
-        case .unverified(let findings): (["unverified"] + findings.prefix(1).map(\.description) + (findings.count > 1 ? ["and \(findings.count - 1) more"] : [])).joined(separator: " ")
+        case .unverified(let findings):
+            findings.first.map { first in
+                let more = findings.count > 1 ? " and \(findings.count - 1) more" : ""
+                return "unverified \(first)\(more)"
+            } ?? "unverified"
         case .invalidHex: reason.description
         }
     }

@@ -33,7 +33,9 @@ extension PassResourceUsage {
 
     public init(buffer: any MTLBuffer, offset: Int, length: Int, access: ResourceAccess, alignment: Int = 1) throws(RenderingError) {
         switch (offset, length, alignment) {
-        case (0...buffer.length, 0..., 1...) where length <= buffer.length - offset && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment)) && length.isMultiple(of: alignment):
+        case (0...buffer.length, 0..., 1...)
+        where length <= buffer.length - offset && UInt64(offset + length) <= .max - buffer.gpuAddress && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment))
+            && length.isMultiple(of: alignment):
             self.init(buffer: buffer, bytes: offset..<(offset + length), access: access)
         default: throw .unmet(.region)
         }
@@ -43,15 +45,16 @@ extension PassResourceUsage {
         try self.init(buffer: buffer, offset: offset, length: MemoryLayout<Arguments>.size, access: .read(stages: stages), alignment: MemoryLayout<Arguments>.alignment)
     }
 
-    init(slice: TensorSlice, access: ResourceAccess) {
-        self.init(resource: slice.tensor, access: access, storageRegions: [StorageIdentity.region(of: slice.storage.allocation, bytes: slice.storage.bytes)])
+    public init(slice: TensorSlice, access: ResourceAccess) {
+        let region = StorageIdentity.region(of: slice.storage.allocation, bytes: slice.storage.bytes, origin: ObjectIdentifier(slice.tensor))
+        self.init(resource: slice.tensor, access: access, storageRegions: [region])
     }
 
     init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) { self.init(resource: buffer, access: access, storageRegions: StorageIdentity.regions(of: buffer, bytes: bytes)) }
 
-    init(subresource texture: any MTLTexture, access: ResourceAccess, level: Int, slice: Int, depthPlane: Int, layers: Int) throws(RenderingError) {
+    public init(subresource texture: any MTLTexture, access: ResourceAccess, level: Int = 0, slice: Int = 0, depthPlane: Int = 0, layers: Int = 1) throws(RenderingError) {
         var region = StorageIdentity.Subresources(texture)
-        try RenderingError.require((0..<region.levels.count).contains(level), .region)
+        try RenderingError.require((0..<region.levels.count).contains(level) && layers > 0, .region)
         let mip = region.levels.lowerBound + level
         region.levels = mip..<(mip + 1)
         switch texture.textureType {
@@ -69,8 +72,9 @@ extension PassResourceUsage {
 
     package func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
 
-    static func validate(_ usages: [Self], stages: MTLStages) throws(RenderingError) {
+    static func validate(_ usages: [Self], stages: MTLStages, device: (any MTLDevice)? = nil) throws(RenderingError) {
         try RenderingError.require(usages.allSatisfy { usage in stages.isSuperset(of: usage.access.stages) }, .encoderStages(stages))
+        try RenderingError.require(device.map { device in usages.allSatisfy { usage in usage.resource.owningDevice.map { $0 === device } ?? true } } ?? true, .sameDevice)
     }
 
     static func validateTextureBindings(_ usages: [Self]) throws(RenderingError) {
@@ -79,7 +83,8 @@ extension PassResourceUsage {
             return !written.access.writes.isEmpty
                 && usages.indices.contains { other in
                     let peer = usages[other]
-                    return other != index && (written.resource is any MTLTexture || peer.resource is any MTLTexture) && StorageIdentity.overlaps(written.storageRegions, peer.storageRegions)
+                    return other != index && !peer.access.stages.isEmpty && (written.resource is any MTLTexture || peer.resource is any MTLTexture)
+                        && StorageIdentity.overlaps(written.storageRegions, peer.storageRegions)
                 }
         }
         try RenderingError.require(!conflicts, .disjointStorage)

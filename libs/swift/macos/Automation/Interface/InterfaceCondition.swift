@@ -4,7 +4,6 @@ internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import ConcurrencyExtras
 internal import Encoding
 internal import System
 
@@ -75,12 +74,12 @@ extension ApplicationSession {
         let (client, process, timeout) = (accessibility, instance.process, policy.timing.messaging)
         let element = target.bound(to: client)
         let id = try AutomationError.require(elementReferences.identities[target.element], or: .notOpen(nearest: nil))
-        let cadence = interval ?? policy.timing.conditionPolling ?? min(timeout, deadline / 4)
+        let cadence = interval ?? policy.timing.conditionPolling ?? min(timeout > .zero ? timeout : deadline, deadline / 4)
         try AutomationError.require(deadline > .zero && cadence > .zero, .unanswered)
-        let host: AsyncStream<Void> =
+        let host: [AsyncStream<Void>] =
             switch condition {
-            case .focused where target.receiver != process: channels.notices(of: .focusedUIElementChanged)
-            default: .finished
+            case .focused where target.receiver != process: [channels.notices(of: .focusedUIElementChanged)]
+            default: []
             }
         let stopped = channels.stopping.stream()
         try await InterfaceCondition.wait(
@@ -98,8 +97,8 @@ extension ApplicationSession {
                 return try await subject.withMessagingTimeout(limit).withNotifications(condition.notifications, bufferingPolicy: .bufferingNewest(1), mapping: AutomationError.init) {
                     updates async throws(AutomationError) in
                     let polling = AsyncTimerSequence(interval: max(clock.minimumResolution, cadence), clock: clock).map { _ in () }
-                    let initial = try await check()
-                    return try await AutomationError.catching { try await initial ? true : merge(updates.map { _ in () }, host, polling).contains { _ in try await check() } }
+                    let changes = merge(updates.map { _ in () }, host.async.flatMap { $0 }, polling)
+                    return try await check() ? true : AutomationError.catching { try await changes.contains { _ in try await check() } }
                 }
             })
     }

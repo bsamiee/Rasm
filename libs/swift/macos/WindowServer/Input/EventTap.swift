@@ -7,10 +7,6 @@ internal import MacOSSPI
 internal import Privacy
 internal import Synchronization
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-private let tapHandlers = CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>()
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class EventTap: Sendable {
@@ -19,24 +15,42 @@ public final class EventTap: Sendable {
         case process(pid_t)
     }
 
-    private static let eventThread = DedicatedRunLoopThread(name: "Event tap", qualityOfService: .userInteractive)
+    private final class Callback: Sendable {
+        let receive: @Sendable (CGEventType, CGEvent) -> CGEvent?
 
-    private struct Installation: Sendable {
-        let port: CFMachPort
-        let thread: DedicatedRunLoopThread
-        let registration: CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>.Registration
-
-        func invalidate() {
-            registration.cancel()
-            CGEvent.tapEnable(tap: port, enable: false)
-            @Sendable func remove() {
-                CFMachPortInvalidate(port)
-                extendLifetime(thread)
+        init(_ tap: EventTap, listenOnly: Bool, handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?) {
+            receive = { [weak tap] type, event in
+                switch tap {
+                case let tap? where !tap.invalidated.load(ordering: .acquiring):
+                    let result = handler(tap, type, event)
+                    return listenOnly ? event : result
+                default: return event
+                }
             }
-            CFRunLoopGetCurrent() === thread.runLoop ? remove() : thread.runLoop.perform(remove)
         }
     }
 
+    private struct Installation: Sendable {
+        let port: CFMachPort
+        let callback: Callback
+        let thread: DedicatedRunLoopThread
+
+        var isEnabled: Bool {
+            get { CGEvent.tapIsEnabled(tap: port) }
+            nonmutating set { CGEvent.tapEnable(tap: port, enable: newValue) }
+        }
+
+        func invalidate() {
+            isEnabled = false
+            thread.perform {
+                CFMachPortInvalidate(port)
+                extendLifetime(callback)
+            }
+        }
+    }
+
+    private static let eventThread = DedicatedRunLoopThread(name: String(reflecting: EventTap.self), qualityOfService: .userInteractive)
+    private let invalidated = Atomic(false)
     private let live = Mutex<Installation?>(nil)
 
     public init(
@@ -44,56 +58,44 @@ public final class EventTap: Sendable {
         thread: DedicatedRunLoopThread? = nil, handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let thread = thread ?? Self.eventThread
-        let isListenOnly = options == .listenOnly
-        let registration = tapHandlers.register { [weak self] type, event in
-            switch self {
-            case let tap?:
-                let result = handler(tap, type, event)
-                return isListenOnly ? event : result
-            case nil: return event
-            }
-        }
-        let receive: CGEventTapCallBack = { _, type, event, context in
-            switch unsafe tapHandlers[context].map({ $0(type, event) }) {
-            case .some(nil): return nil
-            case .some(let replacement?) where replacement !== event: return unsafe Unmanaged.passRetained(replacement)
-            default: return unsafe Unmanaged.passUnretained(event)
-            }
-        }
-        let created: CFMachPort? =
-            switch origin {
-            case .location(let location):
-                unsafe CGEvent.tapCreate(tap: location, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: receive, userInfo: registration.context)
-            case .process(let pid): unsafe CGEvent.tapCreateForPid(pid: pid, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: receive, userInfo: registration.context)
-            }
-        let port = try WindowServerError.require(created, or: (isListenOnly ? Permission.listenEvent : .accessibility).missing.map(WindowServerError.privacy) ?? .refused)
-        CGEvent.tapEnable(tap: port, enable: false)
-        switch CFMachPortCreateRunLoopSource(nil, port, 0) {
-        case nil:
-            CFMachPortInvalidate(port)
-            throw .refused
-        case let source?:
-            live.withLock { current in
-                current = Installation(port: port, thread: thread, registration: registration)
+        let listenOnly = options == .listenOnly
+        try thread.run { [self] () throws(WindowServerError) in
+            let callback = Callback(self, listenOnly: listenOnly, handler: handler)
+            defer { extendLifetime(callback) }
+            let context = unsafe Unmanaged.passUnretained(callback).toOpaque()
+            let created: CFMachPort? =
+                switch origin {
+                case .location(let location): unsafe CGEvent.tapCreate(tap: location, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: Self.receive, userInfo: context)
+                case .process(let pid): unsafe CGEvent.tapCreateForPid(pid: pid, place: placement, options: options, eventsOfInterest: eventsOfInterest, callback: Self.receive, userInfo: context)
+                }
+            let port = try WindowServerError.require(created, or: (listenOnly ? Permission.listenEvent : .accessibility).missing.map(WindowServerError.privacy) ?? .refused)
+            CGEvent.tapEnable(tap: port, enable: enabled)
+            switch CFMachPortCreateRunLoopSource(nil, port, 0) {
+            case nil:
+                CFMachPortInvalidate(port)
+                throw .refused
+            case let source?:
+                live.withLock { $0 = Installation(port: port, callback: callback, thread: thread) }
                 CFRunLoopAddSource(thread.runLoop, source, .commonModes)
-                CFRunLoopWakeUp(thread.runLoop)
-                CGEvent.tapEnable(tap: port, enable: enabled)
             }
+        }
+    }
+
+    private static let receive: CGEventTapCallBack = { _, type, event, context in
+        let callback = unsafe context.map { address in unsafe Unmanaged<Callback>.fromOpaque(address).takeUnretainedValue() }
+        defer { extendLifetime(callback) }
+        switch callback.map({ $0.receive(type, event) }) {
+        case .some(nil): return nil
+        case .some(let replacement?) where replacement !== event: return unsafe Unmanaged.passRetained(replacement)
+        default: return unsafe Unmanaged.passUnretained(event)
         }
     }
 
     deinit { invalidate() }
 
     public var isEnabled: Bool {
-        get { live.withLock { $0.map { CGEvent.tapIsEnabled(tap: $0.port) } ?? false } }
-        set {
-            live.withLock { current in
-                switch current {
-                case let tap?: CGEvent.tapEnable(tap: tap.port, enable: newValue)
-                case nil: break
-                }
-            }
-        }
+        get { live.withLock { $0?.isEnabled == true } }
+        set { live.withLock { $0?.isEnabled = newValue } }
     }
 
     public static func installed(limit: Int = 256) throws(WindowServerError) -> [CGEventTapInformation] {
@@ -105,7 +107,10 @@ public final class EventTap: Sendable {
         }
     }
 
-    public func invalidate() { live.withLock { $0.take() }?.invalidate() }
+    public func invalidate() {
+        invalidated.store(true, ordering: .releasing)
+        live.withLock { $0.take() }?.invalidate()
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

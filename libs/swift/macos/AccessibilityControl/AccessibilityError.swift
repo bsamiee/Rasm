@@ -46,7 +46,7 @@ public enum AccessibilityCall: Sendable {
         switch code {
         case .failure: "Keep the values that succeeded. For a failed attribute, check the element’s attribute names and read that field separately."
         case .invalidUIElement: "Find the element again in its application before reading it."
-        case .apiDisabled: "Allow Accessibility access for the inspecting app in System Settings."
+        case .apiDisabled: "In System Settings, allow the inspecting app to access the target application."
         case .attributeUnsupported, .parameterizedAttributeUnsupported: "Choose an attribute advertised by this element."
         case .actionUnsupported: "Choose an action advertised by this element."
         case .noValue: "This attribute has no value in the current state."
@@ -121,9 +121,17 @@ public enum AccessibilityCall: Sendable {
         }
     }
 
-    package var isUnanswered: Bool {
+    public var isUnanswered: Bool {
         switch cause {
         case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
+        default: false
+        }
+    }
+
+    public var isUnsupportedWrite: Bool {
+        switch cause {
+        case .unsupported: true
+        case .accessibility(let status): status.code == .attributeUnsupported || status.code == .parameterizedAttributeUnsupported || status.code == .notImplemented
         default: false
         }
     }
@@ -167,7 +175,7 @@ extension AXError {
 }
 
 extension Result where Failure == AccessibilityError {
-    package func available<Thrown: Error>(as convert: (AccessibilityError) -> Thrown = { (error: AccessibilityError) in error }) throws(Thrown) -> Success? {
+    public func available<Thrown: Error>(as convert: (AccessibilityError) -> Thrown = { (error: AccessibilityError) in error }) throws(Thrown) -> Success? {
         switch self {
         case .success(let value): value
         case .failure(let error) where error.cause == .notOpen || error.isAbsent: nil

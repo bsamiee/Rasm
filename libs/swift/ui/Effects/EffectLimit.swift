@@ -35,12 +35,10 @@ public struct Limited<Base: Effect>: EffectGroup {
     var name: String?
 
     public var drivers: EffectDriver { isShown ? base.drivers.union(limit.mix.drivers) : [] }
-    public var authoredColors: [EffectColor] { isShown ? base.authoredColors + limit.mix.authoredColors : [] }
+    public var authoredColors: [EffectColor] { base.authoredColors + limit.mix.authoredColors }
     public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { with { limited in limited.base = base.withoutFlashes } }
     public var withoutTransparency: Self { with { limited in limited.base = base.withoutTransparency } }
-
-    private var isShown: Bool { limit.mix.value != 0 }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         isShown ? base.refusals(in: frame) + effect_placement.refusals(of: limit.mix.value, at: \.mix) + (limit.mix.follows?.field.refusals ?? []) : []
@@ -49,10 +47,14 @@ public struct Limited<Base: Effect>: EffectGroup {
 
 extension Limited: Equatable where Base: Equatable {}
 extension Limited: WrappedEffect { var layer: EffectLayer { .limit(limit) } }
-extension Limited: SurfaceEffect where Base: SurfaceEffect { public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] } }
+
+extension Limited: SurfaceEffect where Base: SurfaceEffect {
+    public var resolvesOverTime: Bool { isShown && base.resolvesOverTime }
+    public func passes(in frame: EffectFrame) -> [EffectPass] { isShown ? base.passes(in: frame).limited(by: limit) : [] }
+}
 
 extension Limited: FiniteSurfaceEffect where Base: SurfaceEffect {
-    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { limit.mix.drivers.contains(.clock) ? nil : base.windows(in: frame) }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { isShown ? (limit.mix.drivers.contains(.clock) ? nil : base.windows(in: frame)) : [] }
 }
 
 extension Limited: InlineSurfaceEffect where Base: InlineSurfaceEffect {
@@ -112,6 +114,8 @@ extension Effect {
     public func limited(
         to mask: Following? = nil, least: Double = 0, mix: Double = 1, blend: shading_blend_mode = .normal, space: BlendingSpace = .display(), keepsReach: Bool = false
     ) -> Limited<Self> { Limited(base: self, limit: EffectLimit(mix: Varying(mix, follows: mask, least: least), blend: blend, space: space, keepsReach: keepsReach)) }
+
+    func limited(by limit: EffectLimit, named name: String?) -> any Effect { Limited(base: self, limit: limit, name: name) }
 }
 
 extension [EffectPass] {
@@ -159,7 +163,8 @@ extension EffectTextures {
         case .some:
             let original = try content()
             let form = frame.context.destination.stored(in: original.pixelFormat)
-            let altered = try graph.effectTexture(like: destination, format: destination.pixelFormat.working, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let altered = try graph.effectTexture(
+                like: destination, format: destination.pixelFormat.working(on: destination.device), label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
             try draw(with { held in (held.destination, held.limit) = (altered, nil) }, frame.with { working in working.context.destination = form }, &graph)
             try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered)).encode(self, in: frame, into: &graph)
         }

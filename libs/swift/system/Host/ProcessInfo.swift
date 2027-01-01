@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Darwin
 internal import Encoding
 internal import Files
@@ -6,10 +7,28 @@ internal import IOKit
 internal import IOKit.pwr_mgt
 internal import Processes
 internal import System
+internal import SystemConfiguration
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ProcessInfo {
+    public struct Clamshell: Equatable, Sendable {
+        fileprivate static let service = "IOPMrootDomain"
+
+        public let isClosed: Bool?
+        public let causesSleep: Bool?
+        public let issues: [HostError]
+
+        fileprivate static func read(_ entry: RegistryEntry?) throws(HostError) -> Self? {
+            let query = HostQuery.registry(service)
+            let properties = try query.require(entry).properties(for: query)
+            var fields = HostQuery.Fields(values: properties, query: HostQuery.registry)
+            let closed: Bool? = fields.read(kAppleClamshellStateKey)
+            let sleeps: Bool? = fields.read(kAppleClamshellCausesSleepKey)
+            return closed == nil && sleeps == nil && fields.issues.isEmpty ? nil : Self(isClosed: closed, causesSleep: sleeps, issues: fields.issues)
+        }
+    }
+
     public struct PerformanceLevel: Hashable, Sendable {
         public let name: String
         public let physicalCPU: Int
@@ -42,7 +61,7 @@ extension ProcessInfo.PerformanceLevel {
 
 extension ProcessInfo {
 
-    // --- [HARDWARE]
+    // --- [HARDWARE] ------------------------------------------------------------------------
 
     public var modelIdentifier: String { get throws(HostError) { try Sysctl("hw.product").string() } }
     public var architecture: String { get throws(HostError) { try Sysctl("hw.machine").string() } }
@@ -50,16 +69,33 @@ extension ProcessInfo {
     public var isVirtualMachine: Bool { get throws(HostError) { try Sysctl("kern.hv_vmm_present").value(as: Int32.self) != 0 } }
     public var performanceLevels: [PerformanceLevel] { get throws(HostError) { try PerformanceLevel.all { name in Sysctl(name) } } }
 
+    public var marketingModelName: String? {
+        get throws(HostError) {
+            let key = "product-name"
+            let query = HostQuery.registry(key)
+            return try (RegistryEntry(path: "\(kIODeviceTreePlane):/product")?[key]).flatMap { value throws(HostError) in
+                let data: Data = try query.decode(value)
+                let name = try HostError.require(String(validating: data.prefix { $0 != 0 }, as: UTF8.self), or: .foundation(query, CocoaError(.fileReadInapplicableStringEncoding) as NSError))
+                return name.isEmpty ? nil : name
+            }
+        }
+    }
+
     public var serialNumber: String {
         get throws(HostError) {
             let query = HostQuery.registry(kIOPlatformSerialNumberKey)
-            let text: String = try query.decode(registryProperty(kIOPlatformSerialNumberKey, of: "IOPlatformExpertDevice"))
+            let text: String = try query.decode(RegistryEntry(matching: "IOPlatformExpertDevice")?[kIOPlatformSerialNumberKey])
             return try query.require(text.isEmpty ? nil : text)
         }
     }
 
-    public var isClamshellClosed: Bool? {
-        get throws(HostError) { try registryProperty(kAppleClamshellStateKey, of: "IOPMrootDomain").map { state throws(HostError) in try HostQuery.registry(kAppleClamshellStateKey).decode(state) } }
+    public var clamshell: Clamshell? { get throws(HostError) { try Clamshell.read(RegistryEntry(matching: Clamshell.service)) } }
+    public var isClamshellClosed: Bool? { get throws(HostError) { try clamshellValue(kAppleClamshellStateKey) } }
+    public var isClamshellSleepEnabled: Bool? { get throws(HostError) { try clamshellValue(kAppleClamshellCausesSleepKey) } }
+
+    private func clamshellValue(_ key: String) throws(HostError) -> Bool? {
+        let query = HostQuery.registry(key)
+        return try query.require(RegistryEntry(matching: Clamshell.service))[key].map { value throws(HostError) in try query.decode(value) }
     }
 
     public var hardwareUUID: UUID { get throws(HostError) { try hostUUID(waiting: nil) } }
@@ -81,9 +117,22 @@ extension ProcessInfo {
         return UUID(uuid: try HostError.catching(query(&wait)) { code in .system(.hostUUID, code) })
     }
 
-    private func registryProperty(_ key: String, of service: String) throws(HostError) -> Any? { try HostQuery.registry(key).require(RegistryEntry(matching: service))[key] }
+    // --- [SYSTEM] --------------------------------------------------------------------------
 
-    // --- [SYSTEM]
+    public var computerName: String? {
+        get throws(HostError) {
+            switch SCDynamicStoreCopyComputerName(nil, nil) {
+            case let name?: return name as String
+            case nil:
+                switch Int(SCError()) {
+                case kSCStatusOK, kSCStatusNoKey: return nil
+                default:
+                    let cause: any Error = SCCopyLastError()
+                    throw .foundation(.registry(kSCPropSystemComputerName as String), cause as NSError)
+                }
+            }
+        }
+    }
 
     public var nodeName: String { get throws(HostError) { try Sysctl("kern.hostname").string() } }
     public var operatingSystemProductVersion: String { get throws(HostError) { try Sysctl("kern.osproductversion").string() } }
@@ -97,7 +146,22 @@ extension ProcessInfo {
         }
     }
 
-    // --- [ACTIVITY]
+    // --- [OBSERVATION] ---------------------------------------------------------------------
+
+    public func clamshellChanges() -> some AsyncSequence<Result<Clamshell?, HostError>, Never> & Sendable { RegistryEntry.changes(matching: Clamshell.service, Clamshell.read) }
+
+    public func lowPowerModeChanges() -> some AsyncSequence<Bool, Never> & Sendable {
+        PerIterator(iterator: { NotificationCenter.default.signals(of: self, for: .powerStateDidChange).readings { self.isLowPowerModeEnabled }.makeAsyncIterator() })
+    }
+
+    public func thermalStateChanges() -> some AsyncSequence<ThermalState, Never> & Sendable {
+        PerIterator(iterator: {
+            _ = self.thermalState
+            return NotificationCenter.default.signals(of: self, for: .thermalStateDidChange).readings { self.thermalState }.makeAsyncIterator()
+        })
+    }
+
+    // --- [ACTIVITY] ------------------------------------------------------------------------
 
     public func withActivity<Value: ~Copyable, Failure: Error>(options: ActivityOptions, reason: String, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try await withActivity(options: options, reason: reason, begin: beginActivity(options:reason:), end: endActivity(_:), body)

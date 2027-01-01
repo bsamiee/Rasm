@@ -41,13 +41,6 @@ public struct CanvasViewport: Equatable, Sendable {
         public fileprivate(set) var followsFit = false
     }
 
-    struct OffsetLimits {
-        let x: ClosedRange<CGFloat>
-        let y: ClosedRange<CGFloat>
-
-        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: offset.x[within: x], y: offset.y[within: y]) }
-    }
-
     public static let defaultScaleRange: ClosedRange<CGFloat> = 0.001...32
 
     public private(set) var placement = Placement()
@@ -87,9 +80,14 @@ public struct CanvasViewport: Equatable, Sendable {
     public var pixelAlignedOffset: CGPoint { offset.pixelAligned(scale: backingScale) }
     public var region: CanvasRegion { CanvasRegion(self) }
 
-    public var worldToViewport: CGAffineTransform { CGAffineTransform(translationX: offset.x, y: offset.y).rotated(by: rotation.radians).scaledBy(x: scale, y: scale) }
+    public var worldToViewport: CGAffineTransform { Self.transform(scale: scale, turn: rotation.radians, offset: offset) }
     public var viewportToWorld: CGAffineTransform { inverseLinearTransform.translatedBy(x: -offset.x, y: -offset.y) }
-    fileprivate var inverseLinearTransform: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians) }
+    var inverseLinearTransform: CGAffineTransform { Self.transform(scale: 1 / scale, turn: -rotation.radians) }
+
+    private static func transform(scale: CGFloat, turn: Double, offset: CGPoint = .zero) -> CGAffineTransform {
+        let scaled = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: offset.x, ty: offset.y)
+        return turn == 0 ? scaled : scaled.rotated(by: turn)
+    }
 
     var destination: Self? { viewportSize.isPositiveFinite ? requested : nil }
     var requested: Self? { heading.flatMap { heading in replacing(offset: heading.offset, scale: heading.scale, rotation: heading.rotation, followsFit: heading.followsFit) } }
@@ -99,8 +97,11 @@ public struct CanvasViewport: Equatable, Sendable {
     public func visibleWorldBounds(in bounds: CGRect? = nil, margin: CGFloat = 0) -> CGRect {
         let viewportRect = bounds ?? self.bounds
         let padding = margin.isFinite ? max(0, margin) : 0
-        let projected = viewportRect.insetBy(dx: -padding, dy: -padding).applying(viewportToWorld)
-        return viewportRect.isFiniteNonEmpty && projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.standardized : .null
+        let padded = viewportRect.insetBy(dx: -padding, dy: -padding)
+        let inverse = inverseLinearTransform
+        let origin = CGPoint(x: padded.minX - offset.x, y: padded.minY - offset.y).applying(inverse)
+        let projected = CGRect(origin: .zero, size: padded.size).applying(inverse).offsetBy(dx: origin.x, dy: origin.y)
+        return viewportRect.isFiniteNonEmpty && projected.isFiniteNonEmpty ? projected : .null
     }
 
     public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {
@@ -111,7 +112,7 @@ public struct CanvasViewport: Equatable, Sendable {
 
     // --- [PIXELS]
 
-    public var worldToDrawable: CGAffineTransform { worldToViewport.concatenating(CGAffineTransform(scaleX: backingScale, y: backingScale)) }
+    public var worldToDrawable: CGAffineTransform { Self.transform(scale: effectiveBackingScale, turn: rotation.radians, offset: CGPoint(x: offset.x * backingScale, y: offset.y * backingScale)) }
 
     public func drawablePixels(changing world: CGRect?, since previous: Self?) -> CGRect {
         let drawable = CGRect(x: 0, y: 0, width: (viewportSize.width * backingScale).rounded(.up), height: (viewportSize.height * backingScale).rounded(.up))
@@ -152,22 +153,19 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public func fitted(to content: CGRect, in bounds: CGRect? = nil, policy: CanvasFit = CanvasFit()) -> Self? {
         let bounds = bounds ?? self.bounds
-        let rotationTransform = CGAffineTransform(rotationAngle: rotation.radians)
-        let rotated = CGRect(origin: .zero, size: content.size).applying(rotationTransform).size
+        let rotated = rotation == .zero ? content.size : CGRect(origin: .zero, size: content.size).applying(CGAffineTransform(rotationAngle: rotation.radians)).size
         let inset = policy.margin.isFinite ? max(0, policy.margin) : 0
         let available = CGSize(width: bounds.width - 2 * inset, height: bounds.height - 2 * inset)
         let requestedScale = min(max(0, available.width) / rotated.width, max(0, available.height) / rotated.height, policy.maximumScale)
         let fitted = requestedScale[within: scaleRange]
         return !bounds.isFiniteNonEmpty || !content.isFiniteNonEmpty || policy.maximumScale.isNaN || policy.maximumScale <= 0
-            ? nil
-            : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: policy.followsContent)?.replacing(
-                viewportSize: bounds.size)
+            ? nil : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, followsFit: policy.followsContent, viewportSize: bounds.size)
     }
 
     public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
         let targetScale = requestedScale?[within: scaleRange] ?? scale
         let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
-        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
+        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, followsFit: false) ?? self) : self
     }
 
     func magnifying(at anchor: CGPoint, onto subject: CGRect?, within extent: CanvasExtent, style: CanvasStyle) -> Self {
@@ -181,26 +179,30 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     public func snapped(to worldSpacing: CGFloat, anchor: CGPoint? = nil) -> Self {
-        let validSpacing = worldSpacing.isFinite && worldSpacing > 0 ? worldSpacing : nil
-        return validSpacing.flatMap { spacing in
-            let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
-            let worldPoint = viewportAnchor.applying(viewportToWorld)
-            let snappedWorld = CGPoint(x: (worldPoint.x / spacing).rounded() * spacing, y: (worldPoint.y / spacing).rounded() * spacing)
-            return snappedWorld.isFinite ? placing(snappedWorld, at: viewportAnchor, scale: scale, rotation: rotation, followsFit: false) : nil
-        } ?? self
+        let pitch = worldSpacing * scale
+        func remainder(_ value: CGFloat) -> CGFloat {
+            let residual = value.truncatingRemainder(dividingBy: pitch)
+            let next = pitch - abs(residual)
+            return abs(residual) < next ? residual : residual < 0 ? next : -next
+        }
+        switch pitch {
+        case _ where !worldSpacing.isFinite || pitch <= 0: return self
+        default:
+            let pivot = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
+            let axes = CGAffineTransform(rotationAngle: rotation.radians)
+            let radius = CGSize(width: pivot.x - offset.x, height: pivot.y - offset.y).applying(axes.inverted())
+            return translated(by: CGSize(width: remainder(radius.width), height: remainder(radius.height)).applying(axes))
+        }
     }
 
     func snapped(to worldSpacing: CGFloat, within region: CGRect?) -> Self {
-        let aligned = snapped(to: worldSpacing).constrained(to: region)
-        let settled =
-            offsetLimits(for: region).flatMap { limits in
-                let isFree = (x: limits.x.lowerBound < offset.x && offset.x < limits.x.upperBound, y: limits.y.lowerBound < offset.y && offset.y < limits.y.upperBound)
-                return aligned.replacing(offset: CGPoint(x: isFree.x ? aligned.offset.x : offset.x, y: isFree.y ? aligned.offset.y : offset.y))
-            } ?? aligned
-        return settled.keepingFit(of: self)
+        let aligned = snapped(to: worldSpacing)
+        func snap(_ start: Double, to value: Double, within range: ClosedRange<Double>) -> Double { range.lowerBound < start && start < range.upperBound ? value[within: range] : start }
+        let point = offsetLimits(for: region).map { limits in CGPoint(x: snap(offset.x, to: aligned.offset.x, within: limits.x), y: snap(offset.y, to: aligned.offset.y, within: limits.y)) }
+        return (point.flatMap { $0 == aligned.offset ? nil : aligned.replacing(offset: $0) } ?? aligned).keepingFit(of: self)
     }
 
-    func keepingFit(of origin: Self) -> Self { replacing(followsFit: origin.followsFit) == origin ? origin : self }
+    func keepingFit(of origin: Self) -> Self { followsFit != origin.followsFit && replacing(followsFit: origin.followsFit) == origin ? origin : self }
 
     public func transformed(anchoredAt anchor: CGPoint, by multiplier: CGFloat = 1, rotation delta: Angle = .zero) -> Self {
         multiplier > 0 ? transformed(to: scale * multiplier, anchoredAt: anchor, rotation: rotation + delta) : self
@@ -210,26 +212,36 @@ public struct CanvasViewport: Equatable, Sendable {
         let requestedRotation = requestedRotation ?? rotation
         let targetScale = requestedScale[within: scaleRange]
         let targetRotation = Self.normalizedAngle(requestedRotation)
-        return requestedScale.isNaN || !requestedRotation.radians.isFinite || (targetScale == scale && targetRotation == rotation)
-            ? self : placing(anchor.applying(viewportToWorld), at: anchor, scale: targetScale, rotation: targetRotation, followsFit: false) ?? self
+        let changes = !requestedScale.isNaN && requestedRotation.radians.isFinite && (targetScale != scale || targetRotation != rotation)
+        return changes
+            ? replacing(
+                offset: transformedOffset(anchoredAt: anchor, scale: targetScale, turn: targetRotation.radians - rotation.radians), scale: targetScale, rotation: targetRotation, followsFit: false)
+                ?? self : self
+    }
+
+    func transformedOffset(anchoredAt anchor: CGPoint, scale target: CGFloat, turn: Double) -> CGPoint {
+        let ratio = target / scale
+        let radius = CGPoint(x: offset.x - anchor.x, y: offset.y - anchor.y)
+        let moved = ratio.isNormal ? radius.applying(Self.transform(scale: ratio, turn: turn)) : CGPoint(x: radius.x / scale, y: radius.y / scale).applying(Self.transform(scale: target, turn: turn))
+        return CGPoint(x: anchor.x + moved.x, y: anchor.y + moved.y)
     }
 
     public func translated(by translation: CGSize, followsFit: Bool = false) -> Self {
-        let next = CGPoint(x: offset.x + translation.width, y: offset.y + translation.height)
-        return next == offset ? self : replacing(offset: next, followsFit: followsFit) ?? self
+        let point = CGPoint(x: offset.x + translation.width, y: offset.y + translation.height)
+        return point == offset ? self : replacing(offset: point, followsFit: followsFit) ?? self
     }
 
     func advanced(toward target: Self, covering worldSpacing: CGFloat) -> Self {
         let delta = CGSize(width: target.offset.x - offset.x, height: target.offset.y - offset.y)
-        let world = delta.applying(viewportToWorld)
-        let reach = max(abs(world.width), abs(world.height))
-        let stretch = reach > 0 ? max(1, worldSpacing / reach) : 1
-        return translated(by: CGSize(width: delta.width * stretch, height: delta.height * stretch))
+        let aligned = delta.applying(CGAffineTransform(rotationAngle: -rotation.radians))
+        let reach = max(abs(aligned.width), abs(aligned.height))
+        let pitch = worldSpacing * scale
+        return reach > 0 && reach < pitch ? translated(by: CGSize(width: delta.width / reach * pitch, height: delta.height / reach * pitch)) : target
     }
 
-    func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, rotation: Angle, followsFit: Bool) -> Self? {
-        let projected = world.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
-        return replacing(offset: CGPoint(x: anchor.x - projected.x, y: anchor.y - projected.y), scale: scale, rotation: rotation, followsFit: followsFit)
+    private func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, followsFit: Bool, viewportSize: CGSize? = nil) -> Self? {
+        let projected = world.applying(Self.transform(scale: scale, turn: rotation.radians))
+        return replacing(offset: CGPoint(x: anchor.x - projected.x, y: anchor.y - projected.y), scale: scale, followsFit: followsFit, viewportSize: viewportSize)
     }
 
     func replacing(
@@ -249,48 +261,32 @@ public struct CanvasViewport: Equatable, Sendable {
     // --- [CONSTRAINTS]
 
     public func constrained(to contentBounds: CGRect?, in bounds: CGRect? = nil, rubberBand: RubberBand? = nil) -> Self {
-        let bounds = bounds ?? self.bounds
-        let clamped = offsetLimits(for: contentBounds, in: bounds)?.clamped(offset)
-        return clamped.map { boundary in
-            let position = CGPoint(
-                x: boundary.x + (rubberBand?.offset(for: offset.x - boundary.x, dimension: bounds.width) ?? 0),
-                y: boundary.y + (rubberBand?.offset(for: offset.y - boundary.y, dimension: bounds.height) ?? 0))
-            return replacing(offset: position) ?? self
-        } ?? self
+        let point = adjustedOffset(for: contentBounds, in: bounds ?? self.bounds, by: rubberBand?.clampedOffset ?? { value, range, _ in value[within: range] })
+        return point.flatMap { $0 == offset ? settled : replacing(offset: $0) } ?? self
     }
 
     func removingRubberBand(_ rubberBand: RubberBand?, within contentBounds: CGRect?) -> Self {
-        switch (rubberBand, offsetLimits(for: contentBounds)?.clamped(offset)) {
-        case (let rubberBand?, let boundary?) where boundary != offset:
-            let delta = CGSize(
-                width: rubberBand.inverseOffset(for: offset.x - boundary.x, dimension: viewportSize.width) - (offset.x - boundary.x),
-                height: rubberBand.inverseOffset(for: offset.y - boundary.y, dimension: viewportSize.height) - (offset.y - boundary.y))
-            return translated(by: delta)
-        default: return self
-        }
+        let point = rubberBand.flatMap { adjustedOffset(for: contentBounds, in: bounds, by: $0.unclampedOffset) }
+        return point.flatMap { $0 == offset ? nil : replacing(offset: $0, followsFit: false) } ?? self
     }
 
-    func offsetLimits(for contentBounds: CGRect?, in bounds: CGRect? = nil) -> OffsetLimits? {
+    private func adjustedOffset(for content: CGRect?, in bounds: CGRect, by adjust: (Double, ClosedRange<Double>, Double) -> Double) -> CGPoint? {
+        offsetLimits(for: content, in: bounds).map { limits in CGPoint(x: adjust(offset.x, limits.x, bounds.width), y: adjust(offset.y, limits.y, bounds.height)) }
+    }
+
+    func offsetLimits(for contentBounds: CGRect?, in bounds: CGRect? = nil) -> (x: ClosedRange<Double>, y: ClosedRange<Double>)? {
         let bounds = bounds ?? self.bounds
-        switch contentBounds {
-        case let content? where content.isFiniteNonEmpty && bounds.isFiniteNonEmpty:
-            let projected = content.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
-            switch (
-                Self.offsetRange(contentStart: projected.minX - bounds.minX, contentLength: projected.width, viewportLength: bounds.width),
-                Self.offsetRange(contentStart: projected.minY - bounds.minY, contentLength: projected.height, viewportLength: bounds.height)
-            ) {
-            case (let x?, let y?): return OffsetLimits(x: x, y: y)
-            default: return nil
-            }
-        default: return nil
+        func range(from start: Double, gap: Double) -> ClosedRange<Double>? {
+            let upper = max(0, gap) / 2 - start
+            let lower = gap < 0 ? gap - start : upper
+            return lower.isFinite && upper.isFinite ? lower...upper : nil
         }
-    }
-
-    private static func offsetRange(contentStart: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> ClosedRange<CGFloat>? {
-        let gap = viewportLength - contentLength
-        let upper = gap > 0 ? gap / 2 - contentStart : -contentStart
-        let lower = gap > 0 ? upper : gap - contentStart
-        return lower.isFinite && upper.isFinite ? lower...upper : nil
+        return contentBounds.flatMap { content in
+            let projected = content.applying(Self.transform(scale: scale, turn: rotation.radians))
+            let x = range(from: projected.minX - bounds.minX, gap: bounds.width - projected.width)
+            let y = range(from: projected.minY - bounds.minY, gap: bounds.height - projected.height)
+            return content.isFiniteNonEmpty && bounds.isFiniteNonEmpty ? x.flatMap { x in y.map { (x, $0) } } : nil
+        }
     }
 }
 
@@ -304,9 +300,9 @@ public struct CanvasRegion: Equatable, Sendable {
         scale = viewport.scale
         rotation = viewport.rotation
         backingScale = viewport.backingScale
-        let extent = viewport.bounds.applying(viewport.inverseLinearTransform).size
-        let step = CGSize(width: extent.width * overscan, height: extent.height * overscan)
         let visible = viewport.visibleWorldBounds()
+        let extent = visible.size
+        let step = CGSize(width: extent.width * overscan, height: extent.height * overscan)
         let origin = CGPoint(x: floor(visible.minX / step.width) * step.width, y: floor(visible.minY / step.height) * step.height)
         let coverage = CGRect(origin: origin, size: CGSize(width: extent.width + step.width, height: extent.height + step.height))
         world = overscan > 0 && coverage.isFiniteNonEmpty && coverage.contains(visible) ? coverage : visible
@@ -318,10 +314,8 @@ public struct CanvasRegion: Equatable, Sendable {
     public func entries<ID: Hashable & Sendable>(in index: SpatialIndex<ID>, margin: CGFloat = 0) -> [SpatialIndex<ID>.Entry] { world.isNull ? [] : index.entries(intersecting: world(margin: margin)) }
 }
 
-private enum CanvasCoordinateSpace: Hashable { case viewport }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace { public static var canvasViewport: Self { .named(CanvasCoordinateSpace.viewport) } }
+extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace { public static var canvasViewport: Self { .named(\EnvironmentValues.canvasViewport) } }
 
 extension EnvironmentValues { @Entry var canvasExtent = CanvasExtent() }

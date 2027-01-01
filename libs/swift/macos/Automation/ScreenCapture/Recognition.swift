@@ -34,14 +34,14 @@ public struct Recognition: Sendable {
 
 extension Recognition {
     static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose, policy: Policy = .standard) async throws(AutomationError) -> Self {
-        let pixels = CGSize(width: image.width, height: image.height)
-        let (labels, delivered, capture): (Set<String>, CGSize, Bool) =
-            switch purpose {
-            case .capture(let delivered): ([], delivered, true)
-            case .labels(let labels): (labels, pixels, false)
-            }
         var request = RecognizeDocumentsRequest()
-        request.textRecognitionOptions.customWords = labels.sorted()
+        let (labels, delivered, capture): (Set<String>, CGSize, Bool)
+        switch purpose {
+        case .capture(let size): (labels, delivered, capture) = ([], size, true)
+        case .labels(let targets):
+            request.textRecognitionOptions.useLanguageCorrection = false
+            (labels, delivered, capture) = (targets, CGSize(width: image.width, height: image.height), false)
+        }
         let candidates = labels.isEmpty ? 1 : RecognizedTextObservation.candidateCount(policy.labelCandidateCount)
         request.textRecognitionOptions.maximumCandidateCount = candidates
         request.textRecognitionOptions.minimumTextHeightFraction = policy.minimumTextHeightFraction ?? request.textRecognitionOptions.minimumTextHeightFraction
@@ -49,18 +49,13 @@ extension Recognition {
         let unsupported = request.preferLanguages([language])
         request.textRecognitionOptions.automaticallyDetectLanguage = !unsupported.isEmpty
         let documents: [DocumentObservation.Container]
-        do throws(RecognitionError) { documents = try await request.observations(in: .image(image)).map(\.document) } catch {
-            throw switch error {
-            case .cancelled: AutomationError.cancelled
-            case .vision(let cause): .foundation(cause)
-            case .decodeFailed: .foundation(error as NSError)
-            }
-        }
+        do throws(RecognitionError) { documents = try await request.observations(in: .image(image)).map(\.document) } catch .cancelled { throw .cancelled } catch .vision(let cause) {
+            throw .foundation(cause)
+        } catch { throw AutomationError(error) }
         let reach = labels.lazy.map { $0.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap { document in
-            let shortcuts: [RecognizedTextObservation] =
-                capture ? [] : document.tables.flatMap { table in table.cellRows.joined().filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines) }
-            let regions = Dictionary(grouping: shortcuts, by: \.transcript)
+            let shortcuts = document.tables.lazy.flatMap { table in table.cellRows.joined().lazy.filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines) }
+            let regions = capture ? [:] : Dictionary(grouping: shortcuts, by: \.transcript)
             return document.text.lines.flatMap { line in
                 let trailing = regions[line.transcript]?.contains { $0.uuid == line.uuid || $0.boundingBox.cgRect.contains(line.boundingBox.cgRect) } == true
                 let hits = matches(
@@ -76,10 +71,13 @@ extension Recognition {
         _ original: (text: String, box: NormalizedRect), labels: Set<String>, reach: Int, candidates: @autoclosure () -> [Candidate], text keyPath: KeyPath<Candidate, String>,
         boundingBox: (Candidate, Range<String.Index>) -> NormalizedRect?
     ) -> [(text: String, box: NormalizedRect)] {
-        let isUsable = !original.text.allSatisfy(\.isWhitespace) && original.box.cgRect.isFiniteNonEmpty
-        let isWhole = reach == 0 || labels.contains(original.text)
-        let located = isUsable && !isWhole ? candidates() : []
-        let matched = located.firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
+        switch reach {
+        case _ where original.text.allSatisfy(\.isWhitespace) || !original.box.cgRect.isFiniteNonEmpty: return []
+        case 0: return [original]
+        case _ where labels.contains(original.text): return [original]
+        default: break
+        }
+        return candidates().firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
             let text = candidate[keyPath: keyPath]
             let words = text.split(whereSeparator: \.isWhitespace)
             let hits: [(range: Range<String.Index>, box: NormalizedRect)] = words.indices.compactMap { first in
@@ -91,8 +89,7 @@ extension Recognition {
             let ends = hits.lazy.reductions(text.startIndex) { end, hit in max(end, hit.range.upperBound) }
             let outermost = zip(hits, ends).compactMap { hit, end in hit.range.upperBound > end ? (text: String(text[hit.range]), box: hit.box) : nil }
             return outermost.nonEmpty
-        }
-        return isUsable ? matched ?? [original] : []
+        } ?? [original]
     }
 
     static func place(

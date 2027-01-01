@@ -1,30 +1,41 @@
 private import Darwin
 internal import Foundation
 internal import PackagePlugin
+private import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension URL {
+    fileprivate var isAppleDouble: Bool { lastPathComponent.hasPrefix("._") }
+    fileprivate var isListingMetadata: Bool { lastPathComponent == "module.modulemap" || ["json", "jq"].contains(pathExtension) }
+}
+
 extension NativeModule {
-    fileprivate func declaration(_ access: String) throws(any Error) -> String {
-        switch unsafe realpath(headers.filePath, nil) {
-        case nil: throw PluginError.declaration(headers, name)
-        case let path?:
-            defer { unsafe free(path) }
-            return unsafe "\(access) import \(name)\t\(String(cString: path))"
+    fileprivate static let parameters = "ParametersLayout"
+    fileprivate var isProvider: Bool { name == Self.parameters && target is SystemLibraryTarget }
+
+    fileprivate func declaration(_ access: String) throws(PluginError) -> String {
+        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(PluginError) in
+            switch unsafe realpath(headers.filePath, buffer.baseAddress) {
+            case nil:
+                let cause = Errno(rawValue: errno)
+                throw .declaration(headers, "\(name) (\(cause))")
+            case let path?: return unsafe "\(access) import \(name)\t\(String(platformString: path))"
+            }
         }
     }
 }
 
 extension NativeModules {
     fileprivate var includeTargets: Set<String> {
-        let suppliers = dependencies.filter { package in
-            package.directoryURL.resolvingSymlinksInPath() == checkout || package.targets.contains { $0.name == "ParametersLayout" && $0 is SystemLibraryTarget }
-        }
-        return Set(
-            suppliers.flatMap { package -> [String] in
+        Set(
+            dependencies.flatMap { package -> [String] in
                 let exported = package.products.first { $0.name == "NativeHeaders" && $0.targets.count == 1 }
                 let members = exported?.targets ?? package.products.flatMap(\.targets).filter { $0.name == "NativeHeaders" }
-                return members.compactMap { ($0 as? ClangSourceModuleTarget)?.id }
+                let supplier =
+                    !members.isEmpty
+                    && (package.targets.contains { $0.name == NativeModule.parameters && $0 is SystemLibraryTarget } || package.directoryURL.resolvingSymlinksInPath().filePath == checkout.filePath)
+                return supplier ? members.compactMap { ($0 as? ClangSourceModuleTarget)?.id } : []
             })
     }
 
@@ -32,8 +43,9 @@ extension NativeModules {
         let clients = [client] + client.recursiveTargetDependencies.compactMap { $0 as? SwiftSourceModuleTarget }.distinct(by: \.id)
         let requests = clients.map { (owner: $0, names: $0.selections("PRESETS_")) }
         let explicit = try requests.filter { !$0.names.isEmpty }.flatMap { owner, names -> [(owner: SwiftSourceModuleTarget, layout: NativeModule)] in
-            let direct = try owner.native.filter { !includes.contains($0.id) }.map(module).filter { !($0.name == "ParametersLayout" && $0.target is SystemLibraryTarget) }
-            let layouts = Dictionary(grouping: direct, by: \.name)
+            let requested = Set(names)
+            let candidates = owner.native.filter { !includes.contains($0.id) && ($0.sourceModule.map { requested.contains($0.moduleName) } ?? true) }
+            let layouts = try Dictionary(grouping: candidates.map(module).filter { !$0.isProvider }, by: \.name)
             return try names.map { name in
                 let matches = layouts[name, default: []]
                 return switch matches.count {
@@ -42,11 +54,9 @@ extension NativeModules {
                 }
             }
         }
-        let incidental = requests.dropFirst().filter(\.names.isEmpty).flatMap(\.owner.native)
-        let reserved = includes.union(incidental.map(\.id)).union(explicit.compactMap(\.layout.target?.id))
+        lazy var reserved = includes.union(requests.dropFirst().lazy.filter(\.names.isEmpty).flatMap(\.owner.native).map(\.id)).union(explicit.compactMap(\.layout.target?.id))
         let candidates = requests[0].names.isEmpty ? client.native.filter { $0 is ClangSourceModuleTarget && !reserved.contains($0.id) } : []
-        let inferred = try candidates.map { (owner: client, layout: try module($0)) }
-        let claims = explicit + inferred
+        let claims = try explicit + candidates.map { (owner: client, layout: try module($0)) }
         let sensitive =
             try claims.count < 2 || (volume.parents.first { try $0.kind == .directory }?.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames ?? true)
         let groups = Dictionary(grouping: claims) { sensitive ? $0.layout.name : $0.layout.name.lowercased() }
@@ -58,53 +68,60 @@ extension NativeModules {
     }
 
     fileprivate func commands(for target: any Target, context: PluginContext, owners: [NativeModule], excluding includes: Set<String>) throws(any Error) -> [Command] {
-        let outputs = try owners.map { owner in
-            let modules = try reachable(from: owner)
-            let bound = modules.filter { $0.name == "ParametersLayout" && $0.target is SystemLibraryTarget }
-            let providers = try bound.isEmpty ? target.native.filter { $0 is SystemLibraryTarget }.map(module).filter { $0.name == "ParametersLayout" } : bound
+        lazy var members = target.members
+        lazy var fallback = Result { try members.filter { $0 is SystemLibraryTarget }.map(self.module).filter(\.isProvider) }
+        let outputs = try owners.map { layout in
+            let modules = try reachable(from: layout)
+            let bound = modules.filter(\.isProvider)
+            let providers = try bound.isEmpty ? fallback.get() : bound
             return switch providers.count {
-            case 1: (owner: owner, modules: bound.isEmpty ? modules + providers : modules, provider: providers[0])
-            default: throw PluginError.selection(owner.name, "ParametersLayout", providers.map(\.directory))
+            case 1: (layout: layout, modules: bound.isEmpty ? modules + providers : modules, provider: providers[0])
+            default: throw PluginError.selection(layout.name, NativeModule.parameters, providers.map(\.directory))
             }
         }
         let providers = outputs.map(\.provider).distinct(by: \.target?.id)
         let (provider, package): (NativeModule, Package) =
             switch providers.first?.target.flatMap({ packages[$0.id] }) {
             case let package? where providers.count == 1: (providers[0], package)
-            default: throw PluginError.selection(target.name, "ParametersLayout", providers.map(\.directory))
+            default: throw PluginError.selection(target.name, NativeModule.parameters, providers.map(\.directory))
             }
 
-        // --- [GENERATOR]
-
         let swift = target as? SwiftSourceModuleTarget
-        let rendering = package.targets.first { $0.name == "Rendering" && $0 is SwiftSourceModuleTarget }
+        lazy var available = Set(members.lazy.map(\.id)).subtracting(includes)
+        let rendering = swift.flatMap { client in
+            package.targets.lazy.compactMap { $0 as? SwiftSourceModuleTarget }.first { $0.name == "Rendering" && ($0.id == client.id || available.contains($0.id)) }
+        }
         let owner = target.id == rendering?.id
-        let importer = target.members.contains { $0.id == rendering?.id }
-        let shared = (owner || importer) && package.id == context.package.id && swift?.compilationConditions.contains("PACKAGE_RECORDS") == true
+        let imports = owner ? [] : rendering.map { ["public import \($0.moduleName)"] } ?? []
+        let shared = rendering != nil && package.id == context.package.id && swift?.compilationConditions.contains("PACKAGE_RECORDS") == true
         let attribute = owner || shared ? "" : "@retroactive "
-        let protocols = owner || importer ? ["\(attribute)NativeRecord", "@unsafe \(attribute)ListedRecord", "\(attribute)NativeChoice"] : []
+        let protocols = rendering == nil ? "" : "\(attribute)NativeRecord\n@unsafe \(attribute)ListedRecord\n\(attribute)NativeChoice"
         let folder = context.pluginWorkDirectoryURL
-        let script = provider.directory.appending(path: "listing/listing.sh")
-        let tools = package.directoryURL.appending(path: ".cache/listing-tools", directoryHint: .isDirectory)
+        let script = provider.directory.appending(path: "listing/listing.sh", directoryHint: .notDirectory)
+        let generator = script.resolvingSymlinksInPath().deletingLastPathComponent()
+        let parameters = generator.deletingLastPathComponent()
+        let base = parameters.deletingLastPathComponent().deletingLastPathComponent()
+        let tools = package.directoryURL.appending(path: ".cache/listing-tools", directoryHint: .notDirectory)
         let farm = try tools.kind == nil ? [] : [tools.appending(component: "bin", directoryHint: .isDirectory)]
         let search = farm.isEmpty ? path : farm
         let bash = try search.executable("bash")
         let jq = try search.executable("jq")
         let clang = try search.executable("clang")
         let config = try farm.map { directory in
-            let file = directory.appending(component: "clang.cfg")
+            let file = directory.appending(component: "clang.cfg", directoryHint: .notDirectory)
             return switch try file.resolvingSymlinksInPath().kind {
             case .regular where FileManager.default.isReadableFile(atPath: file.filePath): file
             default: throw PluginError.declaration(file, "clang")
             }
         }
-        let generator = try entries(script.deletingLastPathComponent()).filter { file in file.pathExtension == "jq" || swift != nil && file.lastPathComponent == "measurements.c.in" }
+        let templates = try entries(generator).filter { file in !file.isAppleDouble && (file.pathExtension == "jq" || swift != nil && file.lastPathComponent == "measurements.c.in") }
+        let measurements = templates.filter { $0.pathExtension == "in" }
         let host = URL(filePath: "/usr/bin/env")
         let sdk =
             try (environment["SDKROOT"].flatMap { $0.hasPrefix("/") ? URL(filePath: $0, directoryHint: .isDirectory) : nil }).map { sdk in
-                try ["SDKSettings.json", "System/Library/CoreServices/SystemVersion.plist"].map { sdk.appending(path: $0) }.filter { try $0.isFile }
+                try ["SDKSettings.json", "System/Library/CoreServices/SystemVersion.plist"].map { sdk.appending(path: $0, directoryHint: .notDirectory) }.filter { try $0.isFile }
             } ?? [URL(filePath: "/usr/bin/xcrun")]
-        let inputs = [host, bash, jq, clang, script] + generator + config + sdk
+        let inputs = [host, bash, jq, clang, script] + templates + config + sdk
         let platforms = ["DRIVERKIT", "IPHONEOS", "TVOS", "WATCHOS", "XROS"].map { "\($0)_DEPLOYMENT_TARGET" }
         let settings = ["DECLARATIONS", "DEPFILE", "DIGEST", "EXPORTS", "IMPORTS", "PROTOCOLS", "PACKAGE_RECORDS", "PACKAGE_ROOTS"].map { "LISTING_\($0)" }
         let clear = (platforms + settings + ["INTERFACE_DIGEST"]).flatMap { ["-u", $0] }
@@ -113,50 +130,51 @@ extension NativeModules {
             "PATH=\((farm + path).map(\.filePath).joined(separator: ":"))", "TMPDIR=\(folder.filePath)", "LISTING_SWIFTPM=1", "LISTING_JQ=\(jq.filePath)", "LISTING_CLANG=\(clang.filePath)"
         ]
         let configured = config.flatMap { ["--no-default-config", "--config=\($0.filePath)"] }
-        let base = script.resolvingSymlinksInPath().deletingLastPathComponent().appending(path: "../../..", directoryHint: .isDirectory).standardizedFileURL
-        let available = Set(visible.map(\.id)).subtracting(includes)
         let includeRoots = visible.compactMap { $0 as? ClangSourceModuleTarget }.filter { includes.contains($0.id) && packages[$0.id]?.id == package.id }.compactMap(\.publicHeadersDirectoryURL)
-
-        // --- [INPUTS]
-
+        let excluded = Set(includeRoots.map { $0.resolvingSymlinksInPath().filePath })
+        func participating(_ module: NativeModule) -> Bool { module.target.map { !includes.contains($0.id) } ?? true }
+        func location(_ path: URL) -> (logical: URL, resolved: URL) { (path, path.resolvingSymlinksInPath()) }
         return try outputs.enumerated().map { index, request in
-            let layout = request.owner
+            try Task.checkCancellation()
+            let layout = request.layout
             let modules = request.modules
-            let roots = ([layout.headers] + layout.search + modules.dropFirst().map(\.headers) + includeRoots).distinct(by: \.filePath)
-            let supplied = [layout, provider].map { $0.directory.resolvingSymlinksInPath() }
-            let lenders = try used(by: layout).filter { module in module.target.map { !includes.contains($0.id) } ?? true }.map(\.directory).filter { !supplied.contains($0.resolvingSymlinksInPath()) }
-                .distinct { $0.resolvingSymlinksInPath() }
-            let flags = layout.definitions + modules.flatMap(\.flags) + configured
+            let roots = ([layout.headers] + layout.search + modules.dropFirst().map(\.headers) + includeRoots).distinct(by: \.filePath).map(location)
+            let supplied = try [layout.directory, parameters] + used(by: layout).filter { participating($0) && !$0.isProvider }.map(\.directory)
+            let packages = supplied.map(location).distinct(by: \.resolved.filePath)
+            let lenders = packages.dropFirst().filter { $0.resolved.filePath != parameters.filePath }.map(\.logical.filePath)
+            let paths = Set(packages.map(\.resolved.filePath))
+            let locations = (modules.filter(participating).map(\.directory) + [parameters]).distinct(by: \.filePath).map(location)
+            let selected = try locations.flatMap { logical, resolved in try files(in: logical, forListing: paths.contains(resolved.filePath)) }
             let options = try modules.flatMap { try $0.options(metal: false) }
-            let search = options.filter { $0.flag == "-I" || $0.flag == "-isystem" }.map(\.file) + roots
-            let packages = Set(supplied + lenders.map { $0.resolvingSymlinksInPath() })
-            let directories = modules.filter { module in module.target.map { !includes.contains($0.id) } ?? true }.map(\.directory).distinct(by: \.filePath)
-            let selected = try directories.flatMap { directory in try self.files(in: directory, forListing: packages.contains(directory.resolvingSymlinksInPath())) }
-            let extra = try scopedFiles(in: search.filter { path in !includeRoots.contains(path) && !directories.contains(where: path.lies) })
-            let files = (selected + extra).filter { file in
-                ["", "h", "inc", "def"].contains(file.pathExtension) || swift != nil && (file.lastPathComponent == "module.modulemap" || ["json", "jq"].contains(file.pathExtension))
+            let search = options.filter { ["-I", "-iquote", "-isystem", "-idirafter"].contains($0.flag) }.map { location($0.file) }
+            let extra = (search + roots).filter { path, resolved in !excluded.contains(resolved.filePath) && !locations.contains { path.lies(in: $0.logical) && resolved.lies(in: $0.resolved) } }
+            let candidates = try (selected + scopedFiles(in: extra.map(\.logical))).filter { file in
+                !file.isAppleDouble && (["", "h", "inc", "def"].contains(file.pathExtension) || swift != nil && file.isListingMetadata)
             }
+            let includePaths = roots.filter { $0.resolved.filePath != base.filePath }.map(\.logical) + [base]
+            let headers = candidates.filter { $0.pathExtension == "h" }
             let forced = options.filter { $0.flag == "-include" }.map(\.file)
-            let sources = files.filter { $0.pathExtension == "h" } + generator.filter { $0.pathExtension == "in" } + forced
-            let provided = roots.filter { $0.resolvingSymlinksInPath().filePath != base.filePath } + [base]
-            let reached = try self.includes(from: sources, in: [], options: options + provided.map { ("-I", $0) })
+            let reached = try self.includes(from: headers + forced + measurements, in: [], options: options + includePaths.map { ("-I", $0) })
             let (filename, assignments, documents): (String, [String], [URL]) =
                 try swift.map { _ in
-                    let dependencies = modules.dropFirst().filter { module in module.target.map { available.contains($0.id) } ?? false }
-                    let imports = try [layout.declaration("public")] + (importer ? ["public import Rendering"] : []) + dependencies.map { try $0.declaration("internal") }
+                    let direct = modules.dropFirst().filter { module in module.target.map { available.contains($0.id) } ?? false }
+                    let declarations = try [layout.declaration("public")] + imports + direct.map { try $0.declaration("internal") }
                     let records = shared ? ["LISTING_PACKAGE_RECORDS=1"] + (owner && index == 0 ? ["LISTING_PACKAGE_ROOTS=parameter_step"] : []) : []
-                    let settings = ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=\(protocols.joined(separator: "\n"))"] + records
-                    let homes = supplied + lenders + reached.flatMap { file in [file.deletingLastPathComponent(), file.resolvingSymlinksInPath().deletingLastPathComponent()] }
-                    let maps = try provided.map { $0.appending(component: "module.modulemap") }.filter { try $0.isFile }
-                    let files = try homes.distinct(by: \.filePath).flatMap(entries).filter { file in try ["json", "jq", "modulemap"].contains(file.pathExtension) && file.isFile }
-                    return ("\(layout.name)Presets.swift", settings, maps + files)
+                    let settings = ["LISTING_IMPORTS=\(declarations.joined(separator: "\n"))", "LISTING_PROTOCOLS=\(protocols)"] + records
+                    let links = try headers.filter { try $0.kind == .symbolicLink }
+                    let homes = packages.map(\.resolved) + (links + forced + reached).flatMap { file in [file.deletingLastPathComponent(), file.resolvingSymlinksInPath().deletingLastPathComponent()] }
+                    let outside = Set(homes).subtracting(candidates.lazy.map { $0.deletingLastPathComponent() })
+                    let adjacent = try Array(outside).ordered.flatMap(entries).filter { file in try !file.isAppleDouble && file.isListingMetadata && file.isFile }
+                    let maps = try includePaths.map { $0.appending(component: "module.modulemap", directoryHint: .notDirectory) }.filter { try $0.isFile }
+                    return ("\(layout.name)Presets.swift", settings, maps + adjacent)
                 } ?? ("limits.cpp", [], [])
-            let output = folder.appending(component: filename)
-            let arguments = [bash.filePath, script.filePath, output.filePath, roots.map(\.filePath).joined(separator: ";"), layout.directory.filePath]
-            let reading = inputs + maps(for: modules) + files + forced + reached + documents
+            let output = folder.appending(component: filename, directoryHint: .notDirectory)
+            let arguments = [bash.filePath, script.filePath, output.filePath, roots.map(\.logical.filePath).joined(separator: ";"), layout.directory.filePath]
+            let flags = layout.definitions + modules.flatMap(\.flags) + configured
+            let reading = inputs + maps(for: modules) + candidates + forced + reached + documents
             return Command.buildCommand(
-                displayName: "Generate \(output.lastPathComponent) from \(layout.name)", executable: host,
-                arguments: clear + variables + assignments + arguments + lenders.map(\.filePath) + ["--"] + flags, environment: hostSettings, inputFiles: reading.inputs, outputFiles: [output])
+                displayName: "Generate \(output.lastPathComponent) from \(layout.name)", executable: host, arguments: clear + variables + assignments + arguments + lenders + ["--"] + flags,
+                environment: hostSettings, inputFiles: self.inputs(reading), outputFiles: [output])
         }
     }
 }

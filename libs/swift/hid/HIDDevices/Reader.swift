@@ -1,45 +1,50 @@
 internal import Concurrency
 internal import DequeModule
+private import Encoding
 private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class Reader<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
-    enum Read: Sendable {
-        case ready(Result<Element?, Failure>)
-        case waiting(Deferred<Void, Never>)
+    struct Read: Sendable {
+        let result: Result<Element?, Failure>
+        let wake: Deferred<Void, Never>?
 
         init(_ elements: inout Deque<Element>, ended: Bool, failure: inout Failure?, signal: inout Deferred<Void, Never>?) {
-            switch (elements.popFirst(), ended) {
-            case (let element?, _): self = .ready(.success(element))
-            case (nil, true): self = .ready(failure.take().map(Result.failure) ?? .success(nil))
-            case (nil, false):
-                let wake = Deferred<Void, Never>()
-                signal = wake
-                self = .waiting(wake)
-            }
+            let element = elements.popFirst()
+            result = element == nil && ended ? failure.take().map(Result.failure) ?? .success(nil) : .success(element)
+            wake = element == nil && !ended ? Deferred() : nil
+            signal = wake
         }
     }
 
     fileprivate final class Owner: Sendable {
-        let pending = Mutex(false)
-        let read: @Sendable () -> Read
-        let end: @Sendable (_ cancelled: Bool) -> Void
+        private let read: @Sendable () -> Read
+        private let state: Mutex<(pending: Bool, end: (@Sendable (Bool) -> Void)?)>
 
-        init(read: @escaping @Sendable () -> Read, end: @escaping @Sendable (Bool) -> Void) { (self.read, self.end) = (read, end) }
+        init(read: @escaping @Sendable () -> Read, end: @escaping @Sendable (Bool) -> Void) {
+            self.read = read
+            state = Mutex((false, end))
+        }
 
-        deinit { end(false) }
+        deinit { finish(false) }
 
-        func next() async -> Result<Element?, Failure> {
-            switch read() {
-            case .ready(let result): return result
-            case .waiting(let signal):
-                switch await signal.outcome() {
-                case nil: end(true)
-                case .some: ()
+        private func finish(_ cancelled: Bool) { state.withLock { $0.end.take() }?(cancelled) }
+
+        func next(or busy: Failure) async throws(Failure) -> Element? {
+            try Failure.require(state.withLock { !exchange(&$0.pending, with: true) }, busy)
+            defer { state.withLock { $0.pending = false } }
+            return try await withTaskCancellationHandler {
+                let step = read()
+                switch step.wake {
+                case nil: return step.result
+                case let wake?:
+                    await wake.wait().get()
+                    return read().result
                 }
-                return await next()
-            }
+            } onCancel: {
+                self.finish(true)
+            }.get()
         }
     }
 
@@ -51,9 +56,7 @@ final class Reader<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
             switch try claim.take()?.get() {
             case nil: return nil
             case let current?:
-                try current.pending.withLock { pending -> Result<Void, Failure> in exchange(&pending, with: true) ? .failure(busy) : .success(()) }.get()
-                defer { current.pending.withLock { $0 = false } }
-                let element = try await current.next().get()
+                let element = try await current.next(or: busy)
                 claim = element == nil ? nil : .success(current)
                 return element
             }

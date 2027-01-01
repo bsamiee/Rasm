@@ -33,14 +33,25 @@ extension Installation {
 
     // --- [SELECTION]
 
-    public var runningInstances: [RunningApplication] {
-        get async throws(ApplicationError) {
-            let listed = await RunningApplication.listed
-            return try await blocking { () throws(ApplicationError) in
-                try Self.applications(
-                    listed: listed, starting: { () throws(ApplicationError) in try Self.startingApplications(at: Set([try executablePath].compactMap(\.self))).filter { runs($0.application) } },
-                    resolving: resolve)
-            }
+    public var runningInstances: [RunningApplication] { get async throws(ApplicationError) { try await runningInstances(by: nil) } }
+
+    public func runningInstances(by deadline: ContinuousClock.Instant?) async throws(ApplicationError) -> [RunningApplication] {
+        try await Self.snapshot(by: deadline) { listed throws(ApplicationError) in
+            try Self.applications(
+                listed: listed, starting: { () throws(ApplicationError) in try Self.startingApplications(at: executablePath.map { [$0] } ?? [], by: deadline).filter { runs($0.application) } },
+                resolving: resolve)
+        }
+    }
+
+    private static func snapshot<Value: Sendable>(
+        by deadline: ContinuousClock.Instant?, _ select: @Sendable ([NSRunningApplication]) throws(ApplicationError) -> Value
+    ) async throws(ApplicationError) -> Value {
+        try ApplicationError.checkDeadline(deadline)
+        let listed = await RunningApplication.listed
+        return try await blocking(by: deadline) { () throws(ApplicationError) in
+            let selection = try select(listed)
+            try ApplicationError.checkDeadline(deadline)
+            return selection
         }
     }
 
@@ -59,32 +70,32 @@ extension Installation {
         }
     }
 
-    private static func startingApplications(at paths: Set<FilePath>) throws(ApplicationError) -> [RunningApplication] {
+    private static func startingApplications(at paths: Set<FilePath>, by deadline: ContinuousClock.Instant?) throws(ApplicationError) -> [RunningApplication] {
+        try ApplicationError.checkDeadline(deadline)
         let processes = try paths.isEmpty ? [] : ApplicationError.catching(ProcessInstance.all(in: .user(), executing: paths.contains), as: ApplicationError.system)
-        let instances = try processes.map { process throws(ApplicationError) in try RunningApplication.present { () throws(ApplicationError) in try RunningApplication(process) } }
-        return instances.compactMap(\.self)
+        return try processes.map { process throws(ApplicationError) in try RunningApplication.present { () throws(ApplicationError) in try RunningApplication(process) } }.compactMap(\.self)
     }
 
-    static func replacements(for copies: [Installation], including known: [RunningApplication]) async throws(ApplicationError) -> [URL: Result<[RunningApplication], ApplicationError>] {
-        let listed = await RunningApplication.listed
-        return try await blocking { () throws(ApplicationError) in
-            let groups = Dictionary(grouping: copies, by: \.url)
-            let selected = groups.mapValues { group in
+    static func replacements(
+        for copies: [URL: [Installation]], including known: [RunningApplication], by deadline: ContinuousClock.Instant
+    ) async throws(ApplicationError) -> [URL: Result<[RunningApplication], ApplicationError>] {
+        try await snapshot(by: deadline) { listed throws(ApplicationError) in
+            let selected = copies.mapValues { group in
                 Result { () throws(ApplicationError) in
                     let copy = group[0]
                     let observed = try listed.map(copy.resolve).compactMap(\.self)
                     let retained = try known.filter { copy.runs($0.application) }.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
-                    let existing = Array((observed + retained).uniqued(on: \.process))
+                    let existing = chain(observed, retained).uniqued(on: \.process)
                     return (copy: copy, existing: existing, path: try existing.count < group.count ? copy.executablePath : nil)
                 }
             }
             let paths = Set(selected.values.compactMap { $0.success?.path })
-            let starting = Result { () throws(ApplicationError) in try startingApplications(at: paths) }
+            let starting = Result { () throws(ApplicationError) in try startingApplications(at: paths, by: deadline) }
             return selected.mapValues { selection in
                 switch selection {
                 case .failure(let error): .failure(error)
                 case .success((_, let existing, nil)): .success(existing)
-                case .success((let copy, let existing, .some)): starting.map { found in Array((existing + found.filter { copy.runs($0.application) }).uniqued(on: \.process)) }
+                case .success((let copy, let existing, .some)): starting.map { found in chain(existing, found.lazy.filter { copy.runs($0.application) }).uniqued(on: \.process) }
                 }
             }
         }
@@ -92,78 +103,113 @@ extension Installation {
 
     // --- [SUBMISSION]
 
+    public static func open(_ url: URL, within limit: Duration? = nil, configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void = { _ in }) async throws(ApplicationError) -> RunningApplication {
+        let deadline = limit.map { ContinuousClock.now.advanced(by: $0) }
+        try ApplicationError.checkDeadline(deadline)
+        return try await launch(by: deadline) { answer throws(ApplicationError) in
+            let configuration = try Self.configuration(by: deadline, configure)
+            NSWorkspace.shared.open(url, configuration: configuration, completionHandler: answer)
+        }
+    }
+
     public func open(
         documents: [URL] = [], within limit: Duration? = nil, stateRestoration: StateRestoration = .discard, configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {
-        let deadline = limit.map { duration in ContinuousClock.now.advanced(by: duration) }
-        try ApplicationError.checkDeadline(deadline)
-        return try await open(documents: documents, existing: runningInstances, by: deadline, stateRestoration: stateRestoration, configure: configure)
+        let deadline = limit.map { ContinuousClock.now.advanced(by: $0) }
+        return try await open(documents: documents, existing: runningInstances(by: deadline), by: deadline, stateRestoration: stateRestoration, configure: configure)
     }
 
-    @MainActor package func open(
-        documents: [URL], existing: [RunningApplication], by deadline: ContinuousClock.Instant?, stateRestoration: StateRestoration = .discard,
-        configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void
+    @MainActor public func open(
+        documents: [URL] = [], existing: [RunningApplication], by deadline: ContinuousClock.Instant? = nil, stateRestoration: StateRestoration = .discard,
+        configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void = { _ in }
     ) async throws(ApplicationError) -> RunningApplication {
-        let candidates = try await blocking { () throws(ApplicationError) in
+        let candidates = try await blocking(by: deadline) { () throws(ApplicationError) in
             try Self.requireReachable(documents, by: deadline)
-            let living = try existing.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
-            try ApplicationError.require(living.allSatisfy { runs($0.application) || !$0.isAlive }, .absent)
-            return living
+            return try existing.map { instance throws(ApplicationError) in
+                let matches = runs(instance.application)
+                let living = try instance.living()
+                try ApplicationError.require(living == nil || matches, .absent)
+                return living
+            }.compactMap(\.self)
         }
-        try ApplicationError.checkDeadline(deadline)
-        let configuration = NSWorkspace.OpenConfiguration()
-        configure(configuration)
-        try ApplicationError.checkDeadline(deadline)
+        let configuration = try Self.configuration(by: deadline, configure)
         let running = try candidates.map { instance throws(ApplicationError) in try instance.living() }.compactMap(\.self)
         let configured = !configuration.arguments.isEmpty || !configuration.environment.isEmpty || configuration.architecture != CPU_TYPE_ANY
         let reuses = try reusesInstance(of: running.map(\.process), creating: configuration.createsNewApplicationInstance, configured: configured)
         let creates = configuration.createsNewApplicationInstance || configured
-        let restoration = reuses || !documents.isEmpty ? nil : stateRestoration.answer
         configuration.allowsRunningApplicationSubstitution = false
         configuration.createsNewApplicationInstance = creates
+        let restoration = reuses || !documents.isEmpty ? nil : stateRestoration.answer
         configuration.appleEvent =
             configuration.appleEvent
-            ?? restoration.map { answer in
-                .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: answer))])
+            ?? restoration.map { option in
+                .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
             }
         let activates = configuration.activates && !configuration.hides
         let current = NSRunningApplication.current
         let yields = activates && current.isActive
-        let recipient = yields && reuses && running.count == 1 && !running[0].application.isEqual(current) ? running[0].application : nil
-        let successor = yields && !reuses && current.bundleIdentifier != identifier ? identifier : nil
-        try ApplicationError.checkDeadline(deadline)
-        switch (recipient, successor) {
-        case (let application?, _): NSApp?.yieldActivation(to: application)
-        case (nil, let bundle?): NSApp?.yieldActivation(toApplicationWithBundleIdentifier: bundle)
-        case (nil, nil): ()
-        }
-        let opened: NSRunningApplication = try await Self.opened(until: deadline) { answer throws(ApplicationError) in
+        let launched = try await Self.launch(by: deadline, matching: self, excluding: creates ? candidates : []) { answer throws(ApplicationError) in
+            switch running.first?.application {
+            case let recipient? where yields && reuses && running.count == 1 && !recipient.isEqual(current): NSApp?.yieldActivation(to: recipient)
+            case _ where yields && !reuses && current.bundleIdentifier != identifier: NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier)
+            default: break
+            }
             try ApplicationError.checkDeadline(deadline)
             documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration, completionHandler: answer)
                 : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration, completionHandler: answer)
         }
-        let launched = try await blocking { () throws(ApplicationError) in
-            let instance = try RunningApplication(opened)
-            let matches = runs(opened)
+        _ = activates && launched.isHidden && !Task.isCancelled && deadline.map { ContinuousClock.now < $0 } != false && launched.application.unhide()
+        return launched
+    }
+
+    @MainActor private static func configuration(
+        by deadline: ContinuousClock.Instant?, _ configure: @MainActor (NSWorkspace.OpenConfiguration) -> Void
+    ) throws(ApplicationError) -> NSWorkspace.OpenConfiguration {
+        try ApplicationError.checkDeadline(deadline)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configure(configuration)
+        try ApplicationError.checkDeadline(deadline)
+        return configuration
+    }
+
+    @MainActor private static func launch(
+        by deadline: ContinuousClock.Instant?, matching installation: Installation? = nil, excluding existing: [RunningApplication] = [],
+        _ open: @MainActor (@escaping @Sendable (NSRunningApplication?, (any Error)?) -> Void) throws(ApplicationError) -> Void
+    ) async throws(ApplicationError) -> RunningApplication {
+        @Sendable func confirm(_ native: NSRunningApplication) throws(ApplicationError) -> RunningApplication {
+            let instance = try RunningApplication(native)
+            let matches = installation?.runs(native) ?? true
             try instance.requireLive()
             try ApplicationError.require(matches, .absent)
-            try ApplicationError.require(!creates || !candidates.contains { $0.process == instance.process }, .alreadyRunning)
+            try ApplicationError.require(!existing.contains { $0.process == instance.process }, .alreadyRunning)
             return instance
         }
-        let isTimely = !Task.isCancelled && deadline.map { ContinuousClock.now < $0 } != false
-        _ = activates && isTimely && launched.isAlive && launched.isHidden && launched.application.unhide()
+        let launched: RunningApplication = try await opened(until: deadline) { answer throws(ApplicationError) in
+            try open { native, failure in do throws(ApplicationError) { answer(try native.map(confirm), failure) } catch { answer(nil, error) } }
+        }
+        try launched.requireLive()
         return launched
     }
 
     static func opened<Application: Sendable, C: Clock<Duration>>(
-        until deadline: ContinuousClock.Instant? = nil, clock: C = ContinuousClock(), by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) throws(ApplicationError) -> Void
-    ) async throws(ApplicationError) -> Application where C.Instant == ContinuousClock.Instant {
+        until deadline: C.Instant? = nil, clock: C = ContinuousClock(), by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) throws(ApplicationError) -> Void
+    ) async throws(ApplicationError) -> Application {
+        try await submitted(until: deadline, clock: clock, expiring: .launchTimedOut) { answer throws(ApplicationError) in
+            try open { application, error in answer.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
+        }
+    }
+
+    static func submitted<Value: Sendable, C: Clock<Duration>>(
+        until deadline: C.Instant?, clock: C = ContinuousClock(), expiring failure: ApplicationError, _ submit: (Deferred<Value, ApplicationError>) throws(ApplicationError) -> Void
+    ) async throws(ApplicationError) -> Value {
+        let answer = Deferred<Value, ApplicationError>()
         try ApplicationError.checkDeadline(deadline, clock: clock)
-        let opened = Deferred<Application, ApplicationError>()
-        try open { application, error in opened.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
-        let application: Application? = if let deadline { try await Task.withDeadline(at: deadline, clock: clock, opened.value) } else { try await opened.value() }
-        return try ApplicationError.require(application, or: .launchTimedOut)
+        try submit(answer)
+        return switch deadline {
+        case nil: try await answer.value()
+        case let deadline?: try await Task.withDeadline(at: deadline, clock: clock, or: failure, answer.value)
+        }
     }
 
     func reusesInstance(of running: [ProcessInstance], creating: Bool, configured: Bool) throws(ApplicationError) -> Bool {
@@ -178,10 +224,11 @@ extension Installation {
 
     static func requireReachable<C: Clock<Duration>>(_ documents: [URL], by deadline: C.Instant? = nil, clock: C = ContinuousClock()) throws(ApplicationError) {
         try ApplicationError.catching {
-            try documents.filter(\.isFileURL).uniqued().forEach { file in
+            let reachable = try documents.lazy.filter(\.isFileURL).uniqued().allSatisfy { file in
                 try ApplicationError.checkDeadline(deadline, clock: clock)
-                try ApplicationError.require(file.checkResourceIsReachable(), .absent)
+                return try file.checkResourceIsReachable()
             }
+            try ApplicationError.require(reachable, .absent)
         }
     }
 }

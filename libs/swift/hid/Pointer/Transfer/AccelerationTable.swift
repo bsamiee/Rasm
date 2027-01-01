@@ -1,35 +1,101 @@
 internal import Algorithms
 internal import Encoding
+internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct AccelerationTable: Equatable, Sendable {
+public struct AccelerationTable: Codable, Equatable, Sendable {
     public struct Row: Equatable, Sendable {
         public let index: Double
         public let points: [SIMD2<Double>]
+
+        func ordinate(at x: Double, endingAt cursor: Int? = nil, normalized: Bool = false) -> Double {
+            let end = min(cursor ?? points.partitioningIndex { $0.x >= x }, points.count - 1)
+            let knot = points[end]
+            let start = end == 0 ? SIMD2<Double>.zero : points[end - 1]
+            let delta = knot - start
+            let slope = delta.y / delta.x
+            return switch x {
+            case knot.x: normalized ? knot.y / x : knot.y
+            case _ where normalized && end == 0: slope
+            case _ where normalized: (start.y / x).addingProduct((x - start.x) / x, slope)
+            default: start.y.addingProduct(x - start.x, slope)
+            }
+        }
     }
 
-    private static let signatures = ["@200", "USB*"].map { text in text.utf8.reduce(UInt32.zero) { word, byte in word << 8 | UInt32(byte) } }
+    private enum Signature: UInt32, Sendable {
+        case standard = 0x4032_3030
+        case multitouch = 0x5553_422A
+    }
 
+    private static let rowHeader = MemoryLayout<Int32>.size + MemoryLayout<UInt16>.size
+    private static let knotSize = MemoryLayout<SIMD2<Int32>>.size
+
+    public static let hostDefault = Self(
+        signature: .standard, scale: 0.5,
+        rows: [
+            Row(index: 0, points: [SIMD2(1, 1)]),
+            Row(
+                index: 1,
+                points: [
+                    SIMD2(0x0.713Bp0, 0.375), SIMD2(0x4.4EC5p0, 16.5), SIMD2(12, 95), SIMD2(0x16.EC4Fp0, 139), SIMD2(0x1D.3B14p0, 148.5), SIMD2(0x22.7627p0, 150), SIMD2(0x24.6276p0, 150),
+                    SIMD2(38, 150), SIMD2(40, 150)
+                ])
+        ])
+
+    private let signature: Signature
     public let scale: Double
     public let rows: [Row]
+}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AccelerationTable {
     public init(parsing bytes: borrowing RawSpan) throws(PointerError) {
         var offset = 0
-        var previous: Int32?
-        scale = Double(try bytes.word(at: &offset, as: Int32.self)) / Double.fixedPointScale
-        _ = try bytes.word(at: &offset, as: UInt32.self, or: .signature, where: Self.signatures.contains)
-        rows = try (0..<bytes.word(at: &offset, as: UInt16.self, or: .empty) { count in count > 0 }).map { _ throws(PointerError) in
-            let selector = try bytes.word(at: &offset, as: Int32.self, or: .order) { index in previous.map { index > $0 } ?? true }
-            previous = selector
-            var x = Int32.zero
-            let points: [SIMD2<Double>] = try (0..<bytes.word(at: &offset, as: UInt16.self, or: .empty) { count in count > 0 }).map { _ throws(PointerError) in
-                x = try bytes.word(at: &offset, or: .order) { knot in knot > x }
-                return SIMD2(Double(x), Double(try bytes.word(at: &offset, as: Int32.self))) / Double.fixedPointScale
+        scale = try bytes.fixed(at: &offset)
+        let start = offset
+        signature = try PointerError.require(Signature(rawValue: bytes.word(at: &offset)), or: .malformedTable(offset: start, .signature))
+        rows = try bytes.records(at: &offset, width: Self.rowHeader + Self.knotSize) { offset, previous throws(PointerError) -> Row in
+            let index = try bytes.fixed(at: &offset, after: previous?.index)
+            let points = try bytes.records(at: &offset, width: Self.knotSize) { offset, previous throws(PointerError) -> SIMD2<Double> in
+                try SIMD2(bytes.fixed(at: &offset, after: previous?.x ?? 0), bytes.fixed(at: &offset))
             }
-            return Row(index: Double(selector) / Double.fixedPointScale, points: points)
+            return Row(index: index, points: points)
         }
         try PointerError.require(offset == bytes.byteCount, .malformedTable(offset: offset, .trailing))
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let bytes = try decoder.singleValueContainer().decode(Data.self)
+        try self.init(parsing: bytes.bytes)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let header = Self.rowHeader + MemoryLayout<Signature.RawValue>.size
+        let size = rows.reduce(header) { size, row in size + Self.rowHeader + row.points.count * Self.knotSize }
+        var bytes = Data(count: size)
+        var offset = 0
+        func append<Word: FixedWidthInteger & FullyInhabited>(_ word: Word) {
+            var destination = bytes.mutableBytes
+            destination.storeBytes(of: word, toByteOffset: offset, as: Word.self, .bigEndian)
+            offset += MemoryLayout<Word>.size
+        }
+        func fixed(_ value: Double) { append(Int32(value * Double.fixedPointScale)) }
+        fixed(scale)
+        append(signature.rawValue)
+        append(UInt16(rows.count))
+        rows.forEach { row in
+            fixed(row.index)
+            append(UInt16(row.points.count))
+            row.points.forEach { point in
+                fixed(point.x)
+                fixed(point.y)
+            }
+        }
+        var field = encoder.singleValueContainer()
+        try field.encode(bytes)
     }
 
     func points(at index: Double) throws(PointerError) -> [SIMD2<Double>] {
@@ -38,42 +104,53 @@ public struct AccelerationTable: Equatable, Sendable {
         let upper = rows[min(position, rows.count - 1)]
         let lower = upper.index > index ? rows[max(position - 1, 0)] : upper
         switch upper.index {
+        case index: return upper.points
         case lower.index:
             try PointerError.require(upper.index > -1, .unsupportedDomain)
-            let multiplier = (index + 1) / (upper.index + 1)
-            return try upper.points.map { point throws(PointerError) in SIMD2(point.x, try (point.y * multiplier).finite) }
+            return try upper.points.map { point throws(PointerError) in SIMD2(point.x, try point.y.scaled(by: index + 1, dividedBy: upper.index + 1).finite) }
         default:
             let fraction = (index - lower.index) / (upper.index - lower.index)
-            func ordinate(_ x: Double, on points: [SIMD2<Double>], at index: Int) -> Double {
-                let end = min(index, points.count - 1)
-                let previous = end == 0 ? SIMD2<Double>.zero : points[end - 1]
-                let delta = points[end] - previous
-                return previous.y + (x - previous.x) * (delta.y / delta.x)
+            let knots = sequence(state: (low: lower.points[...], high: upper.points[...])) { remaining -> SIMD2<Double>? in
+                let next: Double? =
+                    switch (remaining.low.first?.x, remaining.high.first?.x) {
+                    case (let left?, let right?): min(left, right)
+                    case (let left, let right): left ?? right
+                    }
+                return next.map { x in
+                    func ordinate(_ row: Row, _ points: inout ArraySlice<SIMD2<Double>>) -> Double { points.first?.x == x ? points.removeFirst().y : row.ordinate(at: x, endingAt: points.startIndex) }
+                    let start = ordinate(lower, &remaining.low)
+                    let end = ordinate(upper, &remaining.high)
+                    return SIMD2(x, min(start, end).addingProduct(abs(end - start), fraction))
+                }
             }
-            let knots = sequence(state: (low: 0, high: 0)) { cursor -> SIMD2<Double>? in
-                let left = cursor.low < lower.points.count ? lower.points[cursor.low].x : Double.infinity
-                let right = cursor.high < upper.points.count ? upper.points[cursor.high].x : Double.infinity
-                let x = min(left, right)
-                let start = ordinate(x, on: lower.points, at: cursor.low)
-                let end = ordinate(x, on: upper.points, at: cursor.high)
-                cursor.low += left == x ? 1 : 0
-                cursor.high += right == x ? 1 : 0
-                return x.isFinite ? SIMD2(x, min(start, end) + abs(end - start) * fraction) : nil
-            }
-            return Array(knots)
+            return Array(capacity: lower.points.count + upper.points.count) { points in knots.forEach { points.append($0) } }
         }
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RawSpan {
-    fileprivate func word<Word: FixedWidthInteger & ConvertibleFromBytes>(
-        at offset: inout Int, as _: Word.Type = Word.self, or fault: PointerError.TableFault = .truncated, where isValid: (Word) -> Bool = { _ in true }
-    ) throws(PointerError) -> Word {
-        let word = try Word(bigEndian: PointerError.require(loadUnaligned(fromByteOffset: offset, as: Word.self), or: .malformedTable(offset: offset, .truncated)))
-        try PointerError.require(isValid(word), .malformedTable(offset: offset, fault))
+    fileprivate func word<Word: FixedWidthInteger & ConvertibleFromBytes>(at offset: inout Int, as type: Word.Type = Word.self) throws(PointerError) -> Word {
+        let word = try PointerError.require(loadUnaligned(fromByteOffset: offset, as: type, .bigEndian), or: .malformedTable(offset: offset, .truncated))
         offset += MemoryLayout<Word>.size
         return word
+    }
+
+    fileprivate func fixed(at offset: inout Int, after previous: Double? = nil) throws(PointerError) -> Double {
+        let start = offset
+        let value = Double(try word(at: &offset, as: Int32.self)) / Double.fixedPointScale
+        try PointerError.require(previous.map { value > $0 } ?? true, .malformedTable(offset: start, .order))
+        return value
+    }
+
+    fileprivate func records<Record>(at offset: inout Int, width: Int, read: (inout Int, Record?) throws(PointerError) -> Record) throws(PointerError) -> [Record] {
+        let start = offset
+        let count = Int(try word(at: &offset, as: UInt16.self))
+        try PointerError.require(count > 0, .malformedTable(offset: start, .empty))
+        return try Array(capacity: Swift.min(count, (byteCount - offset) / width)) { records throws(PointerError) in
+            try (0..<count).forEach { index throws(PointerError) in
+                let next = try read(&offset, index == 0 ? nil : records[index - 1])
+                records.append(next)
+            }
+        }
     }
 }

@@ -1,0 +1,6 @@
+language: swift
+severity: error
+rule:
+    matches: { swift-labelled-call: { label: { regex: '^forKeyPath$' }, value: { kind: key_path_string_expression } } }
+    has: { nthChild: 1, regex: '(^|\.)addObserver$' }
+message: 'Observe the Swift key path with `observe(_:options:changeHandler:)` and keep the observation for the subscription lifetime'

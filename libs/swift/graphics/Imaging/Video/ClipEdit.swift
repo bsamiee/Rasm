@@ -15,33 +15,35 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
         case loop
     }
 
-    @MemberwiseInit(.package) package struct Channel: Hashable, Sendable {
-        package enum Reading: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Channel: Hashable, Sendable {
+        public enum Reading: Hashable, Sendable {
             case picture
             case light
             case motion
         }
 
-        @Init(label: "_") package let reading: Reading
-        package var eye: ImageFrame.Eye? = nil
+        @Init(label: "_") public let reading: Reading
+        public var eye: ImageFrame.Eye? = nil
     }
 
-    package struct Shot: Sendable {
-        package let picture: ImageTexture
-        package let pace: Double
+    public struct Shot: Sendable {
+        public let picture: ImageTexture
+        public let pace: Double
     }
 
-    package struct Source: Hashable, Sendable {
-        let clip: ClipDecoder
+    public struct Source: Hashable, Sendable {
+        public let clip: ClipDecoder
         let look: ClipDecoder.Look
-        let isBackward: Bool
-        let pace: Double
+        public let isBackward: Bool
+        public let pace: Double
 
-        var made: Shot? { clip.made(look).map { picture in Shot(picture: picture, pace: pace) } }
+        public var index: Int { look.index }
+        public var channel: Channel { look.channel }
+        public var made: Shot? { clip.made(look).map { picture in Shot(picture: picture, pace: pace) } }
 
         func shows(_ other: Self) -> Bool { clip === other.clip && look == other.look }
 
-        package func shot() async throws(RenderingError) -> Shot { Shot(picture: try await clip.look(look, backward: isBackward), pace: pace) }
+        public func shot() async throws(RenderingError) -> Shot { Shot(picture: try await clip.look(look, backward: isBackward), pace: pace) }
     }
 
     private struct Place {
@@ -99,7 +101,7 @@ extension ClipEdit {
     public func timeline(framesPerSecond: Double? = nil) -> ImageTimeline {
         switch framesPerSecond {
         case let rate?: .range(.zero..<length, framesPerSecond: rate)
-        case nil: .frames(at: zip(cuts, spans).flatMap { cut, span in cut.changes.map { time in span.lowerBound + time } }, until: length)
+        case nil: .frames(at: zip(cuts, spans).flatMap { cut, span in cut.changes(in: span) }, until: length)
         }
     }
 
@@ -121,7 +123,7 @@ extension ClipEdit {
         }
     }
 
-    package func source(on channel: Channel, at time: Duration, shares: Float? = nil) throws(RenderingError) -> Source? {
+    public func source(on channel: Channel, at time: Duration, shares: Float? = nil) throws(RenderingError) -> Source? {
         let place = try place(at: time)
         return cuts[place.cut].source(on: channel, after: place.offset, isEnd: place.isEnd, shares: shares)
     }
@@ -186,41 +188,43 @@ extension ClipCut {
         }
     }
 
-    fileprivate var changes: [Duration] {
-        let (timeline, played) = (clip.timeline, played)
+    fileprivate func changes(in span: Range<Duration>) -> [Duration] {
+        let (timeline, played) = (clip.timeline, span.upperBound - span.lowerBound)
         switch speed.unit {
         case let unit? where played > .zero:
             let (first, last) = unit > 0 ? (begin, begin + played) : (begin - played, begin)
-            let lower = (0..<timeline.count).partitioningIndex { index in timeline.time(of: index) > first }
-            let upper = (lower..<timeline.count).partitioningIndex { index in timeline.time(of: index) >= last }
-            let inner = (lower..<upper).map { index in (timeline.time(of: index) - begin) * unit }
-            return [.zero] + (unit > 0 ? inner : inner.reversed())
-        default: return ImageTimeline.range(.zero..<played, framesPerSecond: timeline.framesPerSecond).times
+            let lower = timeline.boundary(at: first, including: false)
+            let upper = timeline.boundary(at: last, including: true)
+            return (0...(upper - lower)).map { offset in
+                let index = unit > 0 ? lower + offset - 1 : upper - offset
+                return offset == 0 ? span.lowerBound : span.lowerBound + (timeline.time(of: index) - begin) * unit
+            }
+        default: return ImageTimeline.range(span, framesPerSecond: timeline.framesPerSecond).times
         }
     }
 
     fileprivate func source(on channel: ClipEdit.Channel, after time: Duration, isEnd: Bool, shares: Float?) -> ClipEdit.Source? {
         let (seconds, timeline) = (time / .seconds(1), clip.timeline)
-        let place = speed.unit.map { unit in begin + time * unit } ?? begin + .seconds(speed.covered(in: seconds))
-        let pace = speed.at(seconds)
-        let shown = timeline.index(at: place, strictly: isEnd ? pace > 0 : pace < 0)
+        let (place, pace) = speed.unit.map { unit in (begin + time * unit, Double(unit)) } ?? speed.position(after: seconds, from: begin)
+        var held: Int { timeline.index(at: place, strictly: isEnd ? pace > 0 : pace < 0) }
         func source(_ index: Int, _ step: ClipDecoder.Step = .still, pace own: Double = 1) -> ClipEdit.Source {
             ClipEdit.Source(clip: clip, look: .init(index: index, channel: channel, step: step), isBackward: pace < 0, pace: own)
         }
         switch (channel.reading, between) {
         case (.motion, _):
+            let shown = held
             let other = pace > 0 ? shown - 1 : shown + 1
             let reach = speed.reach(in: seconds)
             let isShown =
                 pace > 0
                 ? other >= 0 && begin + .seconds(reach.lowerBound) < timeline.time(of: shown) : pace < 0 && other < timeline.count && begin + .seconds(reach.upperBound) > timeline.time(of: other)
             return isShown ? source(shown, .flowing(from: other, flow), pace: pace / ((timeline.time(of: shown) - timeline.time(of: other)) / .seconds(1))) : nil
-        case (_, .held): return source(shown)
+        case (_, .held): return source(held)
         case (_, .mixed), (_, .moved):
             let lower = timeline.index(at: place)
             let apart = lower + 1 < timeline.count ? (timeline.time(of: lower + 1) - timeline.time(of: lower)) / .seconds(1) : .infinity
             let exact = Float(min(max((place - timeline.time(of: lower)) / .seconds(1) / apart, 0), 1))
-            let share = shares.map { shares in (exact * shares).rounded() / shares } ?? exact
+            let share = shares.map { shares in shares.isFinite && shares >= 1 ? (exact * shares).rounded() / shares : exact } ?? exact
             return share <= 0 ? source(lower) : share >= 1 ? source(lower + 1) : source(lower, .between(share, between == .moved ? flow : nil))
         }
     }
@@ -291,12 +295,22 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
         runsBackward = legs.first { leg in leg.speed != 0 }.map { leg in leg.speed < 0 } ?? false
     }
 
-    func at(_ seconds: Double) -> Double { leg(at: seconds).pace(at: seconds) }
     func covered(in seconds: Double) -> Double { leg(at: seconds).covered(in: seconds) }
 
-    func reach(in seconds: Double) -> ClosedRange<Double> {
-        let ends = pieces(in: 0..<max(seconds, 0)).lazy.map { leg, span in leg.covered(in: span.upperBound) }.minAndMax()
-        return min(0, ends?.min ?? 0)...max(0, ends?.max ?? 0)
+    fileprivate func position(after seconds: Double, from start: Duration) -> (Duration, Double) {
+        let leg = leg(at: seconds)
+        return (start + .seconds(leg.covered(in: seconds)), leg.pace(at: seconds))
+    }
+
+    fileprivate func reach(in seconds: Double) -> ClosedRange<Double> {
+        let elapsed = max(seconds, 0)
+        let ends = legs.count > 2 ? pieces(in: 0..<elapsed).lazy.map { leg, span in leg.covered(in: span.upperBound) }.minAndMax() : nil
+        switch ends {
+        case (let low, let high)?: return min(0, low)...max(0, high)
+        case nil:
+            let end = covered(in: elapsed)
+            return min(0, end)...max(0, end)
+        }
     }
 
     func seconds(from place: Double, to end: Double) -> Double {

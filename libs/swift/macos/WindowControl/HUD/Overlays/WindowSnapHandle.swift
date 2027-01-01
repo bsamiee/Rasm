@@ -1,6 +1,5 @@
 public import AppKit
 internal import Color
-internal import Concurrency
 public import Desktop
 public import Interface
 internal import MemberwiseInit
@@ -20,13 +19,12 @@ public final class WindowSnapHandle: NSView {
         let initialOrigin: CGPoint
         let dragOrigin: CGPoint
         var sample: Drag.Sample?
-        private var sourceID: Display.ID?
-        private var source: Display.Configuration?
+        private var source: Display?
         private var changes: Task<Void, Never>?
         private var observation: Display.Observation?
         private var screens: NotificationCenter.ObservationToken?
-        private var destination: Display.ID?
-        private var snap: EdgeSnap?
+        private var destination: Display?
+        var snap: EdgeSnap?
         private(set) var displays: [Display] = []
 
         init(window: NSWindow, initialOrigin: CGPoint, dragOrigin: CGPoint, minimumDistance: CGFloat) {
@@ -35,39 +33,44 @@ public final class WindowSnapHandle: NSView {
         }
 
         func observe(_ changed: @escaping @MainActor () -> Void) {
-            screens = NotificationCenter.default.addObserver(of: NSApplication.self, for: .didChangeScreenParameters) { _ in changed() }
-            changes = (try? Desktop.Display.reconfigurations()).map { stream in Task { await stream.forEach { _ in changed() } } }
-            sourceID = window?.screen?.displayID
+            do throws(DesktopError) {
+                let stream = try Desktop.Display.reconfigurations()
+                changes = Task {
+                    var events = stream.makeAsyncIterator()
+                    while await events.next(isolation: #isolation) != nil, !Task.isCancelled { changed() }
+                }
+            } catch { screens = NotificationCenter.default.addObserver(of: NSApplication.self, for: .didChangeScreenParameters) { _ in changed() } }
+            refresh()
+            source = (window?.screen?.displayID).flatMap { id in displays[id: id] }
         }
 
         func retire() {
             screens = nil
             changes.take()?.cancel()
-            session.cancel(reason: .cancelled)
+            session.cancel()
         }
 
         func refresh() {
-            let observed = changes == nil ? nil : Desktop.Display.observedScreens()
-            observation = observed?.observation
-            displays = (changes == nil ? Desktop.Display.screens() : observed?.displays ?? []).filter(\.isUsable)
-            source = source ?? sourceID.flatMap { id in displays[id: id]?.configuration }
-            reset()
+            switch screens {
+            case .some: displays = Desktop.Display.screens().filter(\.isUsable)
+            case nil:
+                let reading = Desktop.Display.observedScreens()
+                observation = reading?.observation
+                displays = reading?.displays.filter(\.isUsable) ?? []
+            }
         }
 
-        func reset() {
-            destination = nil
-            snap = nil
+        var isCurrent: Bool {
+            func holds(_ display: Display) -> Bool {
+                displays[id: display.id]?.uuid == display.uuid && (display.configuration.hasAttachment ? display.configuration.isCurrentAttachment : screens != nil)
+            }
+            return source.map(holds) == true && destination.map(holds) != false && (screens != nil || observation?.isCurrent == true)
         }
 
-        func resolve(_ sample: Drag.Sample, policy: EdgeSnap.Policy, releasing: Bool = false) -> (EdgeSnap, CGRect)? {
-            let isObserved = changes != nil
-            let resampling = releasing && !isObserved
-            let candidates = resampling ? Desktop.Display.screens().filter(\.isUsable) : displays
-            let isHeld = !isObserved || observation?.isCurrent == true && source?.isCurrentAttachment == true
-            let selected = isHeld ? candidates.display(at: sample.location, leaving: resampling ? nil : destination, moving: sample.velocity) : nil
-            let previous = !resampling && selected?.id == destination ? snap : nil
-            displays = candidates
-            destination = selected?.id ?? destination
+        func resolve(_ sample: Drag.Sample, policy: EdgeSnap.Policy) -> (EdgeSnap, CGRect)? {
+            let selected = displays.display(at: sample.location, leaving: destination?.id, moving: sample.velocity)
+            let previous = selected == destination ? snap : nil
+            destination = selected ?? destination
             snap = selected.flatMap { display in EdgeSnap(at: sample.location, on: display, among: displays, velocity: sample.velocity, previous: previous, policy: policy) }
             return snap.flatMap { snap in selected?.placement(of: snap.frame).map { (snap, $0.appKit) } }
         }
@@ -77,17 +80,23 @@ public final class WindowSnapHandle: NSView {
 
     public var policy: EdgeSnap.Policy {
         didSet {
-            let active = oldValue == policy ? nil : move
-            active?.reset()
-            showPreview(for: active)
+            switch move {
+            case let active? where policy != oldValue:
+                active.snap = nil
+                showPreview(for: active)
+            default: break
+            }
         }
     }
 
     public var preview: any SnapPreview {
         didSet {
-            let active = oldValue === preview ? nil : move
-            (active == nil ? nil : oldValue)?.dismiss(animated: false)
-            showPreview(for: active)
+            switch move {
+            case let active? where preview !== oldValue:
+                oldValue.dismiss(animated: false)
+                showPreview(for: active)
+            default: break
+            }
         }
     }
 
@@ -96,6 +105,8 @@ public final class WindowSnapHandle: NSView {
     public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
     private var move: Move?
+    private weak var releasing: Move?
+    fileprivate var defaultPreview: (any SnapPreview)?
 
     public init(
         policy: EdgeSnap.Policy = EdgeSnap.Policy(), minimumDragDistance: CGFloat = defaultMinimumDragDistance, preview: any SnapPreview = PlainSnapPreview(),
@@ -120,21 +131,24 @@ public final class WindowSnapHandle: NSView {
     public override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        cancel(newWindow != nil && newWindow === move?.window ? nil : move)
+        switch move ?? releasing {
+        case let active? where newWindow == nil || newWindow !== active.window: cancelActiveDrag()
+        default: break
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 
     public override func mouseDown(with event: NSEvent) {
         cancelActiveDrag()
-        let moving = unsafe window.flatMap { opening -> Move? in
+        let moving = unsafe window.map { opening in
             let origin = opening.frame.origin
-            let dragOrigin = previewOrigin?() ?? origin
-            return move == nil && (unsafe window) === opening ? Move(window: opening, initialOrigin: origin, dragOrigin: dragOrigin, minimumDistance: minimumDragDistance) : nil
+            return Move(window: opening, initialOrigin: origin, dragOrigin: previewOrigin?() ?? origin, minimumDistance: minimumDragDistance)
         }
-        move = moving ?? move
         switch moving {
-        case let moving? where capture(moving, with: event): ()
-        case .some, nil: super.mouseDown(with: event)
+        case let moving? where move == nil && moving.window != nil && moving.window === (unsafe window):
+            move = moving
+            capture(moving, with: event)
+        default: super.mouseDown(with: event)
         }
     }
 
@@ -147,68 +161,78 @@ public final class WindowSnapHandle: NSView {
         super.mouseCancelled(with: event)
     }
 
-    private func capture(_ moving: Move, with event: NSEvent) -> Bool {
-        let current = { [weak self, weak moving] in moving.flatMap { moving in self?.move === moving ? moving : nil } }
-        moving.observe { [weak self] in
-            let active = current()
-            active?.refresh()
-            self?.showPreview(for: active)
+    private func capture(_ moving: Move, with event: NSEvent) {
+        moving.observe { [weak self, weak moving] in
+            moving?.refresh()
+            self?.showPreview(for: moving)
         }
-        moving.refresh()
-        let isCaptured = moving.session.begin(with: event, in: self, coordinateMode: .screenQuartz) { [weak self] transition, reason in self?.handle(transition, in: current(), reason: reason) }
-        cancel(isCaptured ? nil : moving)
-        return isCaptured
+        let captured = moving.session.begin(with: event, in: self, coordinateMode: .screenQuartz) { [weak self, weak moving] transition, reason in
+            switch moving {
+            case let active? where active === self?.move: self?.handle(transition, in: active, reason: reason)
+            default: break
+            }
+        }
+        switch move {
+        case let active? where active === moving && !captured:
+            cancelActiveDrag()
+            super.mouseDown(with: event)
+        default: break
+        }
     }
 
     // --- [SNAPPING]
 
-    public func cancelActiveDrag() { cancel(move) }
-
-    private func cancel(_ active: Move?) {
-        switch active {
-        case let active? where active === move:
-            move = nil
+    public func cancelActiveDrag() {
+        releasing = nil
+        switch move.take() {
+        case let active?:
             active.retire()
             preview.dismiss(animated: false)
-        case .some, nil: ()
+        case nil: break
         }
     }
 
-    private func handle(_ transition: Drag.Transition, in active: Move?, reason: Drag.Session.ReleaseReason?) {
-        switch (active, transition.phase, transition.sample, active?.window) {
-        case (let active?, .active, let sample?, let window?):
+    private func handle(_ transition: Drag.Transition, in active: Move, reason: Drag.Session.ReleaseReason?) {
+        switch (transition.phase, transition.sample, active.window) {
+        case (.active, let sample?, let window?) where active.isCurrent:
             active.sample = sample
             window.setFrameOrigin(active.dragOrigin.moved(byQuartz: sample.translation).pixelAligned(scale: window.backingScaleFactor))
             showPreview(for: active)
-        case (_, .active, _, _): cancel(active)
-        case (let active?, .ended, let sample, _): finish(active, at: sample, reason: reason)
-        case (let active?, .cancelled, _, _): finish(active, at: nil, reason: reason)
-        default: ()
+        case (.ended, let sample?, _): finish(active, at: sample)
+        case (.cancelled, _, _) where reason == .escapeKey: finish(active, at: nil)
+        case (.active, _, _), (.cancelled, _, _), (.ended, nil, _): cancelActiveDrag()
+        case (.idle, _, _), (.pending, _, _): break
         }
     }
 
-    private func finish(_ completed: Move, at sample: Drag.Sample?, reason: Drag.Session.ReleaseReason?) {
+    private func finish(_ completed: Move, at sample: Drag.Sample?) {
         move = nil
-        let target = sample.flatMap { sample in completed.resolve(sample, policy: policy, releasing: true) }
-        completed.retire()
-        let accept = acceptSnap
+        releasing = completed
+        defer { completed.retire() }
         preview.dismiss(animated: false)
-        let destination = move == nil && completed.window === (unsafe window) ? completed.window : nil
-        let origin = completed.dragOrigin.moved(byQuartz: sample?.translation ?? .zero)
-        switch (reason, destination, target) {
-        case (.escapeKey, let window?, _): window.setFrameOrigin(completed.initialOrigin)
-        case (.ended, let window?, let (snap, frame)?): (accept ?? { frame, _ in window.setFrame(frame, display: true, animate: false) })(frame, snap)
-        case (.ended, let window?, nil): window.setFrameOrigin(origin.pixelAligned(scale: window.backingScaleFactor))
-        default: ()
+        completed.refresh()
+        switch completed.window {
+        case let window? where releasing === completed && window === (unsafe self.window) && completed.isCurrent:
+            let target = sample.flatMap { completed.resolve($0, policy: policy) }
+            switch (sample, target) {
+            case (nil, _): window.setFrameOrigin(completed.initialOrigin)
+            case (_, let (snap, frame)?) where completed.isCurrent: (acceptSnap ?? { frame, _ in window.setFrame(frame, display: true, animate: false) })(frame, snap)
+            case (let sample?, nil) where completed.isCurrent: window.setFrameOrigin(completed.dragOrigin.moved(byQuartz: sample.translation).pixelAligned(scale: window.backingScaleFactor))
+            default: break
+            }
+        default: break
         }
     }
 
     private func showPreview(for active: Move?) {
-        let sample = move === active ? active?.sample : nil
-        switch (active, sample, active?.window, sample.flatMap { sample in active?.resolve(sample, policy: policy) }) {
-        case (let active?, let sample?, let window?, let (snap, frame)?): preview.show(snap, at: frame, for: window, cursor: sample.location, displays: active.displays)
-        case (_, _?, _?, nil): preview.dismiss(animated: false)
-        default: ()
+        switch (active, active?.sample, active?.window) {
+        case (let active?, let sample?, let window?) where move === active && active.isCurrent:
+            switch active.resolve(sample, policy: policy) {
+            case (let snap, let frame)? where active.isCurrent: preview.show(snap, at: frame, for: window, cursor: sample.location, displays: active.displays)
+            default: preview.dismiss(animated: false)
+            }
+        case (let active?, _, _) where move === active && !active.isCurrent: cancelActiveDrag()
+        default: break
         }
     }
 }
@@ -221,13 +245,16 @@ public final class WindowSnapHandle: NSView {
     public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
 
     public func makeNSView(context _: Context) -> WindowSnapHandle {
-        WindowSnapHandle(policy: policy, minimumDragDistance: minimumDragDistance, preview: preview ?? PlainSnapPreview(), previewOrigin: previewOrigin, acceptSnap: acceptSnap)
+        let view = WindowSnapHandle(policy: policy, minimumDragDistance: minimumDragDistance, previewOrigin: previewOrigin, acceptSnap: acceptSnap)
+        view.defaultPreview = view.preview
+        view.preview = preview ?? view.preview
+        return view
     }
 
     public func updateNSView(_ view: WindowSnapHandle, context _: Context) {
         (view.minimumDragDistance, view.previewOrigin, view.acceptSnap) = (minimumDragDistance, previewOrigin, acceptSnap)
         view.policy = policy
-        view.preview = preview ?? (view.preview as? PlainSnapPreview) ?? PlainSnapPreview()
+        view.preview = preview ?? view.defaultPreview ?? view.preview
     }
 
     public static func dismantleNSView(_ view: WindowSnapHandle, coordinator _: ()) { view.cancelActiveDrag() }

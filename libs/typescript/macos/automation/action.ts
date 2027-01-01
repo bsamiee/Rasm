@@ -128,7 +128,7 @@ class Action extends Schema.Opaque<Action>()(
     Schema.Struct({
         instance: Instance.fields.instance,
         steps: Schema.NonEmptyArray(Step),
-        record: Schema.optionalKey(Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit', 'movie']) })),
+        record: Schema.optionalKey(Schema.Struct({ ...Struct.omit(Capture.fields, ['mode']), ...Struct.omit(Capture.fields.mode.cases.recording.fields, ['_tag', 'duration']) })),
         observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
         through: from,
         batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),

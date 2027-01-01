@@ -5,12 +5,17 @@ public final class Worker<Element: Sendable>: Sendable {
     private let task: Task<Void, Never>
 
     public init(
-        name: String? = nil, priority: TaskPriority? = nil, bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, isolation: isolated (any Actor)? = #isolation,
-        _ work: @escaping (Element) async -> Void
+        name: String? = nil, executorPreference: (any TaskExecutor)? = nil, priority: TaskPriority? = nil, bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
+        isolation: isolated (any Actor)? = #isolation, _ work: @escaping (Element) async -> Void
     ) {
         let (elements, queue) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         self.queue = queue
-        task = Task(name: name, priority: priority) { await elements.prefix { _ in !Task.isCancelled }.forEach(isolation: isolation, work) }
+        task = Task(name: name, priority: priority) {
+            await withTaskExecutorPreference(executorPreference, isolation: isolation) {
+                var jobs = elements.makeAsyncIterator()
+                while let job = await jobs.next(isolation: isolation) { await (Task.isCancelled ? nil : work)?(job) }
+            }
+        }
     }
 
     deinit { cancel() }

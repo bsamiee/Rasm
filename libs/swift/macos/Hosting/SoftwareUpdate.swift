@@ -32,9 +32,7 @@ public struct SoftwareUpdate: Service {
 
         var open: @MainActor (URL) async throws(any Error) -> ProcessInstance = { installed in
             let installation = try await Installation.read(at: installed)
-            let opened = try await installation.open(stateRestoration: .system) { $0.activates = false }
-            try opened.requireLive()
-            return opened.process
+            return try await installation.open(stateRestoration: .system) { $0.activates = false }.process
         }
     }
 
@@ -71,10 +69,12 @@ public struct SoftwareUpdate: Service {
         func reopenIfReplaced(_ installed: URL) async -> Bool {
             var isWatching: Bool { !Task.isCancelled && !Task.isShuttingDownGracefully }
             do {
-                let current = try application.current()
-                let isReplaced = try await !application.runsInstalledCode(current)
-                let opened = try await isReplaced && isWatching ? application.open(installed) : nil
-                return isWatching && opened.map { process in process != current } == true
+                switch try isWatching ? application.current() : nil {
+                case let current? where try await !application.runsInstalledCode(current) && isWatching:
+                    let replacement = try await application.open(installed)
+                    return isWatching && replacement != current
+                default: return false
+                }
             } catch {
                 logger.log(level: isWatching ? .error : .debug, "Replaced bundle could not be reopened", error: error)
                 return false
@@ -148,27 +148,36 @@ public struct SoftwareUpdate: Service {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))
         let delegate = Delegate(bundle: bundle.bundleURL, logger: logger, configuration: configuration, application: Application())
         let driver = userDriver(bundle, delegate)
+        let presentation = driver as? Presentation
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: .main, userDriver: driver, delegate: delegate)
         defer {
+            presentation?.attach(to: nil)
             driver.dismissUpdateInstallation()
             delegate.finishSession()
             extendLifetime(updater)
         }
         configure(updater)
         let eligible = configuration.startsWithoutFeed || updater.feedURL != nil ? updater : nil
-        let replacements = eligible != nil && configuration.reopenReplacedBundleInBackground ? delegate.replacements.stream : nil
         do throws(HostingError) {
             try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() }
+            presentation?.attach(to: eligible)
+            let replacements = eligible != nil && configuration.reopenReplacedBundleInBackground ? delegate.replacements.stream : nil
             await cancelWhenGracefulShutdown { _ = await replacements?.first { @Sendable installed in await delegate.reopenIfReplaced(installed) } }
-        } catch { logger.error("Software update service could not start", error: error) }
+        } catch {
+            presentation?.failedToStart(error)
+            logger.error("Software update service could not start", error: error)
+        }
         delegate.replacements.continuation.finish()
         try await HostingError.catching { try await gracefulShutdown() }
     }
 
     static func failure(_ error: any Error) -> (any Error)? {
-        let answers: [SUError] = [.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
         let ended = error as NSError
-        return ended.domain == SUSparkleErrorDomain && answers.contains { answer in Int(answer.rawValue) == ended.code } ? nil : error
+        let code = ended.domain == SUSparkleErrorDomain ? SUError.RawValue(exactly: ended.code) : nil
+        return switch code.flatMap(SUError.init(rawValue:)) {
+        case .noUpdateError, .installationCanceledError, .installationAuthorizeLaterError: nil
+        default: error
+        }
     }
 }
 
@@ -181,6 +190,15 @@ extension SPUUpdater {
 
     public var automation: Automation {
         get { automaticallyChecksForUpdates ? (automaticallyDownloadsUpdates ? .download : .check) : .off }
-        set { (automaticallyChecksForUpdates, automaticallyDownloadsUpdates) = (newValue != .off, newValue == .download) }
+        set {
+            switch newValue {
+            case .off:
+                automaticallyDownloadsUpdates = false
+                automaticallyChecksForUpdates = false
+            case .check, .download:
+                automaticallyChecksForUpdates = true
+                automaticallyDownloadsUpdates = newValue == .download
+            }
+        }
     }
 }

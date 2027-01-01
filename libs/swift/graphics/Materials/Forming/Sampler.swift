@@ -33,10 +33,8 @@ internal import ShadingLayout
         pace: scheduling_pace = scheduling_pace.shared
     ) throws(RenderingError) {
         library = program.library
-        defer { extendLifetime(domain) }
-        unsafe handle = try program.lending(as: instance, in: environment) { [runtime = program.library.runtime] arena, given, surroundings throws(RenderingError) in
-            let grid = try unsafe arena.value(domain.record(in: program.library, arena: arena))
-            return try unsafe runtime.made { sampler, error in unsafe runtime.sampler_create(program.handle, given, grid, surroundings, bytes, pace, sampler, error) }
+        unsafe handle = try program.forming(over: domain, as: instance, in: environment) { given, grid, surroundings, sampler, error in
+            unsafe program.library.runtime.sampler_create(program.handle, given, grid, surroundings, bytes, pace, sampler, error)
         }
     }
 
@@ -45,12 +43,21 @@ internal import ShadingLayout
         extendLifetime(library)
     }
 
+    public var stages: [material_sampled_stage] { get async throws(RenderingError) { try await turns.withLock { () throws(RenderingError) in sampledStages() } } }
+
+    private func sampledStages() -> [material_sampled_stage] {
+        defer { extendLifetime(self) }
+        var stages: UnsafePointer<material_sampled_stage>?
+        let count = unsafe library.runtime.sampler_stages_read(handle, &stages)
+        return unsafe Array(UnsafeBufferPointer(start: stages, count: count))
+    }
+
     @concurrent public func edit(to program: MaterialProgram, as instance: MaterialBake.Instance? = nil, in environment: MaterialProgram.Environment? = nil) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
             defer { extendLifetime(self) }
             try program.lending(as: instance, in: environment) { _, given, surroundings throws(RenderingError) in
-                try unsafe library.runtime.settled { error in unsafe library.runtime.sampler_edit(handle, program.handle, given, surroundings, error) }
+                try unsafe library.settled { error in unsafe library.runtime.sampler_edit(handle, program.handle, given, surroundings, error) }
             }
         }
     }
@@ -62,14 +69,13 @@ internal import ShadingLayout
         try await turns.reporting(progress) { report async throws(RenderingError) in
             let arena = RecordArena()
             defer { extendLifetime((self, points, planes, rows, arena)) }
-            let (seen, outputs, texels) = try unsafe (arena.value(points.record(in: library, arena: arena)), arena.lowered(planes, in: library), rows.map(library.resident))
+            var seen = try unsafe points.record(in: library, arena: arena)
+            let (outputs, texels) = try unsafe (arena.lowered(planes, in: library), rows.map(library.resident))
             let (measure, mean) = unsafe (arena.list(measuring ? material_measure() : nil), arena.list(averaging ? material_texel() : nil))
-            try await library.runtime.advance(reporting: report) { parts, cancelled, share, error in
-                unsafe library.runtime.sampler_write(handle, seen, outputs.first, outputs.count, texels, rows == nil ? 0 : rowMask, parts, cancelled, share, measure, mean, error)
+            try await library.advance(reporting: report) { parts, cancelled, share, error in
+                unsafe library.runtime.sampler_write(handle, &seen, outputs.first, outputs.count, texels, rows == nil ? 0 : rowMask, parts, cancelled, share, measure, mean, error)
             }
-            var stages: UnsafePointer<material_sampled_stage>?
-            let count = unsafe library.runtime.sampler_stages_read(handle, &stages)
-            return unsafe (measure?.pointee, mean?.pointee, Array(UnsafeBufferPointer(start: stages, count: count)))
+            return unsafe (measure?.pointee, mean?.pointee, sampledStages())
         }
     }
 }

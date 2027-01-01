@@ -51,7 +51,7 @@ struct ClaimedInstallation: Encodable, Sendable {
             }
     }
 
-    var isComplete: Bool { metadata.scriptable.failure == nil && metadata.quarantine.failure == nil }
+    private var isComplete: Bool { metadata.scriptable.failure == nil && metadata.quarantine.failure == nil }
 
     func encode(to encoder: any Encoder) throws(any Error) {
         try metadata.encode(to: encoder)
@@ -71,7 +71,7 @@ struct ClaimedInstallation: Encodable, Sendable {
         try ApplicationError.checkCancellation()
         let installations = reads.compactMap(\.success)
         let preferred = defaultURL.flatMap { url in installations.contains { $0.metadata.installation.url == url } ? url : nil }
-        let reusable = installations.filter(\.isComplete).keyed(by: \.metadata.installation.url) { _, first, _ in first }
+        let reusable = installations.lazy.filter(\.isComplete).keyed(by: \.metadata.installation.url) { _, first, _ in first }
         let failures = listing.unreadable.map(\.failure) + reads.compactMap(\.failure)
         return ClaimedListing(installations: installations, unreadable: failures, preferred: preferred, reusable: reusable)
     }
@@ -105,7 +105,7 @@ enum AutomationRequest: Decodable, Sendable {
 
     @TaggedDecodable enum CaptureMode: Sendable {
         case still(annotations: [Capture.Annotation], text: Bool?, names: Bool?, annotationStyle: Capture.AnnotationStyle?, labelPolicy: GeneratedLabel.Policy?)
-        case recording(keyFrameLimit: PositiveInteger, duration: AutomationRequest.Milliseconds, movie: URL?)
+        case recording(keyFrameLimit: PositiveInteger, duration: AutomationRequest.Milliseconds, movie: URL?, showsCursor: Bool?, showMouseClicks: Bool?)
     }
 
     case subscribe
@@ -202,14 +202,15 @@ extension AutomationRequest {
             return try await respond(process) { session async throws(AutomationError) -> any Encodable & Sendable in
                 switch mode {
                 case .still(let annotations, let text, let names, let annotationStyle, let labelPolicy):
-                    try await CaptureResult(
+                    return try await CaptureResult(
                         session.capture(
                             source, longestSide: longestSide, annotations: annotations, annotationStyle: annotationStyle ?? .standard, recognizeText: text ?? false, nameControls: names ?? false,
                             labelPolicy: labelPolicy ?? .standard))
-                case .recording(let keyFrameLimit, let duration, let movie):
-                    try await CaptureResult(
-                        session.record(.init(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
-                            (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
+                case .recording(let keyFrameLimit, let duration, let movie, let showsCursor, let showMouseClicks):
+                    let options = Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie, showsCursor: showsCursor, showMouseClicks: showMouseClicks)
+                    return try await CaptureResult(
+                        session.record(options) { (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
+                            try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
                         })
                 }
             }
@@ -225,11 +226,19 @@ extension AutomationRequest {
         matching: @escaping @Sendable (String?) -> Bool, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
     ) async -> JSONRPC::Server.Response {
         let claimed: @Sendable (NSRunningApplication) -> Bool = { application in matching(application.bundleIdentifier) }
-        let found = await Installation.search(in: .directories(FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask))).map { listing in
-            listing.filter { installation in matching(installation.identifier) }
-        }.removeDuplicates()
-        let summarized = found.reductions(ClaimedListing?.none) { previous, listing in try? await ClaimedInstallation.summaries(listing, reusing: previous?.reusable ?? [:]) }
-        let listings = summarized.prefix { listing in listing != nil }.compactMap { listing in listing.map { [ServerEvent.installations($0)] } }
+        let directories = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)
+        let found = await Installation.search(in: .directories(directories), configuration: .init(includesRepeatedListings: true))
+        let listings = found.reductions((complete: Installation.Listing?.none, reusable: [URL: ClaimedInstallation](), event: ServerEvent?.none)) { previous, catalog in
+            let listing = catalog.filter { installation in matching(installation.identifier) }
+            do throws(ApplicationError) {
+                let update = previous.complete == listing ? nil : try await ClaimedInstallation.summaries(listing, reusing: previous.reusable)
+                let reusable = update?.reusable ?? previous.reusable
+                return (reusable.count == listing.installations.count ? listing : nil, reusable, update.map(ServerEvent.installations))
+            } catch .cancelled { return (nil, previous.reusable, nil) } catch {
+                Logger(label: String(reflecting: ClaimedInstallation.self)).error("installation inventory failed", error: error)
+                return (nil, previous.reusable, nil)
+            }
+        }.compactMap { state in state.event.map { [$0] } }
         let ports: [ProcessInstance: (at: Timing.Instant, status: InstanceState.Activity.Status, read: Result<[in_port_t], Errno>)] = [:]
         let subscription = sessions.subscribe(to: claimed)
         let instances = subscription.states.reductions((ports: ports, pushed: [ServerEvent]())) { previous, states in

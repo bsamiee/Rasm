@@ -60,7 +60,8 @@ extension imaging_motion_blur {
 
     public func plan(of scene: any MTLTexture, turning poses: [packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture) -> Pass.Plan
     {
-        let read = measures.merging([.scene: scene]) { _, light in light }
+        var read = measures
+        read[.scene] = scene
         return plan(turning: poses, reading: read.resources, writing: [.picture: .texture(picture)])
     }
 
@@ -70,8 +71,11 @@ extension imaging_motion_blur {
     ) -> Pass.Plan {
         var record = self
         record.poses = UInt32(clamping: poses.count)
-        return unsafe Pass.Plan(imaging_motion_blur_plan, size: size, reading: reading, writing: writing, making: making, library: .imaging) { [record] arena in
-            unsafe imaging_motion_blur_scene(blur: record, poses: arena.buffer(poses), origin: origin, whole: whole)
+        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { [record] request, storage, bytes, refusal in
+            poses.withUnsafeBufferPointer { poses in
+                var scene = unsafe imaging_motion_blur_scene(blur: record, poses: poses.baseAddress, origin: origin, whole: whole)
+                return unsafe imaging_motion_blur_plan(&scene, request, storage, bytes, refusal)
+            }
         }
     }
 }

@@ -1,3 +1,5 @@
+internal import Encoding
+internal import Files
 internal import Foundation
 internal import MaterialsLayout
 internal import OrderedCollections
@@ -8,104 +10,9 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct UsdScene {
-    private static let kinds: [SurfaceGraph.Port: USDPrim.Attribute.ValueType] = [
-        .float: .float, .integer: .int32, .boolean: .bool, .color3: .color3f, .vector2: .float2, .vector3: .float3, .vector4: .float4, .normal3: .normal3f, .string: .string, .filename: .asset
-    ]
-
-    let stage: USDStage
-    let name: String
-
-    init(_ stem: String) {
-        name = stem.first.map { first in (first.isNumber ? "_" : "") + stem.identifier } ?? "Material"
-        stage = USDStage(displayName: stem)
-        (stage.upAxis, stage.metersPerUnit) = ("Y", 1)
-    }
-
-    func lay(_ preview: SurfaceGraph, beside network: SurfaceGraph, on vertices: ShapeVertices?) throws(any Error) {
-        let root = USDLayer.Path("/\(name)")
-        switch vertices {
-        case nil: stage.defaultPrim = try material(preview, beside: network, at: root)
-        case let vertices?:
-            let whole = stage.definePrim(at: root, type: "Xform")
-            try whole.setMetadata("kind", value: USDToken("component"))
-            let scope = stage.definePrim(at: root.appending(child: "Materials"), type: "Scope")
-            let worn = try material(preview, beside: network, at: scope.path.appending(child: USDToken(name)))
-            try surface(vertices, at: root.appending(child: "Surface"), wearing: worn)
-            stage.defaultPrim = whole
-        }
-    }
-
-    private func surface(_ vertices: ShapeVertices, at path: USDLayer.Path, wearing material: USDPrim) throws(any Error) {
-        let mesh = stage.definePrim(at: path, type: "Mesh")
-        func points(_ rows: [SIMD3<Float>]) -> USDArray<USDValue.Vec3f> { USDArray(rows.map(USDValue.Vec3f.init)) }
-        mesh.state("doubleSided", true, as: .bool, .uniform)
-        let (least, most) = vertices.bounds
-        mesh.state("extent", points([least, most]), as: .float3.array)
-        mesh.state("faceVertexCounts", USDArray([Int32](repeating: 3, count: vertices.triangles.count / 3)), as: .int32.array)
-        let indices = try vertices.triangles.map { vertex throws(RenderingError) in try Int32(whole: vertex, at: "faceVertexIndices") }
-        mesh.state("faceVertexIndices", USDArray(indices), as: .int32.array)
-        mesh.state("points", points(vertices.positions), as: .point3f.array)
-        try mesh.state("normals", points(vertices.normals), as: .normal3f.array).setMetadata("interpolation", value: USDToken("vertex"))
-        try mesh.state("primvars:st", USDArray(vertices.coordinates.map(USDValue.Vec2f.init)), as: .textureCoordinate2f.array).setMetadata("interpolation", value: USDToken("vertex"))
-        try mesh.state("primvars:tangents", USDArray(vertices.tangents.map(USDValue.Vec4f.init)), as: .float4.array).setMetadata("interpolation", value: USDToken("vertex"))
-        mesh.state("subdivisionScheme", USDToken("none"), as: .token, .uniform)
-        try mesh.applyAPISchema("MaterialBindingAPI")
-        mesh.makeRelationship(named: "material:binding", custom: false).targets = [material.path]
-    }
-
-    private func material(_ preview: SurfaceGraph, beside network: SurfaceGraph, at path: USDLayer.Path) throws(any Error) -> USDPrim {
-        let material = stage.definePrim(at: path, type: "Material")
-        network.statement.map { text in material.setCustomDataByKey("material", value: USDValue(text)) }
-        try material.applyAPISchema("MaterialXConfigAPI")
-        material.state("config:mtlx:version", "1.39", as: .string, .uniform)
-        try lay(preview, at: path, on: material, "outputs:")
-        try lay(network, at: stage.definePrim(at: path.appending(child: "OpenPBR"), type: "NodeGraph").path, on: material, "outputs:mtlx:")
-        return material
-    }
-
-    private func lay(_ graph: SurfaceGraph, at scope: USDLayer.Path, on material: USDPrim, _ outputs: String) throws(any Error) {
-        let shaders = graph.nodes.map { title, node in
-            let shader = stage.definePrim(at: scope.appending(child: USDToken(title)), type: "Shader")
-            shader.state("info:id", USDToken(node.definition), as: .token, .uniform)
-            return (shader: shader, node: node)
-        }
-        try shaders.forEach { shader, node in try node.inputs.forEach { name, value in try state(value, as: name, of: node, on: shader, in: scope) } }
-        [("surface", graph.surface), ("displacement", graph.displacement)].forEach { name, value in value?.link.map { link in _ = connect(material, "\(outputs)\(name)", to: link, in: scope) } }
-    }
-
-    @discardableResult private func connect(_ prim: USDPrim, _ name: String, to link: SurfaceGraph.Link, in scope: USDLayer.Path) -> USDPrim.Attribute {
-        let (output, kind) = (USDToken("outputs:\(link.outlet ?? "out")"), Self.kinds[link.type] ?? .token)
-        let source = scope.appending(child: USDToken(link.node))
-        stage.prim(at: source).makeAttribute(named: output, as: link.outlet == "rgb" ? .float3 : kind, custom: false)
-        let attribute = prim.makeAttribute(named: USDToken(name), as: kind, custom: false)
-        attribute.connections = [source.appending(property: output)]
-        return attribute
-    }
-
-    private func state(_ value: SurfaceGraph.Value, as name: String, of node: SurfaceGraph.Node, on shader: USDPrim, in scope: USDLayer.Path) throws(any Error) {
-        let port = "inputs:\(name)"
-        let isToken = node.category.hasPrefix("Usd") && name != "varname"
-        let attribute =
-            switch value {
-            case .number(let value), .length(let value): shader.state(port, value, as: .float)
-            case .integer(let value): try shader.state(port, Int32(whole: value, at: port), as: .int32)
-            case .flag(let value): shader.state(port, value, as: .bool)
-            case .color(let value): shader.state(port, USDValue.Vec3f(value), as: .color3f)
-            case .vector(let value): shader.state(port, USDValue.Vec3f(value), as: name == "normal" ? .normal3f : .float3)
-            case .pair(let value), .size(let value): shader.state(port, USDValue.Vec2f(value), as: .float2)
-            case .lanes(let value): shader.state(port, USDValue.Vec4f(value), as: .float4)
-            case .text(let value): isToken ? shader.state(port, USDToken(value), as: .token) : shader.state(port, value, as: .string)
-            case .file(let value, _): shader.state(port, USDLayer.AssetPath("./\(value)"), as: .asset)
-            case .link(let link): connect(shader, port, to: link, in: scope)
-            }
-        switch (value, name) {
-        case (.file(_, let space?), _): try attribute.setMetadata("colorSpace", value: USDToken(space))
-        case (.length, _) where node.type == .surface: attribute.setCustomDataByKey("unit", value: USDValue("centimeter"))
-        case (_, "emission_luminance"), (_, "emissiveColor"): attribute.setCustomDataByKey("candela_per_square_meter", value: USDValue(Double(1)))
-        case (_, _): ()
-        }
-    }
+private struct UsdSample: Sendable {
+    let preview: material_exchange
+    let openPbr: material_texel
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -116,22 +23,159 @@ extension MaterialBake {
     ) async throws(RenderingError) -> [URL] {
         let isTinted = found.mattering.contains { channel in channel.property == .specular }
         let isSplit = isTinted || found.range(.coat, lane: 3).upperBound > 0 || found.meets(.mixed, .base) || found.varies(.specular_ior)
-        let (shown, maps) = try await measured(ExchangePicture.usd(index: found.range(.specular_ior).upperBound, isSplit: isSplit), within: found, reporting: report?.part(0, of: 4))
+        let preview = ExchangePicture.usd(index: found.range(.specular_ior).upperBound, isSplit: isSplit)
+        let open = try OpenPbr<UsdSample>(found, isEmbedded: true) { sample, _ in sample.openPbr }
+        let lower: @Sendable (material_texel) -> UsdSample = { [library, split = open.isSplit] texel in
+            let daylight = library.daylight(texel.surface)
+            return UsdSample(preview: material_exchanged(texel, daylight), openPbr: material_open_pbr(texel, split, daylight))
+        }
+        let reads = preview.map { picture in { @Sendable (sample: UsdSample) in picture.pack(sample.preview) } }
+        let bounds = try await bounds(of: reads + open.reads, from: library.exchangedRows, within: found, reporting: report?.part(0, of: 2), lower)
+        let (shown, measured) = preview.measured(with: bounds)
         let stem = url.stem
-        let (network, pictures, lower) = try await openPbr(named: stem, from: found, isEmbedded: true, reporting: report?.part(1, of: 4))
-        let textures = maps.map { map in (file: map.file(of: stem), map: map) }
+        let textures = measured.map { map in (file: map.file(of: stem), map: map) }
+        let graph = SurfaceGraph(preview: shown, maps: textures, named: stem, found: found, over: domain)
+        let (network, maps) = try open.resolved(bounds.dropFirst(preview.count), named: stem, over: domain)
+        let pictures = textures.map { file, map in (file: file, read: { @Sendable (sample: UsdSample) in map.picture.pack(sample.preview) }) } + maps
         let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain, isOriented: true) }
         return try await delivered(to: url) { staging async throws(RenderingError) in
-            try await write(textures.map { file, map in (file, map.picture.pack) }, to: staging, from: library.exchangedRows, within: found, reporting: report?.part(2, of: 4), library.exchanged)
-            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: report?.part(3, of: 4), lower)
-            try RenderingError.bridging(as: RenderingError.unwritten) {
-                let scene = UsdScene(stem)
-                try scene.lay(SurfaceGraph(preview: shown, maps: textures, named: stem, found: found, over: domain), beside: network.inCentimeters, on: vertices)
-                let file = staging.appending(component: options == nil ? url.lastPathComponent : "\(stem).usdc")
-                try scene.stage.rootLayer.export(to: file)
-                try options.map { options in try USDStage.open(file).exportPackage(to: staging.appending(component: url.lastPathComponent), options: options) }
+            try await write(pictures, to: staging, from: library.exchangedRows, within: found, reporting: report?.part(1, of: 2), lower)
+            return try RenderingError.bridging(as: RenderingError.unwritten) {
+                let document = staging.appending(component: url.lastPathComponent)
+                let file = options == nil ? document : document.deletingPathExtension().appendingPathExtension(MaterialFormat.Container.usdc.rawValue)
+                let stage = try USDStage.open(file.localPath, options: [.createNew])
+                try stage.lay(graph, beside: network, on: vertices)
+                try stage.save()
+                switch options {
+                case nil: return pictures.map(\.file.name)
+                case let options?:
+                    try stage.exportPackage(to: document, options: options)
+                    return []
+                }
             }
-            return options == nil ? textures.map(\.file.name) + pictures.map(\.file.name) : []
+        }
+    }
+}
+
+extension USDStage {
+    fileprivate func lay(_ preview: SurfaceGraph, beside network: SurfaceGraph, on vertices: ShapeVertices?) throws(any Error) {
+        (upAxis, metersPerUnit) = ("Y", 1)
+        let stem = preview.name
+        let name = USDToken.isValidIdentifier(stem) ? stem : stem.first.map { first in (first.isNumber ? "_" : "") + stem.identifier } ?? "Material"
+        let root = USDLayer.Path.absoluteRoot.appending(child: USDToken(name))
+        switch vertices {
+        case nil: defaultPrim = try material(preview, beside: network, at: root)
+        case let vertices?:
+            let whole = definePrim(at: root, type: "Xform")
+            try whole.setMetadata("kind", value: USDToken("component"))
+            let scope = definePrim(at: root.appending(child: "Materials"), type: "Scope")
+            let worn = try material(preview, beside: network, at: scope.path.appending(child: USDToken(name)))
+            try surface(vertices, at: root.appending(child: "Surface"), wearing: worn)
+            defaultPrim = whole
+        }
+    }
+
+    private func surface(_ vertices: ShapeVertices, at path: USDLayer.Path, wearing material: USDPrim) throws(any Error) {
+        let mesh = definePrim(at: path, type: "Mesh")
+        func points(_ rows: [SIMD3<Float>]) -> USDArray<USDValue.Vec3f> { USDArray(rows.lazy.map(USDValue.Vec3f.init)) }
+        try mesh.state("doubleSided", true, .uniform)
+        let (least, most) = vertices.bounds
+        try mesh.state("extent", points([least, most]))
+        try mesh.state("faceVertexCounts", USDArray(repeatElement(Int32(3), count: vertices.triangles.count / 3)))
+        _ = try Int32(whole: vertices.positions.count - 1, at: "faceVertexIndices")
+        try mesh.state("faceVertexIndices", USDArray(vertices.triangles.lazy.map { vertex in Int32(vertex) }))
+        try mesh.state("points", points(vertices.positions), as: .point3f.array)
+        try mesh.state("normals", points(vertices.normals), as: .normal3f.array).setMetadata("interpolation", value: USDToken("vertex"))
+        try mesh.state("primvars:st", USDArray(vertices.coordinates.lazy.map(USDValue.Vec2f.init)), as: .textureCoordinate2f.array).setMetadata("interpolation", value: USDToken("vertex"))
+        try mesh.state("primvars:tangents", USDArray(vertices.tangents.lazy.map(USDValue.Vec4f.init))).setMetadata("interpolation", value: USDToken("vertex"))
+        try mesh.state("subdivisionScheme", USDToken("none"), .uniform)
+        try mesh.applyAPISchema("MaterialBindingAPI")
+        mesh.makeRelationship(named: "material:binding", custom: false).targets = [material.path]
+    }
+
+    private func material(_ preview: SurfaceGraph, beside network: SurfaceGraph, at path: USDLayer.Path) throws(any Error) -> USDPrim {
+        var material = definePrim(at: path, type: "Material")
+        material.displayName = preview.name
+        material.customData["material"] = network.statement.map { text in USDValue(text) }
+        try material.applyAPISchema("MaterialXConfigAPI")
+        try material.state("config:mtlx:version", SurfaceGraph.version, .uniform)
+        try material.lay(preview)
+        try definePrim(at: path.appending(child: "OpenPBR"), type: "NodeGraph").lay(network, exposing: material)
+        return material
+    }
+}
+
+extension USDPrim {
+    fileprivate func lay(_ graph: SurfaceGraph, exposing material: USDPrim? = nil) throws(any Error) {
+        try graph.nodes.forEach { title, node in
+            let shader = stage.definePrim(at: path.appending(child: USDToken(title)), type: "Shader")
+            try shader.state("info:id", USDToken(node.definition), .uniform)
+            try node.inputs.forEach { name, value in
+                let input = try shader.state("inputs:\(name)", value, in: path)
+                switch value.unit {
+                case .luminance?: input.setCustomDataByKey(USDToken(SurfaceGraph.Unit.luminance.rawValue), value: USDValue(Double(1)))
+                case let unit?: input.setCustomDataByKey("unit", value: USDValue(unit.rawValue))
+                case nil: ()
+                }
+            }
+        }
+        let outputs: OrderedDictionary<SurfaceGraph.Outlet, SurfaceGraph.Value?> = [.surface: graph.surface, .displacement: graph.displacement]
+        try outputs.compactMapValues(\.self).forEach { outlet, value in
+            let terminal = try state("outputs:\(outlet.rawValue)", value, in: path)
+            material?.makeAttribute(named: USDToken("outputs:mtlx:\(outlet.rawValue)"), as: terminal.typeName, custom: false).connections = [terminal.path]
+        }
+    }
+
+    private func state(_ name: String, _ value: SurfaceGraph.Value, in scope: USDLayer.Path) throws(any Error) -> USDPrim.Attribute {
+        let key = USDToken(name)
+        switch value {
+        case .number(let value, _): return try state(key, value)
+        case .integer(let value): return try state(key, Int32(whole: value, at: name))
+        case .flag(let value): return try state(key, value)
+        case .color(let value, _): return try state(key, USDValue.Vec3f(value), as: .color3f)
+        case .vector(let value): return try state(key, USDValue.Vec3f(value))
+        case .normal(let value): return try state(key, USDValue.Vec3f(value), as: .normal3f)
+        case .pair(let value), .size(let value): return try state(key, USDValue.Vec2f(value))
+        case .lanes(let value): return try state(key, USDValue.Vec4f(value))
+        case .text(let value): return try state(key, value)
+        case .token(let value): return try state(key, USDToken(value))
+        case .file(let file, let space):
+            let asset = try state(key, USDLayer.AssetPath("./\(file)"))
+            let spec = try RenderingError.require(stage.rootLayer.attribute(at: asset.path), or: .unwritten(nil))
+            spec.colorSpace = space.map { name in USDToken(name) }
+            return asset
+        case .link(let node, let type, let outlet, _):
+            let source = stage.prim(at: scope.appending(child: USDToken(node)))
+            let output = source.makeAttribute(named: USDToken("outputs:\(outlet.rawValue)"), as: outlet == .rgb ? .float3 : type.usd, custom: false)
+            let port = makeAttribute(named: key, as: type.usd, custom: false)
+            port.connections = [output.path]
+            return port
+        }
+    }
+
+    @discardableResult fileprivate func state<Value: USDPrim.Attribute.Value>(
+        _ name: USDToken, _ value: Value, _ variability: USDPrim.Property.Variability = .varying, as type: USDPrim.Attribute.ValueType = Value.valueType
+    ) throws(RenderingError) -> USDPrim.Attribute {
+        let attribute = makeAttribute(named: name, as: type, custom: false, variability: variability)
+        try RenderingError.require(attribute.setValue(value), .unwritten(nil))
+        return attribute
+    }
+}
+
+extension SurfaceGraph.Port {
+    fileprivate var usd: USDPrim.Attribute.ValueType {
+        switch self {
+        case .float: .float
+        case .integer: .int32
+        case .boolean: .bool
+        case .color3: .color3f
+        case .vector2: .float2
+        case .vector3: .float3
+        case .vector4: .float4
+        case .normal3: .normal3f
+        case .string: .string
+        case .filename: .asset
+        case .surface, .displacement, .token: .token
         }
     }
 }
@@ -139,52 +183,39 @@ extension MaterialBake {
 extension SurfaceGraph {
     fileprivate init(preview pictures: [String: MeasuredPicture], maps: [(file: PictureFile, map: MeasuredPicture)], named stem: String, found: MaterialFindings, over domain: MaterialProgram.Domain) {
         self.init(stem)
-        let chart = maps.isEmpty ? nil : add("Coordinates", "UsdPrimvarReader_float2", .vector2, ["varname": .text("st")])
+        let chart = maps.isEmpty ? nil : add("Coordinates", .coordinates, .vector2, ["varname": .text("st")], outlet: .result)
         maps.forEach { file, map in
             let picture = map.picture
             let (scale, bias): (SIMD4<Float>, SIMD4<Float>) = picture.isWhole ? (SIMD4(2, 2, 2, 1), SIMD4(-1, -1, -1, 0)) : (map.scale, map.offset)
             let inputs: OrderedDictionary<String, Value?> = [
-                "file": .file(file.name), "sourceColorSpace": .text(picture.isColor ? "sRGB" : "raw"), "st": chart?.outlet("result", .vector2), "wrapS": .text(domain.across.names.usd),
-                "wrapT": .text(domain.down.names.usd), "scale": .lanes(scale), "bias": .lanes(bias)
+                "file": .file(file.name), "sourceColorSpace": .token(picture.isColor ? "sRGB" : "raw"), "st": chart, "wrapS": .token(domain.across.names.usd), "wrapT": .token(domain.down.names.usd),
+                "scale": .lanes(scale), "bias": .lanes(bias)
             ]
-            add(picture.suffix, "UsdUVTexture", .vector4, inputs.compactMapValues(\.self))
+            add(picture.suffix, .texture, .vector4, inputs.compactMapValues(\.self))
         }
-        func map(_ suffix: String, _ outlet: String, _ type: Port) -> Value { .link(Link(node: suffix, type: type, outlet: outlet)) }
-        func color(_ suffix: String) -> Value? {
-            pictures[suffix].map { picture in picture.isColorful ? map(suffix, "rgb", .color3) : .color(picture.picture.colors == .peak ? picture.color : simd_clamp(picture.color, .zero, .one)) }
+        func color(_ suffix: String, unit: SurfaceGraph.Unit? = nil) -> Value? {
+            pictures[suffix].map { picture in
+                let rgb = picture.picture.colors == .peak ? picture.color : simd_clamp(picture.color, .zero, .one)
+                return picture.isColorful ? .link(suffix, .color3, .rgb, unit: unit) : .color(rgb, unit: unit)
+            }
         }
-        func lane(_ suffix: String, _ lane: Int) -> Value? { pictures[suffix].map { picture in picture.varies(lane) ? map(suffix, ["r", "g", "b", "a"][lane], .float) : .number(picture.most[lane]) } }
+        func lane(_ suffix: String, _ lane: Int) -> Value? { pictures[suffix].map { picture in picture.varies(lane) ? .link(suffix, .float, [.r, .g, .b, .a][lane]) : .number(picture.most[lane]) } }
         let (relief, isSplit) = (pictures["preview_height"].flatMap { height in height.isMap || height.most.y != 0 ? lane("preview_height", 1) : nil }, pictures["preview_diffuse"] != nil)
         let normal: Value? =
             switch pictures["preview_normal"] {
-            case let normal? where normal.isMap: map("preview_normal", "rgb", .normal3)
-            case let normal? where normal.most != ExchangePicture.level: .vector(normal.turned)
+            case let normal? where normal.isMap: .link("preview_normal", .normal3, .rgb)
+            case let normal? where normal.most != ExchangePicture.level: .normal(normal.turned)
             case _: nil
             }
         let mode = found.range(.transmission, lane: 3).upperBound > 0 ? "transparent" : "presence"
         let inputs: OrderedDictionary<String, Value?> = [
             "diffuseColor": color(isSplit ? "preview_diffuse" : "preview_color"), "specularColor": color("preview_specular"), "useSpecularWorkflow": isSplit ? .integer(1) : nil,
             "metallic": isSplit ? nil : lane("preview_orm", 2), "roughness": lane("preview_orm", 1), "occlusion": lane("preview_orm", 0), "opacity": lane("preview_opacity", 0),
-            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": relief, "emissiveColor": color("preview_emissive"),
-            "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior).upperBound)
+            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": relief,
+            "emissiveColor": color("preview_emissive", unit: .luminance), "opacityMode": .token(mode), "ior": .number(found.range(.specular_ior).upperBound)
         ]
-        let shader = add("Preview", "UsdPreviewSurface", .surface, inputs.compactMapValues(\.self))
-        (surface, displacement) = (shader.outlet("surface", .surface), relief.map { _ in shader.outlet("displacement", .displacement) })
-    }
-
-    fileprivate var inCentimeters: Self {
-        var graph = self
-        nodes.filter { _, node in node.type == .surface }.forEach { title, node in
-            let lengths = node.inputs.filter { name, _ in ["transmission_depth", "subsurface_radius"].contains(name) }.map { name, value -> (String, Value) in
-                switch value {
-                case .length(let meters), .number(let meters): (name, .length(meters * 100))
-                case .link: (name, graph.scaled("\(title)_\(name)", value, by: 100))
-                case .integer, .flag, .color, .vector, .pair, .lanes, .size, .text, .file: (name, value)
-                }
-            }
-            graph.nodes[title] = Node(category: node.category, type: node.type, inputs: node.inputs.merging(lengths) { _, length in length })
-        }
-        return graph
+        surface = add("Preview", .preview, .surface, inputs.compactMapValues(\.self), outlet: .surface)
+        displacement = relief.map { _ in .link("Preview", .displacement, .displacement) }
     }
 }
 
@@ -204,15 +235,5 @@ extension ExchangePicture {
             .relief("preview_height"), .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }
         ]
         return (isSplit ? parted : joined) + shared
-    }
-}
-
-extension USDPrim {
-    @discardableResult fileprivate func state(
-        _ name: String, _ value: some USDPrim.Attribute.Value, as type: USDPrim.Attribute.ValueType, _ variability: USDPrim.Property.Variability = .varying
-    ) -> USDPrim.Attribute {
-        let attribute = makeAttribute(named: USDToken(name), as: type, custom: false, variability: variability)
-        attribute.setValue(value)
-        return attribute
     }
 }

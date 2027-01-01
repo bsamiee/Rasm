@@ -23,24 +23,28 @@ public import System
         public let end: ResourceUsage
 
         public var duration: Duration { (start?.at ?? end.started).duration(to: end.at) }
-        public var cpu: Duration { measure(\.usage.ri_user_time) + measure(\.usage.ri_system_time) }
+        public var userTime: Duration { measure(\.usage.ri_user_time) }
+        public var systemTime: Duration { measure(\.usage.ri_system_time) }
+        public var cpu: Duration { userTime + systemTime }
+        public var runnable: Duration { runnable(excluding: cpu) }
+        public var pageWait: Duration { measure(\.usage.ri_page_wait_time_mach) }
+        public var diskBytes: (read: Int64, written: Int64) { (count(\.usage.ri_diskio_bytesread), count(\.usage.ri_diskio_byteswritten)) }
         public var cause: Cause { cause { spent, interval in spent * 2 >= interval } }
 
         public func cause(when dominates: (_ spent: Duration, _ interval: Duration) -> Bool) -> Cause {
             let running = cpu
             let waiting = runnable(excluding: running)
-            let longest = max(running, waiting, measure(\.usage.ri_page_wait_time_mach))
-            let timed = longest > .zero && dominates(longest, duration) ? longest : nil
-            return switch (timed, count(\.usage.ri_diskio_bytesread), count(\.usage.ri_diskio_byteswritten)) {
-            case (running?, _, _): .running
-            case (waiting?, _, _): .runnable
-            case (.some, _, _): .paging
-            case (nil, 0, 0): .idle
-            case (nil, let read, let written): read >= written ? .reading : .writing
+            switch max(running, waiting, pageWait) {
+            case let longest where longest <= .zero || !dominates(longest, duration):
+                let (read, written) = diskBytes
+                return max(read, written) <= 0 ? .idle : read >= written ? .reading : .writing
+            case running: return .running
+            case waiting: return .runnable
+            default: return .paging
             }
         }
 
-        fileprivate func runnable(excluding running: Duration) -> Duration { max(measure(\.usage.ri_runnable_time) - running, .zero) }
+        private func runnable(excluding running: Duration) -> Duration { max(measure(\.usage.ri_runnable_time) - running, .zero) }
 
         public func count<Value: FixedWidthInteger>(_ counter: KeyPath<ResourceUsage, Value>) -> Int64 { Int64(truncatingIfNeeded: end[keyPath: counter] &- (start?[keyPath: counter] ?? 0)) }
         public func measure(_ counter: KeyPath<ResourceUsage, UInt64>) -> Duration { end.timebase.duration(forTicks: Int128(count(counter))) }
@@ -65,35 +69,6 @@ public import System
         case executableUUID, runsReslide, footprint, peakFootprint, intervalPeakFootprint, resident, wired, virtual
         case neuralFootprint, peakNeuralFootprint, intervalPeakNeuralFootprint, conclaveFootprint
         case threads, runningThreads, priority, descriptors
-
-        static let sizes: [(Self, any KeyPath<ResourceUsage, UInt64> & Sendable)] = [
-            (.footprint, \.usage.ri_phys_footprint), (.peakFootprint, \.usage.ri_lifetime_max_phys_footprint), (.intervalPeakFootprint, \.usage.ri_interval_max_phys_footprint),
-            (.resident, \.usage.ri_resident_size), (.wired, \.usage.ri_wired_size), (.virtual, \.task.pti_virtual_size), (.neuralFootprint, \.usage.ri_neural_footprint),
-            (.peakNeuralFootprint, \.usage.ri_lifetime_max_neural_footprint), (.intervalPeakNeuralFootprint, \.usage.ri_interval_max_neural_footprint),
-            (.conclaveFootprint, \.usage.ri_conclave_footprint)
-        ]
-        static let times: [(Self, any KeyPath<ResourceUsage, UInt64> & Sendable)] = [
-            (.user, \.usage.ri_user_time), (.system, \.usage.ri_system_time), (.pageWait, \.usage.ri_page_wait_time_mach), (.performanceUser, \.usage.ri_user_ptime),
-            (.performanceSystem, \.usage.ri_system_ptime), (.secureSystem, \.usage.ri_secure_time_in_system), (.performanceSecureSystem, \.usage.ri_secure_ptime_in_system),
-            (.billedSystem, \.usage.ri_billed_system_time), (.servicedSystem, \.usage.ri_serviced_system_time), (.childUser, \.usage.ri_child_user_time), (.childSystem, \.usage.ri_child_system_time),
-            (.childElapsed, \.usage.ri_child_elapsed_abstime)
-        ]
-        static let counts: [(Self, any KeyPath<ResourceUsage, UInt64> & Sendable)] = [
-            (.diskBytesRead, \.usage.ri_diskio_bytesread), (.diskBytesWritten, \.usage.ri_diskio_byteswritten), (.logicalBytesWritten, \.usage.ri_logical_writes), (.pageins, \.usage.ri_pageins),
-            (.pageCacheHits, \.usage.ri_page_cache_hits), (.idleWakeups, \.usage.ri_pkg_idle_wkups), (.interruptWakeups, \.usage.ri_interrupt_wkups), (.instructions, \.usage.ri_instructions),
-            (.cycles, \.usage.ri_cycles), (.performanceInstructions, \.usage.ri_pinstructions), (.performanceCycles, \.usage.ri_pcycles), (.energy, \.usage.ri_energy_nj),
-            (.performanceEnergy, \.usage.ri_penergy_nj), (.billedEnergy, \.usage.ri_billed_energy), (.servicedEnergy, \.usage.ri_serviced_energy), (.childPageins, \.usage.ri_child_pageins),
-            (.childIdleWakeups, \.usage.ri_child_pkg_idle_wkups), (.childInterruptWakeups, \.usage.ri_child_interrupt_wkups)
-        ]
-        static let events: [(Self, any KeyPath<ResourceUsage, Int32> & Sendable)] = [
-            (.faults, \.task.pti_faults), (.copyOnWriteFaults, \.task.pti_cow_faults), (.contextSwitches, \.task.pti_csw), (.machSystemCalls, \.task.pti_syscalls_mach),
-            (.unixSystemCalls, \.task.pti_syscalls_unix), (.messagesSent, \.task.pti_messages_sent), (.messagesReceived, \.task.pti_messages_received)
-        ]
-        static let quality: [(Self, any KeyPath<ResourceUsage, UInt64> & Sendable)] = [
-            (.userInteractive, \.usage.ri_cpu_time_qos_user_interactive), (.userInitiated, \.usage.ri_cpu_time_qos_user_initiated), (.default, \.usage.ri_cpu_time_qos_default),
-            (.utility, \.usage.ri_cpu_time_qos_utility), (.background, \.usage.ri_cpu_time_qos_background), (.maintenance, \.usage.ri_cpu_time_qos_maintenance),
-            (.legacy, \.usage.ri_cpu_time_qos_legacy)
-        ]
     }
 
     public let instance: ProcessInstance
@@ -107,30 +82,54 @@ public import System
     var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: timebase.duration(forTicks: Int128(usage.ri_proc_start_abstime))) }
 
     public static func == (left: Self, right: Self) -> Bool {
-        (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at) && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)
-            && withUnsafeBytes(of: (left.usage, left.task)) { left in withUnsafeBytes(of: (right.usage, right.task)) { right in unsafe left.elementsEqual(right) } }
+        func identical<Record: BitwiseCopyable>(_ lhs: Record, _ rhs: Record) -> Bool {
+            withUnsafeBytes(of: lhs) { first in withUnsafeBytes(of: rhs) { second in unsafe first.elementsEqual(second) } }
+        }
+        return (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at) && (left.timebase.numer, left.timebase.denom) == (right.timebase.numer, right.timebase.denom)
+            && identical(left.usage, right.usage) && identical(left.task, right.task)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try Self.encode(counters: lifetime, into: &fields)
-        try CodingKeys.sizes.forEach { key, size in try fields.encode(self[keyPath: size], forKey: key) }
-        try fields.encode(lifetime.duration / .milliseconds(1), forKey: .uptime)
-        try fields.encode(UUID(uuid: usage.ri_uuid), forKey: .executableUUID)
-        try fields.encode(usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0, forKey: .runsReslide)
-        try fields.encode(task.pti_threadnum, forKey: .threads)
-        try fields.encode(task.pti_numrunning, forKey: .runningThreads)
-        try fields.encode(task.pti_priority, forKey: .priority)
-        try fields.encode(descriptors, forKey: .descriptors)
+        let elapsed = lifetime
+        try Self.encode(counters: elapsed, into: &fields)
+        try Self.encode(
+            (.footprint, usage.ri_phys_footprint), (.peakFootprint, usage.ri_lifetime_max_phys_footprint), (.intervalPeakFootprint, usage.ri_interval_max_phys_footprint),
+            (.resident, usage.ri_resident_size), (.wired, usage.ri_wired_size), (.virtual, task.pti_virtual_size), (.neuralFootprint, usage.ri_neural_footprint),
+            (.peakNeuralFootprint, usage.ri_lifetime_max_neural_footprint), (.intervalPeakNeuralFootprint, usage.ri_interval_max_neural_footprint), (.conclaveFootprint, usage.ri_conclave_footprint),
+            (.uptime, elapsed.duration / .milliseconds(1)), (.executableUUID, UUID(uuid: usage.ri_uuid)), (.runsReslide, usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0),
+            (.threads, task.pti_threadnum), (.runningThreads, task.pti_numrunning), (.priority, task.pti_priority), (.descriptors, descriptors), into: &fields)
     }
 
-    private static func encode(counters spent: Interval, into fields: inout KeyedEncodingContainer<CodingKeys>) throws(any Error) {
-        try fields.encode(spent.runnable(excluding: spent.cpu) / .milliseconds(1), forKey: .runnable)
-        try CodingKeys.times.forEach { key, counter in try fields.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
-        try CodingKeys.counts.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
-        try CodingKeys.events.forEach { key, counter in try fields.encode(spent.count(counter), forKey: key) }
+    private static func encode(counters spent: borrowing Interval, into fields: inout KeyedEncodingContainer<CodingKeys>) throws(any Error) {
+        func milliseconds(_ counter: KeyPath<ResourceUsage, UInt64>) -> Double { spent.measure(counter) / .milliseconds(1) }
+        let bytes = spent.diskBytes
+        try encode(
+            (.runnable, spent.runnable / .milliseconds(1)), (.user, spent.userTime / .milliseconds(1)), (.system, spent.systemTime / .milliseconds(1)), (.pageWait, spent.pageWait / .milliseconds(1)),
+            (.performanceUser, milliseconds(\.usage.ri_user_ptime)), (.performanceSystem, milliseconds(\.usage.ri_system_ptime)), (.secureSystem, milliseconds(\.usage.ri_secure_time_in_system)),
+            (.performanceSecureSystem, milliseconds(\.usage.ri_secure_ptime_in_system)), (.billedSystem, milliseconds(\.usage.ri_billed_system_time)),
+            (.servicedSystem, milliseconds(\.usage.ri_serviced_system_time)), (.childUser, milliseconds(\.usage.ri_child_user_time)), (.childSystem, milliseconds(\.usage.ri_child_system_time)),
+            (.childElapsed, milliseconds(\.usage.ri_child_elapsed_abstime)), into: &fields)
+        try encode(
+            (.diskBytesRead, bytes.read), (.diskBytesWritten, bytes.written), (.logicalBytesWritten, spent.count(\.usage.ri_logical_writes)), (.pageins, spent.count(\.usage.ri_pageins)),
+            (.pageCacheHits, spent.count(\.usage.ri_page_cache_hits)), (.idleWakeups, spent.count(\.usage.ri_pkg_idle_wkups)), (.interruptWakeups, spent.count(\.usage.ri_interrupt_wkups)),
+            (.instructions, spent.count(\.usage.ri_instructions)), (.cycles, spent.count(\.usage.ri_cycles)), (.performanceInstructions, spent.count(\.usage.ri_pinstructions)),
+            (.performanceCycles, spent.count(\.usage.ri_pcycles)), (.energy, spent.count(\.usage.ri_energy_nj)), (.performanceEnergy, spent.count(\.usage.ri_penergy_nj)),
+            (.billedEnergy, spent.count(\.usage.ri_billed_energy)), (.servicedEnergy, spent.count(\.usage.ri_serviced_energy)), (.childPageins, spent.count(\.usage.ri_child_pageins)),
+            (.childIdleWakeups, spent.count(\.usage.ri_child_pkg_idle_wkups)), (.childInterruptWakeups, spent.count(\.usage.ri_child_interrupt_wkups)), into: &fields)
+        try encode(
+            (.faults, spent.count(\.task.pti_faults)), (.copyOnWriteFaults, spent.count(\.task.pti_cow_faults)), (.contextSwitches, spent.count(\.task.pti_csw)),
+            (.machSystemCalls, spent.count(\.task.pti_syscalls_mach)), (.unixSystemCalls, spent.count(\.task.pti_syscalls_unix)), (.messagesSent, spent.count(\.task.pti_messages_sent)),
+            (.messagesReceived, spent.count(\.task.pti_messages_received)), into: &fields)
         var cpuByQoS = fields.nestedContainer(keyedBy: CodingKeys.self, forKey: .cpuByQoS)
-        try CodingKeys.quality.forEach { key, counter in try cpuByQoS.encode(spent.measure(counter) / .milliseconds(1), forKey: key) }
+        try encode(
+            (.userInteractive, milliseconds(\.usage.ri_cpu_time_qos_user_interactive)), (.userInitiated, milliseconds(\.usage.ri_cpu_time_qos_user_initiated)),
+            (.default, milliseconds(\.usage.ri_cpu_time_qos_default)), (.utility, milliseconds(\.usage.ri_cpu_time_qos_utility)), (.background, milliseconds(\.usage.ri_cpu_time_qos_background)),
+            (.maintenance, milliseconds(\.usage.ri_cpu_time_qos_maintenance)), (.legacy, milliseconds(\.usage.ri_cpu_time_qos_legacy)), into: &cpuByQoS)
+    }
+
+    private static func encode<each Value: Encodable>(_ values: repeat (CodingKeys, each Value), into fields: inout KeyedEncodingContainer<CodingKeys>) throws(any Error) {
+        repeat try fields.encode((each values).1, forKey: (each values).0)
     }
 }
 

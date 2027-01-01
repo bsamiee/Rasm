@@ -6,12 +6,9 @@ internal import Foundation
 extension Playback {
     struct Report: Sendable {
         struct Message: Decodable, Sendable {
-            private enum Envelope: CodingKey {
+            private enum Field: CodingKey {
                 case diff
                 case payload
-            }
-
-            private enum Field: CodingKey {
                 case parentApplicationBundleIdentifier
                 case bundleIdentifier
                 case title
@@ -39,7 +36,7 @@ extension Playback {
             let isPlaying: Bool??
 
             init(from decoder: any Decoder) throws(any Error) {
-                let message = try decoder.container(keyedBy: Envelope.self)
+                let message = try decoder.container(keyedBy: Field.self)
                 let payload = try message.nestedContainer(keyedBy: Field.self, forKey: .payload)
                 func change<Value: Decodable, Output>(_ field: Field, _ transform: (Value) -> Output?) throws(any Error) -> Output?? {
                     payload.contains(field) ? .some(try payload.superDecoder(forKey: field).singleValueContainer().decodeIfMatching(Value.self).flatMap(transform)) : nil
@@ -84,13 +81,7 @@ extension Playback {
             }
         }
 
-        private struct Seek: Sendable {
-            let id: UInt64
-            let target: TimeInterval
-            let trajectory: Trajectory
-        }
-
-        private let options: Adapter.Options
+        private let timing: (maximumSampleAge: TimeInterval, seekSettlingTime: Duration)
         private var parentApplication: String?
         private var application: String?
         private var lastPrimary: String?
@@ -102,59 +93,69 @@ extension Playback {
         private var rate: Double?
         private var isPlaying: Bool?
         private var base: Trajectory?
-        private var attempts: [Seek] = []
-
-        init(options: Adapter.Options) { self.options = options }
+        private var attempts: [(id: UInt64, target: TimeInterval, trajectory: Trajectory)] = []
 
         var playback: Playback? {
-            (parentApplication ?? application).flatMap { application in
-                title.map { title in
-                    Playback(
-                        application: application, title: title, artist: artist, album: album, artwork: artwork, duration: duration, position: (attempts.last?.trajectory ?? base)?.position,
-                        isPlaying: isPlaying == true)
-                }
+            switch (parentApplication ?? application, title) {
+            case (let application?, let title?):
+                Playback(
+                    application: application, title: title, artist: artist, album: album, artwork: artwork, duration: duration, position: attempts.last?.trajectory.position ?? base?.position,
+                    isPlaying: isPlaying == true)
+            default: nil
             }
         }
 
         private var speed: Double { isPlaying == true ? rate ?? 1 : 0 }
+        private var isAttributed: Bool { title != nil && (application != nil || (lastPrimary == nil && parentApplication != nil)) }
     }
 }
 
 extension Playback.Report {
-    private consuming func following(_ base: Trajectory?, _ attempts: [Seek]) -> Self {
-        (self.base, self.attempts) = (base, attempts)
+    init(options: Playback.Adapter.Options) { self.init(timing: (max(.zero, options.maximumSampleAge) / .seconds(1), max(.zero, options.seekSettlingTime))) }
+
+    consuming func applying(_ event: Event, at now: Moment) -> Self {
+        apply(event, at: now)
         return self
     }
 
-    // --- [TRANSITIONS]
-
-    func applying(_ event: Event, at now: Moment) -> Self {
-        func seek(_ id: UInt64, to target: TimeInterval, sent: Moment? = nil) -> Seek {
-            Seek(id: id, target: target, trajectory: Trajectory(position: Playback.Position(seconds: target, date: now.date, rate: speed), sent: sent))
+    @discardableResult mutating func apply(_ event: Event, at now: Moment) -> Bool {
+        switch event {
+        case .message(let message):
+            let next = message.application.flatMap(\.self)
+            let continues = message.isPartial && (next == nil || lastPrimary == nil || next == lastPrimary)
+            self = continues ? self : Self(timing: timing)
+            merge(message, at: now)
+        case .seek(let id, let target) where isAttributed:
+            let position = Playback.Position(seconds: target, date: now.date, rate: speed)
+            attempts.append((id, target, Trajectory(position: position)))
+        case .seek: return false
+        case .sent(let id):
+            switch queuedIndex(for: id) {
+            case let index? where isAttributed:
+                let position = Playback.Position(seconds: attempts[index].target, date: now.date, rate: speed)
+                attempts[index].trajectory = Trajectory(position: position, sent: now)
+            case let index?:
+                attempts.remove(at: index)
+                return false
+            case nil: return false
+            }
+        case .seekSucceeded(let id), .seekRefused(let id):
+            switch (event, attempts.firstIndex { $0.id == id }) {
+            case (.seekSucceeded, let index?) where attempts[index].trajectory.sent != nil:
+                base = attempts[index].trajectory
+                attempts.removeSubrange(...index)
+            case (.seekRefused, let index?): attempts.remove(at: index)
+            default: return false
+            }
         }
-        return switch event {
-        case .message(let message): (continues(with: message) ? self : Self(options: options)).merging(message, at: now)
-        case .seek(let id, let target): playback == nil ? self : following(base, attempts + [seek(id, to: target)])
-        case .sent(let id): following(base, attempts.map { attempt in attempt.id == id && attempt.trajectory.sent == nil ? seek(id, to: attempt.target, sent: now) : attempt })
-        case .seekSucceeded(let id):
-            attempts.firstIndex { attempt in attempt.id == id && attempt.trajectory.sent != nil }.map { index in following(attempts[index].trajectory, Array(attempts[(index + 1)...])) } ?? self
-        case .seekRefused(let id): following(base, attempts.filter { attempt in attempt.id != id })
-        }
+        return true
     }
 
-    func canDispatch(_ id: UInt64) -> Bool {
-        let isAttributed = application != nil || (lastPrimary == nil && parentApplication != nil)
-        return isAttributed && title != nil && attempts.contains { attempt in attempt.id == id && attempt.trajectory.sent == nil }
-    }
+    func canDispatch(_ id: UInt64) -> Bool { isAttributed && queuedIndex(for: id) != nil }
 
-    // --- [MESSAGES]
+    private func queuedIndex(for id: UInt64) -> Int? { attempts.firstIndex { $0.id == id && $0.trajectory.sent == nil } }
 
-    private func continues(with message: Message) -> Bool {
-        let next = message.application.flatMap(\.self)
-        return message.isPartial && (next == nil || lastPrimary == nil || next == lastPrimary)
-    }
-
-    private consuming func merging(_ message: Message, at now: Moment) -> Self {
+    private mutating func merge(_ message: Message, at now: Moment) {
         let previousSpeed = self.speed
         parentApplication = message.parentApplication ?? parentApplication
         application = message.application ?? application
@@ -167,29 +168,25 @@ extension Playback.Report {
         rate = message.rate ?? rate
         isPlaying = message.isPlaying ?? isPlaying
         let speed = self.speed
-        let (base, attempts): (Trajectory?, [Seek]) =
-            switch (message.elapsed, trajectory(in: message, at: now)) {
-            case (.some(nil), _): (nil, [])
-            case (_, let sample?): (sample, self.attempts.filter { attempt in attempt.trajectory.sent == nil })
-            default: (self.base, self.attempts)
-            }
-        let moving = speed == previousSpeed ? attempts : attempts.map { attempt in Seek(id: attempt.id, target: attempt.target, trajectory: attempt.trajectory.following(rate: speed, at: now.date)) }
-        return following(base?.following(rate: speed, at: now.date), moving)
-    }
-
-    // --- [SAMPLES]
-
-    private func trajectory(in message: Message, at now: Moment) -> Trajectory? {
         let date = message.date.flatMap(\.self)
         let elapsed = message.elapsed ?? (date != nil && attempts.isEmpty ? base?.measured : nil)
-        return elapsed.flatMap { seconds in
-            let sample = Playback.Position(seconds: seconds, date: date ?? now.date, rate: speed)
-            let pending = attempts.last { $0.trajectory.sent != nil }
-            let held = pending?.trajectory ?? base
-            let settling = held?.sent.map { sent in sample.date < sent.date && sent.instant.duration(to: now.instant) < max(.zero, options.seekSettlingTime) } ?? false
-            let recent = abs(now.date.timeIntervalSince(sample.date)) <= max(.zero, options.maximumSampleAge) / .seconds(1)
-            let consistent = held.map { sample.rate == $0.position.rate && (pending != nil || sample.date >= $0.position.date) } ?? true
-            return !settling && (recent || consistent) ? Trajectory(position: sample, measured: seconds, sent: held?.sent) : nil
+        switch (message.elapsed, elapsed) {
+        case (.some(nil), _): (base, attempts) = (nil, [])
+        case (_, let seconds?): sample(Playback.Position(seconds: seconds, date: date ?? now.date, rate: speed), at: now)
+        case (_, nil): break
         }
+        base = base?.following(rate: speed, at: now.date)
+        attempts = speed == previousSpeed ? attempts : attempts.map { ($0.id, $0.target, $0.trajectory.following(rate: speed, at: now.date)) }
+    }
+
+    private mutating func sample(_ sample: Playback.Position, at now: Moment) {
+        let submitted = attempts.indices(where: { $0.trajectory.sent != nil })
+        let held = attempts[submitted].last?.trajectory ?? base
+        let settling = held?.sent.map { sent in sample.date < sent.date && sent.instant.duration(to: now.instant) < timing.seekSettlingTime } ?? false
+        let recent = abs(now.date.timeIntervalSince(sample.date)) <= timing.maximumSampleAge
+        let consistent = held.map { sample.rate == $0.position.rate && (!submitted.isEmpty || sample.date >= $0.position.date) } ?? true
+        let accepted = !settling && (recent || consistent)
+        base = accepted ? Trajectory(position: sample, measured: sample.seconds, sent: held?.sent) : base
+        attempts.removeSubranges(accepted ? submitted : RangeSet())
     }
 }

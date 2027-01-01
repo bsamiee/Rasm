@@ -31,9 +31,9 @@ extension DesktopState {
     // --- [SNAPPING]
 
     func accepts(_ selection: ZonePreview.Selection) -> Bool {
-        let display = display(id: selection.display.id)
-        return display == selection.display && !selection.display.isRetired && display.map(surfaceKey(for:)) == selection.surface && zones.layout(for: selection.surface) == selection.zones.layout
-            && display?.usableBounds == selection.zones.bounds
+        let display = selection.display
+        return self.display(id: display.id) == display && !display.isRetired && surfaceKey(for: display) == selection.surface && zones.layout(for: selection.surface) == selection.zones.layout
+            && display.usableBounds == selection.zones.bounds
     }
 
     func resolvedZones(on display: Display) -> ZoneLayout.Resolved? { zones.layout(for: surfaceKey(for: display))?.resolved(in: display.usableBounds) }
@@ -64,12 +64,7 @@ extension DesktopState {
     }
 
     mutating func moveZoneTab(_ id: WindowSnapshot.ID, to slot: ZoneSlotKey? = nil) {
-        let previous = zoneTabs.filter { key, group in key != slot && group.members.contains(id) }
-        previous.forEach { key, group in
-            let remaining = group.members.subtracting([id])
-            let selected = group.active == id ? remaining.dropFirst(group.members.firstIndex(of: id) ?? 0).first ?? remaining.last : group.active
-            zoneTabs[key] = selected.map { TileStack(remaining, recent: [$0] + group.recent.elements) }
-        }
+        zoneTabs = zoneTabs.compactMapKeyedValues { key, group in key == slot ? group : group.removing(id) }
         switch slot {
         case let slot?: zoneTabs[slot] = zoneTabs[slot]?.focusing(id) ?? TileStack([id])
         case nil: break
@@ -82,13 +77,7 @@ extension DesktopState {
         selectZones(on: display) { layout, surface in rememberedIndices(for: window, on: surface, in: layout) }
     }
 
-    func rememberedIndices(for window: WindowSnapshot, on surface: ZoneSurfaceKey, in layout: ZoneLayout.Resolved) -> [Int] {
-        let keys = window.bundleID.isEmpty ? [] : [appZone(of: window, on: surface), AppZoneKey(bundleID: window.bundleID, surface: surface)]
-        return keys.firstNonNil { key -> [Int]? in
-            let valid = zones.appMemory[key, default: []].filter { index in layout.rect(at: index) != nil }
-            return valid.isEmpty ? nil : valid
-        } ?? []
-    }
+    func rememberedIndices(for window: WindowSnapshot, on surface: ZoneSurfaceKey, in layout: ZoneLayout.Resolved) -> [Int] { zones.rememberedZones(for: appZone(of: window, on: surface), in: layout) }
 
     mutating func placeNewWindow(_ window: WindowSnapshot) -> [DesktopEffect] {
         let relocation = policy.openWindowOnActiveMonitor ? activeDisplay.flatMap { $0.id == window.displayID ? nil : $0 } : nil
@@ -166,20 +155,26 @@ extension DesktopState {
     // --- [EDITOR]
 
     private mutating func beginZoneEditing(_ surface: ZoneSurfaceKey) -> [DesktopEffect] {
-        display(uuid: surface.displayUUID).map { display in
+        switch display(uuid: surface.displayUUID) {
+        case let display? where !display.isRetired:
             let teardown = exitInteractionMode()
             let assigned = zones.layout(for: surface)
             let draft = assigned ?? ZoneLayout(name: String(localized: "Custom Grid", bundle: .module), kind: policy.initialZoneKind ?? .columns(count: 2), spacing: policy.padding.windowGap)
             interactionMode = .zoneEditing(ZoneEditState(id: UUID(), surface: surface, display: display, assigned: assigned, layout: draft))
             return teardown
-        } ?? []
+        default: return []
+        }
     }
 
     mutating func finishZoneEditing(_ opening: ZoneEditState, applying draft: ZoneEditorModel?) -> [DesktopEffect] {
         let isOpen = interactionMode[case: \.zoneEditing]?.id == opening.id
-        let isUnchanged = display(uuid: opening.surface.displayUUID) == opening.display && zones.layout(for: opening.surface)?.isSameDesign(as: opening.assigned) ?? (opening.assigned == nil)
+        let isUnchanged = zones.layout(for: opening.surface)?.isSameDesign(as: opening.assigned) ?? (opening.assigned == nil)
         interactionMode = isOpen ? .idle : interactionMode
-        return (isOpen && isUnchanged ? draft : nil).map { draft in assignZoneLayout(draft.layout(registeredIn: zones), to: opening.surface) } ?? []
+        return switch draft {
+        case let draft? where isOpen && isUnchanged && !opening.display.isRetired && display(uuid: opening.surface.displayUUID) == opening.display:
+            assignZoneLayout(draft.layout(registeredIn: zones), to: opening.surface)
+        default: []
+        }
     }
 
     // --- [DISPLAY_CHANGES]
@@ -219,7 +214,7 @@ extension DesktopState {
 
     private mutating func exitSteering(on next: [Display]) -> [DesktopEffect] {
         switch interactionMode {
-        case .zoneEditing(let edit) where next.contains(edit.display): []
+        case .zoneEditing(let edit) where !edit.display.isRetired && next.contains(edit.display): []
         case .capturingWorkspace, .switcher: []
         default: exitInteractionMode()
         }

@@ -1,40 +1,64 @@
 public import Color
-internal import CoreFoundation
+public import CoreFoundation
 public import SwiftUI
 internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ColorGradient {
+extension ColorGradient: ShapeStyle {
+    public func resolve(in _: EnvironmentValues) -> AnyGradient { AnyGradient(self) }
+
     public func sampledStops(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> [SwiftUI.Gradient.Stop] {
-        approximated(in: .encoded(.sRGB), maximumDeltaE: maximumDeltaE).stops.map { stop in SwiftUI.Gradient.Stop(color: stop.color.swiftUIColor, location: CGFloat(stop.location)) }
+        mapSamples(in: .oklab, maximumDeltaE: maximumDeltaE) { location, color in SwiftUI.Gradient.Stop(color: color.swiftUIColor, location: CGFloat(location)) }
     }
 }
 
-extension GradientFill { public func shapeStyle(maximumDeltaE: Double = PerceptualColor.jnd / 4) -> AnyShapeStyle { geometry.shapeStyle(stops: gradient.sampledStops(maximumDeltaE: maximumDeltaE)) } }
+extension AnyGradient {
+    public init(_ gradient: ColorGradient, maximumDeltaE: Double = PerceptualColor.jnd / 4) { self.init(sampledStops: gradient.sampledStops(maximumDeltaE: maximumDeltaE)) }
+
+    fileprivate init(sampledStops: [SwiftUI.Gradient.Stop]) { self = SwiftUI.Gradient(stops: sampledStops).colorSpace(.perceptual) }
+}
+
+extension GradientFill: ShapeStyle {
+    public func resolve(in _: EnvironmentValues) -> AnyShapeStyle { shapeStyle() }
+
+    public func shapeStyle(in size: CGSize? = nil, maximumDeltaE: Double = PerceptualColor.jnd / 4) -> AnyShapeStyle {
+        geometry.shapeStyle(gradient: AnyGradient(gradient, maximumDeltaE: maximumDeltaE), in: size)
+    }
+}
 
 extension GradientFill.Geometry {
-    package func shapeStyle(stops: @autoclosure () -> [SwiftUI.Gradient.Stop]) -> AnyShapeStyle {
+    public func shapeStyle(stops: @autoclosure () -> [SwiftUI.Gradient.Stop], in size: CGSize? = nil) -> AnyShapeStyle { shapeStyle(gradient: AnyGradient(sampledStops: stops()), in: size) }
+
+    public func shapeStyle(gradient: @autoclosure () -> AnyGradient, in size: CGSize? = nil) -> AnyShapeStyle {
+        func rotation(_ degrees: Double, fallback: Double) -> Double { degrees.isFinite ? degrees.remainder(dividingBy: 360) : fallback }
         func center(_ point: CGPoint) -> UnitPoint { UnitPoint(x: point.x.isFinite ? point.x : UnitPoint.center.x, y: point.y.isFinite ? point.y : UnitPoint.center.y) }
         switch self {
         case .linear(let angleDegrees):
-            let degrees = angleDegrees.isFinite ? angleDegrees.remainder(dividingBy: 360) : 90
+            let degrees = rotation(angleDegrees, fallback: 90)
             let direction = sinpi(SIMD2(degrees, degrees - 90) / 180)
-            let offset = direction * (abs(direction).sum() / 2)
+            let extent =
+                size.map { size in
+                    let ratio = Double(size.width / size.height)
+                    return size.width > 0 && size.height > 0 && ratio.isNormal ? SIMD2(ratio, 1) : .one
+                } ?? .one
+            let offset = direction * (simd_dot(abs(direction), extent) / 2) / extent
             func endpoint(_ delta: SIMD2<Double>) -> UnitPoint { UnitPoint(x: UnitPoint.center.x + delta.x, y: UnitPoint.center.y + delta.y) }
-            return AnyShapeStyle(LinearGradient(stops: stops(), startPoint: endpoint(-offset), endPoint: endpoint(offset)))
+            return AnyShapeStyle(.linearGradient(gradient(), startPoint: endpoint(-offset), endPoint: endpoint(offset)))
         case .radial(let point, let startRatio, let endRatio):
             let start = startRatio.isFinite ? max(0, startRatio) / 2 : 0
             let end = max(start, endRatio.isFinite ? endRatio / 2 : 0.5)
-            return AnyShapeStyle(EllipticalGradient(stops: stops(), center: center(point), startRadiusFraction: start, endRadiusFraction: end))
-        case .angular(let point, let angleDegrees): return AnyShapeStyle(AngularGradient(stops: stops(), center: center(point), angle: .degrees(angleDegrees.isFinite ? angleDegrees : 0)))
+            return AnyShapeStyle(.ellipticalGradient(gradient(), center: center(point), startRadiusFraction: start, endRadiusFraction: end))
+        case .angular(let point, let angleDegrees): return AnyShapeStyle(.conicGradient(gradient(), center: center(point), angle: .degrees(rotation(angleDegrees, fallback: 0))))
         case .mesh(let grid): return AnyShapeStyle(MeshGradient(grid))
         }
     }
 }
 
+extension ColorMesh: ShapeStyle { public func resolve(in _: EnvironmentValues) -> MeshGradient { MeshGradient(self) } }
+
 extension MeshGradient {
-    init(_ grid: ColorMesh) {
+    public init(_ grid: ColorMesh) {
         func vertex(_ point: ColorMesh.Point) -> BezierPoint? {
             point.handles.map { handles in
                 BezierPoint(

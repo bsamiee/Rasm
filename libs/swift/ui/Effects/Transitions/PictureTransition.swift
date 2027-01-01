@@ -87,7 +87,13 @@ public struct TransitionFieldGrid: Hashable, Sendable {
 extension TransitionFieldGrid {
     var field: shading_motion_field { shading_motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
 
-    func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture { try device.texture(copying: samples.span, width: columns, height: rows, format: .rgba32Float) }
+    func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+        let format = MTLPixelFormat.rgba32Float.working(on: device)
+        let peak = SIMD4<Float>(repeating: Float(Float16.greatestFiniteMagnitude))
+        return try format == .rgba32Float
+            ? device.texture(copying: samples.span, width: columns, height: rows, format: format)
+            : device.texture(copying: samples.map { SIMD4<Float16>($0.clamped(lowerBound: -peak, upperBound: peak)) }.span, width: columns, height: rows, format: format)
+    }
 }
 
 public enum TransitionGuide: Equatable, Sendable {

@@ -1,4 +1,3 @@
-internal import Foundation
 internal import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -49,24 +48,37 @@ extension PerceptualColor {
 
     private static func deltaE2000(_ reference: SIMD3<Double>, _ sample: SIMD3<Double>) -> Double {
         func compensation(_ chroma: Double) -> Double {
-            let seventh = pow(chroma, 7)
-            return sqrt(seventh / (seventh + 6_103_515_625))
+            let ratio = min(chroma, 25) / max(chroma, 25)
+            let square = ratio * ratio
+            let seventh = square * square * square * ratio
+            return ((chroma <= 25 ? seventh : 1) / (1 + seventh)).squareRoot()
         }
-        let expansion = 1.5 - 0.5 * compensation((hypot(reference.y, reference.z) + hypot(sample.y, sample.z)) / 2)
-        func polar(_ lab: SIMD3<Double>) -> (chroma: Double, hue: Double) { (hypot(expansion * lab.y, lab.z), normalizedAngle(atan2(lab.z, expansion * lab.y) * 180 / .pi)) }
-        func cosine(_ degrees: Double) -> Double { cos(degrees * .pi / 180) }
-
-        let (first, second) = (polar(reference), polar(sample))
-        let apart = second.hue - first.hue
-        let turn = abs(apart) > 180 + 1e-9 ? apart.remainder(dividingBy: 360) : apart
-        let hue = first.chroma * second.chroma == 0 ? first.hue + second.hue : normalizedAngle(first.hue + turn / 2)
-        let chroma = (first.chroma + second.chroma) / 2
-        let offset = pow((reference.x + sample.x) / 2 - 50, 2)
-        let hueWeight = 1 - 0.17 * cosine(hue - 30) + 0.24 * cosine(2 * hue) + 0.32 * cosine(3 * hue + 6) - 0.20 * cosine(4 * hue - 63)
-        let lightnessTerm = (sample.x - reference.x) / (1 + 0.015 * offset / sqrt(20 + offset))
-        let chromaTerm = (second.chroma - first.chroma) / (1 + 0.045 * chroma)
-        let hueTerm = 2 * sqrt(first.chroma * second.chroma) * sin(turn * .pi / 360) / (1 + 0.015 * chroma * hueWeight)
-        let rotation = -2 * compensation(chroma) * sin(.pi / 3 * exp(-pow((hue - 275) / 25, 2)))
-        return sqrt(lightnessTerm * lightnessTerm + chromaTerm * chromaTerm + hueTerm * hueTerm + rotation * chromaTerm * hueTerm)
+        let redGreen = SIMD2(reference.y, sample.y)
+        let yellowBlue = SIMD2(reference.z, sample.z)
+        let adjusted = redGreen * (1.5 - 0.5 * compensation(hypot(redGreen, yellowBlue).sum() / 2))
+        let chromas = hypot(adjusted, yellowBlue)
+        let angles = atan2(yellowBlue, adjusted) * (180 / Double.pi)
+        let hues = angles.replacing(with: angles + 360, where: angles .< 0)
+        let apart = hues.y - hues.x
+        let sum = hues.sum()
+        let (turn, hue): (Double, Double) =
+            switch (chromas.min() == 0, abs(apart) > 180 + 1e-9) {
+            case (true, _): (0, sum)
+            case (false, false): (apart, sum / 2)
+            case (false, true): (apart - copysign(360, apart), (sum < 360 ? sum + 360 : sum - 360) / 2)
+            }
+        let chroma = chromas.sum() / 2
+        let deviation = (reference.x + sample.x) / 2 - 50
+        let harmonics = cospi(SIMD4(hue - 30, 2 * hue, 3 * hue + 6, 4 * hue - 63) / 180)
+        let hueWeight = 1 + simd_dot(harmonics, SIMD4(-0.17, 0.24, 0.32, -0.20))
+        let blue = (hue - 275) / 25
+        let sines = sinpi(SIMD2(turn / 360, exp(-blue * blue) / 3))
+        let lightnessWeight = 1 + 0.015 * deviation * (deviation / hypot(deviation, Double(20).squareRoot()))
+        let lightnessTerm = (sample.x - reference.x) / lightnessWeight
+        let chromaTerm = (chromas.y - chromas.x) / (1 + 0.045 * chroma)
+        let roots = chromas.squareRoot()
+        let hueTerm = roots.x * roots.y / (1 + 0.015 * chroma * hueWeight) * (2 * sines.x)
+        let rotation = -2 * compensation(chroma) * sines.y
+        return (simd_length_squared(SIMD3(lightnessTerm, chromaTerm, hueTerm)) + rotation * chromaTerm * hueTerm).squareRoot()
     }
 }

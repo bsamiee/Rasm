@@ -11,11 +11,18 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable>: Equatable, Sendable {
+    private enum Change: Sendable {
+        case nodes([NodeID: CGRect])
+        case edges(Set<EdgeID>)
+        case groups
+    }
+
     private var nodeStorage: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>
     private var edgeStorage: OrderedDictionary<EdgeID, GraphEdgeSpec<EdgeID, NodeID, PortID>>
     private var incidence: [PortID: Set<EdgeID>]
     private var groupStorage: OrderedDictionary<UUID, GraphGroup<NodeID>>
-    private var portOwners: [PortID: (nodeID: NodeID, port: GraphPort<PortID, PortKind>)]
+    private var groupIndex = SpatialIndex<UUID>()
+    private let portOwners: [PortID: (nodeID: NodeID, port: GraphPort<PortID, PortKind>, fraction: CGFloat)]
     public private(set) var nodeIndex: SpatialIndex<NodeID>
     public private(set) var portIndex: SpatialIndex<PortID>
     public private(set) var portPlacements: [PortID: GraphPortGeometry]
@@ -23,10 +30,14 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public private(set) var selection: Set<NodeID>
     public private(set) var selectedEdges: Set<EdgeID>
     public private(set) var pinnedNodes: Set<NodeID>
+    public private(set) var concealedNodeIDs: Set<NodeID> = []
     public private(set) var focusedNodeID: NodeID?
     public private(set) var focusedPortID: PortID?
     public let layoutDirection: LayoutDirection
-    private(set) var revision = GraphRevision()
+    private(set) var revision: GraphRevision
+    private(set) var layout: GraphRevision
+    private(set) var topology: GraphRevision
+    private var change: (from: GraphRevision, edit: Change)?
     private(set) var focusableNodes: OrderedSet<NodeID> = []
     private var focusablePorts: OrderedSet<PortID> = []
 
@@ -36,12 +47,12 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     ) {
         let uniqueNodes = OrderedDictionary(nodes.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let uniqueGroups = OrderedDictionary(groups.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let owners = Dictionary(uniqueNodes.values.lazy.flatMap { node in node.ports.lazy.map { ($0.id, (nodeID: node.id, port: $0)) } }, uniquingKeysWith: { first, _ in first })
+        let owners = Dictionary(uniqueNodes.values.lazy.flatMap { node in node.ports.lazy.map { ($0.id, node.id) } }, uniquingKeysWith: { first, _ in first })
         let memberships = uniqueGroups.values.lazy.flatMap { group in group.memberNodeIDs.lazy.map { ($0, group.id) } }
         let authoredGroups = Dictionary(memberships, uniquingKeysWith: { first, _ in first })
         let nodesByID = uniqueNodes.mapValues { node in
             var resolved = node
-            resolved.ports = node.ports.uniqued(on: \.id).filter { owners[$0.id]?.nodeID == node.id }
+            resolved.ports = node.ports.uniqued(on: \.id).filter { owners[$0.id] == node.id }
             resolved.groupID = node.groupID.flatMap { uniqueGroups[$0]?.id } ?? authoredGroups[node.id]
             resolved.isPinned = node.isPinned || pinnedNodes.contains(node.id)
             return resolved
@@ -49,8 +60,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         let membership = Dictionary(grouping: nodesByID.values, by: \.groupID)
         self.nodeStorage = nodesByID
         self.edgeStorage = OrderedDictionary(
-            edges.lazy.filter { edge in owners[edge.sourcePortID]?.nodeID == edge.sourceNodeID && owners[edge.targetPortID]?.nodeID == edge.targetNodeID }.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first })
+            edges.lazy.filter { edge in owners[edge.sourcePortID] == edge.sourceNodeID && owners[edge.targetPortID] == edge.targetNodeID }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let endpoints = edgeStorage.values.lazy.flatMap { edge in [(edge.sourcePortID, edge.id), (edge.targetPortID, edge.id)] }
         self.incidence = Dictionary(grouping: endpoints, by: \.0).mapValues { Set($0.lazy.map(\.1)) }
         self.groupStorage = uniqueGroups.mapValues { group in
@@ -63,13 +73,17 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         self.selection = selection
         self.selectedEdges = selectedEdges
         self.focusedNodeID = focusedNodeID
-        self.portOwners = owners
+        let ports = nodesByID.values.lazy.flatMap { node in GraphPort<PortID, PortKind>.spaced(node.ports).lazy.map { port, fraction in (port.id, (nodeID: node.id, port: port, fraction: fraction)) } }
+        self.portOwners = Dictionary(uniqueKeysWithValues: ports)
         self.focusedPortID = focusedPortID
         self.nodeIndex = SpatialIndex(nodesByID.values.map { ($0.id, $0.frame) })
         self.portPlacements = [:]
         self.portIndex = SpatialIndex()
-        reconcileSelection()
-        placePorts()
+        let initial = GraphRevision()
+        (revision, layout, topology) = (initial, initial, initial)
+        portPlacements = portGeometry(of: portOwners.keys)
+        portIndex = SpatialIndex(points: portPlacements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
+        arrange()
     }
 
     public var nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] { Array(nodeStorage.values) }
@@ -77,21 +91,19 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public var groups: [GraphGroup<NodeID>] { Array(groupStorage.values) }
 
     public var contentBounds: CGRect? {
-        let frames = nodeIndex.entries.lazy.filter { collapsedGroup(of: $0.id) == nil }
-        let visible = groupStorage.values.contains(where: \.isCollapsed) ? frames.reduce(CGRect.null) { bounds, entry in bounds.union(entry.bounds) } : nodeIndex.contentBounds ?? .null
-        let bounds = groupStorage.values.lazy.compactMap { groupBounds(for: $0) }.reduce(visible) { bounds, group in bounds.union(group) }
+        let frames = nodeIndex.entries.lazy.filter { !concealedNodeIDs.contains($0.id) }
+        let visible = concealedNodeIDs.isEmpty ? nodeIndex.contentBounds ?? .null : frames.reduce(CGRect.null) { bounds, entry in bounds.union(entry.bounds) }
+        let bounds = visible.union(groupIndex.contentBounds ?? .null)
         return bounds.isNull ? nil : bounds
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        let isSameContent = lhs.nodeStorage == rhs.nodeStorage && lhs.edgeStorage == rhs.edgeStorage && lhs.groupStorage == rhs.groupStorage && lhs.portMeasurements == rhs.portMeasurements
-        let isSameSelection = lhs.selection == rhs.selection && lhs.selectedEdges == rhs.selectedEdges && lhs.pinnedNodes == rhs.pinnedNodes
-        return isSameContent && isSameSelection && lhs.focusedNodeID == rhs.focusedNodeID && lhs.focusedPortID == rhs.focusedPortID && lhs.layoutDirection == rhs.layoutDirection
+        let isSameContent = lhs.revision === rhs.revision || lhs.nodeStorage == rhs.nodeStorage && lhs.edgeStorage == rhs.edgeStorage && lhs.groupStorage == rhs.groupStorage
+        let isSameSelection = lhs.selectionAndFocus == rhs.selectionAndFocus
+        return isSameContent && isSameSelection && lhs.pinnedNodes == rhs.pinnedNodes && lhs.layoutDirection == rhs.layoutDirection && lhs.portMeasurements == rhs.portMeasurements
     }
 
     // --- [LOOKUPS]
-
-    public var concealedNodeIDs: Set<NodeID> { Set(groupStorage.values.lazy.filter(\.isCollapsed).flatMap(\.memberNodeIDs)) }
 
     public func node(for id: NodeID) -> GraphNodeSpec<NodeID, PortID, PortKind>? { nodeStorage[id] }
     public func edge(for id: EdgeID) -> GraphEdgeSpec<EdgeID, NodeID, PortID>? { edgeStorage[id] }
@@ -99,24 +111,51 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public func port(for portID: PortID) -> GraphPort<PortID, PortKind>? { portOwners[portID]?.port }
 
     public func edgeCount(for portID: PortID) -> Int { incidence[portID]?.count ?? 0 }
-    public func incidentEdgeIDs(for nodeID: NodeID) -> [EdgeID] { ordered(Set((nodeStorage[nodeID]?.ports ?? []).lazy.flatMap { incidence[$0.id] ?? [] })) }
+    public func incidentEdgeIDs(for nodeID: NodeID) -> [EdgeID] { ordered(Set(incidentEdges(of: CollectionOfOne(nodeID)))) }
+
+    private func incidentEdges(of nodes: some Sequence<NodeID>) -> some Sequence<EdgeID> {
+        let cards = nodes.lazy.compactMap(node(for:))
+        let ports = cards.map(\.ports).joined()
+        return incidentEdges(at: ports.lazy.map(\.id))
+    }
+
+    private func incidentEdges(at ports: some Sequence<PortID>) -> some Sequence<EdgeID> { ports.lazy.compactMap { id -> Set<EdgeID>? in incidence[id] }.joined() }
 
     public func groupBounds(for group: GraphGroup<NodeID>, moving origins: [NodeID: CGPoint] = [:]) -> CGRect? {
-        let frames = group.memberNodeIDs.lazy.compactMap { id in nodeStorage[id]?.frame(moving: origins) }
-        let union: CGRect? = frames.reduce(nil) { bounds, rect in bounds?.union(rect) ?? rect }
-        return union.map { bounds in
-            let open = bounds.insetBy(dx: -group.padding, dy: -group.padding)
-            return group.isCollapsed ? CGRect(origin: open.origin, size: group.collapsedSize) : open
+        switch groupStorage[group.id] {
+        case group? where group.memberNodeIDs.isDisjoint(with: origins.keys): groupIndex.bounds(for: group.id)
+        default: group.enclosing(group.memberNodeIDs.lazy.compactMap { nodeStorage[$0]?.frame(moving: origins) })
+        }
+    }
+
+    func movingGroups(of members: Set<NodeID>) -> (CGVector) -> [UUID: CGRect] {
+        let groups = Set(members.compactMap { nodeStorage[$0]?.groupID }).compactMap { groupStorage[$0] }
+        let parts = groups.map { group in
+            let (fixed, moving) = group.memberNodeIDs.partitioned(by: members.contains)
+            func bounds(_ ids: [NodeID]) -> CGRect { ids.reduce(.null) { rect, id in rect.union(nodeStorage[id]?.frame ?? .null) } }
+            return (group, bounds(fixed), bounds(moving))
+        }
+        return { offset in Dictionary(uniqueKeysWithValues: parts.compactMap { group, fixed, moving in group.enclosing([fixed, moving.offsetBy(dx: offset.dx, dy: offset.dy)]).map { (group.id, $0) } })
+        }
+    }
+
+    func visibleGroups(in world: CGRect, moving frames: [UUID: CGRect]) -> [(group: GraphGroup<NodeID>, bounds: CGRect)] {
+        let visible = groupIndex.ids(intersecting: world).union(frames.keys)
+        let indices = visible.compactMap { groupStorage.index(forKey: $0) }.sorted()
+        return indices.compactMap { index -> (GraphGroup<NodeID>, CGRect)? in
+            let group = groupStorage.values[index]
+            let bounds = frames[group.id] ?? groupIndex.bounds(for: group.id)
+            return bounds.flatMap { $0.intersects(world) ? (group, $0) : nil }
         }
     }
 
     public func visibleNodeIDs(in region: CanvasRegion, margin: CGFloat = GraphStyle().visibilityMargin, including held: Set<NodeID> = []) -> [NodeID] {
         let retained = pinnedNodes.union(selection).union(focusedNodeID.map { [$0] } ?? []).union(held).filter { nodeIndex.bounds(for: $0) != nil }
         let candidates = retained.union(region.entries(in: nodeIndex, margin: margin).lazy.map(\.id))
-        return candidates.compactMap { id in collapsedGroup(of: id) == nil ? nodeStorage.index(forKey: id) : nil }.sorted().map { nodeStorage.keys[$0] }
+        return candidates.compactMap { id in concealedNodeIDs.contains(id) ? nil : nodeStorage.index(forKey: id) }.sorted().map { nodeStorage.keys[$0] }
     }
 
-    func visibleNode(_ id: NodeID) -> GraphNodeSpec<NodeID, PortID, PortKind>? { collapsedGroup(of: id) == nil ? nodeStorage[id] : nil }
+    func visibleNode(_ id: NodeID) -> GraphNodeSpec<NodeID, PortID, PortKind>? { concealedNodeIDs.contains(id) ? nil : nodeStorage[id] }
     func visibleOwner(of portID: PortID) -> NodeID? { ownerNodeID(for: portID).flatMap(visibleNode)?.id }
 
     func nodes(touching marquee: CGRect, in viewport: CanvasViewport) -> Set<NodeID> {
@@ -128,14 +167,13 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     {
         let world = region.world(margin: margin)
         let drawn = requests.edges(near: world).filter { id in
-            let bounds = requests[id].map { request in
+            requests[id].map { request in
                 switch outcome(id, request) {
-                case .success(let route)?: route.boundingBox
-                case .failure?: request.extent
-                case nil: request.reach
+                case .success(let route)?: world.overlaps(route.boundingBox)
+                case .failure?: world.overlaps(request.extent)
+                case nil: requests.moved[id].map { world.overlaps($0.reach) } ?? true
                 }
-            }
-            return bounds.map(world.overlaps) == true
+            } == true
         }
         return world.isNull ? [] : ordered(selectedEdges.union(drawn))
     }
@@ -190,9 +228,8 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     private func neighbors(of nodeID: NodeID, from near: KeyPath<GraphEdgeSpec<EdgeID, NodeID, PortID>, NodeID>, to far: KeyPath<GraphEdgeSpec<EdgeID, NodeID, PortID>, NodeID>) -> [NodeID] {
-        let ports = nodeStorage[nodeID]?.ports ?? []
-        let ids = ports.lazy.flatMap { port in incidence[port.id] ?? [] }
-        return ids.compactMap { id in edgeStorage[id].flatMap { edge in edge[keyPath: near] == nodeID ? edge[keyPath: far] : nil } }
+        let edges = incidentEdges(of: CollectionOfOne(nodeID)).lazy.compactMap(edge(for:))
+        return edges.compactMap { edge in edge[keyPath: near] == nodeID ? edge[keyPath: far] : nil }
     }
 
     @discardableResult public mutating func connect(
@@ -203,8 +240,10 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             let edge = GraphEdgeSpec(
                 id: id, sourceNodeID: endpoints.sourceNode, sourcePortID: endpoints.sourcePort, targetNodeID: endpoints.targetNode, targetPortID: endpoints.targetPort, relays: relays, style: style)
             edgeStorage[id] = edge
-            revision = GraphRevision()
-            [edge.sourcePortID, edge.targetPortID].forEach { incidence[$0, default: []].insert(id) }
+            revise(.edges([id]))
+            topology = revision
+            incidence[edge.sourcePortID, default: []].insert(id)
+            incidence[edge.targetPortID, default: []].insert(id)
             return edge
         }
     }
@@ -216,7 +255,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             edge.style = style ?? edge.style
             edge.relays = points ?? edge.relays
             edgeStorage[edgeID] = edge
-            revision = GraphRevision()
+            revise(.edges([edgeID]))
             return true
         default: return false
         }
@@ -226,10 +265,15 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     @discardableResult public mutating func detachAll(for portID: PortID) -> Int { detach(incidence[portID] ?? []) }
 
     @discardableResult public mutating func detach(_ edges: some Sequence<EdgeID>) -> Int {
-        let matching = Set(edges).intersection(edgeStorage.keys)
-        matching.compactMap { edgeStorage[$0] }.forEach { edge in [edge.sourcePortID, edge.targetPortID].forEach { incidence[$0]?.remove(edge.id) } }
-        (edgeStorage, revision) = matching.isEmpty ? (edgeStorage, revision) : (edgeStorage.filter { !matching.contains($0.key) }, GraphRevision())
+        let matching = Set(edges.filter { edgeStorage[$0] != nil })
+        matching.compactMap(edge(for:)).forEach { edge in
+            incidence[edge.sourcePortID]?.remove(edge.id)
+            incidence[edge.targetPortID]?.remove(edge.id)
+        }
+        edgeStorage.removeAll { matching.contains($0.key) }
         selectedEdges.subtract(matching)
+        revise(matching.isEmpty ? nil : .edges(matching))
+        topology = matching.isEmpty ? topology : revision
         return matching.count
     }
 
@@ -238,14 +282,42 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         style: GraphStyle.Port = .init(), where isShown: @escaping (PortID) -> Bool = { _ in true }
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         visibleOwner(of: sourcePortID).flatMap { owner in
-            let snapping = CanvasPointSnapping(targets: portIndex, excluding: sourcePortID, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
-            lazy var downstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.sourceNodeID, to: \.targetNodeID) })
-            lazy var upstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.targetNodeID, to: \.sourceNodeID) })
-            func wouldCycle(_ source: NodeID, _ target: NodeID) -> Bool { source == owner ? upstream.contains(target) : downstream.contains(source) }
-            let target = snapping?.target(near: viewportPoint, in: viewport.worldToViewport, retaining: lockedPortID) { portID in
-                visibleOwner(of: portID) != nil && isShown(portID) && connection(from: sourcePortID, to: portID, policy: policy, wouldCycle: wouldCycle).success != nil
+            let hit = candidate(near: viewportPoint, from: sourcePortID, in: viewport, retaining: lockedPortID, policy: policy, style: style, wouldCycle: cycles(from: owner), where: isShown)
+            return hit.flatMap { hit in hit.reason == nil ? portPlacements[hit.id].map { (hit.id, $0) } : nil }
+        }
+    }
+
+    func cycles(from owner: NodeID) -> (NodeID, NodeID) -> Bool {
+        lazy var downstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.sourceNodeID, to: \.targetNodeID) })
+        lazy var upstream = Set(Self.reachable(from: owner) { neighbors(of: $0, from: \.targetNodeID, to: \.sourceNodeID) })
+        return { source, target in source == owner ? upstream.contains(target) : downstream.contains(source) }
+    }
+
+    func candidate(
+        near point: CGPoint, from source: PortID, in viewport: CanvasViewport, retaining locked: PortID?, policy: GraphConnectionPolicy<PortKind>, style: GraphStyle.Port,
+        wouldCycle: (NodeID, NodeID) -> Bool, where isShown: (PortID) -> Bool
+    ) -> (id: PortID, reason: GraphConnectionRejection?)? {
+        let snapping = CanvasPointSnapping(targets: portIndex, excluding: source, viewportRadii: style.snapViewportRadii, switchingDistance: max(0, style.snapSwitchingDistance))
+        let transform = viewport.worldToViewport
+        var denied: (id: PortID, reason: GraphConnectionRejection, distance: CGFloat)?
+        let target = snapping?.target(near: point, in: transform, retaining: locked) { id in
+            switch portPlacements[id] {
+            case let port? where visibleOwner(of: id) != nil && isShown(id):
+                switch connection(from: source, to: id, policy: policy, wouldCycle: wouldCycle) {
+                case .success: return true
+                case .failure(let reason):
+                    let location = port.center.applying(transform)
+                    let distance = hypot(location.x - point.x, location.y - point.y)
+                    let closer = denied.map { (distance, id) < ($0.distance, $0.id) } ?? true
+                    denied = distance <= style.snapViewportRadii.lowerBound && closer ? (id, reason, distance) : denied
+                    return false
+                }
+            default: return false
             }
-            return target.flatMap { target in portPlacements[target.key].map { (target.key, $0) } }
+        }
+        return switch target {
+        case let target?: (target.key, nil)
+        case nil: denied.map { ($0.id, $0.reason) }
         }
     }
 
@@ -274,11 +346,16 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             default: return nil
             }
         }
-        moved.forEach { spec in nodeStorage[spec.id] = spec }
+        let previous = Dictionary(uniqueKeysWithValues: moved.compactMap { node in nodeStorage[node.id].map { ($0.id, $0.frame) } })
+        nodeStorage.merge(moved.lazy.map { ($0.id, $0) }) { _, next in next }
         nodeIndex.update(moved.map { ($0.id, $0.frame) })
+        let groups = Set(moved.compactMap(\.groupID))
+        groupIndex.update(groups.compactMap { id in groupStorage[id].map { (id: id, bounds: bounds(of: $0)) } })
         focusableNodes = Self.readingOrder(of: focusableNodes, moving: moved.map(\.id)) { [nodeStorage] id in nodeStorage[id]?.frame.origin }
-        place(portGeometry(of: moved))
-        revision = moved.isEmpty ? revision : GraphRevision()
+        let ports = moved.lazy.map(\.ports).joined().lazy.map(\.id)
+        place(portGeometry(of: ports))
+        let edit: Change = concealedNodeIDs.isDisjoint(with: previous.keys) ? .nodes(previous) : .groups
+        revise(moved.isEmpty ? nil : edit)
         return !moved.isEmpty
     }
 
@@ -294,14 +371,14 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     public mutating func updateOrAppend(_ nodes: some Sequence<GraphNodeSpec<NodeID, PortID, PortKind>>) {
         let supplied = OrderedDictionary(nodes.lazy.map { ($0.id, $0) }) { _, last in last }
         let changes = supplied.filter { id, node in nodeStorage[id] != node }
-        let translates = changes.allSatisfy { id, node in
-            var existing = nodeStorage[id]
-            existing?.frame.origin = node.frame.origin
-            return existing == node
+        let structural = changes.first { id, node in
+            var previous = nodeStorage[id]
+            previous?.frame.origin = node.frame.origin
+            return previous != node
         }
-        switch changes {
-        case _ where translates: moveNodes(to: Dictionary(uniqueKeysWithValues: changes.values.map { ($0.id, $0.frame.origin) }))
-        default: self = replacing(nodes: nodeStorage.merging(changes) { _, node in node }.values)
+        switch structural {
+        case .some: self = replacing(nodes: nodeStorage.merging(changes) { _, node in node }.values)
+        case nil: moveNodes(to: Dictionary(uniqueKeysWithValues: changes.values.lazy.map { ($0.id, $0.frame.origin) }))
         }
     }
 
@@ -314,14 +391,15 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         var next = Self(
             nodes: Array(nodes), edges: edges, groups: vacated, selection: selection, selectedEdges: selectedEdges, focusedNodeID: focusedNodeID, focusedPortID: focusedPortID,
             layoutDirection: layoutDirection)
-        let unchanged = next.nodeStorage.values.filter { node in nodeStorage[node.id]?.hasSamePortLayout(as: node) == true }
-        next.portMeasurements = measurements(of: unchanged)
-        next.place(next.portGeometry(of: unchanged))
+        let owners = Set(portMeasurements.keys.compactMap(ownerNodeID(for:)))
+        let unchanged = owners.compactMap(node(for:)).filter { next.node(for: $0.id)?.hasSamePortLayout(as: $0) == true }
+        next.portMeasurements = measurements(of: unchanged.lazy.map(\.ports).joined())
+        next.place(next.portGeometry(of: next.portMeasurements.keys))
         return next
     }
 
     @discardableResult public mutating func remove(nodes: Set<NodeID>, edges: Set<EdgeID> = []) -> Bool {
-        let detached = detach(edges) > 0
+        let detached = !edges.isEmpty && detach(edges) > 0
         let removes = nodes.contains { nodeStorage[$0] != nil }
         self = removes ? replacing(nodes: nodeStorage.values.filter { !nodes.contains($0.id) }) : self
         return removes || detached
@@ -334,12 +412,12 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         self = measuring(offsets.filter { $0.value.center.isFinite }, replacing: [])
     }
 
-    private func measurements(of nodes: some Sequence<GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: GraphPortGeometry] {
-        Dictionary(uniqueKeysWithValues: nodes.lazy.flatMap { node in node.ports.lazy.compactMap { port in portMeasurements[port.id].map { (port.id, $0) } } })
+    private func measurements(of ports: some Sequence<GraphPort<PortID, PortKind>>) -> [PortID: GraphPortGeometry] {
+        Dictionary(uniqueKeysWithValues: ports.lazy.compactMap { port in portMeasurements[port.id].map { (port.id, $0) } })
     }
 
     func measured(_ offsets: [PortID: GraphPortGeometry], of node: GraphNodeSpec<NodeID, PortID, PortKind>, within tolerance: CGFloat) -> Self? {
-        let held = measurements(of: CollectionOfOne(node))
+        let held = measurements(of: node.ports)
         let next = offsets.filter { id, offset in offset.center.isFinite && ownerNodeID(for: id) == node.id }.mapKeyedValues { id, offset in
             held[id].flatMap { $0.matches(offset, within: tolerance) ? $0 : nil } ?? offset
         }
@@ -347,41 +425,46 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     private func measuring(_ offsets: [PortID: GraphPortGeometry], replacing held: some Collection<PortID>) -> Self {
+        let removed = held.filter { offsets[$0] == nil }
+        let changed = offsets.filter { portMeasurements[$0.key] != $0.value }
         var measured = self
-        held.forEach { measured.portMeasurements[$0] = nil }
-        measured.portMeasurements.merge(offsets) { _, latest in latest }
-        let nodes = Set(chain(held, offsets.keys).compactMap(ownerNodeID(for:))).compactMap(node(for:))
-        let changed = measured.place(measured.portGeometry(of: nodes))
-        measured.revision = changed ? GraphRevision() : revision
+        removed.forEach { measured.portMeasurements[$0] = nil }
+        measured.portMeasurements.merge(changed) { _, latest in latest }
+        let moved = measured.place(measured.portGeometry(of: chain(removed, changed.keys)))
+        let edit: Change? = moved.isEmpty ? nil : .edges(Set(incidentEdges(at: moved)))
+        measured.revise(edit)
         return measured
     }
 
-    private func portGeometry(of nodes: some Sequence<GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: GraphPortGeometry] {
-        let placements = nodes.lazy.flatMap { spec in
-            let origin = CGVector(dx: spec.frame.minX, dy: spec.frame.minY)
-            return GraphPortGeometry.resolve(ports: spec.ports, in: spec.frame, layoutDirection: layoutDirection) { portMeasurements[$0]?.offset(by: origin) }
+    private func portGeometry(of ids: some Sequence<PortID>) -> [PortID: GraphPortGeometry] {
+        let owners = ids.lazy.compactMap { portOwners[$0] }
+        let placements = owners.compactMap { owner -> (PortID, GraphPortGeometry)? in
+            nodeStorage[owner.nodeID].map { spec in
+                let measured = portMeasurements[owner.port.id]?.offset(by: CGVector(dx: spec.frame.minX, dy: spec.frame.minY))
+                return (owner.port.id, owner.port.geometry(in: spec.frame, layoutDirection: layoutDirection, fraction: owner.fraction, measurement: measured))
+            }
         }
-        return Dictionary(uniqueKeysWithValues: placements.map { id, geometry in (id, geometry) })
+        return Dictionary(uniqueKeysWithValues: placements)
     }
 
-    private mutating func placePorts() {
-        portPlacements = portGeometry(of: nodeStorage.values)
-        portIndex = SpatialIndex(points: portPlacements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
-        orderFocus()
-    }
+    private func bounds(of group: GraphGroup<NodeID>) -> CGRect { group.enclosing(group.memberNodeIDs.lazy.compactMap { nodeStorage[$0]?.frame }) ?? .null }
 
-    private mutating func orderFocus() {
+    private mutating func arrange() {
+        groupIndex = SpatialIndex(groupStorage.values.map { (id: $0.id, bounds: bounds(of: $0)) })
+        let collapsed = groupStorage.values.lazy.filter(\.isCollapsed)
+        concealedNodeIDs = Set(collapsed.map(\.memberNodeIDs).joined())
+        selectionAndFocus = (selection, selectedEdges, focusedNodeID, focusedPortID)
         let (nodes, ports) = (nodeStorage.keys.filter { visibleNode($0) != nil }, portPlacements.keys.filter { visibleOwner(of: $0) != nil })
         focusableNodes = Self.readingOrder(of: OrderedSet(nodes), moving: nodes) { [nodeStorage] id in nodeStorage[id]?.frame.origin }
         focusablePorts = Self.readingOrder(of: OrderedSet(ports), moving: ports) { [portPlacements] id in portPlacements[id]?.center }
     }
 
-    @discardableResult private mutating func place(_ ports: [PortID: GraphPortGeometry]) -> Bool {
+    @discardableResult private mutating func place(_ ports: [PortID: GraphPortGeometry]) -> some Collection<PortID> {
         let moved = ports.filter { id, geometry in portPlacements[id] != geometry }
         portPlacements.merge(moved) { _, placed in placed }
         portIndex.update(moved.map { id, geometry in (id: id, bounds: CGRect(origin: geometry.center, size: .zero)) })
         focusablePorts = Self.readingOrder(of: focusablePorts, moving: moved.keys) { [portPlacements] id in portPlacements[id]?.center }
-        return !moved.isEmpty
+        return moved.keys
     }
 
     public func origins(of nodes: Set<NodeID>, movedBy offset: CGVector) -> [NodeID: CGPoint] {
@@ -409,16 +492,16 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
     }
 
     public mutating func assign(_ nodeIDs: Set<NodeID>, to groupID: UUID) {
-        let moving = nodeIDs.compactMap { nodeStorage[$0] }.filter { $0.groupID != groupID }
+        let moving = nodeIDs.compactMap(node(for:)).filter { $0.groupID != groupID }
         switch groupStorage[groupID] {
         case var group? where !moving.isEmpty:
             group.memberNodeIDs.formUnion(moving.lazy.map(\.id))
             groupStorage[groupID] = group
-            moving.forEach { spec in nodeStorage[spec.id]?.groupID = groupID }
-            moving.compactMap { spec in spec.groupID.map { (node: spec.id, group: $0) } }.forEach { groupStorage[$0.group]?.memberNodeIDs.remove($0.node) }
-            revision = GraphRevision()
-            reconcileSelection()
-            orderFocus()
+            moving.forEach { nodeStorage[$0.id]?.groupID = groupID }
+            let previous = moving.lazy.compactMap { spec in spec.groupID.map { ($0, spec.id) } }
+            previous.forEach { group, id in groupStorage[group]?.memberNodeIDs.remove(id) }
+            revise(.groups)
+            arrange()
         default: ()
         }
     }
@@ -428,15 +511,23 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         case var group? where group.isCollapsed != isCollapsed:
             group.isCollapsed = isCollapsed
             groupStorage[groupID] = group
-            revision = GraphRevision()
-            reconcileSelection()
-            orderFocus()
+            revise(.groups)
+            arrange()
             return true
         default: return false
         }
     }
 
     // --- [SELECTION]
+
+    var selectionAndFocus: (nodes: Set<NodeID>, edges: Set<EdgeID>, node: NodeID?, port: PortID?) {
+        get { (selection, selectedEdges, focusedNodeID, focusedPortID) }
+        set {
+            setSelection(newValue.nodes)
+            setSelectedEdges(newValue.edges)
+            setFocus(node: newValue.node, port: newValue.port)
+        }
+    }
 
     public mutating func select(_ id: NodeID, modifiers: EventModifiers = []) {
         setSelection(selection.selecting([id], modifiers: modifiers))
@@ -461,18 +552,26 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         Self.focus(in: focusablePorts, from: current, direction: direction, wrapping: wrapping)
     }
 
-    private mutating func reconcileSelection() {
-        setSelection(selection)
-        setSelectedEdges(selectedEdges)
-        setFocus(node: focusedNodeID, port: focusedPortID)
-    }
-
     private static func focus<ID: Hashable>(in order: OrderedSet<ID>, from current: ID?, direction: Int, wrapping: Bool) -> ID? {
         let next = RovingFocus.step(in: order, current: current, offset: direction >= 0 ? 1 : -1, boundary: wrapping ? .wrap : .clamp)
         return next == current && !wrapping ? nil : next
     }
 
     // --- [ROUTING]
+
+    private mutating func revise(_ edit: Change?) {
+        switch edit {
+        case let edit?:
+            change = (revision, edit)
+            revision = GraphRevision()
+            layout =
+                switch edit {
+                case .nodes, .groups: revision
+                case .edges: layout
+                }
+        case nil: ()
+        }
+    }
 
     public func routeRequest(for edge: GraphEdgeSpec<EdgeID, NodeID, PortID>, edgeStyle: GraphStyle.Edge = .standard, previewOrigins: [NodeID: CGPoint] = [:]) -> GraphRouteRequest? {
         let sourceGeometry = resolvedPortGeometry(for: edge.sourcePortID, ownedBy: edge.sourceNodeID, previewOrigins: previewOrigins)
@@ -482,16 +581,22 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
             let obstacles: [CGRect]
             switch edge.style {
             case .obstacleAware(_, let clearance, let smooth):
-                let corridor = GraphRouteRequest.corridor(along: [from.center] + edge.relays + [to.center], clearance: clearance, smooth: smooth, edgeStyle: edgeStyle)
+                let extent = GraphRouteRequest.bounds(of: chain([from.center, to.center], edge.relays))
+                let corridor = GraphRouteRequest.corridor(around: extent, clearance: clearance, smooth: smooth, edgeStyle: edgeStyle)
                 let nearby = nodeIndex.entries(intersecting: corridor).map(\.id)
-                let cards = groupStorage.values.filter { $0.isCollapsed && $0.memberNodeIDs.isDisjoint(with: [edge.sourceNodeID, edge.targetNodeID]) }.compactMap { groupBounds(for: $0) }
+                let cards = groupIndex.entries(intersecting: corridor).compactMap { entry -> CGRect? in
+                    switch groupStorage[entry.id] {
+                    case let group? where group.isCollapsed && group.memberNodeIDs.isDisjoint(with: [edge.sourceNodeID, edge.targetNodeID]): entry.bounds
+                    default: nil
+                    }
+                }
                 let nodes: [CGRect] = chain(nearby, previewOrigins.keys).uniqued().compactMap { id in
                     nodeStorage[id].flatMap { spec in
                         let bounds = spec.frame(moving: previewOrigins)
-                        return spec.isObstacle && collapsedGroup(of: id) == nil && id != edge.sourceNodeID && id != edge.targetNodeID && corridor.overlaps(bounds) ? bounds : nil
+                        return spec.isObstacle && !concealedNodeIDs.contains(id) && id != edge.sourceNodeID && id != edge.targetNodeID && corridor.overlaps(bounds) ? bounds : nil
                     }
                 }
-                obstacles = cards.filter(corridor.overlaps) + nodes
+                obstacles = cards + nodes
             default: obstacles = []
             }
             return GraphRouteRequest(from: from, to: to, relays: edge.relays, style: edge.style, clearance: edgeStyle.obstacleClearance, obstacles: obstacles, edgeStyle: edgeStyle)
@@ -499,13 +604,23 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
-    func routeRequests(edgeStyle: GraphStyle.Edge) -> GraphRouteRequests<EdgeID> {
-        GraphRouteRequests(Dictionary(uniqueKeysWithValues: edgeStorage.values.compactMap { edge in routeRequest(for: edge, edgeStyle: edgeStyle).map { (edge.id, $0) } }))
+    func routeRequests(edgeStyle: GraphStyle.Edge, since previous: (revision: GraphRevision, requests: GraphRouteRequests<EdgeID>)? = nil) -> GraphRouteRequests<EdgeID> {
+        switch (previous, change) {
+        case (let held?, _) where held.revision === revision: return held.requests.atRest
+        case (let held?, let change?) where change.from === held.revision:
+            let affected: Set<EdgeID> =
+                switch change.edit {
+                case .edges(let ids): ids
+                case .nodes(let frames): affectedEdges(in: held.requests.atRest, moving: frames.keys, from: { frames[$0] }, to: { nodeStorage[$0]?.frame })
+                case .groups: Set(edgeStorage.keys)
+                }
+            return held.requests.updating(affected) { id in edgeStorage[id].flatMap { routeRequest(for: $0, edgeStyle: edgeStyle) } }
+        default: return GraphRouteRequests(Dictionary(uniqueKeysWithValues: edgeStorage.values.compactMap { edge in routeRequest(for: edge, edgeStyle: edgeStyle).map { (edge.id, $0) } }))
+        }
     }
 
     func routeRequests(_ settled: GraphRouteRequests<EdgeID>, moving origins: [NodeID: CGPoint], edgeStyle: GraphStyle.Edge) -> GraphRouteRequests<EdgeID> {
-        let frames: [CGRect] = origins.keys.flatMap { id in nodeStorage[id].map { [$0.frame, $0.frame(moving: origins)] } ?? [] }
-        let affected = Set(frames.flatMap { settled.edges(near: $0) }).union(origins.keys.flatMap { incidentEdgeIDs(for: $0) })
+        let affected = affectedEdges(in: settled, moving: origins.keys, from: { nodeStorage[$0]?.frame }, to: { nodeStorage[$0]?.frame(moving: origins) })
         var requests = settled
         requests.moved = Dictionary(
             uniqueKeysWithValues: affected.lazy.compactMap { id in
@@ -514,11 +629,24 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         return requests
     }
 
-    private func resolvedPortGeometry(for portID: PortID, ownedBy nodeID: NodeID, previewOrigins: [NodeID: CGPoint]) -> GraphPortGeometry? {
+    private func affectedEdges(in settled: GraphRouteRequests<EdgeID>, moving ids: some Collection<NodeID>, from before: (NodeID) -> CGRect?, to after: (NodeID) -> CGRect?) -> Set<EdgeID> {
+        let obstacles = ids.filter { nodeStorage[$0]?.isObstacle == true }
+        let frames = obstacles.flatMap { [before($0), after($0)].compacted() }
+        let nearby = frames.flatMap { settled.edges(near: $0) }
+        let routed = nearby.filter { id in
+            switch edgeStorage[id]?.style {
+            case .obstacleAware?: true
+            default: false
+            }
+        }
+        return Set(chain(incidentEdges(of: ids), routed))
+    }
+
+    func resolvedPortGeometry(for portID: PortID, ownedBy nodeID: NodeID, previewOrigins: [NodeID: CGPoint]) -> GraphPortGeometry? {
         switch (portPlacements[portID], portOwners[portID]) {
         case (let geometry?, let owner?) where owner.nodeID == nodeID:
             let card = collapsedGroup(of: nodeID).flatMap { groupBounds(for: $0) }
-            let docked = card.flatMap { card in GraphPortGeometry.resolve(ports: [owner.port], in: card, layoutDirection: layoutDirection)[portID] }
+            let docked = card.map { owner.port.geometry(in: $0, layoutDirection: layoutDirection) }
             return docked ?? nodeStorage[nodeID].map { spec in geometry.carried(from: spec.frame, to: spec.frame(moving: previewOrigins)) }
         default: return nil
         }
@@ -615,6 +743,11 @@ public struct GraphGroup<NodeID: Hashable & Sendable>: Equatable, Identifiable, 
         self.padding = padding.isFinite && padding >= 0 ? padding : 20
         self.isCollapsed = isCollapsed
         self.collapsedSize = collapsedSize.isPositiveFinite ? collapsedSize : CGSize(width: 180, height: 44)
+    }
+
+    fileprivate func enclosing(_ frames: some Sequence<CGRect>) -> CGRect? {
+        let bounds = frames.reduce(CGRect.null) { rect, frame in rect.union(frame) }
+        return (bounds.isNull ? nil : bounds.insetBy(dx: -padding, dy: -padding)).map { open in isCollapsed ? CGRect(origin: open.origin, size: collapsedSize) : open }
     }
 }
 

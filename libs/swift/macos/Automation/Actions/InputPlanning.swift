@@ -44,14 +44,14 @@ extension ActionStep.PressSurface {
     static func inspect(windows numbers: Set<CGWindowID>, under hit: Element?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
         let listed = try await AutomationError.catching { try await session.applicationRoot.window(seeking: numbers) }
         let window = try await listed == nil ? hit?.enclosingWindow : listed
-        let request = ElementSnapshotRequest(attributes: [.subrole, .position, .size, .children] + Self.chrome, checkingSettable: [.size])
+        let request = ElementSnapshotRequest(attributes: [.subrole, .position, .size, Element.Names().frame.name, .children] + Self.chrome, checkingSettable: [.size])
         let read = try await AutomationError.catching { try await window?.snapshot(request) }
         switch (read, read?.frame) {
         case (let read?, let frame?):
             let resizable = try AutomationError.catching { try read.metadata.isWritable(.size) }
             let titled = read.subrole.map { $0 != .unknown } == true ? await Self.titleBar : 0
             let chrome = Self.chrome.compactMap { read.values[$0]?.element }
-            let geometry = ElementSnapshotRequest(attributes: [.role, .position, .size])
+            let geometry = ElementSnapshotRequest(attributes: [.role, .position, .size, Element.Names().frame.name])
             let reads = await session.accessibility.snapshots((chrome + read.children).map { ($0, geometry) })
             let shapes = try AutomationError.catching { try reads.map { try $0.observedValue } }
             let parts = shapes.prefix(chrome.count).compactMap { $0?.frame }
@@ -99,7 +99,6 @@ extension ActionStep.Execution {
         let eligible = Set(scoped.filter { row in owned.contains(row.owner) || (!path.isEmpty && row.statusBar) }.map(\.number))
         let requested = windows.filter(eligible.contains)
         try AutomationError.require(windows.isEmpty || !requested.isEmpty, .notOpen(nearest: nil))
-        let front = try ProcessSerial.frontPID
         let focus: (window: CGWindowID, drawing: CGWindowID?)?
         switch contact {
         case .button, .hover, .wheel: focus = nil
@@ -114,10 +113,12 @@ extension ActionStep.Execution {
                 }
             } catch { throw AutomationError(error) }
         }
-        let menuShortcut = focus == nil || !routes.contains(.focused)
-        switch (contact, isAccessible, modifiers.contains(.command), path.isEmpty && input.pacing.isSinglePress && front != process && menuShortcut && windows.isEmpty) {
-        case (.key(let key), true, true, true) where await !session.hasPromptingContainer:
-            switch try await session.menuItem(matching: KeyChord(key, modifiers)) {
+        switch contact {
+        case .key(let key) where isAccessible && modifiers.contains(.command) && path.isEmpty && input.pacing.isSinglePress && windows.isEmpty && (focus == nil || !routes.contains(.focused)):
+            let background = try ProcessSerial.frontPID != process
+            let prompting = await background ? session.hasPromptingContainer : false
+            let shortcut = try await background && !prompting ? session.menuItem(matching: KeyChord(key, modifiers)) : nil
+            switch shortcut {
             case let menuRef?:
                 let item = ElementReference.control(menuRef)
                 return try await pressing(item).targeting(item) { prepared, records async throws(AutomationError) in try await deliver(prepared.with { $0.window = $0.window ?? document() }, records) }
@@ -156,9 +157,9 @@ extension ActionStep.Execution {
             case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?.point?.point)
             case .hover, .key, .text, .modifiers: ()
             }
-            let hosted = landing.map { landing in landing.owner != process && front != process } == true
-            let semantic =
-                (pointed != nil || hosted) && isAccessible && contact == .button(.left) && samples.count == 1 && samples.first?.usesPen == false && input.pacing.isSinglePress && modifiers.isEmpty
+            let click = isAccessible && contact == .button(.left) && samples.count == 1 && samples.first?.usesPen == false && input.pacing.isSinglePress && modifiers.isEmpty
+            let hosted = try click && pointed == nil && landing?.owner != process ? ProcessSerial.frontPID != process : false
+            let semantic = click && (pointed != nil || hosted)
             let startElement: Element? =
                 switch pointed {
                 case let reference? where semantic && landing?.element == nil: try await session.actionElement(reference)
@@ -166,17 +167,21 @@ extension ActionStep.Execution {
                 }
             let meant = try await startElement?.pressTarget(includingRoot: true, stoppingAt: [.window, .application], selectingRows: true, budget: session.policy.limits.lineage)
             let (pressed, resolution): (ActionStep.PlannedStep?, ActionStep.StepOutcome.Resolved?)
-            switch meant {
-            case let meant?:
-                let ref = await session.reference(of: meant.element.element)
-                let candidate = try await ref == nil ? nil : pressing(ref.map(ElementReference.control)).plan(on: meant.element, menuBudget: session.policy.limits.walk)
+            let ref: Int? =
+                switch meant {
+                case let meant?: await session.reference(of: meant.element.element)
+                case nil: nil
+                }
+            switch (meant, ref) {
+            case (let meant?, let ref?):
+                let candidate = try await pressing(.control(ref)).planner(on: meant.element, menuBudget: session.policy.limits.walk).press(.press)
                 (pressed, resolution) =
-                    switch candidate?.plan {
-                    case .proven, .answered, .uncertain, .pressing: (candidate, ref.map { ActionStep.StepOutcome.Resolved(ref: $0, effect: meant.effect) })
+                    switch candidate.plan {
+                    case .proven, .answered, .uncertain, .pressing: (candidate, ActionStep.StepOutcome.Resolved(ref: ref, effect: meant.effect))
                     case .posting: (candidate, nil)
-                    case .opening, nil: (nil, nil)
+                    case .opening: (nil, nil)
                     }
-            case nil: (pressed, resolution) = (nil, nil)
+            default: (pressed, resolution) = (nil, nil)
             }
             let planned: ActionStep.PlannedStep =
                 switch (pressed, drawing) {
@@ -193,10 +198,10 @@ extension ActionStep.Execution {
                     ready.tried.insert(contentsOf: progress.tried, at: 0)
                     ready.landing = landing
                     ready.resolution = resolution
-                    ready.revealed = progress.scrolled
+                    ready.revealed = ready.revealed ?? progress.scrolled
                     ready.aimed = aimed
                 }, records)
-        } catch where progress.scrolled != nil || error == .unansweredMayHaveRun { return progress.with { $0.observationFailure = error } }
+        } catch where progress.scrolled != nil || error == .unansweredMayHaveRun { return progress.with { $0.interrupted(by: error) } }
     }
 }
 

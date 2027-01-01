@@ -1,4 +1,6 @@
+public import Concurrency
 public import Darwin
+internal import Encoding
 internal import Files
 internal import MemberwiseInit
 public import System
@@ -18,20 +20,16 @@ public struct Terminal: ~Copyable, Sendable {
     public let name: FilePath
 
     public init(size: Size = Size(rows: 0, columns: 0), configuring configure: (inout termios) -> Void = { _ in }) throws(Errno) {
-        let descriptor = try fileCall { posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) }
-        let first = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-        _ = try fileCall { grantpt(descriptor) }
-        _ = try fileCall { unlockpt(descriptor) }
+        let descriptor = try fileCall(retryingInterrupts: true) { posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_CLOFORK) }
+        let primary = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
+        _ = try fileCall(retryingInterrupts: true) { grantpt(descriptor) }
+        _ = try fileCall(retryingInterrupts: true) { unlockpt(descriptor) }
         let path = try FilePath { name, capacity in unsafe ptsname_r(descriptor, &name, capacity) }
-        let second = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
-        let terminal = second.descriptor.rawValue
-        var attributes = termios()
-        _ = try fileCall(retryingInterrupts: true) { unsafe tcgetattr(terminal, &attributes) }
-        configure(&attributes)
-        _ = try fileCall(retryingInterrupts: true) { unsafe tcsetattr(terminal, TCSANOW, &attributes) }
-        try Self.resize(first.descriptor, to: size)
-        primaryDescriptor = consume first
-        secondaryDescriptor = consume second
+        let secondary = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
+        try secondary.descriptor.configureTerminal(configure)
+        try primary.descriptor.setTerminalSize(size)
+        primaryDescriptor = consume primary
+        secondaryDescriptor = consume secondary
         name = path
     }
 
@@ -52,12 +50,46 @@ public struct Terminal: ~Copyable, Sendable {
         }
     }
 
-    public func setSize(_ size: Size) throws(Errno) { try Self.resize(primary, to: size) }
+    public func setSize(_ size: Size) throws(Errno) { try primary.setTerminalSize(size) }
 
-    private static func resize(_ primary: FileDescriptor, to size: Size) throws(Errno) {
-        var window = winsize(ws_row: size.rows, ws_col: size.columns, ws_xpixel: size.pixelWidth, ws_ypixel: size.pixelHeight)
-        _ = try fileCall(retryingInterrupts: true) { unsafe ioctl(primary.rawValue, TIOCSWINSZ, &window) }
+    public var attributes: termios { get throws(Errno) { try (secondary ?? primary).terminalAttributes } }
+
+    public func configure(_ change: (inout termios) -> Void) throws(Errno) { try (secondary ?? primary).configureTerminal(change) }
+
+    @discardableResult public mutating func spawn(
+        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, startSuspended: Bool = false,
+        inheriting descriptors: [FileDescriptor] = [], disclaimResponsibility: Bool = false
+    ) throws(Errno) -> (process: ProcessInstance, exit: Deferred<ProcessExit, Never>) {
+        let streams = try Errno.require(secondary, or: .badFileDescriptor)
+        let child = try ProcessInstance.spawn(
+            executable: executable, arguments: arguments, environment: environment, workingDirectory: workingDirectory, createSession: createSession, input: streams, output: streams, error: streams,
+            startSuspended: startSuspended, inheriting: descriptors, disclaimResponsibility: disclaimResponsibility)
+        secondaryDescriptor = nil
+        return child
     }
 
     public mutating func closeSecondary() throws(Errno) { try secondaryDescriptor.take()?.close() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FileDescriptor {
+    fileprivate var terminalAttributes: termios {
+        get throws(Errno) {
+            var value = termios()
+            _ = try fileCall(retryingInterrupts: true) { unsafe tcgetattr(rawValue, &value) }
+            return value
+        }
+    }
+
+    fileprivate func configureTerminal(_ change: (inout termios) -> Void) throws(Errno) {
+        var value = try terminalAttributes
+        change(&value)
+        _ = try fileCall(retryingInterrupts: true) { unsafe tcsetattr(rawValue, TCSANOW, &value) }
+    }
+
+    fileprivate func setTerminalSize(_ size: Terminal.Size) throws(Errno) {
+        var window = winsize(ws_row: size.rows, ws_col: size.columns, ws_xpixel: size.pixelWidth, ws_ypixel: size.pixelHeight)
+        _ = try fileCall(retryingInterrupts: true) { unsafe ioctl(rawValue, TIOCSWINSZ, &window) }
+    }
 }

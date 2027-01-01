@@ -73,9 +73,13 @@ extension PictureSource { public var isMoving: Bool { false } }
 }
 
 extension FieldPicture: Codable {
-    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).picture(JSONValue(from: decoder)) }
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).picture(JSONValue(from: decoder), at: DesignParts.path(for: decoder.codingPath)) }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try DesignParts.of(encoder.userInfo).stated(self).encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let path = DesignParts.path(for: encoder.codingPath)
+        let value = try RenderingError.catching(DesignParts.of(encoder.userInfo).stated(self), as: { (error: RenderingError) in error.under(path) })
+        try value.encode(to: encoder)
+    }
 }
 
 extension FieldPicture {

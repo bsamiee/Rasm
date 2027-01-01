@@ -89,10 +89,10 @@ public import Tagged
 
         public var approvedAt: Date? { reason == .approved ? value.map(Date.init(timeIntervalSince1970:)) : nil }
 
-        func under(_ place: String) -> Self {
+        func under(_ place: String, row index: Int? = nil) -> Self {
             let inner = self.place ?? ""
             let isPlaced = place.isEmpty || inner == place || [place + ".", place + "[", Field.section + "."].contains { start in inner.hasPrefix(start) }
-            return isPlaced ? self : Self(reason, at: RecordLayout.joined(place, inner), row: row, value: value, stating: description)
+            return Self(reason, at: isPlaced ? self.place : RecordLayout.joined(place, inner), row: row ?? index, value: value, stating: description)
         }
     }
 
@@ -136,6 +136,7 @@ extension RenderingError {
         switch self {
         case .submissionFailed(_, let error): GPUFault(error)
         case .renderTimedOut, .operationFailed(.timed_out, _): .timedOut
+        case .operationFailed(.interrupted, let error): error.flatMap { GPUFault(recognizing: $0) } ?? .displaced
         case .operationFailed(_, let error?), .renderFailed(let error?): GPUFault(recognizing: error)
         case .partialDelivery(_, let cause): cause.gpuFault
         default: nil
@@ -244,7 +245,7 @@ extension RenderingError.Refusal.Reason {
 extension FixedWidthInteger {
     package init(whole number: Int, at place: String) throws(RenderingError) {
         let limits = Double(Self.min)...Double(Self.max)
-        self = try RenderingError.require(Self(exactly: number), or: .refused(.init(.outside(limits), at: place, value: Double(number), stating: "\(place) takes no \(number)")))
+        self = try RenderingError.require(Self(exactly: number), or: .refused(.init(.outside(limits), at: place, value: Double(exactly: number), stating: "\(place) takes no \(number)")))
     }
 }
 
@@ -266,7 +267,7 @@ extension Optional {
 
 extension RenderingError.Refusal {
     package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil) {
-        self.init(.stated(number), outside: limits, at: place, titled: title, row: row)
+        self.init(.number(number), outside: limits, at: place, titled: title, row: row)
     }
 
     init(_ number: JSONValue, outside limits: ClosedRange<Double>, at place: String, titled title: String, row: Int? = nil, integers: ClosedRange<Int128>? = nil) {
@@ -278,8 +279,12 @@ extension RenderingError.Refusal {
             case (true, false): "\(first) or more"
             case (false, _): "\(last) or less"
             }
-        let value = number.stated.flatMap { shown in number.whole.map { whole in Int128(exactly: shown) == whole } ?? true ? shown : nil }
-        self.init(.outside(limits), at: place, row: row, value: value, stating: "\(title) is \(number.text), and takes \(range)")
+        let stated: JSONValue =
+            switch number {
+            case .number(let value): .stated(value)
+            default: number
+            }
+        self.init(.outside(limits), at: place, row: row, value: Double(exactly: number), stating: "\(title) is \(stated.text), and takes \(range)")
     }
 
     fileprivate init?(_ status: scheduling_status, _ error: NSError) {

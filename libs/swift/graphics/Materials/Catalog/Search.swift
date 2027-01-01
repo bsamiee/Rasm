@@ -1,4 +1,6 @@
+internal import Concurrency
 public import Foundation
+private import ImagingLayout
 public import MaterialsLayout
 internal import MemberwiseInit
 public import Rendering
@@ -44,7 +46,7 @@ public import Rendering
         public let score: Float
         public let look: MaterialLook?
         public let distance: Float?
-        package let search: MaterialSearch
+        public let search: MaterialSearch
 
         public var id: Origin { origin }
     }
@@ -55,9 +57,9 @@ public import Rendering
         public let words: [Word]
         public let endIndex: Int
 
-        @unsafe fileprivate init(_ handle: material_matches, of search: MaterialSearch) {
+        @unsafe fileprivate init(_ handle: material_matches, of search: MaterialSearch, answering terms: [Word]? = nil) {
             let list = unsafe search.library.runtime.matches_read(handle)
-            words = unsafe UnsafeBufferPointer(start: list.words, count: list.word_count).map { word in unsafe Word(text: String(cString: word.text), weight: word.weight) }
+            words = unsafe terms ?? UnsafeBufferPointer(start: list.words, count: list.word_count).map { word in unsafe Word(text: String(cString: word.text), weight: word.weight) }
             endIndex = unsafe list.count
             self.search = search
             unsafe self.handle = handle
@@ -70,31 +72,38 @@ public import Rendering
 
         public var startIndex: Int { 0 }
 
-        private var records: UnsafeBufferPointer<material_search_match> { unsafe UnsafeBufferPointer(start: search.library.runtime.matches_read(handle).matches, count: endIndex) }
-
-        public subscript(position: Int) -> Match {
-            precondition(indices.contains(position))
+        @unsafe private func reading<Value, Failure: Error>(_ read: (Span<material_search_match>) throws(Failure) -> Value) throws(Failure) -> Value {
             defer { extendLifetime(self) }
-            return unsafe Match(records[position], answering: words.count, in: search)
+            let rows = unsafe UnsafeBufferPointer(start: search.library.runtime.matches_read(handle).matches, count: endIndex)
+            return try unsafe read(Span(_unsafeElements: rows))
         }
 
-        public func firstIndex(of origin: Origin) -> Int? {
-            defer { extendLifetime(self) }
-            return unsafe records.firstIndex { record in unsafe Origin(record) == origin }
-        }
+        public subscript(position: Int) -> Match { unsafe reading { rows in unsafe Match(rows[position], answering: words.count, in: search) } }
 
-        fileprivate func ranked(by likeness: material_likeness, keeping share: Float) throws(RenderingError) -> Matches {
-            let (arena, runtime) = (RecordArena(), search.library.runtime)
-            defer { extendLifetime((self, arena)) }
-            let seen = unsafe records.map { record in unsafe search.looks[Origin(record)].flatMap { look in unsafe arena.stored(look.appearance.record) } }
-            return try unsafe Matches(runtime.made { ranked, error in unsafe runtime.matches_rank(handle, arena.copy(seen), arena.value(likeness), share, ranked, error) }, of: search)
+        public func firstIndex(of origin: Origin) -> Int? { unsafe reading { rows in indices.first { index in unsafe Origin(rows[index]) == origin } } }
+
+        public func ranked(by likeness: material_likeness, keeping share: Float = 0) throws(RenderingError) -> Matches {
+            try RenderingError.checkCancellation()
+            let library = search.library
+            let result = try unsafe reading { rows throws(RenderingError) in
+                try search.measurements.withUnsafeBufferPointer { readings throws(RenderingError) in
+                    let seen = unsafe rows.indices.map { index in unsafe search.looks[Origin(rows[index])].flatMap { look in unsafe readings.baseAddress?.advanced(by: look.index) } }
+                    let ranked = try unsafe library.made { ranked, error in
+                        withUnsafePointer(to: likeness) { comparison in unsafe library.runtime.matches_rank(handle, seen, comparison, share, ranked, error) }
+                    }
+                    return unsafe Matches(ranked, of: search, answering: words)
+                }
+            }
+            try RenderingError.checkCancellation()
+            return result
         }
     }
 
     public let library: MaterialLibrary
     private let handle: material_search
     private let directories: [URL?]
-    fileprivate let looks: [Origin: MaterialLook]
+    private let measurements: [imaging_appearance_measurement]
+    private let looks: [Origin: (index: Int, picture: URL?, extent: SIMD2<Float>)]
 
     public init(of library: MaterialLibrary, beside entries: [Entry] = [], looks file: URL? = nil) throws(RenderingError) {
         let arena = RecordArena()
@@ -104,9 +113,11 @@ public import Rendering
                 name: arena.text(entry.name), terms: arena.buffer(entry.terms.map { term in unsafe arena.text(term) }), term_count: entry.terms.count,
                 text: entry.design.map { design in unsafe arena.text(design) })
         }
-        let own: [(Origin, MaterialLook)] = entries.enumerated().compactMap { index, entry in entry.look.map { look in (Origin.entry(index), look) } }
-        looks = try (file.map(MaterialLook.listed) ?? [:]).merging(own) { _, look in look }
-        let made = try unsafe library.runtime.made { search, error in unsafe library.runtime.search_create(library.handle, arena.buffer(records), records.count, search, error) }
+        var listed = try file.map(MaterialLook.listed) ?? []
+        listed.append(contentsOf: entries.enumerated().lazy.compactMap { index, entry in entry.look.map { look in (Origin.entry(index), look) } })
+        measurements = listed.map { _, look in look.appearance.record }
+        looks = Dictionary(uniqueKeysWithValues: listed.enumerated().lazy.map { index, row in (row.0, (index, row.1.picture, row.1.extent)) })
+        let made = try unsafe library.made { search, error in unsafe library.runtime.search_create(library.handle, records, records.count, search, error) }
         self.library = library
         directories = entries.map(\.directory)
         unsafe handle = made
@@ -119,15 +130,18 @@ public import Rendering
 
     public var comparesLooks: Bool { !looks.isEmpty }
 
+    fileprivate func look(at origin: Origin) -> MaterialLook? {
+        looks[origin].map { look in MaterialLook(appearance: MaterialAppearance(record: measurements[look.index]), picture: look.picture, extent: look.extent) }
+    }
+
     public func matches(_ text: String = "", like likeness: material_likeness? = nil, keeping share: Float = 0.45) throws(RenderingError) -> Matches {
         defer { extendLifetime(self) }
+        try RenderingError.checkCancellation()
         let least = likeness == nil ? share : 0
-        let found = try unsafe library.runtime.made { matches, error in unsafe library.runtime.search_find(handle, text, text.utf8.count, least, matches, error) }
+        let found = try unsafe library.made { matches, error in unsafe library.runtime.search_find(handle, text, text.utf8.count, least, matches, error) }
         let answered = unsafe Matches(found, of: self)
-        return switch likeness {
-        case let likeness?: try answered.ranked(by: likeness, keeping: share)
-        case nil: answered
-        }
+        try RenderingError.checkCancellation()
+        return try likeness.map { likeness throws(RenderingError) in try answered.ranked(by: likeness, keeping: share) } ?? answered
     }
 
     public func design(of match: Match) throws(RenderingError) -> MaterialDesign? {
@@ -166,7 +180,7 @@ extension MaterialSearch.Origin {
 extension MaterialSearch.Match {
     fileprivate init(_ record: material_search_match, answering words: Int, in search: MaterialSearch) {
         origin = unsafe MaterialSearch.Origin(record)
-        (self.search, look) = (search, search.looks[origin])
+        (self.search, look) = (search, search.look(at: origin))
         title = unsafe String(cString: record.title)
         design = unsafe record.text.map { text in unsafe String(cString: text) }
         source = unsafe record.source.map { text in unsafe String(cString: text) }

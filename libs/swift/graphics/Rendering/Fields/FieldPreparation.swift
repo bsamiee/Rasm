@@ -211,9 +211,18 @@ extension Pass {
                 writes += regions
                 groups[shape, default: []].append(target)
             }
+            var opened: [FieldPicture: any MTLTexture] = [:]
+            func resolve(_ picture: FieldPicture) throws(RenderingError) -> any MTLTexture {
+                try opened[picture].value { () throws(RenderingError) in
+                    let texture = try picture.texture(on: renderer.device, made: made)
+                    try RenderingError.require(!StorageIdentity.overlaps(writes, StorageIdentity.regions(of: texture)), .disjointStorage)
+                    opened[picture] = texture
+                    return texture
+                }
+            }
             let prepared = try Renderer.$active.withValue(renderer) {
                 Result { () throws(RenderingError) in
-                    try groups.elements.map { shape, members throws(RenderingError) in try writing(members, as: shape, over: box, under: conditions, avoiding: writes, made: made) }
+                    try groups.elements.map { shape, members throws(RenderingError) in try writing(members, as: shape, over: box, under: conditions, opening: resolve) }
                 }
             }.get()
             return (prepared.map(\.pass), prepared.contains { $0.isMoving })
@@ -221,8 +230,7 @@ extension Pass {
     }
 
     private static func writing(
-        _ targets: [FieldTarget], as shape: FieldTarget.Shape, over box: FieldBox, under conditions: FieldConditions, avoiding writes: [StorageIdentity.Region],
-        made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+        _ targets: [FieldTarget], as shape: FieldTarget.Shape, over box: FieldBox, under conditions: FieldConditions, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (pass: Self, isMoving: Bool) {
         let stride = RecordArena.aligned(MemoryLayout<UInt32>.stride)
         let length = (targets.count - 1) * stride + MemoryLayout<UInt32>.stride
@@ -230,15 +238,10 @@ extension Pass {
         let record = AuthoredRecord(name: String(describing: UInt32.self), layout: RecordLayout(of: UInt32.self), stating: Data(count: length), members)
         let lowered = try record.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
-        let device = targets[0].texture.device
-        let pictures = try lowered.pictures.map { picture throws(RenderingError) in
-            let texture = try picture.texture(on: device, made: made)
-            try RenderingError.require(!StorageIdentity.overlaps(writes, StorageIdentity.regions(of: texture)), .disjointStorage)
-            return texture
-        }
         let width = MemoryLayout<MTLResourceID>.stride
-        let remaining = device.maxBufferLength - lowered.chain.count
-        try RenderingError.require(remaining >= 0 && pictures.count <= remaining / width, .capacity(pictures.count, limit: max(0, remaining / width)))
+        let remaining = targets[0].texture.device.maxBufferLength - lowered.chain.count
+        try RenderingError.require(remaining >= 0 && lowered.pictures.count <= remaining / width, .capacity(lowered.pictures.count, limit: max(0, remaining / width)))
+        let pictures = try lowered.pictures.map(open)
         var chain: [UInt8] = []
         chain.reserveCapacity(lowered.chain.count + pictures.count * width)
         chain.append(contentsOf: lowered.chain)

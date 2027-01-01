@@ -65,15 +65,16 @@ extension AuthoredRecord.Member {
 // --- [WRITING]
 
 extension AuthoredRecord {
-    package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] {
+    package func stated(by parts: DesignParts, at place: String = "") throws(RenderingError) -> [String: JSONValue] {
         try RenderingError.require(none: refusals)
-        return try layout.stated(bytes, members, of: name, by: parts).entries ?? [:]
+        return try layout.stated(bytes, members, of: place.isEmpty ? name : place, by: parts).entries ?? [:]
     }
 }
 
 extension RecordLayout {
     func stated(_ bytes: Data, _ members: [AuthoredRecord.Member] = [], of record: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
-        try refusal.map(RenderingError.refused)?.raise()
+        try refusal.map { RenderingError.refused($0.under(record)) }?.raise()
+        try RenderingError.require(bytes.count >= size, .unfit, at: record, stating: "\(record) needs \(size) bytes")
         let entries = Dictionary(grouping: members, by: \.row)
         let own = Dictionary((entries[nil] ?? []).map { member in (member.offset, member) }) { _, last in last }
         let fields = active(in: bytes.bytes).filter { field in field.isFigure || own[field.offset] != nil }
@@ -87,7 +88,9 @@ extension RecordLayout {
         let blank: JSONValue = named.keys.first?.hasPrefix("[") == true ? .array([]) : .object([:])
         return try named.elements.folded(from: blank) { whole, entry throws(RenderingError) in
             let omitted = entry.value.allSatisfy { lane in own[lane.offset] == nil && !unused.isDisjoint(with: lane.groups) }
-            let value: JSONValue = try omitted ? .null : stated(entry.value, in: bytes, reading: own, over: entries, of: "\(record).\(entry.key)", by: parts)
+            let place = Self.joined(record, entry.key)
+            let value: JSONValue =
+                try omitted ? .null : RenderingError.catching(stated(entry.value, in: bytes, reading: own, over: entries, of: place, by: parts), as: { (error: RenderingError) in error.under(place) })
             return try whole.setting(value, at: entry.key) ?? whole
         }
     }
@@ -100,7 +103,7 @@ extension RecordLayout {
         switch member?.content {
         case .rows(let rows, let count, let slot)?:
             let stride = slot.row.stride
-            try RenderingError.require(rows.bytes.count == count * stride, .unfit, at: place, stating: "\(place) needs rows of its declared size")
+            try RenderingError.require(stride > 0 && Int128(rows.bytes.count) == Int128(count) * Int128(stride), .unfit, at: place, stating: "\(place) needs rows of its declared size")
             return .array(
                 try (0..<count).map { index throws(RenderingError) in
                     let members = entries[.init(list: lanes[0].offset, index: index)] ?? []
@@ -115,34 +118,55 @@ extension RecordLayout {
 // --- [READING]
 
 extension AuthoredRecord: Codable {
-    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).record(JSONValue(from: decoder)) }
-
-    package init(_ stated: [String: JSONValue], as record: any ListedRecord.Type, by parts: DesignParts) throws(RenderingError) {
-        let (name, layout) = (String(describing: record), record.layout)
-        let read = try layout.read(.object(stated.filter { name, _ in name != "stage" }), as: name, by: parts)
-        self.init(name: name, layout: layout, stating: read.bytes, read.members, refusals: read.refusals)
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (parts, stated) = try (DesignParts.of(decoder.userInfo), JSONValue(from: decoder))
+        self = try parts.record(stated, at: DesignParts.path(for: decoder.codingPath))
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).stating(["stage": .string(name)]).encode(to: encoder) }
+    package init(_ stated: [String: JSONValue], as record: any ListedRecord.Type, by parts: DesignParts, at place: String = "") throws(RenderingError) {
+        let (name, layout) = (String(describing: record), record.layout)
+        let read = try layout.read(.object(stated.filter { name, _ in name != "stage" }), as: place.isEmpty ? name : place, by: parts)
+        self.init(name: name, layout: layout, stating: read.bytes, read.members, refusals: read.refusals, at: place)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let path = DesignParts.path(for: encoder.codingPath)
+        let entries = try RenderingError.catching(stated(by: DesignParts.of(encoder.userInfo), at: path), as: { (error: RenderingError) in error.under(path) })
+        try JSONValue.object(entries).stating(["stage": .string(name)]).encode(to: encoder)
+    }
 }
 
 extension RecordLayout {
     func read(
         _ stated: JSONValue, as record: String, by parts: DesignParts, starting: Data? = nil, row: Int? = nil
     ) throws(RenderingError) -> (bytes: Data, members: [AuthoredRecord.Member], refusals: [RenderingError.Refusal]) {
-        try refusal.map(RenderingError.refused)?.raise()
-        let base = starting ?? Data(count: stride)
-        let tags = Set(fields.flatMap(\.conditions).map(\.name))
-        let chosen = try fields.filter { field in tags.contains(field.name) }.map { tag throws(RenderingError) -> (field: Field, value: JSONValue)? in
+        try refusal.map { RenderingError.refused($0.under(record, row: row)) }?.raise()
+        var bytes = starting ?? Data(count: stride)
+        try RenderingError.require(bytes.count >= size, .unfit, at: record, stating: "\(record) needs \(size) bytes")
+        let tags = Set(fields.lazy.flatMap(\.conditions).map(\.name))
+        let chosen = try fields.filter { field in tags.contains(field.name) }.map { tag throws(RenderingError) -> (String, Int128)? in
             switch try stated.value(along: DesignStep.steps(to: tag.name)[...]) {
-            case nil, .null?: nil
-            case let value?: (tag, try tag.value(of: value, at: "\(record).\(tag.name)"))
+            case nil, .null?: return nil
+            case let value?:
+                let place = Self.joined(record, tag.name)
+                let word = try tag.value(of: value, at: place).whole(as: Int128.self)
+                return (tag.name, try RenderingError.require(word, or: .refused(.init(.unfit, at: place, row: row, stating: "\(place) needs an integer selector"))))
             }
         }
-        let named = Dictionary(grouping: active(in: base.storing(chosen.compactMap(\.self)).bytes), by: \.name)
+        let choices = Dictionary(chosen.compactMap(\.self)) { first, _ in first }
+        let named = Dictionary(grouping: active(in: bytes.bytes, selecting: choices), by: \.name)
         let leaves = stated.leaves { place, _ in named[place] != nil }.filter { place, value in named[place] != nil || value.entries == nil && value.list == nil }
-        let read = RecordPart.joined(try leaves.map { place, value throws(RenderingError) in try part(value, over: named[place] ?? [], at: place, of: record, by: parts) })
-        let bytes = base.storing(read.numbers)
+        let pieces = try leaves.map { path, value throws(RenderingError) -> RecordPart in
+            switch (named[path]?.first, choices[path]) {
+            case (let tag?, let word?): RecordPart(numbers: [(tag, .integer(word))])
+            default: try part(value, over: named[path] ?? [], at: path, of: record, by: parts)
+            }
+        }
+        let read = RecordPart.joined(pieces)
+        try read.numbers.forEach { field, value throws(RenderingError) in
+            var destination = bytes.mutableBytes
+            try field.store(value, in: &destination, at: Self.joined(record, field.name), row: row).map(RenderingError.refused)?.raise()
+        }
         let unused = unused(in: bytes.bytes)
         let explicit = read.numbers.compactMap { lane, value -> RenderingError.Refusal? in
             unused.isDisjoint(with: lane.groups) ? nil : lane.parameter?.refusal(of: value, at: Self.joined(record, lane.name), row: row)
@@ -151,25 +175,35 @@ extension RecordLayout {
     }
 
     private func part(_ value: JSONValue, over lanes: [Field], at path: String, of record: String, by parts: DesignParts) throws(RenderingError) -> RecordPart {
-        let place = path.isEmpty ? record : "\(record).\(path)"
+        let place = Self.joined(record, path)
         let isNamed = lanes.count == 1 && lanes[0].isNamed
         switch (lanes.first, value, lanes.first?.rows) {
         case (_, .null, _): return RecordPart()
         case (nil, _, _): throw .refused(.init(.unknown, at: place, stating: "\(record) has nothing named \(path)"))
         case (let field?, .array(let list), let slot?):
-            try RenderingError.require(list.count <= Int(UInt32.max) / max(slot.row.stride, 1), .unfit, at: place, stating: "The row data at \(place) must fit the declared list")
-            let read = try list.enumerated().map { index, row throws(RenderingError) in try slot.row.read(row, as: "\(place)[\(index)]", by: parts, row: index) }
+            try RenderingError.require(slot.row.stride > 0 && list.count <= Int(UInt32.max) / slot.row.stride, .unfit, at: place, stating: "The row data at \(place) must fit the declared list")
+            let read = try list.enumerated().map { index, row throws(RenderingError) in
+                let path = "\(place)[\(index)]"
+                return try RenderingError.catching(
+                    slot.row.read(row, as: path, by: parts, row: index),
+                    as: { (error: RenderingError) in
+                        switch error {
+                        case .refused(let refusal): .refused(refusal.under(path, row: index))
+                        default: error
+                        }
+                    })
+            }
             let held = RecordRows(Data(read.lazy.map(\.bytes).joined()), of: slot.row, named: place)
-            let inner: [[AuthoredRecord.Member]] = read.enumerated().map { index, row in
+            let inner = read.enumerated().flatMap { index, row in
                 let place = AuthoredRecord.Member.Row(list: field.offset, index: index)
                 return row.members.map { member in member.placed(in: place) }
             }
             let own = AuthoredRecord.Member(offset: field.offset, .rows(held, count: list.count, slot: slot))
-            return RecordPart(members: [own] + Array(inner.joined()), refusals: read.flatMap(\.refusals))
-        case (let field?, _, _) where field.parameter?.kind == .picture: return RecordPart(members: [.init(offset: field.offset, .picture(try parts.picture(value)))])
+            return RecordPart(members: [own] + inner, refusals: read.flatMap(\.refusals))
+        case (let field?, _, _) where field.parameter?.kind == .picture: return RecordPart(members: [.init(offset: field.offset, .picture(try parts.picture(value, at: place)))])
         case (_, .string(""), _) where isNamed: return RecordPart()
         case (let field?, .string, _) where isNamed, (let field?, .object, _) where isNamed && value["stage"] != nil:
-            return RecordPart(members: [.init(offset: field.offset, .field(try parts.part(value)))])
+            return RecordPart(members: [.init(offset: field.offset, .field(try parts.part(value, at: place)))])
         case (.some, .array(let list), _) where list.count == lanes.count && list.contains { entry in entry.entries != nil }:
             return RecordPart.joined(try zip(lanes, list).enumerated().map { index, entry throws(RenderingError) in try figure(entry.1, over: [entry.0], at: "\(place)[\(index)]", by: parts) })
         case (.some, _, _): return try figure(value, over: lanes, at: place, by: parts)
@@ -179,24 +213,14 @@ extension RecordLayout {
     private func figure(_ value: JSONValue, over lanes: [Field], at place: String, by parts: DesignParts) throws(RenderingError) -> RecordPart {
         let follows = value["field"] != nil
         let stated = follows ? value["value"] : value
-        let listed: [JSONValue]? = stated?.list.flatMap { (list: [JSONValue]) -> [JSONValue]? in lanes[0].cases.isEmpty && list.count == lanes.count ? list : nil }
-        let each = listed ?? stated.map { value in Array(repeating: value, count: lanes.count) } ?? []
-        let numbers = try zip(lanes, each).enumerated().map { index, entry throws(RenderingError) in
-            (field: entry.0, value: try entry.0.value(of: entry.1, at: listed == nil ? place : "\(place)[\(index)]"))
+        let path = follows ? Self.joined(place, "value") : place
+        let numbers = try stated.map { source throws(RenderingError) in
+            let listed = source.list.flatMap { list in lanes[0].cases.isEmpty && list.count == lanes.count ? list : nil }
+            return try lanes.enumerated().map { index, lane throws(RenderingError) in (field: lane, value: try lane.value(of: listed?[index] ?? source, at: listed == nil ? path : "\(path)[\(index)]"))
+            }
         }
         let member = follows ? member(over: lanes, following: try Following(value, by: parts, at: place)) : nil
         try RenderingError.require(!follows || member != nil, .unfit, at: place, stating: "\(place) cannot follow a field")
-        return RecordPart(numbers: numbers, members: [member].compactMap(\.self))
-    }
-}
-
-extension Data {
-    fileprivate func storing(_ numbers: [(field: RecordLayout.Field, value: JSONValue)]) -> Self {
-        var bytes = self
-        numbers.forEach { field, value in
-            var destination = bytes.mutableBytes
-            field.store(value, in: &destination)
-        }
-        return bytes
+        return RecordPart(numbers: numbers ?? [], members: member.map { [$0] } ?? [])
     }
 }

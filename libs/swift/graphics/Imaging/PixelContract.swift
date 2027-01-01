@@ -4,7 +4,7 @@ public import CoreGraphics
 internal import CoreImage.CIFilterBuiltins
 internal import Encoding
 public import Metal
-package import ReconstructionLayout
+public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
 
@@ -68,18 +68,12 @@ public struct PixelContract: Hashable, Sendable {
 
     // --- [RENDERING]
 
-    package var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual }
+    public var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual }
 
     public func mapHighlights(_ image: CIImage, using mapping: HighlightMapping) throws(RenderingError) -> CIImage {
         let peaks = try mapping.peaks(from: image.contentHeadroom, to: dynamicRange.effectiveHeadroom)
         switch mapping {
-        case .clip:
-            let ceiling = CGFloat(peaks.destination)
-            let clamp = CIFilter.colorClamp()
-            clamp.inputImage = image
-            clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
-            clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
-            return clamp.outputImage ?? image
+        case .clip: return try image.clampingRGB(to: 0...CGFloat(peaks.destination))
         case .compress where peaks.destination == 0: return image
         case .compress:
             let filter = CIFilter.toneMapHeadroom()
@@ -96,17 +90,17 @@ public struct PixelContract: Hashable, Sendable {
             switch (highlights, role) {
             case (let explicit?, _): explicit
             case (nil, .drawable) where source.isFinite && source > dynamicRange.effectiveHeadroom: .compress(sourceHeadroom: source)
-            case (nil, .drawable) where !dynamicRange.isExtended && !(source >= 1): .clip()
+            case (nil, .drawable) where !dynamicRange.isExtended && (!source.isFinite || source < 1): .clip()
             default: nil
             }
         return try mapping.map { mode throws(RenderingError) in try mapHighlights(image, using: mode) } ?? image
     }
 
-    public func dithered(_ image: CIImage, bitDepth: Int = 10) -> CIImage {
+    public func dithered(_ image: CIImage, bitDepth: Int = 10) throws(RenderingError) -> CIImage {
         let dither = CIFilter.dither()
         dither.inputImage = image
         dither.intensity = 0.5 / Float((1 << min(max(bitDepth, 6), 16)) - 1)
-        return dither.outputImage ?? image
+        return try RenderingError.require(dither.outputImage, or: .renderFailed(nil))
     }
 
     public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(RenderingError) {
@@ -183,6 +177,16 @@ public enum HighlightMapping: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CIImage {
+    func clampingRGB(to limits: ClosedRange<CGFloat>) throws(RenderingError) -> CIImage {
+        let filter = CIFilter.colorClamp()
+        filter.inputImage = self
+        filter.minComponents = CIVector(x: limits.lowerBound, y: limits.lowerBound, z: limits.lowerBound, w: 0)
+        filter.maxComponents = CIVector(x: limits.upperBound, y: limits.upperBound, z: limits.upperBound, w: 1)
+        return try RenderingError.require(filter.outputImage, or: .renderFailed(nil))
+    }
+}
 
 extension shading_color_pixel {
     public init(space: PixelColorSpace, alpha: shading_color_alpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }

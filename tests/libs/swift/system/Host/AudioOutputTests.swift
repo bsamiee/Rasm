@@ -117,10 +117,17 @@ private func output(_ volume: Float?, muted isMuted: Bool?) -> AudioOutput { Aud
         ] as [(AudioOutput, AudioOutput.Request, Result<AudioOutput, HostError>)]) func asksForWhatTheDeviceHas(
             current: AudioOutput, request: AudioOutput.Request, wanted: Result<AudioOutput, HostError>
         )
-    { expectNoDifference(Result { () throws(HostError) in try current.adjusted(by: request) }, wanted) }
+    {
+        let result = Result { () throws(HostError) in
+            let levels = try request.applying(to: current.volume, muted: current.isMuted)
+            return output(levels.volume, muted: levels.isMuted)
+        }
+        expectNoDifference(result, wanted)
+    }
 
     @Test(arguments: [(0.875, [0.25, -0.125]), (0.125, [-0.25, 0.125])] as [(Float, [Float])]) func aStepBackStartsFromTheLimitReached(volume: Float, steps: [Float]) throws {
-        expectNoDifference(try steps.reduce(output(volume, muted: nil)) { output, step in try output.adjusted(by: .step(step)) }.volume, volume)
+        let final = try steps.reduce(Optional(volume)) { level, step in try AudioOutput.Request.step(step).applying(to: level, muted: nil).volume }
+        expectNoDifference(final, volume)
     }
 
     @Test func eachPressStartsFromThePreviousWriteReadBackFromTheDevice() async {

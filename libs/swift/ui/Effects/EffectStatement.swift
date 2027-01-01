@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Containers
 internal import Encoding
 public import Rendering
@@ -25,12 +26,13 @@ protocol WrappedEffect: Effect {
 }
 
 extension WrappedEffect {
+    var isShown: Bool { layer.limit?.mix.value != 0 && ((base as? any WrappedEffect)?.isShown ?? true) }
+
     fileprivate static func read(from decoder: any Decoder) throws(any Error) -> Self {
         let stated = try JSONValue(from: decoder)
-        switch try stated.effect(by: DesignParts.effects(decoder.userInfo)) as? Self {
-        case let effect?: return effect.with { effect in effect.name = stated["name"]?.words }
-        case nil: throw RenderingError.refused(.init(.unfit, at: stated["effect"]?.text, stating: "\(stated["effect"]?.text ?? "Nothing") is no \(String(describing: Self.self)) in this build"))
-        }
+        let value = try stated.effect(by: DesignParts.effects(decoder.userInfo)) as? Self
+        let effect = try RenderingError.require(value, or: .refused(.init(.unfit, at: stated["effect"]?.text, stating: "\(stated["effect"]?.text ?? "Nothing") is no \(Self.self) in this build")))
+        return effect.with { $0.name = stated["name"]?.literal }
     }
 
     fileprivate func write(to encoder: any Encoder) throws(any Error) { try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder) }
@@ -73,18 +75,18 @@ extension EffectNumber {
     }
 
     fileprivate init(_ stated: JSONValue, by parts: DesignParts, at place: String) throws(RenderingError) {
-        let named = stated["number"]?.words?.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false) ?? []
+        let named = stated["number"]?.literal?.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false) ?? []
         try RenderingError.require(named.count == 2 && named.allSatisfy { part in !part.isEmpty }, .malformed, at: "\(place).number", stating: "A follower names its number as record.member")
         self.init(record: String(named[0]), path: String(named[1]), following: try Following(stated, by: parts, at: place))
     }
 
     fileprivate func stated(after limits: Int, by parts: DesignParts) throws(RenderingError) -> JSONValue {
-        try RenderingError.require(none: [refusal].compactMap(\.self))
+        try RenderingError.require(!path.isEmpty && refusal == nil, absent)
         return .object(try following.stated(by: parts)).stating(["number": .string(name), "after": limits > 0 ? .integer(Int128(limits)) : nil])
     }
 }
 
-enum EffectLayer {
+enum EffectLayer: Sendable {
     case limit(EffectLimit)
     case number(EffectNumber)
 
@@ -92,23 +94,6 @@ enum EffectLayer {
         switch self {
         case .limit(let limit): limit
         case .number: nil
-        }
-    }
-
-    var number: EffectNumber? {
-        switch self {
-        case .number(let number): number
-        case .limit: nil
-        }
-    }
-
-    func wrapping(_ effect: any Effect) -> any Effect {
-        func limited(_ effect: some Effect, by limit: EffectLimit) -> any Effect { Limited(base: effect, limit: limit) }
-        func driven(_ effect: some DrawnEffect, by number: EffectNumber) -> any Effect { DrivenEffect(base: effect, number: number) }
-        return switch (self, effect as? any DrawnEffect) {
-        case (.limit(let limit), _): limited(effect, by: limit)
-        case (.number(let number), let drawn?): driven(drawn, by: number)
-        case (.number, nil): effect
         }
     }
 }
@@ -123,7 +108,7 @@ extension DesignParts {
     }
 }
 
-// --- [WRAPPERS]
+// --- [WRAPPERS] ------------------------------------------------------------------------
 
 extension Limited: Codable {
     public init(from decoder: any Decoder) throws(any Error) { self = try Self.read(from: decoder) }
@@ -137,74 +122,80 @@ extension DrivenEffect: Codable {
     public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }
 }
 
-// --- [WRITING]
+// --- [WRITING] -------------------------------------------------------------------------
 
 extension Effect {
+    var nesting: UnfoldFirstSequence<any Effect> { sequence(first: self as any Effect) { effect in (effect as? any WrappedEffect)?.base } }
+
+    var composition: (base: any Effect, name: String?, limits: [EffectLimit], following: [(offset: Int, number: EffectNumber)]) {
+        let wrappers = nesting.compactMap { effect in effect as? any WrappedEffect }
+        let layers = wrappers.reversed()
+        let following = layers.enumerated().compactMap { offset, wrapper -> (Int, EffectNumber)? in
+            switch wrapper.layer {
+            case .limit: nil
+            case .number(let number): (offset, number)
+            }
+        }
+        return (wrappers.last?.base ?? self, wrappers.firstNonNil(\.name), layers.compactMap(\.layer.limit), following)
+    }
+
     func statement(named name: String? = nil, by parts: DesignParts) throws(RenderingError) -> JSONValue {
-        let nest = Array(sequence(first: self as any Effect) { effect in (effect as? any WrappedEffect)?.base })
-        let layers = Array(nest.compactMap { effect in (effect as? any WrappedEffect)?.layer }.reversed())
-        let limits = try layers.compactMap(\.limit).map { limit throws(RenderingError) in try parts.encoded(limit) }
-        let places = layers.indices.filter { place in layers[place].number != nil }
-        let following = try zip(places.indices, zip(places, layers.compactMap(\.number))).map { index, entry throws(RenderingError) in try entry.1.stated(after: entry.0 - index, by: parts) }
-        return switch nest[nest.count - 1] {
-        case let unread as UnreadEffect: unread.stated
+        let (base, authored, limits, followers) = composition
+        switch base {
+        case let unread as UnreadEffect: return unread.stated
         case let base:
-            try parts.tagged(base, by: "effect").stating([
-                "limits": limits.isEmpty ? nil : .array(limits), "following": following.isEmpty ? nil : .array(following), "name": (name ?? (self as? any WrappedEffect)?.name).map(JSONValue.string)
+            let limits = try limits.map { limit throws(RenderingError) in try parts.encoded(limit) }
+            let following = try followers.enumerated().map { index, follower throws(RenderingError) in try follower.number.stated(after: follower.offset - index, by: parts) }
+            return try parts.tagged(base, by: "effect").stating([
+                "limits": limits.isEmpty ? nil : .array(limits), "following": following.isEmpty ? nil : .array(following), "name": (name ?? authored).map(JSONValue.string)
             ])
         }
     }
 }
 
-// --- [READING]
+// --- [READING] -------------------------------------------------------------------------
 
 extension JSONValue {
-    fileprivate var words: String? {
+    var literal: String? {
         switch self {
-        case .string(let words): words
-        case .null, .bool, .integer, .unsignedInteger, .number, .array, .object: nil
+        case .string(let text): text
+        default: nil
         }
     }
 
     func entry<Kind>(by parts: DesignParts, else reason: String, keeping unread: (UnreadEffect) -> Kind) -> (name: String?, effect: Kind) {
-        let kind = self["effect"]?.text
-        let effect: Kind =
-            switch Result(catching: { () throws(RenderingError) in try effect(by: parts) }) {
-            case .success(let effect): effect as? Kind ?? unread(UnreadEffect(self, for: .refused(.init(.unfit, at: kind, stating: "\(kind ?? "This") \(reason)"))))
-            case .failure(let error): unread(UnreadEffect(self, for: error))
-            }
-        return (self["name"]?.words, effect)
+        let name = self["name"]?.literal
+        do throws(RenderingError) {
+            let kind = self["effect"]?.text
+            let value = try effect(by: parts) as? Kind
+            return (name, try RenderingError.require(value, or: .refused(.init(.unfit, at: kind, stating: "\(kind ?? "This") \(reason)"))))
+        } catch { return (name, unread(UnreadEffect(self, for: error))) }
     }
 
     fileprivate func effect(by parts: DesignParts) throws(RenderingError) -> any Effect {
-        let wrapping: Set = ["name", "following", "limits"]
-        try RenderingError.require(self["name"].map { name in name.words != nil } ?? true, .malformed, at: "name", stating: "An effect is named by text")
-        let base: any Effect = try parts.untagged(.object((entries ?? [:]).filter { key, _ in !wrapping.contains(key) }), by: "effect")
-        let limits = try layers("limits").enumerated().map { index, limit throws(RenderingError) in EffectLayer.limit(try parts.decoded(from: limit, at: "limits[\(index)]")) }
-        let numbers = try layers("following").enumerated().map { index, follower throws(RenderingError) in
-            (after: try follower.count("after", at: "following[\(index)]"), layer: EffectLayer.number(try EffectNumber(follower, by: parts, at: "following[\(index)]")))
+        try RenderingError.require(self["name"] == nil || self["name"]?.literal != nil, .malformed, at: "name", stating: "An effect is named by text")
+        let fields = (entries ?? [:]).filter { key, _ in key != "name" && key != "following" && key != "limits" }
+        let base: any Effect = try parts.untagged(.object(fields), by: "effect")
+        let limits = try layers("limits").enumerated().map { index, limit throws(RenderingError) in try parts.decoded(EffectLimit.self, from: limit, at: "limits[\(index)]") }
+        func limited(_ effect: any Effect, within layers: ArraySlice<EffectLimit>) -> any Effect { layers.reduce(effect) { effect, limit in effect.limited(by: limit, named: nil) } }
+        let result = try layers("following").enumerated().folded(from: (effect: base, after: 0)) { state, entry throws(RenderingError) in
+            let place = "following[\(entry.offset)]"
+            let count = entry.element["after"] ?? .integer(0)
+            let after = try RenderingError.require(count.whole(as: Int.self), or: .refused(.init(.malformed, at: "\(place).after", stating: "after is a whole number")))
+            try RenderingError.require(
+                (state.after...limits.count).contains(after), .unfit, at: "\(place).after", stating: "Followers count the limits they enclose in order, and this effect has \(limits.count)")
+            let number = try EffectNumber(entry.element, by: parts, at: place)
+            let inner = limited(state.effect, within: limits[state.after..<after])
+            let drawn = try RenderingError.require(
+                inner as? any DrawnEffect, or: .refused(.init(.unfit, at: "following", stating: "\(String(describing: type(of: base))) draws no record a number can follow")))
+            return (drawn.driven(by: number), after)
         }
-        let starts = [0] + numbers.map(\.after)
-        let misplaced = numbers.indices.first { index in numbers[index].after < starts[index] || numbers[index].after > limits.count }
-        try RenderingError.require(numbers.isEmpty || base is any DrawnEffect, .unfit, at: "following", stating: "\(String(describing: type(of: base))) draws no record a number can follow")
-        try RenderingError.require(misplaced == nil, .unfit, at: "following[\(misplaced ?? 0)].after", stating: "Followers count the limits they enclose in order, and this effect has \(limits.count)")
-        let driven = zip(starts, numbers).flatMap { start, number in limits[start..<number.after] + [number.layer] }
-        return (driven + limits[(numbers.last?.after ?? 0)...]).reduce(base) { effect, layer in layer.wrapping(effect) }
+        return limited(result.effect, within: limits[result.after...])
     }
 
     private func layers(_ key: String) throws(RenderingError) -> [Self] {
-        try self[key].map { stated throws(RenderingError) in try RenderingError.require(stated.list, or: .refused(.init(.malformed, at: key, stating: "\(key) is a list"))) } ?? []
-    }
-
-    private func count(_ key: String, at place: String) throws(RenderingError) -> Int {
-        let whole: Int? =
-            switch self[key] {
-            case nil: 0
-            case .integer(let count)?: Int(exactly: count)
-            case .unsignedInteger(let count)?: Int(exactly: count)
-            case .number(let count)?: Int(exactly: count)
-            case .null?, .bool?, .string?, .array?, .object?: nil
-            }
-        return try RenderingError.require(whole, or: .refused(.init(.malformed, at: "\(place).\(key)", stating: "\(key) is a whole number")))
+        try RenderingError.require((self[key] ?? .array([])).list, or: .refused(.init(.malformed, at: key, stating: "\(key) is a list")))
     }
 }
+
+extension DrawnEffect { fileprivate func driven(by number: EffectNumber) -> any Effect { DrivenEffect(base: self, number: number) } }

@@ -1,5 +1,6 @@
 public import Color
 public import CoreGraphics
+internal import Desktop
 public import Interface
 internal import MemberwiseInit
 public import SwiftUI
@@ -59,7 +60,7 @@ public import SwiftUI
 
         func hitWidth(of stroke: CGFloat) -> CGFloat { max(minimumHitWidth, stroke * hitWidthMultiplier) }
 
-        func selectedDash(at width: CGFloat) -> [CGFloat] { (selectedDashPattern ?? [width * 2, width * 2.5]).visible }
+        func selectedDash(at width: CGFloat) -> [CGFloat] { (selectedDashPattern ?? [width * 2, width * 2.5]).roundCapped(at: width) }
     }
 
     @MemberwiseInit(.public) public struct Port: Hashable, Sendable {
@@ -71,7 +72,7 @@ public import SwiftUI
         public var hitTargetOutset: CGFloat = 4
         public var drag: Drag.Configuration = .init()
         public var snapViewportRadii: ClosedRange<CGFloat> = 10...16
-        public var snapSwitchingDistance: CGFloat = 2
+        public var snapSwitchingDistance: CGFloat = CanvasStyle.defaultSnappingSwitchingDistance
         public var labelSpacing: CGFloat? = nil
 
         var hitRadius: CGFloat { visibleDiameter() / 2 + hitTargetOutset }
@@ -94,6 +95,13 @@ public import SwiftUI
         public var highlight: SolvedColorScheme.Role = .accent
         public var viewport: SolvedColorScheme.Role = .primary
         public var viewportLineWidth: CGFloat? = nil
+
+        public func projection(of content: CGRect) -> CanvasViewport? {
+            let inset = margin.isFinite ? max(0, margin) * 2 : 0
+            let scale = min((size.width - inset) / content.width, (size.height - inset) / content.height, CGFloat.greatestFiniteMagnitude)
+            let offset = CGPoint(x: (size.width / 2).addingProduct(-scale, content.midX), y: (size.height / 2).addingProduct(-scale, content.midY))
+            return content.isFiniteNonEmpty && scale > 0 ? CanvasViewport(offset: offset, scale: scale, followsFit: true, viewportSize: size, scaleRange: scale...scale) : nil
+        }
     }
 
     public var visibilityMargin: CGFloat = 96
@@ -107,6 +115,15 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension [CGFloat] {
+    func roundCapped(at width: CGFloat) -> Self {
+        let lengths = visible
+        let alternates = !lengths.count.isMultiple(of: 2)
+        let spaced = lengths.indices.contains { (alternates || !$0.isMultiple(of: 2)) && lengths[$0] > width }
+        return spaced ? lengths : []
+    }
+}
+
 extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = GraphStyle() }
 
 extension View {
@@ -116,11 +133,8 @@ extension View {
 
 extension PointerStyle {
     static func interactive(isEnabled: Bool, canActivate: Bool, canDrag: Bool = false, isDragging: Bool = false) -> Self? {
-        switch (isEnabled, canDrag, isDragging, canActivate) {
-        case (true, true, true, _): .grabActive
-        case (true, true, false, _): .grabIdle
-        case (true, false, _, true): .link
-        default: nil
-        }
+        let drag: Self = isDragging ? .grabActive : .grabIdle
+        let action: Self? = canActivate ? .link : nil
+        return isEnabled ? (canDrag ? drag : action) : nil
     }
 }

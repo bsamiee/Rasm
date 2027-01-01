@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Containers
 public import CoreGraphics
 public import EffectsLayout
@@ -89,31 +90,38 @@ internal import simd
         }
     }
 
-    fileprivate func counts(in frame: EffectFrame) throws(RenderingError) -> (regions: Int, sides: Int) {
+    fileprivate func counts(in frame: EffectFrame) -> (regions: Int, sides: Int, failures: [RenderingError.Refusal]) {
+        func population(_ count: Int, from lower: CGFloat = 0, through upper: CGFloat, at field: String) -> (Int, Int, [RenderingError.Refusal]) {
+            let invalid = RenderingError.Refusal.count(count, within: 0...Int(effect_layer_most_regions), at: "count")
+            let unfit: RenderingError.Refusal? =
+                lower.isFinite && lower >= 0 && upper.isFinite && upper >= lower
+                ? nil : .init(.invalid, at: field, value: Double(lower < 0 ? lower : upper), stating: "Radii must be finite and nonnegative")
+            return (invalid == nil ? count : 0, 0, [invalid, unfit].compactMap(\.self))
+        }
         switch self {
         case .region(let region):
-            try RenderingError.require(region.sides == 0, .invalid, at: "outline.figures", stating: "A region drawn by sides needs its path")
-            return (1, 0)
-        case .rounded, .traced: return (1, 0)
+            let unplaced: RenderingError.Refusal? = region.rectangle.isFinite ? nil : .init(.invalid, at: "rectangle", stating: "A region needs finite coordinates and dimensions")
+            let missing: RenderingError.Refusal? = region.sides == 0 ? nil : .init(.invalid, at: "sides", value: Double(region.sides), stating: "A region drawn by sides needs its path")
+            return (1, 0, [unplaced, missing].compactMap(\.self))
+        case .rounded, .traced: return (1, 0, [])
         case .path(let path): return path.counts
-        case .drops(let drops):
-            try RenderingError.require((0..<Double.infinity).contains(frame.points(drops.radius)), .invalid, at: "drops.radius", stating: "Drops need a finite nonnegative radius")
-            return (drops.count, 0)
-        case .beads(let beads):
-            try RenderingError.require(beads.radii.lowerBound >= 0 && beads.radii.upperBound.isFinite, .invalid, at: "beads.radii", stating: "Beads need finite nonnegative radii")
-            return (beads.count, 0)
+        case .drops(let drops): return population(drops.count, through: CGFloat(frame.points(drops.radius)), at: "radius")
+        case .beads(let beads): return population(beads.count, from: beads.radii.lowerBound, through: beads.radii.upperBound, at: "radii")
         case .window(let columns, let rows, _, _, _):
-            try RenderingError.require(count: columns, within: 0...Int(UInt8.max), at: "outline.columns")
-            try RenderingError.require(count: rows, within: 0...Int(UInt8.max), at: "outline.rows")
-            return (Int(effect_layer_window_bars(UInt8(columns), UInt8(rows))), 0)
+            let sizes = 0...Int(UInt8.max)
+            let failures = [RenderingError.Refusal.count(columns, within: sizes, at: "columns"), RenderingError.Refusal.count(rows, within: sizes, at: "rows")].compactMap(\.self)
+            return (failures.isEmpty ? Int(effect_layer_window_bars(UInt8(columns), UInt8(rows))) : 0, 0, failures)
         }
     }
 
     fileprivate var drivers: EffectDriver {
         switch self {
-        case .region, .rounded, .window, .path, .traced: []
-        case .drops(let drops): drops.center.drivers.union(drops.turnsPerSecond != .zero || drops.spreadsPerSecond != 0 ? .clock : [])
-        case .beads(let beads): beads.life > 0 ? .clock : []
+        case .region, .rounded, .window, .path, .traced: return []
+        case .drops(let drops) where drops.count > 0 && drops.radius != .zero:
+            let moving = drops.orbit != .zero && (drops.turnsPerSecond != .zero || (drops.count > 1 && drops.spreadsPerSecond != 0))
+            return drops.center.drivers.union(moving ? .clock : [])
+        case .beads(let beads) where beads.count > 0 && beads.radii.upperBound > 0 && beads.life > 0: return .clock
+        case .drops, .beads: return []
         }
     }
 
@@ -161,7 +169,7 @@ internal import simd
 
     var drawing: FieldPicture? { stated.drawing }
     var authoredColors: [EffectColor] { drawing?.authoredColors ?? [] }
-    var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
+    var drivers: EffectDriver { EffectDriver(stated.figures.lazy.map(\.drivers)).union(drawing?.drivers ?? []) }
     var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
 
     private var stated: (source: effect_layer_outline_source, figures: [LayerFigure], flow: EffectLength, drawing: FieldPicture?) {
@@ -176,8 +184,8 @@ internal import simd
     public static func joined(_ regions: [effect_layer_region], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
     public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
 
-    public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
-        .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
+    public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0, sampling: PathOutline.Sampling = .init()) -> Self {
+        .figures([.path(PathOutline(path, drawnIn: size, growth: growth, sampling: sampling))], flow: flow)
     }
 
     public static func glyph(_ glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) throws(RenderingError) -> Self {
@@ -189,18 +197,26 @@ internal import simd
     func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
 
     func edge(in frame: EffectFrame) -> LayerEdge {
-        let figures = stated.figures
-        do throws(RenderingError) {
-            let counts = try figures.folded(from: (regions: 0, sides: 0)) { total, figure throws(RenderingError) in
-                let count = try figure.counts(in: frame)
-                try RenderingError.require(count: count.regions, within: 0...(Int(effect_layer_most_regions) - total.regions), at: "outline.figures", of: "regions")
-                try RenderingError.require(count: count.sides, within: 0...(Int(effect_layer_most_sides) - total.sides), at: "outline.figures", of: "sides")
-                return (total.regions + count.regions, total.sides + count.sides)
+        let (source, figures, flow, picture) = stated
+        let counts = figures.map { figure in figure.counts(in: frame) }
+        let requested = counts.reduce((regions: 0, sides: 0)) { total, count in (total.regions + count.regions, total.sides + count.sides) }
+        let capacity = [
+            RenderingError.Refusal.count(requested.regions, within: 0...Int(effect_layer_most_regions), at: "outline.figures", of: "regions"),
+            RenderingError.Refusal.count(requested.sides, within: 0...Int(effect_layer_most_sides), at: "outline.figures", of: "sides")
+        ].compactMap(\.self)
+        let failures = counts.enumerated().flatMap { index, count in count.failures.map { refusal in refusal.within("outline.figures[\(index)]") } } + capacity
+        switch failures.first {
+        case .some: return LayerEdge(source: source, failures: failures)
+        case nil:
+            let edges = figures.enumerated().map { index, figure in
+                var edge = figure.edge(in: frame)
+                edge.failures = edge.failures.map { refusal in refusal.within("outline.figures[\(index)]") }
+                return edge
             }
-            var edge = figures.lazy.map { figure in figure.edge(in: frame) }.joined(source: stated.source, reserving: counts)
-            (edge.flow, edge.picture) = (frame.points(stated.flow), stated.drawing)
-            return edge
-        } catch { return LayerEdge(source: stated.source, refusal: error) }
+            var joined = edges.joined(source: source)
+            (joined.flow, joined.picture) = (frame.points(flow), picture)
+            return joined
+        }
     }
 }
 
@@ -210,7 +226,9 @@ struct LayerEdge: Sendable {
     var sides: [effect_layer_side] = []
     var flow: Double = 0
     var picture: FieldPicture? = nil
-    var refusal: RenderingError? = nil
+    var failures: [RenderingError.Refusal] = []
+
+    var refusal: RenderingError? { failures.first.map(RenderingError.refused) }
 
     var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
 
@@ -222,7 +240,7 @@ struct LayerEdge: Sendable {
     }
 
     func widest(in frame: EffectFrame) -> EffectFrame {
-        let side = regions.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
+        let side = regions.lazy.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
         return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
     }
 
@@ -264,18 +282,12 @@ extension effect_layer_region {
     fileprivate func mirrored(in context: EffectContext) -> Self { context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self }
 }
 
-extension Sequence<LayerEdge> {
-    func joined(source: effect_layer_outline_source, reserving counts: (regions: Int, sides: Int) = (0, 0)) -> LayerEdge {
-        var joined = LayerEdge(source: source)
-        joined.regions.reserveCapacity(counts.regions)
-        joined.sides.reserveCapacity(counts.sides)
-        forEach { edge in
-            let first = UInt32(joined.sides.count)
-            joined.regions.append(contentsOf: edge.regions.lazy.map { region in region.with { region in region.first_side += first } })
-            joined.sides.append(contentsOf: edge.sides)
-            joined.refusal = joined.refusal ?? edge.refusal
+extension Collection<LayerEdge> {
+    func joined(source: effect_layer_outline_source) -> LayerEdge {
+        let offsets = lazy.reductions(UInt32.zero) { first, edge in first + UInt32(edge.sides.count) }
+        let regions = zip(self, offsets).flatMap { edge, first in first == 0 || edge.sides.isEmpty ? edge.regions : edge.regions.map { region in region.with { region in region.first_side += first } }
         }
-        return joined
+        return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides), failures: flatMap(\.failures))
     }
 }
 

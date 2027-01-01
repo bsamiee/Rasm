@@ -88,6 +88,7 @@ let referenceWhite: Float = 203
     public var codec: Codec = .hevc10
     public var range: Range? = nil
     public var quality: Double = 0.92
+    public var constantQualityFactor: Double? = nil
     public var bitsPerSecond: Double? = nil
     public var longestSide: Int? = nil
     public var alpha: shading_color_alpha = .opaque
@@ -119,24 +120,15 @@ extension ClipEncoding {
     }
 
     func decodedBytes(at size: CMVideoDimensions) -> Int {
-        let (width, height) = (Int128(size.width), Int128(size.height))
-        let pixels = width * height
-        let bytes: Int128 =
-            switch pixelFormat {
-            case kCVPixelFormatType_64RGBAHalf: pixels * Int128(BitmapLayout.rgba16Float.bytesPerPixel)
-            case kCVPixelFormatType_32BGRA: pixels * Int128(BitmapLayout.rgba8.bytesPerPixel)
-            default: (pixels + 2 * ((width + 1) / 2) * ((height + 1) / 2)) * (codec.isDeep ? 2 : 1)
-            }
-        return Int(clamping: bytes * Int128(eyes.count))
+        let dimensions = CVImageSize(width: Int(size.width), height: Int(size.height))
+        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: pixelFormat), size: dimensions)
+        return Int(clamping: attributes.estimatedBytes * Int128(eyes.count))
     }
-}
 
-extension ClipEncoding {
     func format(of url: URL, width: Int, height: Int, in contract: PixelContract) throws(RenderingError) -> Format {
         let (isOpaque, source) = (alpha == .opaque, contract.dynamicRange.effectiveHeadroom)
         let file = (type ?? UTType(filenameExtension: url.pathExtension)).map { type in AVFileType(rawValue: type.identifier) }
         let range = range ?? (contract.dynamicRange.isExtended ? .hdr10() : contract.prefersDisplayP3 ? .displayP3 : .sdr)
-        let holdsStereo = isOpaque && codec.type == .hevc && codec.holdsFullLevels && VTIsStereoMVHEVCEncodeSupported()
         let listed: AVFileType? = url.isFileURL ? file.flatMap { type in [AVFileType.mov, .mp4, .m4v].contains(type) ? type : nil } : nil
         let refusal = "\(url.lastPathComponent): \(file?.rawValue ?? "this") is no file a clip is written to. A .mov, .mp4 or .m4v is"
         let written = try RenderingError.require(listed, or: .refused(.init(.unsupported, at: "type", stating: refusal)))
@@ -145,7 +137,9 @@ extension ClipEncoding {
         try range.requireStated()
         try RenderingError.require(
             !usesFullLevels || isOpaque && codec.holdsFullLevels, .unfit, at: "usesFullLevels", stating: "\(codec) holds video levels alone. h264, hevc and hevc10 hold full ones")
-        try RenderingError.require(stereo == nil || holdsStereo, .unfit, at: "stereo", stating: "\(codec) holds no second eye here. An opaque hevc or hevc10 does, on a Mac that encodes MV-HEVC")
+        try RenderingError.require(
+            stereo == nil || isOpaque && codec.type == .hevc && codec.holdsFullLevels && VTIsStereoMVHEVCEncodeSupported(), .unfit, at: "stereo",
+            stating: "\(codec) holds no second eye here. An opaque hevc or hevc10 does, on a Mac that encodes MV-HEVC")
         var encoding = self
         encoding.highlights = highlights ?? (source > range.headroom ? .compress(sourceHeadroom: source, peakHeadroom: range.headroom) : nil)
         let fitted = try CGSize(width: width, height: height).fittedPixels(longestSide: longestSide ?? max(width, height))
@@ -188,18 +182,19 @@ extension ClipEncoding.Format {
 
     func settings(over timeline: ImageTimeline) throws(RenderingError) -> [String: Any] {
         let place = "\(encoding.codec) at \(size.width) × \(size.height)"
-        let (width, height) = (Int32(exactly: size.width), Int32(exactly: size.height))
-        try RenderingError.require(width != nil && height != nil, .unsupported, at: "codec", stating: "No encoder on this Mac writes \(place)")
+        let unsupported = RenderingError.refused(.init(.unsupported, at: "codec", stating: "No encoder on this Mac writes \(place)"))
+        let width = try RenderingError.require(Int32(exactly: size.width), or: unsupported)
+        let height = try RenderingError.require(Int32(exactly: size.height), or: unsupported)
         var answered: CFDictionary?
         let status = unsafe VTCopySupportedPropertyDictionaryForEncoder(
-            width: width ?? 0, height: height ?? 0, codecType: type.code, encoderSpecification: nil, encoderIDOut: nil, supportedPropertiesOut: &answered)
+            width: width, height: height, codecType: type.code, encoderSpecification: nil, encoderIDOut: nil, supportedPropertiesOut: &answered)
         try RenderingError.require(status == noErr, .unsupported, at: "codec", stating: "No encoder on this Mac writes \(place). VideoToolbox answers \(status)")
         let supported = try RenderingError.require(answered as? [String: [String: Any]], or: .refused(.init(.unsupported, at: "codec", stating: "The encoder of \(place) states no properties")))
         return try settings(over: timeline, by: supported)
     }
 
     func settings(over timeline: ImageTimeline, by supported: [String: [String: Any]]) throws(RenderingError) -> [String: Any] {
-        let (codec, alpha) = (encoding.codec, encoding.alpha)
+        let (codec, alpha, profile) = (encoding.codec, encoding.alpha, encoding.codec.profile)
         try RenderingError.require(encoding.quality.isFinite, .invalid, at: "quality", stating: "The quality of a clip is a share from 0 to 1")
         let share = Float(min(max(encoding.quality, 0), 1)) as NSNumber
         let rate = try encoding.bitsPerSecond.map { bits throws(RenderingError) in
@@ -214,20 +209,33 @@ extension ClipEncoding.Format {
         hints[kVTCompressionPropertyKey_MasteringDisplayColorVolume] = tags.masteringDisplayColorVolume.map { display in display as CFData }
         var needs: [CFString: AnyObject] = try encoding.stereo?.properties ?? [:]
         needs[kVTCompressionPropertyKey_AverageBitRate] = rate
-        needs[kVTCompressionPropertyKey_Quality] = rate == nil && codec.profile != nil ? share : nil
-        needs[kVTCompressionPropertyKey_ProfileLevel] = alpha == .opaque ? codec.profile : nil
+        needs[kVTCompressionPropertyKey_Quality] = rate == nil && encoding.constantQualityFactor == nil && profile != nil ? share : nil
+        needs[kVTCompressionPropertyKey_ProfileLevel] = alpha == .opaque ? profile : nil
         func isTaken(_ property: CFString, _ value: AnyObject) -> Bool {
-            let entry = supported[property as String]
-            let isWritable = entry?[kVTPropertyReadWriteStatusKey as String] as? String != kVTPropertyReadWriteStatus_ReadOnly as String
-            let isListed = (entry?[kVTPropertySupportedValueListKey as String] as? [NSObject])?.contains { listed in listed.isEqual(value) } ?? true
-            let bounds = [kVTPropertySupportedValueMinimumKey, kVTPropertySupportedValueMaximumKey].map { key in (entry?[key as String] as? NSNumber)?.doubleValue }
-            let isBounded = (value as? NSNumber).map { value in (bounds[0] ?? -.infinity) <= value.doubleValue && value.doubleValue <= (bounds[1] ?? .infinity) } ?? true
-            return entry != nil && isWritable && isListed && isBounded
+            supported[property as String].map { entry in
+                let listed = entry[kVTPropertySupportedValueListKey as String] as? [NSObject]
+                let writable = entry[kVTPropertyReadWriteStatusKey as String] as? String != kVTPropertyReadWriteStatus_ReadOnly as String
+                let bounded =
+                    (value as? NSNumber).map { number in
+                        let lower = entry[kVTPropertySupportedValueMinimumKey as String] as? NSNumber
+                        let upper = entry[kVTPropertySupportedValueMaximumKey as String] as? NSNumber
+                        return lower?.compare(number) != .orderedDescending && upper?.compare(number) != .orderedAscending
+                    } ?? true
+                return writable && bounded && listed?.contains(where: { item in item.isEqual(value) }) != false
+            } ?? false
         }
-        let refused = needs.sorted { one, other in (one.key as String) < (other.key as String) }.first { property, value in !isTaken(property, value) }
-        try RenderingError.require(
-            refused == nil, .unsupported, at: "codec",
-            stating: "The encoder of \(codec) on this Mac takes no \(refused.map { property, value in "\(property) of \(value)" } ?? "property") at \(size.width) × \(size.height)")
+        let refused = needs.lazy.filter { property, value in !isTaken(property, value) }.min { one, other in (one.key as String) < (other.key as String) }
+        needs[kVTCompressionPropertyKey_ConstantQualityFactor] = try encoding.constantQualityFactor.map { factor throws(RenderingError) in
+            try RenderingError.require((0...1).contains(factor), .outside(0...1), at: "constantQualityFactor", stating: "Constant quality takes a factor from 0 to 1")
+            let value = Float(factor) as NSNumber
+            try RenderingError.require(
+                isTaken(kVTCompressionPropertyKey_ConstantQualityFactor, value), .unsupported, at: "constantQualityFactor",
+                stating: "The \(codec) encoder cannot maintain a constant quality factor of \(factor) at \(size.width) × \(size.height)")
+            return value
+        }
+        try refused.map { property, value in
+            RenderingError.refused(.init(.unsupported, at: "codec", stating: "The \(codec) encoder cannot set \(property) to \(value) at \(size.width) × \(size.height)"))
+        }?.raise()
         let properties = hints.filter { property, value in isTaken(property, value) }.merging(needs) { _, needed in needed }
         var settings: [String: Any] = [AVVideoCodecKey: type, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height, AVVideoAllowWideColorKey: true]
         settings[AVVideoCompressionPropertiesKey] = properties.isEmpty ? nil : properties
@@ -273,13 +281,21 @@ extension ClipEncoding.Stereo {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CMFormatDescription {
-    func clipFormat(hasLayers: Bool) -> (encoding: ClipEncoding, headroom: Float) {
+    var videoComponentDepth: Int { videoComponents.depth }
+
+    private var videoComponents: (depth: Int, chroma: UInt8) {
         let code = mediaSubType.rawValue
         let isHEVC = code == kCMVideoCodecType_HEVC || code == kCMVideoCodecType_HEVCWithAlpha
         let record = isHEVC ? stated(.sampleDescriptionExtensionAtoms, as: [String: Any].self)?["hvcC"] as? Data ?? Data() : Data()
         let bits = record.bytes.loadUnaligned(fromByteOffset: 17, as: UInt8.self).map { byte in UInt8.bitWidth + Int(byte & 7) }
         let depth: Int = stated(.bitsPerComponent) ?? bits ?? (code == kCMVideoCodecType_H264 ? 8 : 10)
-        let (isDeep, chroma) = (depth > UInt8.bitWidth, (record.bytes.loadUnaligned(fromByteOffset: 16, as: UInt8.self) ?? 1) & 3)
+        return (depth, (record.bytes.loadUnaligned(fromByteOffset: 16, as: UInt8.self) ?? 1) & 3)
+    }
+
+    func clipFormat(hasLayers: Bool) -> (encoding: ClipEncoding, headroom: Float) {
+        let code = mediaSubType.rawValue
+        let (depth, chroma) = videoComponents
+        let isDeep = depth > UInt8.bitWidth
         let held = ClipEncoding.Codec.allCases.last { codec in codec.isDeep == isDeep && (codec != .hevc422 || chroma == 2) && (codec.type.code == code || codec.withAlpha?.code == code) }
         let codec = held ?? (isDeep ? .hevc10 : .hevc)
         let holdsAlpha: Bool = code == kCMVideoCodecType_HEVCWithAlpha || !codec.isSubsampled && stated(.depth, as: Int.self) == 32

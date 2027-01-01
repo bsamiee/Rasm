@@ -18,7 +18,8 @@ internal import System
 
     func count() throws(HostError) -> Int32 {
         let count = try value(as: Int32.self)
-        return try HostError.require(count < 0 ? nil : count, or: .outOfRange(.sysctl(name), Double(count)))
+        try HostError.require(count >= 0, .outOfRange(.sysctl(name), Double(count)))
+        return count
     }
 
     func string(capacity: Int = 0, limit: Int = 1 << 20) throws(HostError) -> String {

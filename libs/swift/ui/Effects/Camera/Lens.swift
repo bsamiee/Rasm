@@ -1,5 +1,7 @@
 internal import Foundation
+internal import Imaging
 public import ImagingLayout
+internal import Rendering
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +33,8 @@ extension imaging_lens_focus: @retroactive Animatable {
         get { AnimatableValues(log2(focal_length), log2(f_number), sensor_height, 1 / distance, tilt.x, tilt.y, curvature) }
         set {
             let (length, stop, height, nearness, across, up, bend) = newValue.value
-            self = Self(focal_length: exp2(length), f_number: exp2(stop), sensor_height: height, distance: 1 / max(nearness, 1e-9), tilt: SIMD2(across, up), curvature: bend)
+            let distance = Self.held(1 / max(nearness, Float.leastNormalMagnitude), at: \.distance)
+            self = Self(focal_length: exp2(length), f_number: exp2(stop), sensor_height: height, distance: distance, tilt: SIMD2(across, up), curvature: bend)
         }
     }
 }

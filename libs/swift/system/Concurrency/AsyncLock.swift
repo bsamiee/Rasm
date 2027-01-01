@@ -6,34 +6,55 @@ private import Synchronization
 public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
     private struct Queue: Sendable {
         private(set) var holders = 0
-        private var waiting: Deque<Deferred<Void, Never>> = []
+        private var pending: Deque<Deferred<Void, CancellationError>> = []
 
-        mutating func enterIfAvailable(width: Int) -> Bool {
+        mutating func enter(width: Int) -> Bool {
             let admitted = holders < width
             holders += admitted ? 1 : 0
             return admitted
         }
 
-        mutating func enqueue() -> Deferred<Void, Never> {
-            let turn = Deferred<Void, Never>()
-            waiting.append(turn)
+        mutating func enqueue() -> Deferred<Void, CancellationError> {
+            let turn = Deferred<Void, CancellationError>()
+            pending.append(turn)
             return turn
         }
 
-        mutating func leave(withdrawing turn: Deferred<Void, Never>?) -> Deferred<Void, Never>? {
-            switch turn.flatMap({ turn in waiting.firstIndex { waiter in waiter === turn } }) {
-            case let index?:
-                waiting.remove(at: index)
-                return nil
+        mutating func leave(withdrawing turn: Deferred<Void, CancellationError>?) -> Deferred<Void, CancellationError>? {
+            switch turn {
+            case let turn?: return pending.firstIndex { $0 === turn }.map { pending.remove(at: $0) }
             case nil:
-                let next = waiting.popFirst()
+                let next = pending.popFirst()
                 holders -= next == nil ? 1 : 0
                 return next
             }
         }
     }
 
-    private let queues = Mutex<[Key?: Queue]>([:])
+    private struct Queues: Sendable {
+        private var single = Queue()
+        private var keyed: [Key: Queue] = [:]
+
+        mutating func withQueue<Output>(_ key: Key?, _ body: (inout Queue) -> Output) -> Output {
+            switch key {
+            case nil: body(&single)
+            case let key?: body(&keyed[key, default: Queue()])
+            }
+        }
+
+        mutating func leave(_ key: Key?, withdrawing turn: Deferred<Void, CancellationError>?) -> (next: Deferred<Void, CancellationError>?, retired: Key?) {
+            switch key {
+            case nil: (single.leave(withdrawing: turn), nil)
+            case let key?:
+                keyed.index(forKey: key).map { index in
+                    let next = keyed.values[index].leave(withdrawing: turn)
+                    return (next, keyed.values[index].holders == 0 ? keyed.remove(at: index).key : nil)
+                } ?? (nil, nil)
+            }
+        }
+    }
+
+    private let queues = Mutex(Queues())
     private let width: Int
 
     public init(keyedBy _: Key.Type = Never.self, width: Int = 1) {
@@ -59,27 +80,31 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
 
     private func inTurn<Value: ~Copyable, Failure: CancellableError>(on key: Key?, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
         try Failure.checkCancellation()
-        let turn = queues.withLock { held in held[key, default: Queue()].enterIfAvailable(width: width) ? nil : held[key]?.enqueue() }
-        let withdrawn = await turn?.outcome() == nil ? turn : nil
-        defer { leave(key, withdrawing: withdrawn) }
+        let pending = queues.withLock { held in held.withQueue(key) { $0.enter(width: width) ? nil : $0.enqueue() } }
+        switch pending {
+        case let turn?:
+            let grant = await withTaskCancellationHandler {
+                await turn.wait()
+            } onCancel: {
+                leave(key, withdrawing: turn)
+            }
+            try grant.mapError { _ in Failure.cancelled }.get()
+        case nil: break
+        }
+        defer { leave(key) }
         try Failure.checkCancellation()
         return try await body()
     }
 
     private func attempt<Value: ~Copyable, Failure: Error>(_ key: Key?, _ body: () throws(Failure) -> Value) throws(Failure) -> Value? {
-        guard queues.withLock({ held in held[key, default: Queue()].enterIfAvailable(width: width) }) else { return nil }
-        defer { leave(key, withdrawing: nil) }
+        guard queues.withLock({ held in held.withQueue(key) { $0.enter(width: width) } }) else { return nil }
+        defer { leave(key) }
         return try body()
     }
 
-    private func leave(_ key: Key?, withdrawing turn: Deferred<Void, Never>?) {
-        queues.withLock { held in
-            let next = held[key]?.leave(withdrawing: turn)
-            switch held[key]?.holders {
-            case 0: held[key] = nil
-            default: break
-            }
-            return next
-        }?.resolve()
+    private func leave(_ key: Key?, withdrawing turn: Deferred<Void, CancellationError>? = nil) {
+        let (next, retired) = queues.withLock { $0.leave(key, withdrawing: turn) }
+        next?.resolve(with: turn == nil ? .success(()) : .failure(.cancelled))
+        extendLifetime(retired)
     }
 }

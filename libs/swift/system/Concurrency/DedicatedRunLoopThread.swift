@@ -5,33 +5,37 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public final class DedicatedRunLoopThread: Sendable {
+public final class DedicatedRunLoopThread: SerialExecutor {
     package final class Startup: Sendable {
-        private enum Phase { case open, closing, stopped }
-
         fileprivate let ready = Deferred<CFRunLoop, Never>()
         private let enqueue: @Sendable ((@Sendable () -> Void)?) -> Void
 
         package init(name: String, qualityOfService: QualityOfService = .userInitiated, stackSize: Int? = nil) {
-            let pending = Mutex((work: SerialQueue<@Sendable () -> Void>(suspended: true), phase: Phase.open))
-            @Sendable func finish() {
-                pending.withLock { $0.phase = .stopped }
-                let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, .max) { _, _ in CFRunLoopStop(CFRunLoopGetCurrent()) }
-                CFRunLoopAddObserver(CFRunLoopGetCurrent(), observer, .commonModes)
-                CFRunLoopStop(CFRunLoopGetCurrent())
+            let pending = Mutex((work: SerialQueue<@Sendable () -> Void>(suspended: true), closing: false, observer: CFRunLoopObserver?.none))
+            @Sendable func advance() {
+                var owns = true
+                pending.withLock { $0.work.next(&owns) }?()
             }
-            @Sendable func schedule(on loop: CFRunLoop, starting: Bool) { sequence(state: starting) { owns in pending.withLock { $0.work.next(&owns) } }.forEach(loop.perform) }
+            @Sendable func finish() {
+                let loop: CFRunLoop = CFRunLoopGetCurrent()
+                let activities: CFRunLoopActivity = [.beforeSources, .beforeWaiting]
+                let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, .max) { _, _ in CFRunLoopStop(CFRunLoopGetCurrent()) }
+                CFRunLoopAddObserver(loop, observer, .commonModes)
+                CFRunLoopStop(loop)
+                pending.withLock { $0.observer = observer }
+            }
             enqueue = { [ready] work in
-                pending.withLock { held in
-                    switch (held.phase, work) {
-                    case (.open, let operation?): held.work.append(operation)
-                    case (.open, nil):
-                        held.phase = .closing
-                        held.work.append(finish)
-                    case (.closing, _), (.stopped, _): break
+                let operation = work ?? finish
+                let schedule: @Sendable () -> Void = {
+                    ready.result?.get().perform {
+                        advance()
+                        operation()
                     }
                 }
-                ready.result.map { loop in schedule(on: loop.get(), starting: false) }
+                pending.withLock { held in
+                    defer { held.closing = held.closing || work == nil }
+                    return held.closing ? nil : held.work.begin(schedule)
+                }?()
             }
             let thread = Thread { [ready] in
                 let loop: CFRunLoop = CFRunLoopGetCurrent()
@@ -39,14 +43,13 @@ public final class DedicatedRunLoopThread: Sendable {
                 unsafe context.perform = { _ in }
                 let source = RunLoopSource(source: unsafe CFRunLoopSourceCreate(nil, 0, &context), runLoop: loop)
                 ready.resolve(loop)
-                schedule(on: loop, starting: true)
-                withExtendedLifetime(source) { while pending.withLock({ $0.phase != .stopped }) { CFRunLoopRun() } }
+                advance()
+                withExtendedLifetime(source) { while pending.withLock({ $0.observer == nil }) { autoreleasepool { CFRunLoopRun() } } }
+                pending.withLock { CFRunLoopObserverInvalidate($0.observer.take()) }
             }
             (thread.name, thread.qualityOfService) = (name, qualityOfService)
-            stackSize.flatMap { size in
-                let page = Int(getpagesize())
-                return size > 0 && size <= Int.max - (page - 1) ? max(Int(PTHREAD_STACK_MIN), (size + page - 1) / page * page) : nil
-            }.map { size in thread.stackSize = size }
+            thread.stackSize =
+                stackSize.flatMap { size in size > 0 && size <= NSRoundDownToMultipleOfPageSize(.max) ? NSRoundUpToMultipleOfPageSize(max(size, Int(PTHREAD_STACK_MIN))) : nil } ?? thread.stackSize
             thread.start()
         }
 
@@ -54,10 +57,10 @@ public final class DedicatedRunLoopThread: Sendable {
 
         package func perform(_ work: @escaping @Sendable () -> Void) { enqueue(work) }
         package func stop() { enqueue(nil) }
-
     }
 
     private let startup: Startup
+    fileprivate let jobs = Mutex(SerialQueue<UnownedJob>())
     public let runLoop: CFRunLoop
 
     @available(*, noasync) public init(name: String, qualityOfService: QualityOfService = .userInitiated, stackSize: Int? = nil) {
@@ -69,14 +72,34 @@ public final class DedicatedRunLoopThread: Sendable {
         startup = Startup(name: name, qualityOfService: qualityOfService, stackSize: stackSize)
         runLoop = await startup.ready.wait().get()
     }
+
+    public func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        jobs.withLock { $0.begin(job) }?.schedule(on: self)
+    }
+
+    public func isIsolatingCurrentContext() -> Bool? { runLoop.isCurrent }
+    public func checkIsolated() { precondition(runLoop.isCurrent) }
+
+    public func perform(_ work: @escaping @Sendable () -> Void) { runLoop.submit(work) { _ in extendLifetime(self) } }
+
+    @available(*, noasync) public func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
+        defer { extendLifetime(self) }
+        return try runLoop.run(work)
+    }
+
+    public func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) async throws(Failure) -> Value {
+        defer { extendLifetime(self) }
+        return try await runLoop.run(work)
+    }
 }
 
-@safe package struct RunLoopSource: ~Copyable, Sendable {
+@safe public struct RunLoopSource: ~Copyable, Sendable {
     private let source: CFRunLoopSource
     private let runLoop: CFRunLoop
     private let mode: CFRunLoopMode
 
-    package init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes) {
+    public init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes) {
         (self.source, self.runLoop, self.mode) = (source, runLoop, mode)
         CFRunLoopAddSource(runLoop, source, mode)
         CFRunLoopWakeUp(runLoop)
@@ -90,16 +113,39 @@ public final class DedicatedRunLoopThread: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension UnownedJob {
+    fileprivate func schedule(on thread: DedicatedRunLoopThread) {
+        thread.runLoop.submit(
+            { unsafe runSynchronously(on: thread.asUnownedSerialExecutor()) },
+            then: { _ in
+                var owns = true
+                thread.jobs.withLock { $0.next(&owns) }?.schedule(on: thread)
+            })
+    }
+}
+
 extension CFRunLoop {
-    package func perform(_ work: @escaping @Sendable () -> Void) {
-        CFRunLoopPerformBlock(self, CFRunLoopMode.commonModes.rawValue, work)
+    fileprivate var isCurrent: Bool { CFRunLoopGetCurrent() === self }
+
+    fileprivate func submit<Value: Sendable, Failure: Error>(
+        in mode: CFRunLoopMode = .commonModes, _ work: @escaping @Sendable () throws(Failure) -> Value, then complete: @escaping @Sendable (Result<Value, Failure>) -> Void
+    ) {
+        CFRunLoopPerformBlock(self, mode.rawValue) { complete(autoreleasepool { Result(catching: work) }) }
         CFRunLoopWakeUp(self)
     }
 
-    @available(*, noasync) package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
-        let result = Deferred<Value, Failure>()
-        let submit: (@escaping @Sendable () -> Void) -> Void = CFRunLoopGetCurrent() === self ? { $0() } : perform
-        submit { result.resolve(with: Result(catching: work)) }
-        return try result.wait().get()
+    public func perform(in mode: CFRunLoopMode = .commonModes, _ work: @escaping @Sendable () -> Void) { submit(in: mode, work) { _ in } }
+
+    @available(*, noasync) public func run<Value: Sendable, Failure: Error>(in mode: CFRunLoopMode = .commonModes, _ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
+        func submitAndWait() throws(Failure) -> Value {
+            let result = Deferred<Value, Failure>()
+            submit(in: mode, work) { result.resolve(with: $0) }
+            return try result.wait().get()
+        }
+        return try isCurrent ? autoreleasepool(invoking: work) : submitAndWait()
+    }
+
+    public func run<Value: Sendable, Failure: Error>(in mode: CFRunLoopMode = .commonModes, _ work: @escaping @Sendable () throws(Failure) -> Value) async throws(Failure) -> Value {
+        isCurrent ? try autoreleasepool(invoking: work) : try await withCheckedThrowingContinuation { (next: CheckedContinuation<Value, Failure>) in submit(in: mode, work) { next.resume(with: $0) } }
     }
 }

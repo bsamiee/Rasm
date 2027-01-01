@@ -128,12 +128,15 @@ public final class AccessibilityClient: Sendable {
     // --- [BINDING]
 
     func bind(_ raw: AXUIElement) throws(AccessibilityError) -> Element {
-        switch calls.processes(raw) {
-        case _ where raw == ProcessRequests.system: systemWide
-        case (let owner?, let receiver?) where receiver != owner:
-            try Element(element: raw, client: self, process: ProcessInstance(resolving: receiver, through: calls), owner: ProcessInstance(resolving: owner, through: calls))
-        case (_, let pid?), (let pid?, nil): try Element(element: raw, client: self, process: ProcessInstance(resolving: pid, through: calls))
-        case (nil, nil): throw .notOpen
+        switch raw {
+        case ProcessRequests.system: systemWide
+        default:
+            switch calls.processes(raw) {
+            case (let owner?, let receiver?) where receiver != owner:
+                try Element(element: raw, client: self, process: ProcessInstance(resolving: receiver, through: calls), owner: ProcessInstance(resolving: owner, through: calls))
+            case (_, let pid?), (let pid?, nil): try Element(element: raw, client: self, process: ProcessInstance(resolving: pid, through: calls))
+            case (nil, nil): throw .notOpen
+            }
         }
     }
 
@@ -144,6 +147,15 @@ public final class AccessibilityClient: Sendable {
     }
 
     // --- [PROCESSES]
+
+    public func withDeadline<Value, Failure: Error>(in interval: Duration, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value {
+        try await ProcessRequests.withDeadline(currentInstant().advanced(by: interval), body)
+    }
+
+    func requireTime(_ interval: Duration, startingAt start: ContinuousClock.Instant) throws(AccessibilityError) {
+        try AccessibilityError.require(interval >= .zero, .init(.illegalArgument))
+        try AccessibilityError.require(ProcessRequests.deadline(after: interval, startingAt: start).map { currentInstant() < $0 } ?? true, .system(.timedOut))
+    }
 
     package func worker(for pid: pid_t) throws(AccessibilityError) -> ProcessRequests { try worker(for: ProcessInstance(resolving: pid, through: calls)) }
 
@@ -175,7 +187,7 @@ public final class AccessibilityClient: Sendable {
         }
     }
 
-    package func resetCircuit(for process: ProcessInstance) { lifetime.withLock { $0.registrations[process]?.worker }?.resetCircuit() }
+    public func resetCircuit(for process: ProcessInstance) { lifetime.withLock { $0.registrations[process]?.worker }?.resetCircuit() }
 
     package func forget(_ elements: some Sequence<AXUIElement>) {
         let removed = Array(elements)
@@ -205,8 +217,7 @@ public final class AccessibilityClient: Sendable {
                 return SnapshotKey(element: element, request: request.request, timeout: element.requestTimeout(limitedTo: timeout))
             },
             { [self] (key: SnapshotKey) async throws(AccessibilityError) in
-                let end = ProcessRequests.deadline(after: key.timeout, startingAt: start)
-                try AccessibilityError.require(end.map { currentInstant() < $0 } ?? true, .system(.timedOut))
+                try requireTime(key.timeout, startingAt: start)
                 _ = try key.element.handle(in: self)
                 return try await worker(for: key.element.process).read(key.element, requesting: key.request, priority: priority, timeout: key.timeout, startingAt: start)
             })
@@ -249,13 +260,10 @@ public final class AccessibilityClient: Sendable {
     }
 
     public func close() {
-        let registrations = lifetime.withLock { held in
-            held.isClosed = true
-            return held.registrations.values
-        }
-        let shutdown = registrations.compactMap { $0.worker.beginShutdown(.cancelled) }
-        registrations.forEach { $0.exit?.cancel() }
-        shutdown.forEach { $0() }
+        let registrations = lifetime.withLock { held in exchange(&held.isClosed, with: true) ? nil : held.registrations.values }
+        let shutdown = registrations?.compactMap { $0.worker.beginShutdown(.cancelled) }
+        registrations?.forEach { $0.exit?.cancel() }
+        shutdown?.forEach { $0() }
     }
 
     public func finish() async {

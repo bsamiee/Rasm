@@ -15,7 +15,8 @@ public import Rendering
     public var tint: EffectColor = .theme(.surface)
     public var tintOpacity: CGFloat = 0
 
-    public var authoredColors: [EffectColor] { [tint] }
+    public var drivers: EffectDriver { blur.drivers }
+    public var authoredColors: [EffectColor] { [tint] + blur.authoredColors }
 
     public func passes(in frame: EffectFrame) -> [EffectPass] {
         switch Result(catching: { () throws(RenderingError) in try steps(in: frame.context) }) {

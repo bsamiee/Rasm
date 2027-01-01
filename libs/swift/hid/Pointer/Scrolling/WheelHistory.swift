@@ -9,14 +9,21 @@ public struct WheelHistory: Equatable, Sendable {
         public let entryCount: Int
         public let isAccelerated: Bool
 
+        func distance(pointsPerLine: Double, minimumLines: Double) throws(PointerError) -> (magnitude: Double, fractional: Double, travel: Double) {
+            let magnitude = abs(lines).fixedPoint(.down)
+            let fractional = Double(signOf: lines, magnitudeOf: input == nil ? magnitude : max(minimumLines, magnitude))
+            return try (magnitude, fractional, (pointsPerLine * fractional).finite)
+        }
+
         public func fields(pointsPerLine: Double, minimumLines: Double) throws(PointerError) -> (fractional: Double, whole: Int, points: Int, travel: Double) {
             try Range.positive.check(pointsPerLine)
             try Range.nonnegative.check(minimumLines)
-            let magnitude = (abs(lines) * Double.fixedPointScale).rounded(.down) / Double.fixedPointScale
-            let least: (lines: Double, units: Double) = input == nil ? (0, 0) : (minimumLines, 1)
-            let fractional = Double(signOf: lines, magnitudeOf: max(least.lines, magnitude))
-            func units(_ value: Double) throws(PointerError) -> Int { try PointerError.require(Int(exactly: Double(signOf: lines, magnitudeOf: max(least.units, value))), or: .unrepresentable(value)) }
-            return try (fractional, units(magnitude.rounded(.down)), units((pointsPerLine * magnitude).rounded(.up)), (pointsPerLine * fractional).finite)
+            let (magnitude, fractional, travel) = try distance(pointsPerLine: pointsPerLine, minimumLines: minimumLines)
+            func units(_ value: Double) throws(PointerError) -> Int {
+                let signed = Double(signOf: lines, magnitudeOf: input == nil ? value : max(1, value))
+                return try PointerError.require(Int(exactly: signed), or: .unrepresentable(signed))
+            }
+            return try (fractional, units(magnitude.rounded(.down)), units((pointsPerLine * magnitude).rounded(.up)), travel)
         }
     }
 
@@ -39,9 +46,12 @@ public struct WheelHistory: Equatable, Sendable {
     public func receiving(
         _ count: Double, elapsed: Duration?, curve: WheelTransfer, momentumRates: (dispatch: Double, systemDefault: Double)? = nil
     ) throws(PointerError) -> (history: Self, output: Output) {
-        try Range.positive.check(momentumRates?.dispatch, momentumRates?.systemDefault)
-        let adjustment = momentumRates.map { rates in rates.dispatch / rates.systemDefault } ?? 1
-        let value = try (count * adjustment).finite
+        let value =
+            try momentumRates.map { rates throws(PointerError) in
+                try Range.positive.check(rates.dispatch, rates.systemDefault)
+                return count.scaled(by: rates.dispatch, dividedBy: rates.systemDefault)
+            } ?? count
+        try PointerError.require(value.isFinite && (value != 0 || count == 0), .unsupportedDomain)
         switch (value, try elapsed?.forward) {
         case (0, _): return (self, Output(lines: 0, input: nil, entryCount: 0, isAccelerated: false))
         case (_, nil) where entries[0] != nil: throw .missingInterval
@@ -51,11 +61,11 @@ public struct WheelHistory: Equatable, Sendable {
             var history = self
             history.sign = value.sign
             history.entries = .init { index in index == 0 ? entry : continues ? entries[index - 1] : nil }
-            return (history, try history.output(of: value, adjustment: adjustment, curve: curve))
+            return (history, try history.output(of: count, magnitude: entry.magnitude, curve: curve))
         }
     }
 
-    private func output(of value: Double, adjustment: Double, curve: WheelTransfer) throws(PointerError) -> Output {
+    private func output(of count: Double, magnitude: Double, curve: WheelTransfer) throws(PointerError) -> Output {
         func window(_ index: Int, _ span: Duration, _ total: Double) -> (Int, Duration, Double) {
             let next = index < entries.count && (index == 0 || span < self.span) ? entries[index] : nil
             return next.map { entry in
@@ -65,9 +75,9 @@ public struct WheelHistory: Equatable, Sendable {
             } ?? (index, span, total)
         }
         let (visited, span, total) = window(0, .zero, 0)
-        let input = curve.input(milliseconds: span / .milliseconds(1) / Double(visited), magnitude: total / Double(visited))
-        let multiplier = curve.multiplier(input: input, magnitude: abs(value), entryCount: visited)
-        let lines = try (value * multiplier * curve.linesPerUnit / adjustment).finite
+        let input = try curve.input(milliseconds: span / .milliseconds(1) / Double(visited), magnitude: total / Double(visited)).finite
+        let multiplier = curve.multiplier(input: input, magnitude: magnitude, entryCount: visited)
+        let lines = try (count * multiplier * curve.linesPerUnit).finite
         return Output(lines: lines, input: input, entryCount: visited, isAccelerated: multiplier != 1)
     }
 }

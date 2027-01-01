@@ -1,11 +1,13 @@
 internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
 internal import Concurrency
-internal import ConcurrencyExtras
 internal import Darwin
 internal import Foundation
+internal import OrderedCollections
 internal import Synchronization
+internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,6 +37,7 @@ extension ApplicationSession {
     struct NotificationSummary: Sendable {
         let names: Set<NSAccessibility.Notification>
         let since: ContinuousClock.Instant
+        var menu: (name: NSAccessibility.Notification, at: ContinuousClock.Instant)?
 
         var createsSurface: Bool { includes(anyOf: passiveSessionNotifications) }
         var changesFocus: Bool { names.contains(.focusedUIElementChanged) || includes(anyOf: windowSelectionNotifications) }
@@ -43,12 +46,17 @@ extension ApplicationSession {
         func includes(anyOf asked: Set<NSAccessibility.Notification>) -> Bool { !names.isDisjoint(with: asked) }
 
         func followed(by later: Self) -> Self {
-            Self(names: (later.includes(anyOf: menuVisibilityNotifications) ? names.subtracting(menuVisibilityNotifications) : names).union(later.names), since: later.since)
+            let visibility =
+                switch (menu, later.menu) {
+                case (let held?, let next?) where held.at > next.at: menu
+                default: later.menu ?? menu
+                }
+            return Self(names: names.union(later.names), since: max(since, later.since), menu: visibility)
         }
     }
 
     struct NotificationBuffer: Sendable {
-        var marks: [AXElementHandle: NotificationSummary] = [:]
+        var marks: OrderedDictionary<AXElementHandle, NotificationSummary> = [:]
         var announcements: [InstanceEvent.Change] = []
     }
 
@@ -72,6 +80,8 @@ extension ApplicationSession {
         let stopping = Broadcast<Void>()
         private let notifications = Mutex<(buffer: NotificationBuffer, sources: [NSAccessibility.Notification: Broadcast<Void>])?>((NotificationBuffer(), [:]))
 
+        var termination: some AsyncSequence<Message, Never> & Sendable { chain(stopping.stream(), [()].async).map { _ in Message.failure(.system(.noSuchProcess)) } }
+
         func wake(_ wakes: [Wake]) {
             wakes.forEach { wake in
                 switch wake {
@@ -84,16 +94,12 @@ extension ApplicationSession {
         }
 
         func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
-            let source = notifications.withLock { active -> Broadcast<Void>? in
-                switch active?.sources[name] {
-                case nil where active != nil && sessionNotifications.contains(name):
-                    let broadcast = Broadcast<Void>()
-                    active?.sources[name] = broadcast
-                    return broadcast
-                case let existing: return existing
-                }
+            let stream = notifications.withLock { active -> AsyncStream<Void>? in
+                let source = active != nil && sessionNotifications.contains(name) ? active?.sources[name] ?? Broadcast<Void>() : nil
+                active?.sources[name] = source
+                return source?.stream(bufferingPolicy: .bufferingNewest(1))
             }
-            return source?.stream(bufferingPolicy: .bufferingNewest(1)) ?? .finished
+            return stream ?? AsyncStream { $0.finish() }
         }
 
         func receive(_ notification: ElementNotification<AXElementHandle>, at instant: ContinuousClock.Instant) {
@@ -101,40 +107,46 @@ extension ApplicationSession {
             switch (name, DragNotice.notifications[name]) {
             case (.eventProcessed, _):
                 switch EventReceipt.decode(fields, from: getpid()) {
-                case let receipt?: eventReceipts.yield(receipt)
+                case let receipt?: notifications.withLock { $0 == nil ? nil : eventReceipts.enqueue([receipt]) }?()
                 case nil: ()
                 }
-            case (_, let notice?): dragNotices.yield(notice)
+            case (_, let notice?): notifications.withLock { $0 == nil ? nil : dragNotices.enqueue([notice]) }?()
             case (_, nil):
                 let named: [AXElementHandle] = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap(notification.elements)
                 let targets = name == .uiElementDestroyed || named.isEmpty ? [notification.element] + named : named
                 let message = name == .announcementRequested ? fields[.announcement]?.string : nil
                 let spoken = message.flatMap { text in text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text }
                 let announced = spoken.map { text in InstanceEvent.Change.announced(text: text, priority: fields[.priority]?.integer.flatMap(InstanceEvent.Change.Priority.level)) }
-                let mark = NotificationSummary(names: [name], since: instant)
-                let source = notifications.withLock { active in
+                let mark: NotificationSummary =
+                    switch name {
+                    case .menuOpened, .menuClosed: NotificationSummary(names: [], since: instant, menu: (name, instant))
+                    default: NotificationSummary(names: [name], since: instant)
+                    }
+                let deliver = notifications.withLock { active in
                     active?.buffer.marks.merge(targets.lazy.map { ($0, mark) }) { held, later in held.followed(by: later) }
                     switch announced {
                     case let change?: active?.buffer.announcements.append(change)
                     case nil: break
                     }
-                    return active?.sources[name]
+                    return active?.sources[name]?.enqueue([()])
                 }
-                source?.yield(())
+                deliver?()
                 wake(mark.createsSurface ? [.appearance, .interruption, .update] : [.interruption, .update])
             }
         }
 
         func takeNotifications() -> NotificationBuffer? {
             notifications.withLock { active in
-                let pending = active?.buffer
-                active?.buffer = NotificationBuffer()
-                return pending
+                defer { active?.buffer = NotificationBuffer() }
+                return active?.buffer
             }
         }
 
         func hasPendingMark(on elements: Set<AXUIElement>, since asked: ContinuousClock.Instant) -> Bool {
-            notifications.withLock { active in active?.buffer.marks.contains { handle, mark in mark.since >= asked && elements.contains(handle.element) } == true }
+            notifications.withLock { active in
+                active?.buffer.marks.contains { handle, mark in elements.contains(handle.element) && (mark.since >= asked || mark.menu?.name == .menuClosed || mark.names.contains(.uiElementDestroyed))
+                } == true
+            }
         }
         func hasPendingMark(where matches: (NotificationSummary) -> Bool = { _ in true }) -> Bool { notifications.withLock { $0?.buffer.marks.values.contains(where: matches) ?? false } }
 

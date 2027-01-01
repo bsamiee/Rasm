@@ -1,4 +1,6 @@
 internal import Algorithms
+internal import Color
+internal import ColorUI
 internal import CoreGraphics
 internal import Interface
 public import SwiftUI
@@ -32,16 +34,13 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
         mutating func row(_ id: ID, parents: [ID]) -> Row {
             let active = waiting.enumerated().compactMap { column, held in held.map { Lane(column: column, color: $0.color) } }
             let (passing, reached) = active.partitioned { waiting[$0.column]?.id == id }
-            let activeLane = reached.first ?? open(id)
-            let lane = activeLane ?? Lane(column: limit, color: takeColor())
-            let heir = activeLane.flatMap { _ in parents.first }
-            reached.dropFirst().forEach { waiting[$0.column] = nil }
-            activeLane.map { lane in waiting[lane.column] = heir.map { (id: $0, color: lane.color) } }
-            let merged = parents.uniqued().dropFirst(heir == nil ? 0 : 1).map { parent in waiting.firstIndex { $0?.id == parent }.map { Lane(column: $0, color: lane.color) } ?? open(parent) }
+            let lane = reached.first ?? open(id) ?? Lane(column: limit, color: takeColor())
+            let continued = lane.column < limit && !parents.isEmpty ? [lane] : []
+            let ending = Array(reached.dropFirst())
+            waiting = waiting.enumerated().map { column, held in column == lane.column ? parents.first.map { (id: $0, color: lane.color) } : held?.id == id ? nil : held }
+            let merged = parents.uniqued().dropFirst(continued.count).map { parent in waiting.firstIndex { $0?.id == parent }.map { Lane(column: $0, color: lane.color) } ?? open(parent) }
             waiting.trimSuffix { $0 == nil }
-            return Row(
-                lane: lane, isContinued: !reached.isEmpty, ending: Array(reached.dropFirst()), passing: passing, parents: (heir == nil ? [] : [lane]) + merged.compacted(),
-                hiddenParentCount: merged.count { $0 == nil })
+            return Row(lane: lane, isContinued: !reached.isEmpty, ending: ending, passing: passing, parents: continued + merged.compacted(), hiddenParentCount: merged.count { $0 == nil })
         }
 
         private mutating func takeColor() -> Int {
@@ -79,14 +78,14 @@ public struct LaneRail<ID: Hashable & Sendable>: View {
     public init(_ row: LaneLayout<ID>.Row) { self.row = row }
 
     public var body: some View {
-        let colors = palette.chartColors(for: [Int](), overrides: [:])
-        SwiftUI.Canvas { graphics, size in draw(in: graphics, size: size, colors: colors) }.frame(width: CGFloat(row.columnCount) * style.width).frame(maxHeight: .infinity)
-            .flipsForRightToLeftLayoutDirection(true).accessibilityHidden(true)
+        SwiftUI.Canvas { graphics, size in draw(in: graphics, size: size) }.frame(width: CGFloat(row.columnCount) * style.width).frame(maxHeight: .infinity).flipsForRightToLeftLayoutDirection(true)
+            .accessibilityHidden(true)
     }
 
-    private func draw(in graphics: GraphicsContext, size: CGSize, colors: [AdaptiveColor]) {
+    private func draw(in graphics: GraphicsContext, size: CGSize) {
+        let colors = palette.chartSeries
         let x = { (lane: LaneLayout<ID>.Lane) in (CGFloat(lane.column) + 0.5) * style.width }
-        let shading = { (lane: LaneLayout<ID>.Lane) in GraphicsContext.Shading.style(colors[lane.color % colors.count]) }
+        func shading(_ lane: LaneLayout<ID>.Lane) -> GraphicsContext.Shading { .color((colors.isEmpty ? palette[.accent] : colors[lane.color % colors.count]).swiftUIColor) }
         let dot = CGPoint(x: x(row.lane), y: size.height / 2)
         let mark = Path(ellipseIn: CGRect(origin: dot, size: .zero).insetBy(dx: -style.dotDiameter / 2, dy: -style.dotDiameter / 2))
         let isMerge = row.parents.count + row.hiddenParentCount > 1
@@ -99,8 +98,8 @@ public struct LaneRail<ID: Hashable & Sendable>: View {
             lines.stroke(Path { path in path.addLines(vertices, cornerRadius: radius) }, with: shading(lane), lineWidth: style.lineWidth)
         }
         row.passing.forEach { stroke([CGPoint(x: x($0), y: 0), CGPoint(x: x($0), y: size.height)], $0) }
-        (row.isContinued ? [row.lane] : []).forEach { stroke([CGPoint(x: dot.x, y: 0), dot], $0) }
-        row.ending.forEach { stroke([CGPoint(x: x($0), y: 0), CGPoint(x: x($0), y: dot.y), dot], $0) }
+        let incoming = row.isContinued ? [row.lane] + row.ending : row.ending
+        incoming.forEach { stroke([CGPoint(x: x($0), y: 0), CGPoint(x: x($0), y: dot.y), dot], $0) }
         row.parents.forEach { stroke([dot, CGPoint(x: x($0), y: dot.y), CGPoint(x: x($0), y: size.height)], $0) }
         isMerge ? graphics.stroke(mark, with: shading(row.lane), lineWidth: style.lineWidth) : graphics.fill(mark, with: shading(row.lane))
     }

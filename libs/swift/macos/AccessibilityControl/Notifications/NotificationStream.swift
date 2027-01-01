@@ -9,7 +9,7 @@ internal import Synchronization
 package final class NotificationStream: AsyncSequence, Sendable {
     fileprivate struct Entry: Sendable {
         let index: Int
-        let ticket: Int
+        let ticket: SharedObserver.Change
         var notice: ElementNotification<AXElementHandle>
     }
 
@@ -37,7 +37,7 @@ package final class NotificationStream: AsyncSequence, Sendable {
 
         var count: Int { state.withLock(\.count) }
 
-        func publish(_ notice: ElementNotification<AXElementHandle>, ticket: Int) {
+        func publish(_ notice: ElementNotification<AXElementHandle>, ticket: SharedObserver.Change) {
             let drain = state.withLock { held in
                 let drain = held.isClosed ? nil : broadcast.enqueue([Entry(index: held.count, ticket: ticket, notice: notice)])
                 held.count += held.isClosed ? 0 : 1
@@ -79,22 +79,29 @@ package final class NotificationStream: AsyncSequence, Sendable {
         mutating func next<Value>(
             isolation actor: isolated (any Actor)?, binding bind: (ElementNotification<AXElementHandle>) throws(AccessibilityError) -> Value
         ) async throws(AccessibilityError) -> Value? {
-            var (delivered, gap) = (Value?.none, 0)
-            while delivered == nil, !Task.isCancelled, var entry = await events?.next(isolation: actor), !Task.isCancelled {
-                let lost = entry.index - expected
-                (gap, missed, expected) = (gap + lost, missed + lost, entry.index + 1)
-                entry.notice.missed = gap
+            var reader = events.take()
+            let previous = missed
+            while !Task.isCancelled, var entry = await reader?.next(isolation: actor), !Task.isCancelled {
+                missed += entry.index - expected
+                expected = entry.index + 1
+                entry.notice.missed = missed - previous
                 let bound = stream.isCurrent(entry) ? Result { () throws(AccessibilityError) in try bind(entry.notice) } : nil
-                let current = stream.isCurrent(entry) ? bound : nil
-                events = current?.failure == nil ? events : nil
-                delivered = try current?.get()
+                switch bound {
+                case let result? where stream.isCurrent(entry):
+                    let value = try result.get()
+                    events = reader
+                    return value
+                default: continue
+                }
             }
-            let isFinished = delivered == nil && events != nil
-            missed += isFinished && !Task.isCancelled ? stream.feed.count - expected : 0
-            events = delivered == nil ? nil : events
-            try (isFinished && Task.isCancelled ? AccessibilityError.cancelled : nil)?.raise()
-            try (isFinished ? stream.session.ending : nil)?.get()
-            return delivered
+            switch reader {
+            case nil: return nil
+            case .some:
+                try AccessibilityError.checkCancellation()
+                missed += stream.feed.count - expected
+                try stream.session.ending?.get()
+                return nil
+            }
         }
     }
 
@@ -143,7 +150,7 @@ package final class NotificationStream: AsyncSequence, Sendable {
         _ = await session.retirement()
     }
 
-    private func isCurrent(_ entry: Entry) -> Bool { !Task.isCancelled && session.delivers(entry.ticket, of: entry.notice.name) }
+    private func isCurrent(_ entry: Entry) -> Bool { !Task.isCancelled && session.delivers(entry.ticket) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

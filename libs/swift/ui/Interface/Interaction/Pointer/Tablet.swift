@@ -1,5 +1,4 @@
 public import AppKit
-internal import Combine
 public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
@@ -8,6 +7,8 @@ internal import Observation
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable public final class Tablet {
+    private struct Exit<Subject>: NotificationCenter.MainActorMessage { let device: Int? }
+
     @MemberwiseInit(.public) public struct Tool: Hashable, Sendable {
         public let deviceType: NSEvent.PointingDeviceType
         public var capabilityMask: Int = 0
@@ -26,7 +27,6 @@ internal import Observation
 
     public private(set) var tools: [Int: Tool] = [:]
 
-    private let departures = PassthroughSubject<Int?, Never>()
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var resignation: NotificationCenter.ObservationToken?
 
@@ -41,13 +41,18 @@ internal import Observation
     }
 
     func receive(_ tool: Tool, of device: Int, isEntering: Bool) {
-        let current = tools[device]
-        let matches = current?.matches(tool) != false
-        tools[device] = isEntering ? tool : matches ? nil : current
-        (matches == isEntering ? nil : departures)?.send(device)
+        switch (isEntering, tools[device]?.matches(tool)) {
+        case (false, false): return
+        case (true, false), (false, _):
+            tools[device] = isEntering ? tool : nil
+            NotificationCenter.default.post(Exit<Tablet>(device: device), subject: self)
+        case (true, _): tools[device] = tool
+        }
     }
 
-    func onExit(of device: Int, perform: @escaping @MainActor () -> Void) -> AnyCancellable { departures.first { $0 == nil || $0 == device }.sink { _ in perform() } }
+    func onExit(of device: Int, perform: @escaping @MainActor () -> Void) -> NotificationCenter.ObservationToken {
+        NotificationCenter.default.addObserver(of: self, for: Exit<Tablet>.self) { exit in (exit.device == nil || exit.device == device ? perform : nil)?() }
+    }
 
     private func listen() {
         monitor = EventMonitor.local(matching: .tabletProximity) { [weak self] event in
@@ -57,10 +62,12 @@ internal import Observation
                     systemTabletID: event.systemTabletID), of: event.deviceID, isEntering: event.isEnteringProximity)
             return event
         }
-        resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in
-            self?.tools.removeAll()
-            self?.departures.send(nil)
-        }
+        resignation = NotificationCenter.default.addObserver(for: NSApplication.WillResignActiveMessage.self) { [weak self] _ in self?.resign() }
+    }
+
+    private func resign() {
+        tools.removeAll()
+        NotificationCenter.default.post(Exit<Tablet>(device: nil), subject: self)
     }
 }
 

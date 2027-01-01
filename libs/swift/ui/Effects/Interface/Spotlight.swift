@@ -1,3 +1,4 @@
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -28,6 +29,7 @@ internal import SwiftUI
         let record = effect_spotlight(
             dim: dim.sRGB(in: frame.context) * shown, rim: rim.sRGB(in: frame.context) * shown, feather: Float(frame.points(feather)), falloff: Float(falloff), width: Float(frame.points(rimWidth)),
             muting: Float(desaturation) * presence, softening: Float(frame.points(softening)) * presence, shape: edge.shape)
-        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .square(3 * record.held.softening), spread: .zero, refusal: edge.refusal)
+        let radius = record.held.softening
+        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .square(3 * radius), spread: .zero, refusal: edge.refusal).with { $0.usesPyramid = radius > 0 }
     }
 }

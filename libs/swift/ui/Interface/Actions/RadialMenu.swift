@@ -32,61 +32,130 @@ public import SwiftUI
 
 public struct RadialMenu<ID: Hashable & Sendable>: View {
     @MainActor public final class Invocation {
-        struct Placement {
+        public enum Settlement: Equatable, Sendable {
+            case accepted
+            case cancelled
+            case alreadyEnded
+        }
+
+        @MainActor fileprivate struct Placement {
             let target: AnyHashable
             let value: EditSession<Double>
             let axis: AdjustableAxis
+
+            func matches(_ hold: EditSession<Double>) -> Bool { hold.isCurrent(for: value) && hold.isUndisturbed && Edit.matches(hold.value, value.value) }
+
+            func change(_ next: (Double, NumericScale) -> Double?) -> (from: Double, to: Double)? {
+                let from = value.value
+                let scale = axis.admitted
+                let proposed = scale.isEmpty ? nil : next(from, scale)
+                return proposed.flatMap { value in
+                    let to = scale.snap(value, bypassingAttraction: true)
+                    return value.isFinite && !Edit.matches(from, to) ? (from, to) : nil
+                }
+            }
         }
 
-        private struct Opening {
-            var targets: [ID: AnyHashable] = [:]
-            var holds: OrderedDictionary<AnyHashable, EditSession<Double>> = [:]
+        private enum Phase {
+            case open
+            case adjusting
+            case ended
+        }
+
+        private enum Adjustment {
+            case changed
+            case unchanged
+            case invalidated
         }
 
         private let resolve: @MainActor (ID) -> Placement?
-        private var opening: Opening? = Opening()
+        private var phase = Phase.open
+        private var targets: [ID: AnyHashable] = [:]
+        private var holds: OrderedDictionary<AnyHashable, EditSession<Double>> = [:]
 
         public init<Target: Hashable>(adjustment: @escaping @MainActor (ID) -> (target: Target, value: EditSession<Double>, axis: AdjustableAxis)?) {
             resolve = { id in adjustment(id).map { Placement(target: AnyHashable($0.target), value: $0.value, axis: $0.axis) } }
         }
 
-        @discardableResult public func end(reverting: Bool) -> Bool { settle(reverting: reverting) != nil }
+        isolated deinit { end(reverting: true) }
 
-        fileprivate func settle(reverting: Bool, onEnd: @MainActor () -> Void = {}) -> Bool? {
-            opening.take().map { ended in
-                let accepted =
-                    !reverting && ended.targets.allSatisfy { id, target in resolve(id).map { placed in placed.target == target && ended.holds[target]?.isCurrent(for: placed.value) == true } == true }
-                ended.holds.values.forEach { $0.end(reverting: !accepted) }
-                onEnd()
-                return accepted
+        @discardableResult public func end(reverting: Bool) -> Settlement {
+            switch exchange(&phase, with: .ended) {
+            case .ended: return .alreadyEnded
+            case .adjusting: return .cancelled
+            case .open: return finish(reverting: reverting)
             }
         }
 
-        func placement(of id: ID) -> Placement? { opening.flatMap { _ in resolve(id) } }
-
-        func adjust(_ id: ID, onCancel: @MainActor () -> Void = {}, to next: (Double, AdjustableAxis) -> Double?) -> Bool {
-            let target = opening?.targets[id]
-            switch placement(of: id) {
-            case let placed? where (target == nil || target == placed.target) && opening?.holds[placed.target]?.isCurrent(for: placed.value) != false:
-                let value = placed.value.value
-                switch next(value, placed.axis) {
-                case let proposed? where proposed != value:
-                    let hold = opening?.holds[placed.target] ?? placed.value.claim()
-                    opening?.targets[id] = placed.target
-                    opening?.holds[placed.target] = hold
-                    switch (hold, placement(of: id)) {
-                    case (let hold?, let current?) where current.target == placed.target && hold.isCurrent(for: current.value):
-                        hold.set(proposed)
-                        return true
-                    default: (opening == nil ? hold : nil)?.end(reverting: true)
-                    }
-                case .some, nil: return false
+        @discardableResult public func adjust(_ id: ID, onCancel: @MainActor () -> Void = {}, to next: (Double, NumericScale) -> Double?) -> Bool {
+            switch phase {
+            case .adjusting, .ended: return false
+            case .open:
+                phase = .adjusting
+                let adjustment = apply(id, to: next)
+                switch (phase, adjustment) {
+                case (.ended, _):
+                    finish(reverting: true)
+                    return false
+                case (_, .invalidated):
+                    phase = .ended
+                    finish(reverting: true)
+                    onCancel()
+                    return false
+                case (_, .changed), (_, .unchanged):
+                    phase = .open
+                    return adjustment == .changed
                 }
-            case nil where target == nil: return false
-            default: ()
             }
-            _ = settle(reverting: true, onEnd: onCancel)
-            return false
+        }
+
+        fileprivate var hasEnded: Bool { phase == .ended }
+
+        fileprivate func placement(of id: ID) -> Placement? { hasEnded ? nil : resolve(id) }
+
+        fileprivate func canAdjust(_ id: ID) -> Bool { targets[id] != nil || placement(of: id) != nil }
+
+        fileprivate func holdsUnavailable(in enabled: [ID]) -> Bool { targets.keys.contains { !enabled.contains($0) } }
+
+        private func current(_ id: ID, target: AnyHashable) -> Placement? {
+            switch (holds[target], resolve(id)) {
+            case (let hold?, let placed?) where placed.target == target && placed.matches(hold): placed
+            default: nil
+            }
+        }
+
+        private func apply(_ id: ID, to next: (Double, NumericScale) -> Double?) -> Adjustment {
+            switch (targets[id], placement(of: id)) {
+            case (nil, nil): return .unchanged
+            case (_?, nil): return .invalidated
+            case (let target?, let placed?) where placed.target != target: return .invalidated
+            case (_, let placed?):
+                let held = holds[placed.target]
+                let eligible = held.map(placed.matches) != false && !hasEnded
+                switch (eligible ? placed.change(next) : nil, phase) {
+                case (nil, _): return eligible ? .unchanged : .invalidated
+                case (let change?, .adjusting): return write(change, for: id, at: placed, using: held ?? placed.value.claim())
+                default: return .invalidated
+                }
+            }
+        }
+
+        private func write(_ change: (from: Double, to: Double), for id: ID, at placed: Placement, using hold: EditSession<Double>?) -> Adjustment {
+            let target = placed.target
+            holds[target] = hold
+            targets[id] = target
+            switch (hold, hasEnded ? nil : current(id, target: target)) {
+            case (let hold?, let fresh?) where fresh.axis.admitted == placed.axis.admitted && Edit.matches(hold.value, change.from) && !hasEnded:
+                hold.set(change.to)
+                return !hasEnded && current(id, target: target) != nil && !Edit.matches(hold.value, change.from) ? .changed : .invalidated
+            default: return .invalidated
+            }
+        }
+
+        @discardableResult private func finish(reverting: Bool) -> Settlement {
+            let accept = !reverting && targets.allSatisfy { id, target in current(id, target: target) != nil }
+            targets.removeAll()
+            return exchange(&holds, with: [:]).values.reduce(accept ? .accepted : .cancelled) { result, hold in hold.end(reverting: result != .accepted) ? .accepted : .cancelled }
         }
     }
 
@@ -197,12 +266,13 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let moves: ((MoveCommandDirection) -> Void)? = drag == nil ? { direction in step(direction) } : nil
         let steered = focused.onMoveCommand(perform: moves).onFieldKey([.pageUp, .pageDown]) { press in isEnabled && press.heldModifiers.isEmpty && stepRing(press.key == .pageUp ? 1 : -1) }
         let keyed = steered.onFieldKey([.return, .space, .escape], phases: .down) { press in
-            isEnabled && press.heldModifiers.isEmpty && (press.key == .escape ? dismiss() : drag == nil && commit(item(at: slot), ring: ring))
+            isEnabled && press.heldModifiers.isEmpty && (press.key == .escape ? dismiss() : drag == nil && settle(.select(item(at: slot), ring)))
         }
         let routed = keyed.onRoutedWheel { delivery in scroll(delivery, over: activeSlot) }.escapeAction(isFocused && isEnabled ? dismiss : nil)
+        let opening = invocation.map(ObjectIdentifier.init)
         return routed.onChange(of: spoken) { _, id in highlightSpoken(id) }.onChange(of: enabledIDs) { previous, current in keepHighlight(in: current, after: previous) }.accessibilityElement(
             children: .contain
-        ).id(invocation.map(ObjectIdentifier.init))
+        ).onDisappear { invocation?.end(reverting: true) }.id(opening).onChange(of: opening) { (drag, chosen, chosenRing, wheel, spoken) = (nil, nil, 0, nil, nil) }
     }
 
     private func highlightSpoken(_ id: ID?) {
@@ -221,16 +291,29 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let diameter = metrics.outerRadius * 2
         let frame = CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))
         let positioned = items.enumerated().compactMap { index, item in item.map { (slot: index, item: $0) } }
+        let radius = (metrics.innerRadius + metrics.outerRadius) * (appearance.slotRingFraction.positiveFinite ?? RadialMenuAppearance.standard.slotRingFraction)
         let displayed = outline.path(in: frame).applying(outline.layoutDirectionBehavior.transform(in: frame, for: layoutDirection))
         let targets = Targets(
             invocation: invocation.map(ObjectIdentifier.init), slots: items.map { $0?.id }, center: centerItem?.id, enabledSlots: enabledSlots, centerEnabled: enabledCenter != nil,
             isEnabled: isEnabled, rings: ringCount, metrics: metrics, direction: layoutDirection, appearance: appearance, outline: displayed)
         let backdrop = outline.fill(.clear).surface(appearance.surface, in: outline).contentShape(outline).pointerDrag(
             Drag.Configuration(minimumDistance: 0), isEnabled: isEnabled && (targets.centerEnabled || !targets.enabledSlots.isEmpty), shouldBegin: { contact in displayed.contains(contact.start) }
-        ) { transition in receive(transition, over: targets) }.onChange(of: targets) { _, targets in drag = drag?.retargeted(to: targets) }
+        ) { transition in receive(transition, over: targets) }.onChange(of: targets) { _, targets in
+            wheel = nil
+            drag = drag?.retargeted(to: targets)
+            switch drag {
+            case .invalidated? where invocation != nil: settle(.cancel)
+            case _ where invocation?.holdsUnavailable(in: isEnabled ? enabledIDs : []) == true: settle(.cancel)
+            default: ()
+            }
+        }
         return ZStack {
             backdrop
-            ForEach(positioned, id: \.item.id) { index, item in button(item, slot: index, ring: ring, isHighlighted: activeSlot == index).offset(offset(for: index)) }
+            RadialLayout(radius: radius, metrics: metrics) {
+                ForEach(positioned, id: \.item.id) { index, item in
+                    button(item, slot: index, ring: ring, isHighlighted: activeSlot == index).layoutValue(key: RadialLayout.Slot.self, value: (index, items.count))
+                }
+            }
             centerHub(activeSlot.flatMap { items[$0] })
         }.frame(width: diameter, height: diameter).contentShape(outline)
     }
@@ -243,7 +326,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let shape = theme.surfaceShape(appearance.itemCorners)
         let position = ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: "")
         let control = Button(role: item.role) {
-            commit(self.item(at: slot), ring: slot == nil ? 0 : ring)
+            settle(.select(self.item(at: slot), slot == nil ? 0 : ring))
         } label: {
             VStack(spacing: theme.spacing.xxs) {
                 item.icon.map { Glyph($0).font(theme.typography.headline) }
@@ -279,12 +362,6 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }.frame(width: hub, height: hub)
     }
 
-    private func offset(for index: Int) -> CGSize {
-        let angle = metrics.sector(at: index, count: items.count).angle * (.pi / 180)
-        let radius = (metrics.innerRadius + metrics.outerRadius) * (appearance.slotRingFraction.positiveFinite ?? RadialMenuAppearance.standard.slotRingFraction)
-        return CGSize(width: sin(angle) * radius, height: -cos(angle) * radius)
-    }
-
     // --- [KEYS]
 
     private func step(_ direction: MoveCommandDirection) {
@@ -313,21 +390,27 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     // --- [ADJUSTMENTS]
 
-    @discardableResult private func advance(_ id: ID, by steps: Double) -> Bool { invocation?.adjust(id, onCancel: cancelled) { value, axis in axis.admitted.neighbor(of: value, by: steps) } == true }
+    @discardableResult private func advance(_ id: ID, by steps: Double) -> Bool {
+        isEnabled && enabledIDs.contains(id) && invocation?.adjust(id, onCancel: cancelled) { value, scale in scale.neighbor(of: value, by: steps) } == true
+    }
 
     private func scroll(_ delivery: WheelDelivery, over slot: Int?) -> Bool {
         switch (delivery, slot.flatMap { items[$0]?.id }) {
-        case (.packet(let event, _, _, let onset), let id?) where drag == nil && isEnabled && invocation?.placement(of: id) != nil:
+        case (.packet(let event, _, _, let onset), let id?) where drag == nil && isEnabled && invocation?.canAdjust(id) == true:
             let horizontal = layoutDirection == .rightToLeft ? -event.delta.dx : event.delta.dx
             let dominant = abs(horizontal) >= abs(event.delta.dy) ? horizontal : event.delta.dy
             switch event.timing.stage {
-            case .impulse: return event.hasMotion && advance(id, by: dominant.sign == .minus ? -1 : 1)
+            case .impulse:
+                wheel = nil
+                return event.hasMotion && advance(id, by: dominant.sign == .minus ? -1 : 1)
             case .gesture(.began), .gesture(.changed), .gesture(.ended):
                 let size = event.unit == .points ? appearance.pointsPerStep?.positiveFinite : nil
-                let resumes = onset == nil && wheel?.id == id && wheel?.steps.stepSize == size
+                let resumes = onset == nil && !event.timing.startsSequence && wheel?.id == id && wheel?.steps.stepSize == size
                 wheel = resumes ? wheel : size.flatMap(PixelStepAccumulator.init(stepSize:)).map { (id, $0) }
                 let steps = wheel?.steps.accumulate(dominant) ?? (event.hasMotion ? dominant.sign == .minus ? -1 : 1 : 0)
-                return steps == 0 ? wheel != nil : advance(id, by: Double(steps))
+                let consumed = steps == 0 ? wheel != nil : advance(id, by: Double(steps))
+                wheel = event.timing.stage == .gesture(.ended) ? nil : wheel
+                return consumed
             default:
                 wheel = nil
                 return false
@@ -342,7 +425,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let signed = Double((layoutDirection == .rightToLeft ? -travel : travel) / (metrics.outerRadius * 2))
         let (factor, bypassesAttraction) = theme.adjustment.response(to: modifiers)
         let reached = min(1, max(0, fraction + signed * factor))
-        _ = invocation?.adjust(id, onCancel: cancelled) { _, axis in axis.admitted.snap(axis.admitted.value(at: reached), bypassingAttraction: bypassesAttraction) }
+        invocation?.adjust(id, onCancel: cancelled) { _, scale in scale.snap(scale.value(at: reached), bypassingAttraction: bypassesAttraction) }
         return invocation?.placement(of: id).map { _ in .adjusting(id, fraction: reached, over: targets) } ?? .invalidated
     }
 
@@ -350,11 +433,15 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
 
     private func receive(_ transition: Drag.Transition, over targets: Targets) {
         let tracking = drag?.retargeted(to: targets)
-        switch (transition.phase, transition.sample) {
-        case (.active, let sample?): drag = advanced(tracking, with: sample, over: targets)
-        case (.ended, let sample?): release(advanced(tracking, with: sample, over: targets))
-        case (.ended, nil), (.cancelled, _): cancel()
-        case (.active, nil), (.idle, _), (.pending, _): drag = tracking
+        switch (invocation?.hasEnded, transition.phase, transition.sample) {
+        case (true?, _, _): break
+        case (_, .active, let sample?):
+            wheel = nil
+            let next = advanced(tracking, with: sample, over: targets)
+            drag = invocation?.hasEnded == true ? nil : next
+        case (_, .ended, let sample?): release(advanced(tracking, with: sample, over: targets))
+        case (_, .ended, nil), (_, .cancelled, _): settle(.cancel)
+        case (_, .active, nil), (_, .idle, _), (_, .pending, _): drag = tracking
         }
     }
 
@@ -378,7 +465,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
     private func release(_ tracking: Tracking) {
         switch tracking {
         case .adjusting: drag = nil
-        case .invalidated: cancel()
+        case .invalidated: settle(.cancel)
         case .choosing(let state, _):
             let reached = state.currentSlot.flatMap { item(at: $0) }
             let ring = min(max(0, state.ringIndex), ringCount - 1)
@@ -386,39 +473,39 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             case (let item, .latched):
                 drag = nil
                 move(to: item?.id, ring: ring)
-            case (let item?, .slot): commit(item, ring: ring)
-            case (nil, .slot), (_, .cancelled): cancel()
+            case (let item?, .slot): settle(.select(item, ring))
+            case (nil, .slot), (_, .cancelled): settle(.cancel)
             }
         }
     }
 
     // --- [SETTLEMENT]
 
-    @discardableResult private func commit(_ item: RadialMenuItem<ID>?, ring: Int) -> Bool {
-        switch item {
-        case let item?:
-            let accepted = invocation.map { $0.settle(reverting: false) } ?? true
-            clear()
-            switch accepted {
-            case true?: onSelect(item, ring)
-            case false?: onCancel()
-            case nil: ()
+    private enum Decision {
+        case select(RadialMenuItem<ID>?, Int)
+        case cancel
+    }
+
+    @discardableResult private func settle(_ decision: Decision) -> Bool {
+        let result: Invocation.Settlement? =
+            switch decision {
+            case .cancel: invocation?.end(reverting: true) ?? .cancelled
+            case .select(_?, _): invocation?.end(reverting: false) ?? .accepted
+            case .select(nil, _): nil
             }
-            return accepted != nil
-        case nil: return false
-        }
-    }
-
-    private func dismiss() -> Bool {
-        switch drag {
-        case nil:
-            cancel()
+        switch (result, decision) {
+        case (.accepted?, .select(let item?, let ring)):
+            clear()
+            onSelect(item, ring)
             return true
-        case .some: return false
+        case (.cancelled?, _):
+            cancelled()
+            return true
+        default: return false
         }
     }
 
-    private func cancel() { (invocation?.end(reverting: true) == false ? clear : cancelled)() }
+    private func dismiss() -> Bool { drag == nil && settle(.cancel) }
 
     private func cancelled() {
         clear()

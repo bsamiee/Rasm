@@ -4,9 +4,9 @@ internal import CoreGraphics
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PhysicalShortcut: Hashable, Sendable {
-    package static let aggregateModifiers = NSEvent.ModifierFlags(CGEventFlags(Set(Modifier.allCases)))
+    package static let aggregateModifiers = NSEvent.ModifierFlags(CGEventFlags.aggregateModifiers)
 
-    private static let trackedModifiers = NSEvent.ModifierFlags(CGEventFlags(Modifier.byCode.values)).union(.capsLock)
+    private static let trackedModifiers = NSEvent.ModifierFlags(CGEventFlags.shortcutModifiers.union(.sideModifiers))
 
     public let keyCodes: Set<UInt16>
     public let modifiers: NSEvent.ModifierFlags
@@ -36,7 +36,7 @@ public struct PhysicalShortcut: Hashable, Sendable {
         return sequence(first: optional) { bits in bits == 0 ? nil : (bits - 1) & optional }.lazy.map { bits in fixed.union(NSEvent.ModifierFlags(rawValue: bits)) }
     }
 
-    package var specificity: Int { modifiers.subtracting(Self.aggregateModifiers.union(.capsLock)).rawValue.nonzeroBitCount }
+    package var specificity: Int { CGEventFlags(modifiers).intersection(.sideModifiers).rawValue.nonzeroBitCount }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(keyCodes)
@@ -65,7 +65,7 @@ package struct PhysicalKeys: Equatable, Sendable {
         return CGEventSource.keyState(.hidSystemState, key: Modifier.function.key.code) ? flags.union(.function) : flags
     }
 
-    package var keyCodes: Set<UInt16> { Set(pressed.map(\.underlying)) }
+    package var keyCodes: Set<UInt16> { Set(pressed.lazy.map(\.underlying)) }
     package var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
     package var shortcut: PhysicalShortcut? { PhysicalShortcut(keyCodes: keyCodes, modifiers: modifiers) }
 
@@ -78,8 +78,12 @@ package struct PhysicalKeys: Equatable, Sendable {
         let current = changed == .function ? reported : reported.subtracting(.function).union(previous.intersection(.function))
         lastModifiers = current
         let gained = current.subtracting(previous).intersection(changed)
-        let sides = Modifier.allCases.first { changed.contains(NSEvent.ModifierFlags($0.flag)) }.map { NSEvent.ModifierFlags($0.sides) } ?? []
-        return current.isDisjoint(with: sides) || !gained.isDisjoint(with: sides) ? gained : []
+        switch gained {
+        case []: return []
+        default:
+            let sides = NSEvent.ModifierFlags(CGEventFlags(changed).modifierSides)
+            return current.isDisjoint(with: sides) || !gained.isDisjoint(with: sides) ? gained : []
+        }
     }
 
     @discardableResult package mutating func press(_ key: UInt16) -> Bool {
@@ -93,24 +97,26 @@ package struct PhysicalKeys: Equatable, Sendable {
         }
     }
 
-    package func hardwareKey(for key: UInt16) -> UInt16? {
-        let underlying = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
-        return pressed.first { $0.reported == key }?.reported ?? pressed.first { $0.underlying == key }?.reported ?? pressed.first { $0.underlying == underlying }?.reported
-    }
+    package func hardwareKey(for key: UInt16) -> UInt16? { pressedIndex(for: key).map { pressed[$0].reported } }
 
-    @discardableResult package mutating func release(_ key: UInt16) -> UInt16? {
-        let original = hardwareKey(for: key)
-        pressed.removeAll { $0.reported == original }
-        return original
+    @discardableResult package mutating func release(_ key: UInt16) -> UInt16? { pressedIndex(for: key).map { pressed.remove(at: $0).reported } }
+
+    private func pressedIndex(for key: UInt16) -> Int? {
+        switch pressed.firstIndex(where: { $0.reported == key }) ?? pressed.firstIndex(where: { $0.underlying == key }) {
+        case let index?: return index
+        case nil:
+            let translated = Self.underlyingKey(for: key, functionHeld: modifiers.contains(.function))
+            return translated == key ? nil : pressed.firstIndex { $0.underlying == translated }
+        }
     }
 
     static func underlyingKey(for key: UInt16, functionHeld: Bool) -> UInt16 {
-        switch (functionHeld, Key.Special.byCode[key]) {
-        case (true, .home): Key.Special.left.codes.key
-        case (true, .end): Key.Special.right.codes.key
-        case (true, .pageUp): Key.Special.up.codes.key
-        case (true, .pageDown): Key.Special.down.codes.key
-        case (true, .forwardDelete): Key.Special.delete.codes.key
+        switch functionHeld ? Key.Special.byCode[key] : nil {
+        case .home: Key.Special.left.codes.key
+        case .end: Key.Special.right.codes.key
+        case .pageUp: Key.Special.up.codes.key
+        case .pageDown: Key.Special.down.codes.key
+        case .forwardDelete: Key.Special.delete.codes.key
         default: key
         }
     }

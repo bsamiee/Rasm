@@ -81,7 +81,7 @@ public struct ImageWarp: FieldFollower, Sendable {
 extension ImageWarp {
     public func plan(
         of planes: [Plane] = [], in source: SIMD2<Int>? = nil, size: SIMD2<Int>? = nil, into targets: [any MTLTexture] = [], places: (any MTLTexture)? = nil,
-        placement: imaging_warp_placement = .init(), regions: (any MTLTexture)? = nil, delays: (any MTLTexture)? = nil, tiles: imaging_warp_regions = .init(),
+        placement: imaging_warp_placement = .init(), regions: (any MTLTexture)? = nil, delays: (any MTLTexture)? = nil, tiles: imaging_warp_regions = .init(), making: Set<imaging_warp_role> = [],
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let count = planes.first?.frames.count ?? 1
@@ -94,16 +94,26 @@ extension ImageWarp {
         let outputs: [(any MTLTexture)?] = [targets.first, places, regions, delays, picture]
         let device = outputs.lazy.compactMap(\.self).first?.device
         let encoded = try encoded(over: extent, frames: count) { picture throws(RenderingError) in try picture.texture(on: RenderingError.require(device, or: .unmet(.requiredInput)), made: made) }
+        let contents = planes.map(\.content)
         let frames = planes.flatMap { plane in
             plane.frames.map { frame in
                 Pass.attach(imaging_warp_frame(picture: .init(), motion: .init(), field: plane.field, absent: plane.absent, reserved: 0), [(\.picture, frame.picture), (\.motion, frame.motion)])
             }
         }
         let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
-        return unsafe Pass.Plan(imaging_warp_plan, size: size, writing: writing, library: .imaging, reaching: encoded.reads + pictures) { arena in
-            unsafe imaging_warp(
-                sampling: encoded.sampling, moments: arena.copy(encoded.moments), bytes: encoded.moments.count, frames: arena.list(frames), frame_count: frames.count,
-                contents: arena.list(planes.map(\.content)), plane_count: planes.count, placement: placement, regions: tiles)
+        let drawn = size ?? targets.first?.extent ?? places?.extent ?? extent
+        return Pass.Plan(size: drawn, writing: writing, making: making, library: .imaging, reaching: encoded.reads + pictures) {
+            [sampling = encoded.sampling, moments = encoded.moments] request, storage, size, refusal in
+            unsafe moments.withUnsafeBytes { bytes in
+                frames.withUnsafeBufferPointer { frames in
+                    contents.withUnsafeBufferPointer { contents in
+                        var warp = unsafe imaging_warp(
+                            sampling: sampling, moments: bytes.baseAddress.unsafelyUnwrapped, bytes: bytes.count, frames: frames.baseAddress, frame_count: frames.count, contents: contents.baseAddress,
+                            plane_count: contents.count, placement: placement, regions: tiles)
+                        return unsafe imaging_warp_plan(&warp, request, storage, size, refusal)
+                    }
+                }
+            }
         }
     }
 

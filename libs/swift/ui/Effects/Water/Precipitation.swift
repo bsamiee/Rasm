@@ -34,7 +34,6 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try storm.admit()
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Precipitation", into: &graph) { light, target, graph throws(RenderingError) in
             let lit = try graph.lit(lamps, within: Int(effect_precipitation_most_lamps), over: textures, in: frame)
             let share = try textures.share(of: amount, in: frame, into: &graph)
@@ -58,11 +57,9 @@ internal import ShadingLayout
         let (storm, surroundings) = (try storm.record(raining: share), scene.environment)
         return unsafe Pass.Plan(effect_precipitation_plan, size: size, reading: reading, writing: writing, library: EffectLibrary.planLibrary, reaching: lamps.flatMap(\.reaching)) {
             [look, travel] arena in
-            var scene = unsafe effect_precipitation_scene()
-            unsafe (scene.storm, scene.time, scene.look, scene.travel) = (storm, time, look, packed_float3(travel))
-            unsafe (scene.view, scene.whole, scene.shelter, scene.surroundings) = (views.seen, views.whole, shelter, surroundings)
-            unsafe (scene.lamps, scene.lamp_count, scene.encoding) = (arena.buffer(lamps.lazy.map(\.record)), UInt32(lamps.count), shading_color_encoding())
-            return unsafe scene
+            unsafe effect_precipitation_scene(
+                time: time, lamps: arena.buffer(lamps.lazy.map(\.record)), surroundings: surroundings, storm: storm, look: look, travel: packed_float3(travel), view: views.seen, whole: views.whole,
+                shelter: shelter, lamp_count: UInt32(lamps.count), encoding: shading_color_encoding())
         }
     }
 }

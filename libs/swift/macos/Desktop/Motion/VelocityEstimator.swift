@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import DequeModule
 public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,52 +17,72 @@ public struct VelocityEstimator: Equatable, Sendable {
     private struct Sample: Equatable, Sendable {
         let location: CGPoint
         let time: Duration
-        let velocity: CGVector?
     }
 
     private let method: Method
     private let resolution: Duration
-    private var samples: [Sample] = []
+    private var history: Deque<Sample> = []
+    private var latest: Sample?
+    private var estimate: CGVector?
 
     public init(_ method: Method = .smoothed(), resolution: Duration = .microseconds(10)) {
         self.method = Method(span: max(.zero, method.span), weight: method.weight.map { weight in weight.isFinite ? min(max(weight, 0), 1) : 1 })
         self.resolution = max(.zero, resolution)
     }
 
-    public var velocity: CGVector { samples.last?.velocity ?? .zero }
+    public var velocity: CGVector { estimate ?? .zero }
 
     public consuming func recording(_ location: CGPoint, at time: Duration, minimumSpan: Duration = .zero) -> Self {
-        let (last, span, resolution) = (samples.last, method.span, self.resolution)
-        func measured(from sample: Sample) -> CGVector? {
-            let elapsed = time - sample.time
-            let seconds = elapsed / .seconds(1)
-            let velocity = CGVector(dx: (location.x - sample.location.x) / seconds, dy: (location.y - sample.location.y) / seconds)
-            return elapsed >= minimumSpan && elapsed > resolution && velocity.dx.isFinite && velocity.dy.isFinite ? velocity : nil
-        }
-        switch method.weight {
-        case nil where location.isFinite && last.map({ last in last.time <= time }) != false:
-            samples.removeLast(last?.time == time ? 1 : 0)
-            samples.removeSubrange(..<samples.partitioningIndex { sample in time <= sample.time + span })
-            samples.append(Sample(location: location, time: time, velocity: samples.first.flatMap(measured)))
+        let cutoff = earliest(at: time)
+        switch (method.weight, latest) {
+        case (nil, _) where !location.isFinite: return self
+        case (.some, _) where !location.isFinite:
+            (latest, estimate) = (nil, nil)
             return self
-        case nil: return self
-        case let weight?:
-            let held = last?.velocity ?? .zero
-            let velocity = last.flatMap { last in time <= last.time + span ? measured(from: last) : nil }
-            let blended = velocity.map { velocity in CGVector(dx: (1 - weight) * held.dx + weight * velocity.dx, dy: (1 - weight) * held.dy + weight * velocity.dy) }
-            let latest = last.flatMap { last in time < last.time ? Sample(location: last.location, time: last.time, velocity: nil) : nil }
-            samples = location.isFinite ? [latest ?? Sample(location: location, time: time, velocity: blended)] : []
+        case (_, let last?) where time < last.time:
+            estimate = method.weight == nil ? estimate : nil
             return self
+        case (_, let last?) where last.time < cutoff:
+            history.removeAll(keepingCapacity: true)
+            latest = nil
+        case (nil, let last?) where time > last.time:
+            history.trimPrefix { $0.time < cutoff }
+            history.append(last)
+        default: break
         }
+        estimate = (history.first ?? latest).flatMap { measured(from: $0, to: location, at: time, minimumSpan: minimumSpan) }
+        latest = Sample(location: location, time: time)
+        return self
     }
 
     public func velocity(releasedAt location: CGPoint, time: Duration) -> CGVector? {
-        samples.last.flatMap { last -> CGVector? in
-            switch location {
-            case _ where time < last.time: nil
-            case last.location: time <= last.time + method.span ? last.velocity : CGVector.zero
-            default: location.isFinite ? recording(location, at: time).samples.last?.velocity : nil
-            }
+        let cutoff = earliest(at: time)
+        return switch latest {
+        case let last? where time < last.time || !location.isFinite: nil
+        case let last? where last.time < cutoff: location == last.location ? CGVector.zero : nil
+        case let last? where location == last.location: estimate
+        case let last?: measured(from: history.first { $0.time >= cutoff } ?? last, to: location, at: time, minimumSpan: .zero)
+        case nil: nil
+        }
+    }
+
+    private func earliest(at time: Duration) -> Duration {
+        let (start, overflow) = time.attoseconds.subtractingReportingOverflow(method.span.attoseconds)
+        return Duration(attoseconds: overflow ? .min : start)
+    }
+
+    private func measured(from sample: Sample, to location: CGPoint, at time: Duration, minimumSpan: Duration) -> CGVector? {
+        let elapsed = time - sample.time
+        switch elapsed {
+        case _ where elapsed > resolution && elapsed >= minimumSpan:
+            let seconds = elapsed / .seconds(1)
+            let speed = CGVector(dx: (location.x - sample.location.x) / seconds, dy: (location.y - sample.location.y) / seconds)
+            return speed.isFinite
+                ? method.weight.map { weight in
+                    let held = velocity
+                    return CGVector(dx: (1 - weight) * held.dx + weight * speed.dx, dy: (1 - weight) * held.dy + weight * speed.dy)
+                } ?? speed : nil
+        default: return nil
         }
     }
 }

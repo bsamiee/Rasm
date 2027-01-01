@@ -2,8 +2,10 @@ internal import Algorithms
 public import AppKit
 internal import Desktop
 internal import Foundation
+internal import Imaging
 internal import MacOSSPI
 internal import MemberwiseInit
+public import QuartzCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,33 +28,28 @@ public import SwiftUI
     fileprivate var fades: Bool { fade != EdgeInsets() }
 
     func mask(in size: CGSize, isMirrored: Bool = false) -> CGImage? {
-        let valid = size.isPositiveFinite && [fade.top, fade.bottom, fade.leading, fade.trailing].allSatisfy(\.isFinite)
+        let valid = size.isPositiveFinite && fade.top.isFinite && fade.bottom.isFinite && fade.leading.isFinite && fade.trailing.isFinite
         let count = max(2, maskSamples)
-        let components = SIMD4<UInt8>.scalarCount
-        let (stride, wide) = count.multipliedReportingOverflow(by: components)
-        let (length, large) = count.multipliedReportingOverflow(by: stride)
-        let byteCount = valid && !wide && !large ? length : nil
+        let layout = BitmapLayout.rgba8
+        let pixelSize = layout.bytesPerPixel
+        let byteCount = valid ? (try? PixelBudget.memory.admit(width: count, height: count, bytesPerPixel: pixelSize)) : nil
         return byteCount.flatMap { length in
+            let last = count - 1
+            func rise(_ distance: Double, over fade: Double) -> Double { fade > 0 ? min(1, distance / fade) : 1 }
+            func strength(_ sample: Int, over length: Double, near: Double, far: Double) -> Double {
+                let strength = rise(Double(sample) / Double(last) * length, over: near) * rise(Double(last - sample) / Double(last) * length, over: far)
+                return strength * strength * strength
+            }
             let (left, right) = isMirrored ? (fade.trailing, fade.leading) : (fade.leading, fade.trailing)
-            let columns = strengths(over: size.width, near: left, far: right)
-            let rows = strengths(over: size.height, near: fade.top, far: fade.bottom)
+            let columns = (0..<count).map { strength($0, over: size.width, near: left, far: right) }
+            let rows = (0..<count).lazy.map { strength($0, over: size.height, near: fade.top, far: fade.bottom) }
             var bytes = Data(capacity: length)
-            product(rows, columns).forEach { row, column in bytes.append(contentsOf: repeatElement(UInt8((row * column * Double(UInt8.max)).rounded()), count: components)) }
+            bytes.append(contentsOf: product(rows, columns).lazy.flatMap { row, column in repeatElement(UInt8((row * column * Double(UInt8.max)).rounded()), count: pixelSize) })
             return CGDataProvider(data: bytes as CFData).flatMap { provider in
                 unsafe CGImage(
-                    width: count, height: count, bitsPerComponent: UInt8.bitWidth, bitsPerPixel: UInt8.bitWidth * components, bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                    width: count, height: count, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: UInt8.bitWidth * pixelSize, bytesPerRow: count * pixelSize,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout.bitmapInfo, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
             }
-        }
-    }
-
-    private func strengths(over length: Double, near: Double, far: Double) -> [Double] {
-        let rise = { (distance: Double, fade: Double) -> Double in fade > 0 ? min(1, distance / fade) : 1 }
-        let last = max(2, maskSamples) - 1
-        return (0...last).map { sample in
-            let place = Double(sample) / Double(last) * length
-            let strength = rise(place, near) * rise(length - place, far)
-            return strength * strength * strength
         }
     }
 }
@@ -86,27 +83,35 @@ public final class BackdropView: NSVisualEffectView {
 
         init?(layer: CABackdropLayer, replacing previous: Self?, backdrop: Backdrop, size: CGSize, mirrored: Bool, refitting: Bool) {
             let current = previous.flatMap { $0.layer === layer ? $0 : nil }
-            let filters = current?.ownsFilters == true ? current?.original.filters : layer.filters
-            let scale = current.flatMap { $0.ownsScale ? $0.original.scale : nil } ?? layer.scale
-            let applied = CATransaction.withoutActions { layer.sample(backdrop, in: size, isMirrored: mirrored, isRefitted: refitting || current == nil) }
-            switch applied {
+            let retained = current?.ownsFilters == true
+            let filters = retained ? current?.original.filters : layer.filters
+            let scale = current.flatMap { $0.installed.scale == layer.scale ? $0.original.scale : nil } ?? layer.scale
+            switch CATransaction.withoutActions({ layer.sample(backdrop, in: size, isMirrored: mirrored, isRefitted: refitting || !retained) }) {
             case let applied?: (self.layer, original, installed) = (layer, (filters, scale), (applied, layer.scale))
             case nil: return nil
             }
         }
 
-        private var ownsFilters: Bool { (layer.filters as? [CAFilter])?.elementsEqual(installed.filters, by: { shown, own in shown === own }) == true }
-        private var ownsScale: Bool { layer.scale == installed.scale }
+        private var ownsFilters: Bool { (layer.filters as? [CAFilter])?.elementsEqual(installed.filters, by: ===) == true }
 
-        func restore() { CATransaction.withoutActions { (layer.filters, layer.scale) = (ownsFilters ? original.filters : layer.filters, ownsScale ? original.scale : layer.scale) } }
+        func restore() {
+            CATransaction.withoutActions {
+                switch (ownsFilters, layer.scale == installed.scale) {
+                case (true, true): (layer.filters, layer.scale) = original
+                case (true, false): layer.filters = original.filters
+                case (false, true): layer.scale = original.scale
+                case (false, false): break
+                }
+            }
+        }
     }
 
-    public var backdrop: Backdrop { didSet { (backdrop == oldValue ? nil : refit)?() } }
-    fileprivate var requiresSystemEffect = false { didSet { (requiresSystemEffect == oldValue ? nil : refit)?() } }
+    public var backdrop: Backdrop { didSet { refit(from: oldValue) } }
+    fileprivate var requiresSystemEffect = false { didSet { needsLayout = needsLayout || requiresSystemEffect != oldValue } }
     private var accessibility: NotificationCenter.ObservationToken?
     private var installation: Installation?
     private weak var fadeMask: NSImage?
-    private var fittedSize: CGSize?
+    private var fitted: (CGSize, Bool, EdgeInsets, Int)?
 
     public init(_ backdrop: Backdrop = Backdrop()) {
         self.backdrop = backdrop
@@ -118,7 +123,7 @@ public final class BackdropView: NSVisualEffectView {
 
     isolated deinit { withdraw() }
 
-    public override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection { didSet { (userInterfaceLayoutDirection == oldValue ? nil : refit)?() } }
+    public override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection { didSet { needsLayout = needsLayout || userInterfaceLayoutDirection != oldValue } }
 
     public override func layout() {
         super.layout()
@@ -129,86 +134,100 @@ public final class BackdropView: NSVisualEffectView {
         super.viewDidMoveToWindow()
         withdraw()
         let workspace = NSWorkspace.shared
-        accessibility = unsafe window.map { _ in
-            workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { [weak self] _ in
-                self?.fittedSize = nil
-                self?.fit()
-            }
-        }
+        accessibility = unsafe window.map { _ in workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { [weak self] _ in self?.fit() } }
         fit()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        fittedSize = nil
         fit()
     }
 
     fileprivate func withdraw() {
         accessibility = nil
         installation.take()?.restore()
-        fittedSize = nil
+        fitted = nil
         show(fade: nil)
     }
 
     private func fit() {
         let workspace = NSWorkspace.shared
         let custom = accessibility != nil && !requiresSystemEffect && !workspace.accessibilityDisplayShouldReduceTransparency && !workspace.accessibilityDisplayShouldIncreaseContrast
+        let size = bounds.size
         let mirrored = userInterfaceLayoutDirection == .rightToLeft
-        let refitting = fittedSize != bounds.size
-        fittedSize = custom ? bounds.size : nil
+        let geometry = (size, mirrored, backdrop.fade, backdrop.maskSamples)
+        let refitting = fitted.map { $0 != geometry } ?? true
+        fitted = custom ? geometry : nil
         let base = custom && OverlaySurface.capabilities.contains(.backdrop) ? layer : nil
-        let target = base?.backdrop(excluding: Set(subviews.compactMap { $0.layer.map(ObjectIdentifier.init) }))
-        let next = target.flatMap { target in Installation(layer: target, replacing: installation, backdrop: backdrop, size: bounds.size, mirrored: mirrored, refitting: refitting) }
+        let target = base?.subtree(excluding: Set(subviews.lazy.compactMap { $0.layer.map(ObjectIdentifier.init) })).firstNonNil { $0 as? CABackdropLayer }
+        let next = target.flatMap { target in Installation(layer: target, replacing: installation, backdrop: backdrop, size: size, mirrored: mirrored, refitting: refitting) }
         (installation?.layer === next?.layer ? nil : installation)?.restore()
         installation = next
         let fades = next == nil && custom && backdrop.fades
-        let cached = refitting ? nil : fadeMask
-        show(fade: fades ? cached ?? backdrop.mask(in: bounds.size, isMirrored: mirrored).map { NSImage(cgImage: $0, size: bounds.size) } : nil)
+        show(fade: fades ? (refitting ? nil : fadeMask) ?? backdrop.mask(in: size, isMirrored: mirrored).map { NSImage(cgImage: $0, size: size) } : nil)
     }
 
-    private func refit() {
-        (material, state, blendingMode) = (backdrop.material, backdrop.state, backdrop.blending)
-        fittedSize = nil
-        needsLayout = true
+    private func refit(from previous: Backdrop? = nil) {
+        switch (material, state, blendingMode) {
+        case (backdrop.material, backdrop.state, backdrop.blending): needsLayout = needsLayout || previous != backdrop
+        default: (material, state, blendingMode, needsLayout) = (backdrop.material, backdrop.state, backdrop.blending, true)
+        }
     }
 
-    private func show(fade: NSImage?) {
-        maskImage = maskImage == nil || maskImage === fadeMask ? fade : maskImage
-        fadeMask = fade.flatMap { fade in maskImage === fade ? fade : nil }
+    private func show(fade: @autoclosure () -> NSImage?) {
+        switch maskImage {
+        case let mask? where mask !== fadeMask: fadeMask = nil
+        default:
+            let next = fade()
+            (maskImage, fadeMask) = (next, next)
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    fileprivate func backdrop(excluding children: Set<ObjectIdentifier>) -> CABackdropLayer? {
-        children.contains(ObjectIdentifier(self)) ? nil : (self as? CABackdropLayer) ?? sublayers?.firstNonNil { $0.backdrop(excluding: children) }
+    fileprivate func subtree(excluding children: Set<ObjectIdentifier> = []) -> some Sequence<CALayer> {
+        let included = { (layer: CALayer) in !children.contains(ObjectIdentifier(layer)) }
+        return sequence(state: included(self) ? [self] : []) { pending in
+            pending.popLast().map { layer in
+                pending.append(contentsOf: (layer.sublayers ?? []).reversed().lazy.filter(included))
+                return layer
+            }
+        }
+    }
+
+    public func keepBackdropsWithinWindow() {
+        let targets: [CABackdropLayer] =
+            isBackdropLayerAvailable() ? subtree().compactMap { layer in layer.responds(to: #selector(setter: CABackdropLayer.windowServerAware)) ? layer as? CABackdropLayer : nil } : []
+        (targets as NSArray).setValue(false, forKey: #keyPath(CABackdropLayer.windowServerAware))
     }
 }
 
 extension CABackdropLayer {
     func sample(_ backdrop: Backdrop, in size: CGSize, isMirrored: Bool = false, isRefitted: Bool = false) -> [CAFilter]? {
         let scale = backdrop.captureScale
-        let valid = [backdrop.blurRadius, backdrop.saturation, backdrop.brightness, scale].allSatisfy(\.isFinite) && scale > 0
-        let current = (filters ?? []).compactMap { $0 as? CAFilter }
-        let (shown, normalizing) = current.partitioned { [type = ca_filter_sdr_normalize()] in $0.type == type }
+        let valid = backdrop.blurRadius.isFinite && backdrop.saturation.isFinite && backdrop.brightness.isFinite && scale.isFinite && scale > 0
+        let current = (filters ?? []).lazy.compactMap { $0 as? CAFilter }
         func filter(_ type: String, _ values: [String: NSNumber], masked: Bool = false) -> CAFilter? {
-            let reusable = masked && isRefitted ? nil : shown.first { layerFilterMatches($0, type: type, numbers: values) }
+            let reusable = masked && isRefitted ? nil : current.first { layerFilterMatches($0, type: type, numbers: values) }
             return reusable ?? makeLayerFilter(type, numbers: values, mask: masked ? backdrop.mask(in: size, isMirrored: isMirrored) : nil)
         }
         let amount = ca_filter_input_amount()
+        let fades = backdrop.fades
+        let blur: [String: NSNumber] = [ca_filter_input_radius(): NSNumber(value: backdrop.blurRadius), ca_filter_input_normalize_edges(): true]
         let stages =
             valid
-            ? [
-                filter(ca_filter_color_saturate(), [amount: NSNumber(value: backdrop.saturation)]),
-                filter(
-                    backdrop.fades ? ca_filter_variable_blur() : ca_filter_gaussian_blur(), [ca_filter_input_radius(): NSNumber(value: backdrop.blurRadius), ca_filter_input_normalize_edges(): true],
-                    masked: backdrop.fades), filter(ca_filter_color_brightness(), [amount: NSNumber(value: backdrop.brightness)])
-            ] : []
-        let next = stages.compactMap(\.self)
-        let chain = valid && next.count == stages.count ? normalizing + next : nil
-        (filters, self.scale) = (chain ?? filters, chain == nil ? self.scale : scale)
-        return chain
+            ? (
+                filter(ca_filter_color_saturate(), [amount: NSNumber(value: backdrop.saturation)]), filter(fades ? ca_filter_variable_blur() : ca_filter_gaussian_blur(), blur, masked: fades),
+                filter(ca_filter_color_brightness(), [amount: NSNumber(value: backdrop.brightness)])
+            ) : nil
+        switch stages {
+        case (let saturation?, let blur?, let brightness?)?:
+            let chain = current.filter { [type = ca_filter_sdr_normalize()] in $0.type == type } + [saturation, blur, brightness]
+            (filters, self.scale) = (chain, scale)
+            return chain
+        default: return nil
+        }
     }
 }

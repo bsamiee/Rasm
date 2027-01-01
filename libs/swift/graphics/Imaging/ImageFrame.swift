@@ -99,18 +99,22 @@ extension ImagingQueue {
         draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> [URL] {
         try timeline.requireFrames()
-        let layout = layout ?? (colorContract.dynamicRange.isExtended || encoding.range.traits.requiresFloat ? .rgba16Float : .rgba8)
+        let deep = colorContract.dynamicRange.isExtended || encoding.range.traits.requiresFloat
+        let layout = layout ?? BitmapLayout(deep ? .half : .byte, isGray: encoding.hdrBase?.model == .monochrome)
         let stored: PixelColorSpace = colorContract.prefersDisplayP3 ? .displayP3 : .sRGB
+        let space = layout.isFloating || layout.isGray ? nil : stored.cgColorSpace
         let names = url.numbered(timeline.count)
         let fitted = try CGSize(width: width, height: height).fittedPixels(longestSide: encoding.longestSide ?? .max)
-        let base = try encoding.rendered(into: encoding.type(of: url), extended: layout.isFloating, opaque: layout.isOpaque).standard
+        let type = try encoding.type(of: url)
+        let base = try encoding.rendered(into: type, extended: layout.isFloating, opaque: layout.isOpaque).standard
         let strip = try memory.strip(width: fitted.width, height: fitted.height, layout: layout, base: base, maximum: maximumStripBytes)
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
+            let disk = try PixelBudget(ofVolumeHolding: staging)
             try await write(timeline, width: width, height: height, converting: strip.row, within: memory, pace: pace, progress: progress, draw: draw) {
                 [self] frames, remaining async throws(RenderingError) in
-                try await RasterRevision(picture(rendered: frames[0].texture)).export(
-                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating || layout.isGray ? nil : stored.cgColorSpace,
-                    context: ciContext, maximumStripBytes: min(strip.bytes, remaining), memory: memory)
+                try await RasterRevision(picture(rendered: frames[0].texture)).write(
+                    to: staging.appending(component: names[frames[0].index]), as: type, encoding: encoding, layout: layout, colorSpace: space, context: ciContext, maximumStripBytes: strip.bytes,
+                    disk: disk, memory: memory, available: remaining)
             }
             return names
         }
@@ -173,16 +177,22 @@ extension ImagingQueue {
 
 extension CIImage {
     func placed(in area: CGRect, fit: shading_picture_fit) -> CIImage {
-        let scale = SIMD2(area.width / extent.width, area.height / extent.height)
-        let side =
-            switch fit {
-            case .stretched: scale
-            case .contained: SIMD2(repeating: scale.min())
-            case .covering: SIMD2(repeating: scale.max())
-            }
-        let turn = CGAffineTransform(a: side.x, b: 0, c: 0, d: side.y, tx: area.midX - extent.midX * side.x, ty: area.midY - extent.midY * side.y)
-        let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: extent.applying(turn))
-        return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
+        switch extent {
+        case area: return self
+        case .infinite: return cropped(to: area)
+        case let bounds where bounds.isEmpty: return CIImage(color: .clear).cropped(to: area)
+        case let bounds:
+            let scale = SIMD2(area.width / bounds.width, area.height / bounds.height)
+            let side =
+                switch fit {
+                case .stretched: scale
+                case .contained: SIMD2(repeating: scale.min())
+                case .covering: SIMD2(repeating: scale.max())
+                }
+            let turn = CGAffineTransform(a: side.x, b: 0, c: 0, d: side.y, tx: area.midX - bounds.midX * side.x, ty: area.midY - bounds.midY * side.y)
+            let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: bounds.applying(turn))
+            return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
+        }
     }
 }
 

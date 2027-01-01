@@ -16,12 +16,21 @@ internal import Encoding
     package init(_ failure: AccessibilityError) {
         self =
             switch failure.cause {
-            case .accessibility(let status): status.code == .cannotComplete ? .unanswered : .refused(status.code)
+            case .accessibility(let status): Self(refusal: status.code)
             case .notOpen: .refused(.invalidUIElement)
             case .missing, .absent: .missing
             case .null: .null
             case .malformed: .malformed
             default: .unanswered
+            }
+    }
+
+    private init(refusal: AXError) {
+        self =
+            switch refusal {
+            case .success: .malformed
+            case .cannotComplete: .unanswered
+            default: .refused(refusal)
             }
     }
 
@@ -35,8 +44,13 @@ internal import Encoding
         }
     }
 
-    var failure: AccessibilityError? { AccessibilityError.failure { () throws(AccessibilityError) in _ = try requiredValue() } }
-    var isOmitted: Bool { [.null, .missing, .refused(.noValue)].contains(self) }
+    var failure: AccessibilityError? { Result(catching: requiredValue).failure }
+    var isOmitted: Bool {
+        switch self {
+        case .null, .missing, .refused(.noValue): true
+        default: false
+        }
+    }
 
     package func value() throws(AccessibilityError) -> AttributeValue<Reference>? {
         switch self {
@@ -92,24 +106,20 @@ internal import Encoding
 }
 
 extension AttributeObservation: Encodable where Reference: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case value, code
-    }
-
     public func encode(to encoder: any Encoder) throws(any Error) {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+        var container = encoder.container(keyedBy: StringCodingKey.self)
+        let tag: StringCodingKey = "_tag"
         switch self {
         case .value(let value):
-            try container.encode("value", forKey: .tag)
-            try container.encode(value, forKey: .value)
+            try container.encode("value", forKey: tag)
+            try container.encode(value, forKey: "value")
         case .refused(let status):
-            try container.encode("refused", forKey: .tag)
-            try container.encode(status.rawValue, forKey: .code)
-        case .unanswered: try container.encode("unanswered", forKey: .tag)
-        case .null: try container.encode("null", forKey: .tag)
-        case .missing: try container.encode("missing", forKey: .tag)
-        case .malformed: try container.encode("malformed", forKey: .tag)
+            try container.encode("refused", forKey: tag)
+            try container.encode(status.rawValue, forKey: "code")
+        case .unanswered: try container.encode("unanswered", forKey: tag)
+        case .null: try container.encode("null", forKey: tag)
+        case .missing: try container.encode("missing", forKey: tag)
+        case .malformed: try container.encode("malformed", forKey: tag)
         }
     }
 }
@@ -121,13 +131,12 @@ extension AttributeObservation<AXElementHandle> {
             case (.success, let value?):
                 switch AttributeValue<AXElementHandle>.decode(value, decoding: decoding) {
                 case .null?: .null
-                case .refused(.known(let status))?: Self(answer: status, raw: nil)
+                case .refused(.known(let status))?: Self(refusal: status)
                 case let decoded?: .value(decoded)
                 case nil: .malformed
                 }
             case (.success, nil): .missing
-            case (.cannotComplete, _): .unanswered
-            case (let status, _): .refused(status)
+            case (let status, _): Self(refusal: status)
             }
     }
 }

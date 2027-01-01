@@ -4,12 +4,21 @@ internal import CustomDump
 internal import Darwin
 internal import DarwinExports
 internal import DarwinExportsABI
+private import Dispatch
 internal import Foundation
 internal import Testing
 internal import notify
 internal import os
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct BlockingCalls: SuiteTrait, TestScoping {
+    let queue = DispatchSerialQueue(label: String(reflecting: Self.self))
+
+    func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        try await withTaskExecutorPreference(queue) { try await body() }
+    }
+}
 
 private let integers: [(number: NSNumber, representation: IntegerRepresentation, bits: UInt64)] = [
     (0, .signed, 0), (42, .signed, 42), (-1, .signed, .max), (NSNumber(value: Int64.max), .signed, UInt64(Int64.max)), (NSNumber(value: UInt64(Int64.max) + 1), .unsigned, UInt64(Int64.max) + 1),
@@ -85,7 +94,7 @@ private func expectEnd(_ descriptor: CInt) throws {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct DarwinExportsTests {
+@Suite(BlockingCalls()) struct DarwinExportsTests {
 
     // --- [NUMBERS]
 

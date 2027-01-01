@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
+internal import DequeModule
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections
@@ -18,14 +20,25 @@ private let metadataRoles: Set<NSAccessibility.Role> = [
     .unknown, .button, .radioButton, .checkBox, .slider, .tabGroup, .textField, .staticText, .textArea, .scrollArea, .popUpButton, .menuButton, .table, .application, .group, .radioGroup, .list,
     .scrollBar, .valueIndicator, .image, .menuBar, .menuBarItem, .menu, .menuItem, .column, .row, .toolbar, .busyIndicator, .progressIndicator, .window, .drawer, .systemWide, .outline, .incrementor,
     .browser, .comboBox, .splitGroup, .splitter, .colorWell, .growArea, .sheet, .helpTag, .matte, .ruler, .rulerMarker, .link, .disclosureTriangle, .grid, .relevanceIndicator, .dateTimeAreaRole,
-    .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle, .dateField, .timeField
+    .levelIndicator, .cell, .popover, .pageRole, .headingRole, .listMarkerRole, .webAreaRole, .layoutArea, .layoutItem, .handle, .dateField, .timeField, .dockItem, .imageMap
 ]
 
-private let metadataSubroles: Set<NSAccessibility.Subrole> = [
+private let metadataSubroles = Set<NSAccessibility.Subrole>([
     .unknown, .closeButton, .zoomButton, .minimizeButton, .toolbarButton, .tableRow, .outlineRow, .secureTextField, .standardWindow, .dialog, .systemDialog, .floatingWindow, .systemFloatingWindow,
     .incrementArrow, .decrementArrow, .incrementPage, .decrementPage, .searchField, .textAttachment, .textLink, .timeline, .sortButton, .ratingIndicator, .contentList, .definitionList,
-    .fullScreenButton, .toggle, .switch, .descriptionList, .tabButtonSubrole, .collectionListSubrole, .sectionListSubrole, .suggestionSubrole, .applicationDialog, .applicationAlertDialog, .segment
-]
+    .fullScreenButton, .toggle, .switch, .descriptionList, .tabButtonSubrole, .collectionListSubrole, .sectionListSubrole, .suggestionSubrole, .applicationDialog, .applicationAlertDialog, .segment,
+    .applicationDockItem, .dockExtraDockItem, .documentDockItem, .folderDockItem, .minimizedWindowDockItem, .processSwitcherList, .separatorDockItem, .trashDockItem, .urlDockItem
+]).union(
+    [
+        kAXDecorativeSubrole, kAXApplicationAlertSubrole, kAXApplicationGroupSubrole, kAXApplicationLogSubrole, kAXApplicationMarqueeSubrole, kAXApplicationStatusSubrole, kAXApplicationTimerSubrole,
+        kAXAudioSubrole, kAXCodeStyleGroupSubrole, kAXDefinitionSubrole, kAXDeleteStyleGroupSubrole, kAXDetailsSubrole, kAXDocumentArticleSubrole, kAXDocumentMathSubrole, kAXDocumentNoteSubrole,
+        kAXEmptyGroupSubrole, kAXFieldsetSubrole, kAXFileUploadButtonSubrole, kAXInsertStyleGroupSubrole, kAXLandmarkBannerSubrole, kAXLandmarkComplementarySubrole, kAXLandmarkContentInfoSubrole,
+        kAXLandmarkMainSubrole, kAXLandmarkNavigationSubrole, kAXLandmarkRegionSubrole, kAXLandmarkSearchSubrole, kAXMathFenceOperatorSubrole, kAXMathFencedSubrole, kAXMathFractionSubrole,
+        kAXMathIdentifierSubrole, kAXMathMultiscriptSubrole, kAXMathNumberSubrole, kAXMathOperatorSubrole, kAXMathRootSubrole, kAXMathRowSubrole, kAXMathSeparatorOperatorSubrole,
+        kAXMathSquareRootSubrole, kAXMathSubscriptSuperscriptSubrole, kAXMathTableCellSubrole, kAXMathTableRowSubrole, kAXMathTableSubrole, kAXMathTextSubrole, kAXMathUnderOverSubrole,
+        kAXMeterSubrole, kAXRubyInlineSubrole, kAXRubyTextSubrole, kAXSubscriptStyleGroupSubrole, kAXSummarySubrole, kAXSuperscriptStyleGroupSubrole, kAXTabPanelSubrole, kAXTermSubrole,
+        kAXTimeGroupSubrole, kAXUserInterfaceTooltipSubrole, kAXVideoSubrole, kAXWebApplicationSubrole
+    ].map(NSAccessibility.Subrole.init(rawValue:)))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,11 +57,13 @@ extension Hierarchy {
             let isDisclosed = node.snapshot.protection.map { $0 == .success(false) } ?? (content != .unprotected)
             let includesContent = isDisclosed && content != .metadata
             (self.node, self.depth, self.isDisclosed, self.includesContent) = (node, depth, isDisclosed, includesContent)
-            fields = node.fields.enumerated().filter { index, field in
+            let fields = node.fields.enumerated().compactMap { index, field in
                 let isPermitted = includesContent || field.isMetadata && (isDisclosed || !metadataRelationships.contains(field.name))
-                return isPermitted && includingField?(node.id, index) != false
-            }.map(\.element)
-            edges = node.edges.filter { edge in isDisclosed && (includesContent || metadataRelationships.contains(edge.attribute)) && includingField?(node.id, edge.index) != false }
+                return isPermitted && includingField?(node.id, index) != false ? field : nil
+            }
+            self.fields = fields
+            edges =
+                isDisclosed ? fields.compactMap { field in node.relationships.contains(field.name) && (includesContent || metadataRelationships.contains(field.name)) ? Edge(field: field) : nil } : []
         }
     }
 }
@@ -62,38 +77,39 @@ extension Hierarchy {
     ) throws(AccessibilityError) {
         do throws(AccessibilityError) {
             try AccessibilityError.require(including(root), .absent)
-            let selected = projections(content, including: including, includingField: includingField)
-            let linked = selected.lazy.flatMap(\.edges).flatMap(\.elements)
-            let referenced = selected.lazy.flatMap(\.fields).flatMap { field -> [Reference] in field.observation.projected?.references ?? [] }
-            let identifiers = OrderedSet(selected.lazy.map(\.node.id)).union(linked.filter(including)).union(referenced.filter(including))
+            let (selected, identifiers) = projections(content, including: including, includingField: includingField)
             let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
             let separator = prettyPrinted ? "\n" : ""
             let reported = content == .all && selected.count == nodes.count ? visited : selected.count
             let origin = identifiers.firstIndex(of: root).map { " root=\"\($0)\"" } ?? ""
             output.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\(separator)<hierarchy\(origin) visited=\"\(reported)\">")
-            limits.forEach { output.write(separator + Self.xml("limit", attributes: ["kind": $0.rawValue]).xmlString) }
-            try AccessibilityError.catching {
-                try selected.enumerated().forEach { index, projection throws(AccessibilityError) in
-                    let element = try Self.xml(projection, at: index, among: selected.count, identifiers: identifiers, encoder: encoder)
-                    output.write(separator + element.xmlString(options: prettyPrinted ? .nodePrettyPrint : []))
+            output.write(limits.lazy.map { separator + Self.xml("limit", attributes: ["kind": $0.rawValue]).xmlString }.joined())
+            output = try AccessibilityError.catching {
+                try selected.enumerated().reduce(into: output) { stream, entry throws(AccessibilityError) in
+                    let element = try Self.xml(entry.element, at: entry.offset, among: selected.count, identifiers: identifiers, encoder: encoder)
+                    stream.write(separator + element.xmlString(options: prettyPrinted ? .nodePrettyPrint : []))
                 }
             }
             output.write(separator + "</hierarchy>")
         } catch { throw error.located(file: file, line: line) }
     }
 
-    private func projections(_ content: XMLContent, including: @escaping (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> [Projection] {
-        let start = OrderedDictionary(uniqueKeysWithValues: [(root, 0)])
-        return Array(
-            sequence(state: (frontier: start, index: 0)) { state -> Projection? in
-                let next = state.frontier.elements.dropFirst(state.index).first
-                return next.flatMap { id, depth in self[id].map { Projection($0, depth: depth, content: content, includingField: includingField) } }.map { projection in
-                    let children = projection.edges.flatMap(\.elements).filter(including).compactMap { self[$0].map { ($0.id, projection.depth + 1) } }
-                    state.frontier.merge(children) { first, _ in first }
-                    state.index += 1
-                    return projection
-                }
-            })
+    private func projections(_ content: XMLContent, including: (Reference) -> Bool, includingField: ((Reference, Int) -> Bool)?) -> ([Projection], OrderedSet<Reference>) {
+        var seen: Set<Reference> = [root]
+        var pending: Deque<(Reference, Int)> = [(root, 0)]
+        var selected: [Projection] = []
+        var boundary: [Reference] = []
+        func admit(_ id: Reference) -> Bool { seen.insert(id).inserted && including(id) }
+        while let (id, depth) = pending.popFirst(), let node = self[id] {
+            let projection = Projection(node, depth: depth, content: content, includingField: includingField)
+            selected.append(projection)
+            let references: [Reference] = projection.edges.lazy.flatMap(\.elements).filter(admit)
+            let (unbound, children) = references.partitioned { self[$0] != nil }
+            boundary.append(contentsOf: unbound)
+            pending.append(contentsOf: children.lazy.map { ($0, depth + 1) })
+        }
+        let nested: [Reference] = selected.lazy.flatMap(\.fields).flatMap { $0.observation.projected?.references ?? [] }.filter(admit)
+        return (selected, OrderedSet(selected.lazy.map(\.node.id)).union(boundary).union(nested))
     }
 
     private static func xml(_ projection: Projection, at index: Int, among count: Int, identifiers: OrderedSet<Reference>, encoder: JSONEncoder) throws(AccessibilityError) -> XMLElement {
@@ -177,7 +193,14 @@ extension ElementMetadata {
     }
 }
 
-extension AccessibilityError { fileprivate var code: String? { cause[case: \.accessibility].map { String($0.errorCode) } } }
+extension AccessibilityError {
+    fileprivate var code: String? {
+        switch cause {
+        case .accessibility(let status): String(status.errorCode)
+        default: nil
+        }
+    }
+}
 
 extension Hierarchy.Edge {
     fileprivate func slot(_ position: Int) -> [String: String] {

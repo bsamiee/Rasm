@@ -2,7 +2,6 @@ internal import CoreGraphics
 internal import Desktop
 internal import Effects
 internal import MemberwiseInit
-internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,32 +10,47 @@ public import SwiftUI
     @Init(.ignore) @Environment(\.canvasStyle.grid) private var inherited
     @Init(.ignore) @Environment(\.pixelLength) private var pixelLength
 
-    @Init(.ignore) @State private var measured: CGSize?
     @Init(.public) private let viewport: CanvasViewport
     @Init(.public) private let grid: CanvasGridPolicy?
 
     public var body: some View {
-        let size = viewport.viewportSize.isPositiveFinite ? viewport.viewportSize : measured ?? .zero
-        let needsSize = !viewport.viewportSize.isPositiveFinite
-        Color.clear.overlay { grid(in: size).map { Color.clear.surfaceEffect($0) } }.onGeometryChange(for: CGSize?.self, of: { needsSize ? $0.size : nil }) { measured = $0 }.opacity(
+        Color.clear.overlay { GeometryReader { proxy in grid(in: viewport.viewportSize.isPositiveFinite ? viewport.viewportSize : proxy.size).map { Color.clear.surfaceEffect($0) } } }.opacity(
             grid?.opacity ?? inherited.opacity
         ).clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func grid(in size: CGSize) -> Ornament? {
         let policy = grid ?? inherited
-        let step = policy.worldStep(in: viewport)
-        let screenStep = step * viewport.scale
-        let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size))
-        let minimum = max(visible.width, visible.height) / CGFloat(max(1, policy.maximumVisibleIntervals))
-        let pitch = screenStep * max(1, ceil(minimum / step))
-        let shown = grid ?? (inherited.showsUnits(at: viewport.scale) && inherited.pattern == CanvasGridPolicy.standard.pattern ? .pixelGrid : inherited)
-        let isFilled = shown.pattern.strap.width == 0
-        let isDrawn = size.isPositiveFinite && pitch.isFinite && pitch > 0 && !visible.isNull
-        return isDrawn
-            ? Ornament(
-                pattern: unsafe isFilled ? shown.pattern : shown.pattern.setting(\.strap.width, to: Float(min(max(pixelLength, shown.width), pitch) / pitch)), size: .points(pitch),
-                origin: UnitPoint(x: viewport.offset.x / size.width, y: viewport.offset.y / size.height), transform: CGAffineTransform(rotationAngle: viewport.rotation.radians), ground: .clear,
-                active: isFilled ? policy.color : .clear, upper: policy.color, lower: policy.color, behind: 1, kinds: isFilled ? 1 : 0) : nil
+        let rotation = CGAffineTransform(rotationAngle: viewport.rotation.radians)
+        let visible = CGRect(origin: .zero, size: size).applying(rotation)
+        let span = max(visible.width, visible.height)
+        let step = policy.worldStep(in: viewport) * viewport.scale
+        let minimum = span / CGFloat(max(1, policy.maximumVisibleIntervals))
+        let pitch = step * max(1, ceil(minimum / step))
+        let showsPixels = grid == nil && policy.showsUnits(at: viewport.scale) && policy.pattern == Ornament.Pattern.dots
+        let shown: CanvasGridPolicy = showsPixels ? .pixelGrid : policy
+        let width = min(max(pixelLength, shown.width), pitch)
+        let (side, place): (CGFloat, CGPoint)
+        switch shown.pattern {
+        case _ where !size.isPositiveFinite || !pitch.isFinite || pitch <= 0: return nil
+        case .grid, .dots:
+            side = min(pitch, span + width + 2 * pixelLength)
+            let inverse = rotation.inverted()
+            let center = CGPoint(x: size.width / 2, y: size.height / 2).applying(inverse)
+            let offset = viewport.offset.applying(inverse)
+            func nearest(_ value: CGFloat, to middle: CGFloat) -> CGFloat {
+                let delta = (value.remainder(dividingBy: pitch) - middle).remainder(dividingBy: pitch)
+                return middle + min(side / 2, max(-side / 2, delta))
+            }
+            place = CGPoint(x: nearest(offset.x, to: center.x), y: nearest(offset.y, to: center.y)).applying(rotation)
+        default: (side, place) = (pitch, viewport.offset)
+        }
+        let origin = UnitPoint(x: place.x / size.width, y: place.y / size.height)
+        var drawing = Ornament(pattern: shown.pattern, size: .points(side), origin: origin, transform: rotation, ground: .clear, active: .clear, upper: policy.color, lower: policy.color, behind: 1)
+        switch shown.pattern.strapWidth {
+        case 0: (drawing.active, drawing.kinds) = (policy.color, 1)
+        default: drawing.pattern.strapWidth = Float(width / side)
+        }
+        return drawing
     }
 }

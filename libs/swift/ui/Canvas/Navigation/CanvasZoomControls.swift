@@ -85,11 +85,9 @@ public struct CanvasZoomControls: View {
     }
 
     private var extent: CanvasExtent { requestedExtent ?? inheritedExtent }
-    private var destination: CanvasViewport { viewport.destination ?? viewport }
+    private var destination: CanvasViewport { viewport.requested ?? viewport }
 
     public var body: some View {
-        let bounds = bounds ?? viewport.bounds
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let level = Text(Double(viewport.scale), format: canvasStyle.zoomFormat).monospacedDigit()
         let label = Text("Zoom Level", bundle: .module)
         let presets = Array(canvasStyle.zoomPresets.lazy.filter(viewport.scaleRange.contains).uniqued())
@@ -99,12 +97,18 @@ public struct CanvasZoomControls: View {
 
                 if navigation.contains(.magnify), extent.content != nil || !presets.isEmpty {
                     Menu {
-                        extent.content.map { _ in button(.fit) }
+                        if extent.content != nil { button(.fit) }
                         ForEach(presets, id: \.self) { scale in
-                            let target = destination.transformed(to: scale, anchoredAt: center).constrained(to: extent.region, in: bounds)
-                            Toggle(isOn: Binding(get: { destination.scale == target.scale }, set: { _ in viewport = viewport.flying(to: target) })) {
-                                Text(Double(scale), format: canvasStyle.zoomFormat)
-                            }
+                            Toggle(
+                                isOn: Binding(
+                                    get: { destination.scale == scale },
+                                    set: { selected in
+                                        let area = bounds ?? viewport.bounds
+                                        let center = CGPoint(x: area.midX, y: area.midY)
+                                        let target = destination.transformed(to: scale, anchoredAt: center).constrained(to: extent.region, in: area)
+                                        $viewport.commit(selected ? viewport.flying(to: target) : viewport)
+                                    })
+                            ) { Text(Double(scale), format: canvasStyle.zoomFormat) }
                         }
                     } label: {
                         level
@@ -115,14 +119,14 @@ public struct CanvasZoomControls: View {
 
                 button(.zoomIn).labelStyle(.iconOnly)
 
-                viewport.rotation == .zero ? nil : button(.resetRotation).labelStyle(.iconOnly)
+                if destination.rotation != .zero { button(.resetRotation).labelStyle(.iconOnly) }
             }.surface(surface, in: outline)
         }
     }
 
     private func button(_ action: CanvasZoomAction) -> some View {
         let controls = action.controls
-        let target = action.target(from: destination, in: bounds, within: extent, step: canvasStyle.zoomStepFactor, navigation: navigation)
-        return Button(controls.title, systemImage: controls.symbol) { target.map { viewport = viewport.flying(to: $0) } }.disabled(target == nil)
+        func target() -> CanvasViewport? { action.target(from: destination, in: bounds, within: extent, step: canvasStyle.zoomStepFactor, navigation: navigation) }
+        return Button(controls.title, systemImage: controls.symbol) { $viewport.commit(target().map(viewport.flying(to:)) ?? viewport) }.disabled(target() == nil)
     }
 }

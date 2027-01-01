@@ -4,7 +4,7 @@ internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 public import SimulationLayout
 
@@ -23,10 +23,12 @@ public import SimulationLayout
         fileprivate var wrap: shading_texture_wrap { self == .periodic ? .periodic : .clamp }
     }
 
-    struct Grid: Sendable {
-        let size: SIMD3<Float>
-        let cells: SIMD3<Int>
+    public struct Grid: Sendable {
+        public let size: SIMD3<Float>
+        public let cells: SIMD3<Int>
         fileprivate let space: SimulationSpace
+
+        public var spacing: SIMD3<Float> { size / SIMD3<Float>(cells) }
     }
 
     public var metersAcross: Float = 1
@@ -38,12 +40,13 @@ public import SimulationLayout
 
     var sides: [Sides] { [across, down, inward] }
 
-    func grid(in frame: EffectFrame, halving: Bool = false) throws(RenderingError) -> Grid {
-        let bounds = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
-        let cell = metersAcross / Float(max(cells, 1))
+    public func grid(in frame: EffectFrame, halving: Bool = false) throws(RenderingError) -> Grid {
+        let bounds = frame.bounds.size.extent
+        try RenderingError.require(cells > 0 && depth.isFinite && depth >= 0 && bounds.isFinite && bounds.min() > 0, .parameters)
+        let cell = metersAcross / Float(cells)
         let size = SIMD3(bounds / bounds.min() * metersAcross, depth > 0 ? depth : cell)
         let counts = (size / cell).rounded(.toNearestOrAwayFromZero)
-        try RenderingError.require(cell > 0 && bounds.min() > 0 && counts.x.isFinite && counts.y.isFinite && counts.z.isFinite, .parameters)
+        try RenderingError.require(size.min() >= .leastNormalMagnitude && counts.isFinite && sides.allSatisfy { ($0.lower == .periodic) == ($0.upper == .periodic) }, .parameters)
         let side = Int(exactly: counts.max()) ?? Int.max
         try RenderingError.require(side <= Int(simulation_most_side), .capacity(side, limit: Int(simulation_most_side)))
         let grid = Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts), .one), space: self)
@@ -55,7 +58,7 @@ extension SimulationSpace.Grid {
     var extent: [Int] { [cells.x, cells.y, cells.z] }
     var counts: (UInt32, UInt32, UInt32) { (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)) }
 
-    var domain: simulation_domain {
+    public var domain: simulation_domain {
         simulation_domain(
             origin: .init(), size: packed_float3(size), lower: (space.across.lower, space.down.lower, space.inward.lower), upper: (space.across.upper, space.down.upper, space.inward.upper))
     }
@@ -110,8 +113,12 @@ extension SimulationSpace.Grid {
 
 extension simulation_domain {
     func cells(near side: Float) -> SIMD3<Int> {
-        var counts = [UInt32](repeating: 1, count: 3)
-        withUnsafePointer(to: self) { domain in unsafe simulation_domain_cells_read(domain, side, &counts) }
+        var counts: [3 of UInt32] = .init(repeating: 0)
+        withUnsafePointer(to: self) { domain in
+            withUnsafeMutablePointer(to: &counts) { storage in
+                unsafe storage.withMemoryRebound(to: UInt32.self, capacity: SIMD3<UInt32>.scalarCount) { cells in unsafe simulation_domain_cells_read(domain, side, cells) }
+            }
+        }
         return SIMD3(Int(counts[0]), Int(counts[1]), Int(counts[2]))
     }
 }

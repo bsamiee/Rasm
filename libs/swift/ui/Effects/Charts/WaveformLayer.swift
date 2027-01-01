@@ -50,21 +50,23 @@ extension WaveformLayer {
             }
             let drawn = try bars(over: window, in: buckets, on: pointer.frame, pixel: pointer.pixelSize, in: pointer.context)
             let touched = try await drawn.concurrentMap { bar, frame async throws(RenderingError) in try await bar.hit(by: pointer.holding(frame), isClipped: true) }
-            let place = pointer.geometry.values(right: Float(pointer.place.x), down: Float(pointer.place.y)).x
+            let frame = pointer.geometry
+            let share = frame.shares(right: Float(pointer.place.x), down: Float(pointer.place.y)).x
             let row = try touched.reversed().firstNonNil(\.self).flatMap { hit throws(RenderingError) -> Int? in
                 let slot = window.shown.lowerBound + hit.row
                 let bucket = try unsafe buckets.withRows(of: chart_bucket.self, offset: slot * MemoryLayout<chart_bucket>.stride, count: 1) { $0[0] }
                 let edge = window.plan.first + Float(slot)
-                return [bucket.first, bucket.least, bucket.most, bucket.last].filter { sample in
-                    let position = pointer.geometry.across.coordinate(of: sample.across) / window.plan.size
-                    return sample.up.isFinite && Int(sample.row) < window.rows.range.count && (edge..<(edge + 1)).contains(position)
-                }.min { one, other in (abs(one.across - place), other.row) < (abs(other.across - place), one.row) }.map { sample in Int(sample.row) }
+                return [bucket.first, bucket.least, bucket.most, bucket.last].compactMap { sample -> (row: Int, away: Float)? in
+                    let position = frame.across.coordinate(of: sample.across) / window.plan.size
+                    let away = abs(chart_frame.share(on: frame.across, of: sample.across) - share)
+                    return sample.up.isFinite && Int(sample.row) < window.rows.range.count && (edge..<(edge + 1)).contains(position) && away.isFinite ? (Int(sample.row), away) : nil
+                }.min { one, other in (one.away, other.row) < (other.away, one.row) }?.row
             }
             switch row {
             case nil: return nil
             case let row?:
                 let at = window.rows.range.lowerBound + row
-                return try await ChartHit(row: at, across: Double(at), up: window.rows.up.reader(using: pointer.ring)(row, 0))
+                return try await ChartHit(row: at, across: Double(at), up: window.rows.up.offset(at: row, from: 0, using: pointer.ring))
             }
         case nil: return nil
         }
@@ -89,7 +91,7 @@ extension WaveformLayer {
     }
 
     private func window(on frame: ChartFrame, over geometry: chart_frame) throws(RenderingError) -> Window? {
-        let (scale, pitch, rows) = (frame.across.scale, Float(bar + gap), ChartRows(up: samples).joined())
+        let (scale, pitch, rows) = (geometry.across, Float(bar + gap), ChartRows(up: samples).joined())
         try RenderingError.require(isDrawable, .parameters)
         let plan = chart_buckets(over: geometry, page: pitch, most: chart_most_buckets, from: frame.across.origin)
         try RenderingError.require(plan.count > 0, .parameters)

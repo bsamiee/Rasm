@@ -9,6 +9,22 @@ extension imaging_relief_domain {
     public init(texelSize: SIMD2<Float>, across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp) { self.init(texel_size: texelSize, across: across, down: down) }
 }
 
+// --- [POTENTIALS]
+
+extension imaging_poisson_problem {
+    public init(
+        channels: UInt32, cycles: UInt32 = 8, load: SIMD4<Float> = .zero, pitch: SIMD2<Float> = .one, screening: Float = 0, across: imaging_poisson_edge = .closed, down: imaging_poisson_edge = .closed
+    ) { self.init(load: load, pitch: pitch, screening: screening, across: across, down: down, channels: channels, cycles: cycles) }
+
+    public func plan(
+        source: (any MTLTexture)? = nil, slopes: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, mask: (any MTLTexture)? = nil, held: (any MTLTexture)? = nil, joints: (any MTLTexture)? = nil,
+        into result: any MTLTexture
+    ) -> Pass.Plan {
+        Pass.Plan(
+            unsafe imaging_poisson_plan, self, sampling: [imaging_poisson_role.source: source, .slopes: slopes, .guide: guide, .mask: mask, .held: held, .joints: joints], writing: [.result: result])
+    }
+}
+
 // --- [MEASURES]
 
 extension imaging_relief {

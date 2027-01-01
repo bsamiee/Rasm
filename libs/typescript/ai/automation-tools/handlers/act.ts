@@ -37,7 +37,8 @@ interface Entry {
     readonly operation: Option.Option<typeof InterfaceDescription.Operation.Type>;
 }
 
-interface Run extends Required<Pick<ActParameters, 'record'>>, Pick<ActParameters, 'steps' | 'through' | 'observe' | 'movie'>, Pick<(typeof AutomationTools.Limits)['Service'], 'longestSide' | 'keyFrames'> {
+interface Run extends Omit<ActParameters, 'record'> {
+    readonly recording: Omit<NonNullable<Action['record']>, 'source' | 'movie'> | undefined;
     readonly target: ApplicationInterface;
     readonly lastOutline: number;
 }
@@ -205,16 +206,14 @@ const recordingSource = (state: Instance['state'], entries: readonly Entry[]) =>
 };
 
 const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Entry>) {
-    const { target, longestSide, keyFrames } = run;
+    const { target, recording } = run;
     const { index, operation } = Array.headNonEmpty(entries);
     const sourceOutcome = yield* AutomationError.toResult(Option.match(operation, { onNone: () => Effect.succeedNone, onSome: (value) => operateSource(run, value) }));
     const linkedOutcomes: (typeof Action.Outcome.Type)['outcomes'] = Result.match(sourceOutcome, { onFailure: (error) => [Result.fail(error)], onSuccess: (step) => Option.toArray(step).map(Result.succeed) });
     const linked = Array.isReadonlyArrayNonEmpty(linkedOutcomes);
-    const source = run.record && !linked ? recordingSource(state, entries) : Option.none();
-    const movie = Option.isSome(source) ? UndefinedOr.map(run.movie, (url) => ShownImages.movieUrl(url, index)) : undefined;
-    const record = Option.map(source, (recorded) => ({ source: recorded, longestSide: Option.some(longestSide), keyFrameLimit: keyFrames, ...(movie !== undefined && { movie }) }));
+    const record = recording !== undefined && !linked ? Option.map(recordingSource(state, entries), (source) => ({ ...recording, source, ...UndefinedOr.map(run.movie, (url) => ({ movie: ShownImages.movieUrl(url, index) })) })) : Option.none();
     const uncertain = (cause: unknown) => AutomationError.of({ _tag: 'unansweredMayHaveRun' }, `step ${index}`, { cause });
-    const requested = yield* Effect.transposeOption(Option.as(source, ShownImages.reserve));
+    const requested = yield* Effect.transposeOption(Option.as(record, ShownImages.reserve));
     const request = AutomationClient.use((client) => client.act({ instance: target.watched.instance, steps: Array.map(entries, Struct.get('step')), ...Struct.pick(run, ['through', 'observe']), ...record.pipe(Option.bindTo('record'), Option.getOrUndefined) }));
     const attempted = Effect.matchCauseEffect(Effect.andThen(target.ensureAttached, request), {
         onSuccess: (reply) => Effect.succeed(Result.succeed(reply)),
@@ -229,14 +228,14 @@ const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], en
     });
     const answer = yield* linked ? Effect.succeedNone : Effect.asSome(attempted);
     const reply = Option.flatMap(answer, Result.getSuccess);
-    const recorded = Option.all({ source, requested, frames: Option.flatMapNullishOr(reply, Struct.get('frames')), after: Option.map(reply, Struct.get('state')) });
+    const recorded = Option.all({ record, requested, frames: Option.flatMapNullishOr(reply, Struct.get('frames')), after: Option.map(reply, Struct.get('state')) });
     const captured = Option.exists(recorded, ({ frames }) => Result.isSuccess(frames) && Array.isReadonlyArrayNonEmpty(frames.success));
     const unavailable = linked ? 'linkedSource' : 'noSource';
-    const reason = Option.isSome(source) ? 'noFrames' : unavailable;
-    const gap = run.record && !captured ? Option.some({ steps: Array.dedupe(entries.map(Struct.get('index'))), reason } as const) : Option.none();
+    const reason = Option.isSome(record) ? 'noFrames' : unavailable;
+    const gap = recording !== undefined && !captured ? Option.some({ steps: Array.dedupe(entries.map(Struct.get('index'))), reason } as const) : Option.none();
     const outcomes = Option.match(answer, { onNone: () => linkedOutcomes, onSome: (native) => entries.map((entry, position) => Result.flatMap(native, ({ outcomes: rows }) => rows[position] ?? Result.fail(AutomationError.of({ _tag: 'invalidReply' }, `step ${entry.index}`)))) });
     const after = Option.match(reply, { onNone: () => state, onSome: Struct.get('state') });
-    return { entries, reply, before: state, after, stopped: after._tag === 'exited' || outcomes.some(stopsRun) || !(yield* target.isAttached), outcomes, recorded: Option.map(recorded, Struct.assign({ movies: captured ? Array.fromNullishOr(movie) : [] })), gap };
+    return { entries, reply, before: state, after, stopped: after._tag === 'exited' || outcomes.some(stopsRun) || !(yield* target.isAttached), outcomes, recorded: Option.map(recorded, ({ record: { source, movie }, ...shot }) => ({ ...shot, source, movies: captured ? Array.fromNullishOr(movie) : [] })), gap };
 });
 
 const runBatch = Effect.fnUntraced(function* (run: Run, { state, index }: { readonly state: Instance['state']; readonly index: number }) {
@@ -296,8 +295,8 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...options }: 
     const { current, hostState } = yield* Target;
     const target = yield* current;
     const { watched } = target;
-    const [{ awaitRunning, progress }, events, limits] = yield* Effect.all([ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
-    const run: Run = { ...options, ...Struct.pick(limits, ['longestSide', 'keyFrames']), target, steps, lastOutline: steps.findLastIndex(needsOutline), record: record || options.movie !== undefined };
+    const [{ awaitRunning, progress }, events, { longestSide, keyFrames }] = yield* Effect.all([ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
+    const run: Run = { ...options, target, steps, lastOutline: steps.findLastIndex(needsOutline), recording: record !== false || options.movie !== undefined ? { longestSide: Option.some(longestSide), keyFrameLimit: keyFrames, ...(Predicate.isObjectKeyword(record) && record) } : undefined };
     yield* target.events.pipe(
         Stream.runForEach((event) => Ref.update(events, Chunk.append(event))),
         Effect.forkScoped({ startImmediately: true }),

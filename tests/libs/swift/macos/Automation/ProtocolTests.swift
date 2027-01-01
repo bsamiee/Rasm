@@ -148,7 +148,7 @@ private func replyToDecodedRequest(_ method: String, params: JSONValue?, request
         #expect(known.containers.isEmpty)
         expectNoDifference(known.labels, ["Save"])
     case ("screen", .screen(longestSide: let side?)): #expect(side.rawValue == 1024)
-    case ("capture", .capture(let process, .element(ref: .control(9)), longestSide: nil, mode: .recording(let limit, let duration, let movie?))):
+    case ("capture", .capture(let process, .element(ref: .control(9)), longestSide: nil, mode: .recording(let limit, let duration, let movie?, nil, nil))):
         expectNoDifference(process.rawValue, "42@1700000000")
         #expect(limit.rawValue == 6)
         expectNoDifference(duration.duration, .milliseconds(1500))
@@ -405,7 +405,7 @@ struct ProtocolTests {
         let mode = try read(AutomationRequest.CaptureMode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
         let length: Duration? =
             switch mode {
-            case .recording(_, let duration, _): duration.duration
+            case .recording(_, let duration, _, _, _): duration.duration
             case .still: nil
             }
         expectNoDifference(length, .milliseconds(1500))

@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+internal import CoreImage.CIFilterBuiltins
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
@@ -55,40 +56,79 @@ public struct RasterSnapshot: Equatable, Sendable {
         Self(width: width ?? pixelWidth, height: height ?? pixelHeight, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles)
     }
 
-    // --- [RENDERING]
+    // --- [RENDERING] -------------------------------------------------------------------
 
     public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
         let (format, depth) = try RenderingError.require(pixelFormat.bitmap, or: .unmet(.pixelFormat(pixelFormat)))
         try RenderingError.require(holds(level), .region)
         let size = extent(at: level)
         let bounds = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent().integral
-        let side = CGFloat(Self.tileDimension)
-        return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: BitmapLayout(depth)) { region in
-            let (columns, rows) = (region.minX..<region.maxX, (bounds.maxY - region.maxY)..<(bounds.maxY - region.minY))
-            let shown = held(at: level, columns: columns, rows: rows).map { coordinate, tile in
-                let place = CGRect(x: CGFloat(coordinate.left), y: bounds.maxY - CGFloat(coordinate.top) - side, width: side, height: side)
-                return CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace).transformed(
-                    by: CGAffineTransform(translationX: place.minX, y: place.minY)
-                ).cropped(to: region)
+        func plane(coverage: Bool) -> CIImage {
+            CIImage(
+                imageProvider: Provider(self, level: level, coverage: coverage), size: size.width, size.height, format: coverage ? .A8 : format, colorSpace: coverage ? nil : colorSpace,
+                options: [.providerTileSize: Self.tileDimension])
+        }
+        let pixels = plane(coverage: false)
+        let coverage = pixelFormat.layout.has_alpha ? nil : plane(coverage: true)
+        let image =
+            try coverage.map { alpha throws(RenderingError) in
+                let mask = CIFilter.sourceInCompositing()
+                (mask.inputImage, mask.backgroundImage) = (pixels, alpha)
+                return try RenderingError.require(mask.outputImage, or: .renderFailed(nil))
+            } ?? pixels
+        return RasterRevision(source: image, id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: BitmapLayout(depth))
+    }
+
+    private final class Provider: NSObject, Sendable {
+        let snapshot: RasterSnapshot
+        let level: UInt16
+        let coverage: Bool
+
+        init(_ snapshot: RasterSnapshot, level: UInt16, coverage: Bool) { (self.snapshot, self.level, self.coverage) = (snapshot, level, coverage) }
+
+        override func provideImageData(_ data: UnsafeMutableRawPointer, bytesPerRow stride: Int, origin x: Int, _ y: Int, size width: Int, _ height: Int, userInfo _: Any?) {
+            let side = RasterSnapshot.tileDimension
+            let pixel = coverage ? 1 : snapshot.bytesPerPixel
+            let length = max(0, height - 1) * stride + width * pixel
+            let columns = x..<(x + width)
+            let rows = y..<(y + height)
+            product(RasterSnapshot.cells(rows), RasterSnapshot.cells(columns)).forEach { row, column in
+                let tile: Data? =
+                    switch (Int32(exactly: column), Int32(exactly: row)) {
+                    case (let across?, let down?): snapshot.tile(at: TileCoordinate(x: across, y: down, level: level))
+                    default: nil
+                    }
+                var target = unsafe MutableRawSpan(_unsafeStart: data, byteCount: length)
+                snapshot.copy(tile, left: column * side, top: row * side, columns: columns, rows: rows, into: &target, stride: stride, coverage: coverage)
             }
-            return CIImage.composite(shown[...]).composited(over: CIImage(color: .clear).cropped(to: region))
         }
     }
 
-    private func held(at level: UInt16, columns: Range<CGFloat>, rows: Range<CGFloat>) -> [(key: TileCoordinate, value: Data)] {
-        func cells(_ span: Range<CGFloat>) -> Range<Int> {
-            let side = CGFloat(Self.tileDimension)
-            return (Int(span.lowerBound / side)..<Int((span.upperBound / side).rounded(.up))).clamped(to: 0..<(Int(Int32.max) + 1))
+    private static func cells(_ span: Range<Int>) -> Range<Int> { span.isEmpty ? 0..<0 : (span.lowerBound / tileDimension)..<((span.upperBound - 1) / tileDimension + 1) }
+
+    private func copy(_ tile: Data?, left: Int, top: Int, columns: Range<Int>, rows: Range<Int>, into target: inout MutableRawSpan, stride: Int, coverage: Bool) {
+        let side = Self.tileDimension
+        let pixel = coverage ? 1 : bytesPerPixel
+        let across = columns.clamped(to: left..<(left + side))
+        let down = rows.clamped(to: top..<(top + side))
+        let rowBytes = across.count * pixel
+        let contiguous = rowBytes == stride && across.count == side
+        let (runs, length) = contiguous ? (1, rowBytes * down.count) : (down.count, rowBytes)
+        let start = (down.lowerBound - rows.lowerBound) * stride + (across.lowerBound - columns.lowerBound) * pixel
+        (0..<runs).forEach { offset in
+            let to = start + offset * stride
+            let destination = to..<(to + length)
+            switch tile {
+            case nil: target.updateSubrange(destination, repeating: 0)
+            case .some where coverage: target.updateSubrange(destination, repeating: .max)
+            case let tile?:
+                let from = ((down.lowerBound - top + offset) * side + across.lowerBound - left) * pixel
+                target.updateSubrange(destination, copying: tile.bytes.extracting(from..<(from + length)))
+            }
         }
-        let (across, down) = (cells(columns), cells(rows))
-        return across.count * down.count < tiles.count
-            ? product(down, across).compactMap { y, x in
-                let coordinate = TileCoordinate(x: Int32(x), y: Int32(y), level: level)
-                return tiles[coordinate].map { tile in (key: coordinate, value: tile) }
-            } : tiles.compactMap { coordinate, tile in coordinate.level == level && across.contains(Int(coordinate.x)) && down.contains(Int(coordinate.y)) ? (key: coordinate, value: tile) : nil }
     }
 
-    // --- [PATCHING]
+    // --- [PATCHING] --------------------------------------------------------------------
 
     public func applying(_ patches: [TileCoordinate: Patch]) throws(RenderingError) -> Self {
         let whole = Self.tileDimension * Self.tileDimension * bytesPerPixel
@@ -101,7 +141,7 @@ public struct RasterSnapshot: Equatable, Sendable {
             case .replace(let texels):
                 try RenderingError.require(texels.count <= whole, .capacity(texels.count, limit: whole))
                 try RenderingError.require(texels.count.isMultiple(of: bytesPerPixel), .parameters)
-                return (coordinate, texels + Data(count: whole - texels.count))
+                return (coordinate, texels.count == whole ? texels : texels + Data(count: whole - texels.count))
             }
         }.filter { coordinate, tile in tiles[coordinate] != tile }
         return changes.isEmpty ? self : holding(changes.reduce(into: tiles) { held, change in held[change.0] = change.1 })
@@ -116,7 +156,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         return isHeld ? self : holding(tiles.merging(topLeftAligned.tiles) { _, incoming in incoming }, width: width, height: height)
     }
 
-    // --- [CROPPING]
+    // --- [CROPPING] --------------------------------------------------------------------
 
     public func cropped(to topLeftPixelRect: CGRect) -> Self {
         let whole = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
@@ -126,17 +166,13 @@ public struct RasterSnapshot: Equatable, Sendable {
         case _ where area.hasFinitePixels:
             let output = holding([:], width: min(pixelWidth, Int(exactly: area.width) ?? pixelWidth), height: min(pixelHeight, Int(exactly: area.height) ?? pixelHeight))
             let side = Self.tileDimension
-            func cells(_ offset: Int, within length: Int) -> Range<Int> {
-                let range = (offset..<(offset + side)).clamped(to: 0..<length)
-                return range.isEmpty ? 0..<0 : (range.lowerBound / side)..<((range.upperBound - 1) / side + 1)
-            }
             let parts = tiles.lazy.filter { source, _ in output.holds(source.level) }.flatMap { source, tile -> [(target: TileCoordinate, left: Int, top: Int, tile: Data)] in
                 let (own, size) = (extent(at: source.level), output.extent(at: source.level))
                 let left = source.left - min(Int(area.minX) >> source.level, own.width - size.width)
                 let top = source.top - min(Int(area.minY) >> source.level, own.height - size.height)
-                return product(cells(left, within: size.width), cells(top, within: size.height)).map { column, row in
-                    (TileCoordinate(x: Int32(column), y: Int32(row), level: source.level), left, top, tile)
-                }
+                let columns = Self.cells((left..<(left + side)).clamped(to: 0..<size.width))
+                let rows = Self.cells((top..<(top + side)).clamped(to: 0..<size.height))
+                return product(columns, rows).map { column, row in (TileCoordinate(x: Int32(column), y: Int32(row), level: source.level), left, top, tile) }
             }
             return output.holding(Dictionary(grouping: parts, by: \.target).mapValues(output.texels))
         default: return holding([:], width: 0, height: 0)
@@ -152,19 +188,11 @@ public struct RasterSnapshot: Equatable, Sendable {
         switch (first.left, first.top, right - left, bottom - top) {
         case (left, top, side, side): return first.tile
         default:
-            func fill(_ target: consuming MutableRawSpan) {
-                sources.forEach { source in
-                    let columns = max(left, source.left)..<min(right, source.left + side)
-                    let length = columns.count * bytesPerPixel
-                    (max(top, source.top)..<min(bottom, source.top + side)).forEach { line in
-                        let from = ((line - source.top) * side + columns.lowerBound - source.left) * bytesPerPixel
-                        let to = ((line - top) * side + columns.lowerBound - left) * bytesPerPixel
-                        target.updateSubrange(to..<(to + length), copying: source.tile.bytes.extracting(from..<(from + length)))
-                    }
-                }
-            }
             var texels = Data(count: side * side * bytesPerPixel)
-            fill(texels.mutableBytes)
+            sources.forEach { source in
+                var target = texels.mutableBytes
+                copy(source.tile, left: source.left, top: source.top, columns: left..<right, rows: top..<bottom, into: &target, stride: side * bytesPerPixel, coverage: false)
+            }
             return texels
         }
     }

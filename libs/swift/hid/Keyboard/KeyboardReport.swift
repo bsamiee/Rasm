@@ -10,10 +10,23 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct KeyboardReport: Sendable {
-    public enum StandardType: CaseIterable, Sendable {
+    public enum StandardType: CaseIterable, Codable, Hashable, Sendable {
         case ansi
         case iso
         case jis
+
+        init?(standard: Int?, layout: Int?) {
+            let standard = standard == Int(kIOHIDStandardTypeUnspecified) ? nil : standard
+            let layout = layout == Int(kIOHIDKeyboardPhysicalLayoutTypeUnknown) ? nil : layout
+            let match = Self.allCases.first { type in
+                let identifiers = type.identifiers
+                return (standard != nil || layout != nil) && (standard ?? identifiers.standard, layout ?? identifiers.layout) == identifiers
+            }
+            switch match {
+            case let type?: self = type
+            case nil: return nil
+            }
+        }
 
         var identifiers: (standard: Int, layout: Int) {
             switch self {
@@ -53,6 +66,26 @@ public struct KeyboardReport: Sendable {
             let control: Control?
         }
 
+        private enum Reading: Sendable {
+            case snapshot(OrderedSet<Control>)
+            case changes(up: [Control], down: [Control])
+            case unknown
+
+            var isComplete: Bool {
+                switch self {
+                case .snapshot: true
+                case .changes(_, let down): !down.contains { $0.usage.isKeyboardError }
+                case .unknown: false
+                }
+            }
+        }
+
+        private enum Phase: Comparable, Sendable {
+            case modifierDown
+            case key
+            case modifierUp
+        }
+
         private static let swapped: [HIDUsage: HIDUsage] = [
             .keyboardOrKeypad(.keyboardGraveAccentAndTilde): .keyboardOrKeypad(.keyboardNonUSBackslashAndPipe),
             .keyboardOrKeypad(.keyboardNonUSBackslashAndPipe): .keyboardOrKeypad(.keyboardGraveAccentAndTilde)
@@ -60,85 +93,142 @@ public struct KeyboardReport: Sendable {
 
         public let ranges: [ClosedRange<HIDReportID>]
         public let ids: [HIDConnection.Element.ID]
+        public let usages: Set<HIDUsage>
+        public let isReplaceable: Bool
         public let standardType: StandardType?
         public let capsLockLEDs: [HIDConnection.Element]
         public private(set) var swappingISO = false
 
-        private let output: Set<HIDUsage>?
+        private let replacing: Bool
+        private let canSwapISO: Bool
         private let fields: [HIDConnection.Descriptor.Field]
         private let reports: [HIDReportID: [Int]]
         private let routes: [HIDConnection.Element.ID: Route]
-        private var held: [Int: [(control: Control, press: Press, output: HIDUsage)]] = [:]
+        private var states: [Int: FieldState] = [:]
         private var ordinal: UInt64 = 0
 
         public init(_ descriptor: HIDConnection.Descriptor, elements: [HIDConnection.Element], replacing output: Set<HIDUsage>? = nil, swappingISO: Bool = false) throws(DeviceError) {
-            let output = output.map { usages in Set(usages.map(\.canonical)) }
-            let inputs = descriptor.fields.indices.filter { index in descriptor.fields[index].type == .input && !descriptor.fields[index].isConstant }
-            let sources = inputs.compactMap { index -> (index: Int, routes: [Route], isReplaceable: Bool)? in
-                let (field, keys) = (descriptor.fields[index], descriptor.fields[index].keys)
-                let routes = field.reportID == nil && !keys.isEmpty ? Self.routes(to: field, at: index, among: elements) : []
-                let covered = field.reportID == nil && !routes.contains { route in route.control == nil } ? Set(routes.compactMap(\.control?.usage)) : keys
-                return covered.isEmpty ? nil : (index, routes, covered == keys && output?.isSuperset(of: covered) == true)
+            let output = output.map { Set($0.lazy.map(\.canonical)) }
+            let unique = Self.unambiguous(elements, by: \.id)
+            let candidates = unique.lazy.filter { $0.type == .input && $0.reportID == nil && $0.isRelative != true }.grouped(by: \.fieldIndex)
+            let inputs = descriptor.fields.indices.filter { descriptor.fields[$0].type == .input && !descriptor.fields[$0].isConstant }
+            func source(at index: Int) -> (index: Int, application: HIDConnection.Descriptor.Collection?, keys: Set<HIDUsage>, routes: [Route], complete: Bool)? {
+                let field = descriptor.fields[index]
+                let selectors = field.selectors
+                let declared = Set(selectors.clamped(to: 0..<field.usageCount).lazy.compactMap(field.usage(at:)))
+                let keys = declared.filter(\.isKey)
+                let ancestry = descriptor.ancestry(of: field)
+                let applications = ancestry.filter(\.isApplication)
+                let complete = field.isVariable || selectors.upperBound <= field.usageCount
+                let keyboard = !applications.isEmpty && applications.allSatisfy(\.supportsKeyboard)
+                let supported = complete && keyboard && declared.allSatisfy { $0.isPassThrough || $0.isKeyboardError || $0.usage == 0 }
+                switch field.reportID {
+                case _ where keys.isEmpty: return nil
+                case _ where field.isVariable && (field.logicalMaximum ?? 1) > 1 && field.size > 1 && !keys.allSatisfy(\.isFunction): return nil
+                case .some: return (index, applications.last, keys, [], supported)
+                case nil:
+                    let elements = candidates[index, default: []].filter { $0.ancestry.isEmpty || $0.ancestry == ancestry }
+                    let routes = Self.routes(to: field, at: index, among: elements, declared: declared)
+                    let aggregate = routes.contains { $0.control == nil }
+                    let covered = aggregate ? keys : keys.intersection(routes.lazy.compactMap(\.control?.usage))
+                    let expected = field.isVariable ? field.count : declared.count { $0.isKey || $0.isKeyboardError }
+                    return covered.isEmpty ? nil : (index, applications.last, covered, routes, supported && (aggregate || routes.count == expected))
+                }
             }
-            let isReplaceable = descriptor.hasCompleteInput && sources.count == inputs.count && sources.allSatisfy(\.isReplaceable)
-            try DeviceError.require(!sources.isEmpty && (output == nil || isReplaceable), .unsupportedReport)
-            let collections = Set(sources.compactMap { source in descriptor.ancestry(of: descriptor.fields[source.index]).first { collection in collection.type == 1 }?.id })
-            capsLockLEDs = elements.filter { element in
-                element.type == .output && element.usage.canonical == .led(.capsLock) && element.ancestry.contains { collection in collections.contains(collection.id) }
+            let sources = inputs.compactMap(source(at:))
+            let physical = Set(sources.lazy.flatMap(\.keys))
+            usages = physical.union(Self.swapped.compactMap { physical.contains($0.key) ? $0.value : nil })
+            isReplaceable = descriptor.hasCompleteInput && !sources.isEmpty && sources.count == inputs.count && sources.allSatisfy(\.complete)
+            replacing = output != nil
+            canSwapISO = output?.isSuperset(of: usages) != false
+            try DeviceError.require(!sources.isEmpty && (!replacing || isReplaceable && output?.isSuperset(of: physical) == true), .unsupportedReport)
+            let applications = sources.compactMap(\.application)
+            capsLockLEDs = unique.filter { element in
+                element.type == .output && element.usage.canonical == .led(.capsLock) && element.ancestry.last(where: \.isApplication).map(applications.contains) == true
             }
-            let standard = descriptor.standardType.flatMap { $0 == Int(kIOHIDStandardTypeUnspecified) ? nil : $0 }
-            let layout = descriptor.keyboardLayoutValue.flatMap { $0 == Int(kIOHIDKeyboardPhysicalLayoutTypeUnknown) ? nil : $0 }
-            standardType = StandardType.allCases.first { type in (standard != nil || layout != nil) && (standard ?? type.identifiers.standard, layout ?? type.identifiers.layout) == type.identifiers }
-            let numbered = sources.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
-            reports = Dictionary(grouping: numbered, by: \.0).mapValues { group in group.map(\.1) }
-            ranges = reports.keys.sorted().map { id in id...id }
+            standardType = StandardType(standard: descriptor.standardType, layout: descriptor.keyboardLayoutValue)
+            let numbered = sources.lazy.compactMap { source in descriptor.fields[source.index].reportID.map { id in (id, source.index) } }
+            reports = numbered.grouped(by: \.0).mapValues { $0.map(\.1) }
+            ranges = reports.keys.sorted().map { $0...$0 }
             let routes = sources.flatMap(\.routes)
             ids = routes.map(\.id)
             self.routes = routes.keyed(by: \.id)
-            (self.output, fields) = (output, descriptor.fields)
+            fields = descriptor.fields
             try setSwappingISO(swappingISO)
         }
 
+        public func selection(capacity: Int) -> HIDConnection.Selection { .init(capacity: capacity, reportIDs: ranges, elements: ids) }
+
         // --- [SOURCES]
 
-        private static func routes(to field: HIDConnection.Descriptor.Field, at index: Int, among elements: [HIDConnection.Element]) -> [Route] {
-            let candidates = elements.filter { element in element.type == .input && element.reportID == nil && element.fieldIndex == index && element.isRelative != true }
-            let aggregate = candidates.first { element in !field.isVariable && element.position == nil && element.usage.usage == nil && Int(element.reportSize) == field.size * field.count }
-            let controls = candidates.filter { element in field.isVariable == (element.position != nil) && Int(element.reportSize) == (field.isVariable ? field.size : 1) && element.usage.isKey }
-            return aggregate.map { element in [Route(id: element.id, field: index, control: nil)] }
-                ?? controls.map { element in Route(id: element.id, field: index, control: Control(offset: field.offset + (element.position ?? 0) * field.size, usage: element.usage.canonical)) }
+        private static func unambiguous<Element, ID: Hashable>(_ elements: [Element], by id: KeyPath<Element, ID>) -> [Element] {
+            let unique = OrderedDictionary(elements.lazy.map { ($0[keyPath: id], Optional($0)) }, uniquingKeysWith: { _, _ in nil })
+            return unique.values.compactMap(\.self)
         }
 
-        private static func controls(of field: HIDConnection.Descriptor.Field, in bytes: Data, at offset: Int) -> [Control]? {
+        private static func routes(to field: HIDConnection.Descriptor.Field, at index: Int, among elements: [HIDConnection.Element], declared: Set<HIDUsage>) -> [Route] {
+            let width = field.size * field.count
+            func matches(_ element: HIDConnection.Element, minimum: Int64?, maximum: Int64?) -> Bool {
+                (element.logicalMinimum == nil || element.logicalMinimum == minimum) && (element.logicalMaximum == nil || element.logicalMaximum == maximum)
+            }
+            let aggregates =
+                field.isVariable
+                ? []
+                : elements.filter { element in
+                    let usage = element.usage.canonical
+                    let whole =
+                        usage.usage == nil
+                        ? (usage.page == field.usagePage || declared.contains { $0.page == usage.page }) && matches(element, minimum: field.logicalMinimum, maximum: field.logicalMaximum)
+                        : width > 1 && declared.contains(usage) && (field.logicalMinimum, field.logicalMaximum) == (element.logicalMinimum, element.logicalMaximum)
+                    return whole && element.position == nil && Int(element.reportSize) == width
+                }
+            switch (aggregates.count, aggregates.first) {
+            case (1, let element?): return [Route(id: element.id, field: index, control: nil)]
+            default:
+                let candidates = elements.compactMap { element -> Route? in
+                    let usage = element.usage.canonical
+                    let position = element.position ?? 0
+                    let located = field.isVariable ? element.position != nil && field.usage(at: position) == usage : element.position == nil
+                    let bounded = matches(element, minimum: field.isVariable ? field.logicalMinimum ?? 0 : 0, maximum: field.isVariable ? field.logicalMaximum ?? 1 : 1)
+                    let valid = located && bounded && declared.contains(usage) && (usage.isKey || usage.isKeyboardError) && Int(element.reportSize) == (field.isVariable ? field.size : 1)
+                    return valid ? Route(id: element.id, field: index, control: Control(offset: field.offset + position * field.size, usage: usage)) : nil
+                }
+                return unambiguous(candidates, by: \.control)
+            }
+        }
+
+        private static func snapshot(of field: HIDConnection.Descriptor.Field, reading read: (Int) -> Int64?) -> Reading {
             let lower = field.logicalMinimum ?? 0
             let upper = field.logicalMaximum ?? 1
             func control(at position: Int) throws(DeviceError) -> Control? {
-                let value = bytes.bits(at: offset + position * field.size, width: field.size, signed: lower < 0)
+                let value = try DeviceError.require(read(position), or: .inputLost)
                 switch value {
                 case _ where value < lower || value > upper:
                     try DeviceError.require(field.hasNullState || !field.isVariable && value == 0, .inputLost)
                     return nil
                 case 0 where field.isVariable: return nil
                 default:
-                    let usage = try DeviceError.require(field.usage(at: field.isVariable ? position : Int(value - lower))?.canonical, or: .inputLost)
+                    let usage = try DeviceError.require(field.usage(at: field.isVariable ? position : Int(value - lower)), or: .inputLost)
                     try DeviceError.require(!usage.isKeyboardError, .inputLost)
                     return usage.isKey ? Control(offset: field.offset + (field.isVariable ? position * field.size : 0), usage: usage) : nil
                 }
             }
-            let complete = field.count <= (bytes.count * UInt8.bitWidth - offset) / field.size
-            return complete ? try? (0..<field.count).compactMap(control(at:)) : nil
+            do { return .snapshot(OrderedSet(try (0..<field.count).compactMap(control(at:)))) } catch { return .unknown }
         }
 
         // --- [INPUT]
 
         public mutating func receive(_ event: HIDConnection.Event) throws(DeviceError) -> [KeyboardReport] {
-            let packets: [(timestamp: HIDConnection.Event.Timestamp, updates: [(field: Int, control: Control?, controls: [Control]?)])]
+            let packets: [(timestamp: HIDConnection.Event.Timestamp, readings: [(field: Int, reading: Reading)])]
             switch event.input {
             case .seized, .unseized: throw .accessChanged(event)
             case .report(let report, let timestamp, _):
-                let selected = report.type == .input ? report.id.flatMap { id in reports[id] } ?? [] : []
-                let updates = selected.map { index in (field: index, control: Control?.none, controls: Self.controls(of: fields[index], in: report.payload, at: fields[index].offset)) }
-                packets = [(timestamp: timestamp, updates: updates)]
+                let selected = report.type == .input ? report.id.flatMap { reports[$0] } ?? [] : []
+                let readings = selected.map { index in
+                    let field = fields[index]
+                    return (index, Self.snapshot(of: field) { field.value(at: $0, in: report) })
+                }
+                packets = [(timestamp, readings)]
             case .elements(let values):
                 let groups = sequence(state: values[...]) { remaining -> ArraySlice<HIDConnection.Value>? in
                     remaining.first.map { first in
@@ -149,67 +239,105 @@ public struct KeyboardReport: Sendable {
                     }
                 }
                 packets = groups.map { group in
-                    let updates = group.compactMap { value in routes[value.id].map { route in (field: route.field, control: route.control, controls: controls(on: route, in: value.bytes)) } }
-                    return (timestamp: group[group.startIndex].timestamp, updates: updates)
+                    let inputs = group.lazy.compactMap { [routes] value in routes[value.id].map { route in (route: route, bytes: value.bytes) } }
+                    let grouped = inputs.grouped(by: \.route.field)
+                    let readings = grouped.sorted(using: KeyPathComparator(\.key)).map { index, values in (index, Self.reading(of: fields[index], from: values)) }
+                    return (group[group.startIndex].timestamp, readings)
                 }
             }
-            let received = packets.filter { packet in !packet.updates.isEmpty }
-            try DeviceError.require(output == nil || received.allSatisfy { packet in packet.updates.allSatisfy { update in update.controls != nil } }, .inputLost)
-            return received.map { timestamp, updates in
-                let changed = Dictionary(grouping: updates, by: \.field).sorted { left, right in left.key < right.key }.flatMap { index, values in
-                    samples(of: index, applying: values, from: event.connectionID)
+            try DeviceError.require(!replacing || packets.allSatisfy { $0.readings.allSatisfy(\.reading.isComplete) }, .inputLost)
+            let swaps = swappingISO ? Self.swapped : [:]
+            return packets.compactMap { timestamp, readings in
+                let changes = readings.flatMap { index, reading in states[index, default: FieldState()].samples(of: index, reading: reading, from: event.connectionID, ordinal: &ordinal, swaps: swaps)
                 }
-                let ordered = changed.sorted { first, second in first.priority < second.priority }
-                return KeyboardReport(event: event, timestamp: timestamp, samples: ordered.map { sample in (fields[sample.index], sample.sample) })
-            }
-        }
-
-        private func controls(on route: Route, in bytes: Data) -> [Control]? {
-            switch route.control {
-            case let control?: bytes.isEmpty ? nil : bytes.contains { $0 != 0 } ? [control] : []
-            case nil: Self.controls(of: fields[route.field], in: bytes, at: 0)
+                let ordered = changes.sorted(using: KeyPathComparator(\.phase)).map { (fields[$0.index], $0.sample) }
+                return ordered.isEmpty ? nil : KeyboardReport(event: event, timestamp: timestamp, samples: ordered)
             }
         }
 
-        private mutating func samples(
-            of index: Int, applying updates: [(field: Int, control: Control?, controls: [Control]?)], from connection: HIDConnection.ID
-        ) -> [(index: Int, priority: Int, sample: Sample)] {
-            let readings = updates.compactMap(\.controls)
-            switch readings.count {
-            case updates.count:
-                let active = OrderedSet(readings.joined())
-                let updated = Set(updates.map(\.control))
-                let (kept, lifted) = held[index, default: []].partitioned { hold in !active.contains(hold.control) && (updated.contains(nil) || updated.contains(hold.control)) }
-                let landed = active.subtracting(kept.lazy.map(\.control)).map { control in
-                    ordinal &+= 1
-                    let press = Press(connectionID: connection, ordinal: ordinal, usage: control.usage, offset: control.offset)
-                    return (control: control, press: press, output: (swappingISO ? Self.swapped[control.usage] : nil) ?? control.usage)
+        private static func reading(of field: HIDConnection.Descriptor.Field, from values: [(route: Route, bytes: Data)]) -> Reading {
+            switch values.first {
+            case let value? where value.route.control == nil:
+                let width = field.size * field.count
+                return value.bytes.encodes(width) ? snapshot(of: field) { field.value(at: $0, in: value.bytes.bytes) } : .unknown
+            default:
+                let width = field.isVariable ? field.size : 1
+                let upper = field.isVariable ? field.logicalMaximum ?? 1 : 1
+                let changes = values.compactMap { route, bytes -> (control: Control, pressed: Bool)? in
+                    let value = field.isVariable ? field.value(at: 0, in: bytes.bytes) : bytes.first.map(Int64.init)
+                    return switch (bytes.encodes(width), value, route.control) {
+                    case (true, let value?, let control?) where value <= upper: (control, value != 0)
+                    case (true, .some, let control?) where field.isVariable && field.hasNullState: (control, false)
+                    default: nil
+                    }
                 }
-                held[index] = kept + landed
-                let edges = lifted.map { hold in (press: hold.press, change: Change.released(hold.output)) } + landed.map { hold in (press: hold.press, change: Change.pressed(hold.output)) }
-                let phases = Dictionary(grouping: edges) { press, change in Modifier.flags(for: press.usage) == nil ? 0 : change == .pressed(press.usage) ? -1 : 1 }
-                return edges.isEmpty ? [(index, 0, .changes([]))] : phases.map { priority, edges in (index, priority, .changes(edges)) }
-            default: return [(index, 0, .unknown)]
+                switch changes.count {
+                case values.count:
+                    let (up, down) = changes.partitioned(by: \.pressed)
+                    let pressed = down.map(\.control)
+                    return .changes(up: up.map(\.control), down: field.isVariable ? pressed.sorted(using: KeyPathComparator(\.offset)) : pressed)
+                default: return .unknown
+                }
+            }
+        }
+
+        private struct FieldState: Sendable {
+            private var held: OrderedDictionary<Control, (press: Press, output: HIDUsage)> = [:]
+            private var rollover: OrderedSet<Control>?
+
+            mutating func samples(
+                of index: Int, reading: Reading, from connection: HIDConnection.ID, ordinal: inout UInt64, swaps: [HIDUsage: HIDUsage]
+            ) -> [(index: Int, phase: Phase, sample: Sample)] {
+                let active: OrderedSet<Control>
+                switch reading {
+                case .unknown: return [(index, .key, .unknown)]
+                case .snapshot(let controls): active = controls
+                case .changes(let up, let down):
+                    active = (rollover ?? held.keys).subtracting(up).union(down)
+                    rollover = active.contains { $0.usage.isKeyboardError } ? active : nil
+                }
+                switch rollover {
+                case .some: return [(index, .key, .unknown)]
+                case nil where active.isEqualSet(to: held.keys): return [(index, .key, .changes([]))]
+                case nil: break
+                }
+                let (kept, lifted) = held.elements.partitioned { !active.contains($0.key) }
+                let landed = active.subtracting(held.keys).enumerated().map { offset, control in
+                    let press = Press(connectionID: connection, ordinal: ordinal &+ UInt64(offset + 1), usage: control.usage, offset: control.offset)
+                    return (key: control, value: (press: press, output: swaps[control.usage] ?? control.usage))
+                }
+                ordinal &+= UInt64(landed.count)
+                held = OrderedDictionary(uniqueKeysWithValues: chain(kept, landed))
+                let released = lifted.lazy.map { (press: $0.value.press, change: Change.released($0.value.output)) }
+                let pressed = landed.lazy.map { (press: $0.value.press, change: Change.pressed($0.value.output)) }
+                let phases = chain(released, pressed).grouped { edge -> Phase in
+                    switch edge.change {
+                    case _ where Modifier.flags(for: edge.press.usage) == nil: .key
+                    case .pressed: .modifierDown
+                    case .released: .modifierUp
+                    }
+                }
+                return phases.map { phase, edges in (index, phase, .changes(edges)) }
             }
         }
 
         // --- [OUTPUT]
 
         public mutating func setSwappingISO(_ enabled: Bool) throws(DeviceError) {
-            try DeviceError.require(!enabled || output?.isSuperset(of: Self.swapped.keys) != false, .unsupportedReport)
+            try DeviceError.require(!enabled || canSwapISO, .unsupportedReport)
             swappingISO = enabled
         }
 
         public func capsLock(_ enabled: Bool, on id: HIDConnection.Element.ID) throws(DeviceError) -> HIDConnection.Update {
-            let matches = capsLockLEDs.filter { element in element.id == id }
-            let element = try DeviceError.require(matches.count == 1 ? matches.first : nil, or: .unsupportedReport)
+            let element = try DeviceError.require(capsLockLEDs.first { $0.id == id }, or: .unsupportedReport)
             let low = try DeviceError.require(element.logicalMinimum, or: .unsupportedReport)
             let high = try DeviceError.require(element.logicalMaximum, or: .unsupportedReport)
             let (width, value) = (Int(element.reportSize), enabled ? high : low)
             let bound = Int128(1) << (width - (low < 0 ? 1 : 0))
             try DeviceError.require((1...Int64.bitWidth).contains(width) && low < high && Int128(low) >= -bound && Int128(high) < bound, .unsupportedReport)
             let bits = UInt64(bitPattern: value) & (UInt64.max >> (UInt64.bitWidth - width))
-            return .write([id: Data((0..<(width + 7) / 8).map { index in UInt8(truncatingIfNeeded: bits >> (8 * index)) })])
+            let count = (width + UInt8.bitWidth - 1) / UInt8.bitWidth
+            return .write([id: Data((0..<count).lazy.map { UInt8(truncatingIfNeeded: bits >> (UInt8.bitWidth * $0)) })])
         }
     }
 
@@ -221,36 +349,66 @@ public struct KeyboardReport: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HIDUsage {
-    var isKeyboardError: Bool { page == KeyboardOrKeypadUsage.page && (KeyboardOrKeypadUsage.errorRollOver.rawValue...KeyboardOrKeypadUsage.errorUndefined.rawValue).contains(usage ?? 0) }
+    fileprivate var isKeyboardError: Bool { page == KeyboardOrKeypadUsage.page && (KeyboardOrKeypadUsage.errorRollOver.rawValue...KeyboardOrKeypadUsage.errorUndefined.rawValue).contains(usage ?? 0) }
+
+    fileprivate var isFunction: Bool { Modifier.flags(for: self) == Modifier.function.flag }
+
+    fileprivate var isPassThrough: Bool {
+        switch (page, usage ?? 0) {
+        case (KeyboardOrKeypadUsage.page, _): isKey
+        case (ConsumerUsage.page, let value):
+            isKey && !(ConsumerUsage.consumerControl.rawValue...ConsumerUsage.programmableButtons.rawValue).contains(value) && value != ConsumerUsage.genericGUIApplicationControls.rawValue
+                && !(ConsumerUsage.extendedKeyboardAttributesCollection.rawValue...ConsumerUsage.implementedKeyboardInputAssistControls.rawValue).contains(value)
+        case (GenericDesktopUsage.page, let value):
+            (GenericDesktopUsage.systemPowerDown.rawValue...GenericDesktopUsage.systemWarmRestart.rawValue).contains(value)
+                || (GenericDesktopUsage.systemFunctionShift.rawValue...GenericDesktopUsage.systemFunctionShiftLock.rawValue).contains(value)
+                || (GenericDesktopUsage.systemDismissNotification.rawValue...GenericDesktopUsage.systemDoNotDisturb.rawValue).contains(value)
+                || (GenericDesktopUsage.systemDock.rawValue...GenericDesktopUsage.systemMicrophoneMute.rawValue).contains(value)
+                || (GenericDesktopUsage.systemDisplayInvert.rawValue...GenericDesktopUsage.systemDisplayToggleLCDAutoscale.rawValue).contains(value)
+                || value == GenericDesktopUsage.wirelessRadioButton.rawValue || value == GenericDesktopUsage.systemDisplayRotationLockButton.rawValue
+                || value == GenericDesktopUsage.callMuteToggle.rawValue
+        default: isFunction
+        }
+    }
 
     var isKey: Bool {
         switch (page, usage ?? 0) {
         case (_, 0): false
         case (KeyboardOrKeypadUsage.page, _): !isKeyboardError
         case (GenericDesktopUsage.page, let usage): usage > GenericDesktopUsage.systemControl.rawValue
-        default: page == ConsumerUsage.page || page == 0xFF || page >= 0xFF00
+        default: page == ConsumerUsage.page || page == Modifier.function.usage.page || page >= kHIDPage_VendorDefinedStart
+        }
+    }
+}
+
+extension HIDConnection.Descriptor.Collection {
+    fileprivate var isApplication: Bool { type == kIOHIDElementCollectionTypeApplication.rawValue }
+
+    fileprivate var supportsKeyboard: Bool {
+        switch usage?.canonical {
+        case .genericDesktop(.keyboard), .genericDesktop(.keypad), .genericDesktop(.systemControl), .consumer(.consumerControl): true
+        default: false
         }
     }
 }
 
 extension HIDConnection.Descriptor.Field {
-    fileprivate var keys: Set<HIDUsage> {
-        let selectors = Int128(logicalMaximum ?? 1) - Int128(logicalMinimum ?? 0) + 1
-        let covered = isVariable ? (logicalMinimum ?? 0) == 0 && selectors == 2 : selectors > 0 && selectors <= usageCount
-        let extent = isVariable ? min(count, usageCount) : Int(clamping: selectors)
-        let readable = !isRelative && (1...32).contains(size) && count > 0 && covered
-        let keys = (0..<(readable ? extent : 0)).compactMap { position in usage(at: position)?.canonical }
-        return keys.allSatisfy { $0.isKey || $0.usage == 0 || $0.isKeyboardError } ? Set(keys.filter(\.isKey)) : []
+    fileprivate var selectors: Range<Int> {
+        let lower = Int(logicalMinimum ?? 0)
+        let upper = Int(logicalMaximum ?? 1)
+        let bound = 1 << (size - (lower < 0 ? 1 : 0))
+        return switch (isRelative, isVariable) {
+        case _ where !(1...UInt32.bitWidth).contains(size) || count == 0: 0..<0
+        case (false, true) where lower == 0 && upper > 0: 0..<count
+        case (false, false) where upper >= lower && upper >= -bound && lower < bound: max(-bound - lower, 0)..<(min(upper, bound - 1) - lower + 1)
+        default: 0..<0
+        }
     }
 }
 
 extension Data {
-    fileprivate func bits(at offset: Int, width: Int, signed: Bool) -> Int64 {
-        let (byte, bit) = offset.quotientAndRemainder(dividingBy: UInt8.bitWidth)
-        let last = (offset + width - 1) / UInt8.bitWidth
-        let read = (byte...last).reversed().reduce(Int64.zero) { value, index in value << UInt8.bitWidth | Int64(self[startIndex + index]) }
-        let padding = Int64.bitWidth - width
-        let aligned = (read >> bit) << padding
-        return signed ? aligned >> padding : Int64(UInt64(bitPattern: aligned) >> padding)
+    fileprivate func encodes(_ width: Int) -> Bool {
+        let padding = (UInt8.bitWidth - width % UInt8.bitWidth) % UInt8.bitWidth
+        return count == (width + padding) / UInt8.bitWidth && last.map { $0 <= UInt8.max >> padding } == true
     }
 }

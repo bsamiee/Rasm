@@ -13,67 +13,115 @@ public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
     case control
     case function
 
-    public static let byCode: [CGKeyCode: CGEventFlags] = Dictionary(
-        uniqueKeysWithValues: allCases.flatMap { modifier in [modifier.key, modifier.rightKey].compactMap(\.self) }.map { key in (key.code, key.flag) })
+    private struct Side: Sendable {
+        let code: CGKeyCode
+        let device: CGEventFlags
+        let carbon: Int
+        let usage: HIDUsage
 
-    private static let byUsage: [HIDUsage: CGEventFlags] = {
-        let families: [Self] = [.control, .shift, .option, .command]
-        let flags: [CGEventFlags] = families.map(\.key.flag) + families.compactMap(\.rightKey?.flag)
-        let first = HIDUsage.KeyboardOrKeypadUsage.keyboardLeftControl.rawValue
-        let sided = flags.enumerated().map { index, flag in (HIDUsage(page: HIDUsage.KeyboardOrKeypadUsage.page, usage: first + UInt16(index)), flag) }
-        return Dictionary(uniqueKeysWithValues: sided + [(HIDUsage(page: 0xFF, usage: 3), function.key.flag)])
-    }()
+        init(_ code: Int, _ device: Int32, _ carbon: Int, _ usage: HIDUsage) {
+            self.code = CGKeyCode(code)
+            self.device = CGEventFlags(rawValue: UInt64(device))
+            self.carbon = carbon
+            self.usage = usage
+        }
+
+        func key(_ flag: CGEventFlags) -> (code: CGKeyCode, flag: CGEventFlags) { (code, flag.union(device)) }
+    }
+
+    private static let byUsage: [HIDUsage: (code: CGKeyCode, flag: CGEventFlags)] = Dictionary(
+        uniqueKeysWithValues: allCases.lazy.flatMap { modifier in
+            let (flag, _, left, right) = modifier.row
+            return [left, right].lazy.compactMap { side in side.map { ($0.usage, $0.key(flag)) } }
+        })
+
+    public static let byCode = Dictionary(uniqueKeysWithValues: byUsage.values.lazy.map { ($0.code, $0.flag) })
 
     public var flag: CGEventFlags { row.flag }
     public var symbol: String { row.symbol }
-    public var key: (code: CGKeyCode, flag: CGEventFlags) { sided(row.left.code, row.left.device) }
-    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { row.right.map { right in sided(right.code, right.device) } }
+    public var key: (code: CGKeyCode, flag: CGEventFlags) { row.left.key(flag) }
+    public var rightKey: (code: CGKeyCode, flag: CGEventFlags)? { row.right?.key(flag) }
+    public var usage: HIDUsage { row.left.usage }
+    public var rightUsage: HIDUsage? { row.right?.usage }
 
-    package var sides: CGEventFlags { key.flag.union(rightKey?.flag ?? []).subtracting(flag) }
+    package var sides: CGEventFlags { row.right.map { row.left.device.union($0.device) } ?? [] }
     fileprivate var carbon: (written: Int, read: Int) { (row.left.carbon, row.left.carbon | (row.right?.carbon ?? 0)) }
 
-    private var row: (flag: CGEventFlags, symbol: String, left: (code: Int, device: Int32, carbon: Int), right: (code: Int, device: Int32, carbon: Int)?) {
+    private var row: (flag: CGEventFlags, symbol: String, left: Side, right: Side?) {
         switch self {
-        case .command: (.maskCommand, "⌘", (kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey), (kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey))
-        case .shift: (.maskShift, "⇧", (kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey), (kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey))
-        case .option: (.maskAlternate, "⌥", (kVK_Option, NX_DEVICELALTKEYMASK, optionKey), (kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey))
-        case .control: (.maskControl, "⌃", (kVK_Control, NX_DEVICELCTLKEYMASK, controlKey), (kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey))
-        case .function: (.maskSecondaryFn, "fn", (kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask), nil)
+        case .command:
+            (
+                .maskCommand, "⌘", Side(kVK_Command, NX_DEVICELCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardLeftGUI)),
+                Side(kVK_RightCommand, NX_DEVICERCMDKEYMASK, cmdKey, .keyboardOrKeypad(.keyboardRightGUI))
+            )
+        case .shift:
+            (
+                .maskShift, "⇧", Side(kVK_Shift, NX_DEVICELSHIFTKEYMASK, shiftKey, .keyboardOrKeypad(.keyboardLeftShift)),
+                Side(kVK_RightShift, NX_DEVICERSHIFTKEYMASK, rightShiftKey, .keyboardOrKeypad(.keyboardRightShift))
+            )
+        case .option:
+            (
+                .maskAlternate, "⌥", Side(kVK_Option, NX_DEVICELALTKEYMASK, optionKey, .keyboardOrKeypad(.keyboardLeftAlt)),
+                Side(kVK_RightOption, NX_DEVICERALTKEYMASK, rightOptionKey, .keyboardOrKeypad(.keyboardRightAlt))
+            )
+        case .control:
+            (
+                .maskControl, "⌃", Side(kVK_Control, NX_DEVICELCTLKEYMASK, controlKey, .keyboardOrKeypad(.keyboardLeftControl)),
+                Side(kVK_RightControl, NX_DEVICERCTLKEYMASK, rightControlKey, .keyboardOrKeypad(.keyboardRightControl))
+            )
+        case .function: (.maskSecondaryFn, "fn", Side(kVK_Function, NX_SECONDARYFNMASK, kEventKeyModifierFnMask, .generic(0xFF, 3)), nil)
         }
     }
 
-    public static func flags(for usage: HIDUsage) -> CGEventFlags? { byUsage[usage.canonical] }
-
-    private func sided(_ code: Int, _ device: Int32) -> (code: CGKeyCode, flag: CGEventFlags) { (CGKeyCode(code), flag.union(CGEventFlags(rawValue: UInt64(device)))) }
+    public static func flags(for usage: HIDUsage) -> CGEventFlags? {
+        switch usage.canonical {
+        case .genericDesktop(.systemFunctionShift), .generic(0xFF01, 3): function.flag
+        case let key: byUsage[key]?.flag
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Set<Modifier> { public var symbols: String { [.control, .option, .shift, .command, .function].filter(contains).map(\.symbol).joined() } }
+extension Set<Modifier> { public var symbols: String { [.control, .option, .shift, .command, .function].lazy.filter(contains).map(\.symbol).joined() } }
 
-extension HIDUsage { var canonical: Self { Self(page: page, usage: usage) } }
+extension HIDUsage {
+    var canonical: Self {
+        switch self {
+        case .generic(let page, let usage): Self(page: page, usage: usage)
+        default: self
+        }
+    }
+}
 
 extension CGEventFlags {
-    private static let families = Modifier.allCases.map { modifier in (flag: modifier.flag, sides: modifier.sides) } + [(flag: .maskAlphaShift, sides: [])]
+    private static let families = Modifier.allCases.map { modifier in (flag: modifier.flag, sides: modifier.sides, carbon: modifier.carbon) }
+    static let aggregateModifiers = Self(families.lazy.map(\.flag))
+    static let sideModifiers = Self(families.lazy.map(\.sides))
+    static let shortcutModifiers = aggregateModifiers.union(.maskAlphaShift)
 
-    public init(_ modifiers: Set<Modifier>) { self.init(modifiers.map(\.flag)) }
+    public init(_ modifiers: Set<Modifier>) { self.init(modifiers.lazy.map(\.flag)) }
     public init(_ flags: NSEvent.ModifierFlags) { self.init(rawValue: UInt64(flags.rawValue)) }
 
-    init(carbon: Int) { self = Self(Set(Modifier.allCases.filter { modifier in carbon & modifier.carbon.read != 0 })).union(carbon & alphaLock == 0 ? [] : .maskAlphaShift) }
+    init(carbon: Int) { self = Self.families.reduce(carbon & alphaLock == 0 ? Self() : .maskAlphaShift) { flags, modifier in carbon & modifier.carbon.read == 0 ? flags : flags.union(modifier.flag) } }
 
     public var modifiers: Set<Modifier> {
         let held = normalizedModifiers
-        return Set(Modifier.allCases.filter { modifier in held.contains(modifier.flag) })
+        return Set(Modifier.allCases.lazy.filter { modifier in held.contains(modifier.flag) })
     }
 
-    var carbon: UInt32 { UInt32(Modifier.allCases.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
+    var carbon: UInt32 { UInt32(Self.families.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
     var layoutState: UInt32 { carbon >> 8 & 0xFF }
-    var normalizedModifiers: Self { Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.sides) ? flags : flags.union(family.flag) } }
+    var modifierSides: Self { Self.families.first { contains($0.flag) }?.sides ?? [] }
+    var normalizedModifiers: Self {
+        isDisjoint(with: Self.sideModifiers) ? self : Self.families.reduce(self) { flags, family in flags.isDisjoint(with: family.sides) ? flags : flags.union(family.flag) }
+    }
 
     public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { normalizedModifiers.isDisjoint(with: Self(modifiers)) }
 
     private var bindings: (physical: Self, permitted: Self) {
-        Self.families.reduce((Self(), Self())) { result, family in
+        let lock = intersection(.maskAlphaShift)
+        return Self.families.reduce((lock, lock)) { result, family in
             let held = intersection(family.sides)
             let neutral = held.isEmpty && contains(family.flag)
             return (result.0.union(neutral ? family.flag : held), result.1.union(neutral ? family.flag.union(family.sides) : held))
@@ -81,10 +129,11 @@ extension CGEventFlags {
     }
 
     public func match(required: Self, allowing extras: Self?) -> (matched: Self, remaining: Self, requiredCount: Int)? {
-        let (held, asked) = (bindings.physical, required.bindings)
+        let held = isDisjoint(with: Self.sideModifiers) ? intersection(.shortcutModifiers) : bindings.physical
+        let asked = required.bindings
         let matched = held.intersection(asked.permitted).normalizedModifiers
         let remaining = held.subtracting(matched)
-        let fits = asked.physical.isSubset(of: matched) && (extras.map { remaining.isSubset(of: $0.bindings.permitted) } ?? true)
+        let fits = asked.physical.isSubset(of: matched) && (remaining.isEmpty || extras.map { remaining.isSubset(of: $0.bindings.permitted) } ?? true)
         return fits ? (matched, remaining.normalizedModifiers, asked.physical.rawValue.nonzeroBitCount) : nil
     }
 }

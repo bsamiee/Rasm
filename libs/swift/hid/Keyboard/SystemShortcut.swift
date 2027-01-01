@@ -33,8 +33,6 @@ internal import MemberwiseInit
         public func cancel() { release.take()?() }
     }
 
-    private static let supported = CGEventFlags(Set(Modifier.allCases)).union(.maskAlphaShift)
-
     public let keyCode: CGKeyCode
 
     private let mask: CGEventFlags.RawValue
@@ -44,8 +42,8 @@ internal import MemberwiseInit
     }
 
     public init(keyCode: CGKeyCode, flags: CGEventFlags, functionHeld: Bool = false) {
-        let synthesized = !functionHeld && Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true
-        self.init(keyCode: keyCode, mask: flags.normalizedModifiers.intersection(Self.supported).subtracting(synthesized ? .maskSecondaryFn : []).rawValue)
+        let synthesized = !functionHeld && flags.contains(.maskSecondaryFn) && Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true
+        self.init(keyCode: keyCode, mask: flags.normalizedModifiers.intersection(.shortcutModifiers).subtracting(synthesized ? .maskSecondaryFn : []).rawValue)
     }
 
     public init?(event: CGEvent, functionHeld: Bool = false) {
@@ -80,7 +78,7 @@ internal import MemberwiseInit
     public func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(keyCode, forKey: .keyCode)
-        try fields.encode(Modifier.allCases.filter(modifiers.contains), forKey: .modifiers)
+        try fields.encode(modifiers, forKey: .modifiers)
         try fields.encodeIfPresent(capsLock ? true : nil, forKey: .capsLock)
     }
 
@@ -95,18 +93,16 @@ internal import MemberwiseInit
         let invalid = KeyboardError.symbolicHotKeys(OSStatus(paramErr))
         let entries = try KeyboardError.require(list as? [[String: Any]], or: invalid)
         let shortcuts = try entries.map { entry throws(KeyboardError) -> Self? in
-            let enabled = try KeyboardError.require(entry[kHISymbolicHotKeyEnabled] as? NSNumber, or: invalid)
-            try KeyboardError.require(CFGetTypeID(enabled) == CFBooleanGetTypeID(), invalid)
+            let enabled = entry[kHISymbolicHotKeyEnabled].flatMap { decodedProperty($0, as: Bool.self) }
             let code: CGKeyCode? = RegistryEntry.integer(entry[kHISymbolicHotKeyCode])
-            let modifiers: Int? = RegistryEntry.integer(entry[kHISymbolicHotKeyModifiers])
-            return switch (enabled.boolValue, code, modifiers) {
-            case (false, _, _): nil
-            case (true, let code?, _) where code == Key.unmappedCode: nil
-            case (true, let code?, let modifiers?): Self(keyCode: code, flags: CGEventFlags(carbon: modifiers))
+            let modifiers: UInt32? = RegistryEntry.integer(entry[kHISymbolicHotKeyModifiers])
+            return switch (enabled, code, modifiers) {
+            case (false?, _, _), (true?, Key.unmappedCode?, _): nil
+            case (true?, let code?, let modifiers?): Self(keyCode: code, flags: CGEventFlags(carbon: Int(modifiers)))
             default: throw invalid
             }
         }
-        return Set(shortcuts.compactMap(\.self))
+        return Set(shortcuts.lazy.compactMap(\.self))
     }
 }
 

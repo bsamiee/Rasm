@@ -12,10 +12,13 @@ public import SwiftUI
     public var velocity: VelocityEstimator.Method = VelocityEstimator.Method.window()
     public var rubberBand: RubberBand = RubberBand(resistance: 0.55, limit: 120)
 
-    public var spring: Spring { Spring(response: max(0.01, response), dampingRatio: max(0.05, dampingRatio)) }
+    public var spring: Spring {
+        Spring(response: response.isFinite && response > 0 ? response : Self().response, dampingRatio: dampingRatio.isFinite && dampingRatio > 0 ? dampingRatio : Self().dampingRatio)
+    }
     public var deceleration: DecelerationCurve { DecelerationCurve(rate: decelerationRate) }
 
     public func settlingDuration(from start: Double, to end: Double, velocity: Double) -> Double {
-        spring.settlingDuration(fromValue: start, toValue: end, initialVelocity: velocity, epsilon: max(1e-4, settlingThreshold))
+        let epsilon = settlingThreshold.isFinite && settlingThreshold > 0 ? settlingThreshold : Self().settlingThreshold
+        return spring.settlingDuration(fromValue: start, toValue: end, initialVelocity: velocity.isFinite ? velocity : 0, epsilon: epsilon)
     }
 }

@@ -14,6 +14,7 @@
 #include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGWindow.h>
 #include <MacTypes.h>
+#include <os/overflow.h>
 #include <ptrcheck.h>
 
 #ifdef __OBJC__
@@ -55,7 +56,7 @@ typedef const struct CF_BRIDGED_TYPE(id) sls_window_iterator* sls_window_iterato
 typedef const struct CF_BRIDGED_TYPE(id) sls_managed_display_iterator* sls_managed_display_iterator_ref CF_SWIFT_NAME(SLSManagedDisplayIterator);
 typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_ref CF_SWIFT_NAME(SLSSpaceIterator);
 
-typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* __sized_by_or_null(length) _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection);
+typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection);
 
 #define SLS_NOTIFICATION_PARAMETERS int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void *_Nullable context
 typedef CGError (*sls_connection_notify_proc_registration)(SLS_NOTIFICATION_PARAMETERS);
@@ -117,12 +118,6 @@ SPI_WEAK_SYMBOL(CGError, sls_register_connection_notify_proc, SLSRegisterConnect
 SPI_WEAK_SYMBOL(CGError, sls_remove_connection_notify_proc, SLSRemoveConnectionNotifyProc, SLS_NOTIFICATION_PARAMETERS);
 
 #undef SLS_NOTIFICATION_PARAMETERS
-
-#define SLS_WINDOW_LIST \
-    int32_t connection, const CGWindowID *__counted_by(count) \
-    CF_NOESCAPE windows, int32_t count
-
-SPI_WEAK_SYMBOL(CGError, sls_request_notifications_for_windows, SLSRequestNotificationsForWindows, SLS_WINDOW_LIST);
 
 SPI_WEAK_SYMBOL(void, sl_event_set_window_location, SLEventSetWindowLocation, CGEventRef event, CGPoint location);
 SPI_WEAK_SYMBOL(const void* _Nullable, sl_event_record_pointer, SLEventRecordPointer, CGEventRef event);
@@ -210,9 +205,28 @@ SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, sls_w
 
 SPI_WEAK_SYMBOL(CGError, sls_find_window_and_owner, SLSFindWindowAndOwner, SLS_WINDOW_LOCATION, int32_t* owner);
 SPI_WEAK_SYMBOL(CGError, sls_find_window_by_geometry, SLSFindWindowByGeometry, SLS_WINDOW_LOCATION, int32_t* _Nullable owner);
-SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, slshw_capture_window_list, SLSHWCaptureWindowList, SLS_WINDOW_LIST, uint32_t options);
 
 #undef SLS_WINDOW_LOCATION
+
+#define SLS_WINDOW_LIST int32_t connection, const CGWindowID *__counted_by(count) _Nullable CF_NOESCAPE windows
+
+[[gnu::nothrow]] CF_SWIFT_NAME(requestSkyLightWindowNotifications(connection:windows:count:)) static inline CGError skylight_window_notifications_request(SLS_WINDOW_LIST, size_t count) {
+    SPI_WEAK_IMPORT(CGError, sls_request_notifications_for_windows, SLSRequestNotificationsForWindows, SLS_WINDOW_LIST, int32_t count);
+    int32_t window_count = {};
+    return os_convert_overflow(count, &window_count)           ? kCGErrorIllegalArgument
+           : &sls_request_notifications_for_windows == nullptr ? kCGErrorNotImplemented
+                                                               : sls_request_notifications_for_windows(connection, windows, window_count);
+}
+
+[[gnu::nothrow]] CF_RETURNS_RETAINED CF_SWIFT_NAME(copySkyLightWindowImages(connection:windows:count:options:)) static inline CFArrayRef
+    _Nullable skylight_window_images_copy(SLS_WINDOW_LIST, size_t count, uint32_t options) {
+    SPI_WEAK_IMPORT(CF_RETURNS_RETAINED CFArrayRef _Nullable, sls_hw_capture_window_list, SLSHWCaptureWindowList, SLS_WINDOW_LIST, int32_t count, uint32_t options);
+    int32_t window_count = {};
+    return windows != nullptr && count != 0 && &sls_hw_capture_window_list != nullptr && !os_convert_overflow(count, &window_count)
+               ? sls_hw_capture_window_list(connection, windows, window_count, options)
+               : nullptr;
+}
+
 #undef SLS_WINDOW_LIST
 
 SPI_WEAK_SYMBOL(void, cg_image_set_caching_flags, CGImageSetCachingFlags, CGImageRef image, uint32_t flags);

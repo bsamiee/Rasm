@@ -61,12 +61,14 @@ extension EffectScene {
             let share = share ?? CGRect(x: 0, y: 0, width: 1, height: 1)
             let tile = part.map { part in SIMD2(Double(part.whole.x), Double(part.whole.y)) } ?? SIMD2<Double>(size)
             let first = part.map { part in SIMD2(Double(part.origin.x), Double(part.origin.y)) } ?? .zero
-            let whole = tile / SIMD2(Double(share.width), Double(share.height))
-            let corner = SIMD2(Double(share.minX), Double(share.minY)) * whole + first
-            try RenderingError.require(
-                share.width > 0 && share.height > 0 && whole.min() >= 1 && whole.max() <= Double(Int32.max) && corner.min() > -.infinity && corner.max() < .infinity, .parameters)
+            let whole = tile / SIMD2(Double(share.size.width), Double(share.size.height))
+            let corner = SIMD2<Float>(SIMD2(Double(share.minX), Double(share.minY)) * whole + first)
+            try RenderingError.require(whole.isFinite && whole.min() >= 1 && whole.max() <= Double(Int32.max) && corner.isFinite, .parameters)
             let view = try eye.view(width: Int(whole.x.rounded()), height: Int(whole.y.rounded()))
-            let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(clamping: size.x), UInt32(clamping: size.y))
+            let width = try RenderingError.require(UInt32(exactly: size.x), or: .unmet(.parameters))
+            let height = try RenderingError.require(UInt32(exactly: size.y), or: .unmet(.parameters))
+            let seen = shading_camera_part(view, SIMD4(lowHalf: corner, highHalf: SIMD2<Float>(size)), width, height)
+            try RenderingError.require(shading_camera_exists(seen.camera.lens), .parameters)
             return (seen, view)
         }
     }
@@ -122,8 +124,7 @@ struct BoundLamp {
 
 extension PassGraph {
     mutating func lit(_ lamps: [SceneLamp], within most: Int, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> [BoundLamp] {
-        try lamps.admit(within: most)
-        return try lamps.map { lamp throws(RenderingError) in
+        try lamps.surveyed(within: most) { lamp throws(RenderingError) in
             let bound = try lamp.binding(on: commandQueue.device) { picture, _ throws(RenderingError) in
                 try opened(picture, as: shading_color_pixel(space: .extendedLinearSRGB), over: textures, in: frame)
             }
@@ -142,13 +143,11 @@ extension [SceneLamp] {
     var readsContent: Bool { pictures.readsContent }
     var refusals: [RenderingError.Refusal] { enumerated().flatMap { index, lamp in lamp.refusals.map { refusal in refusal.within("lamps[\(index)]") } } }
 
-    func surveyed(within most: Int) throws(RenderingError) -> [BoundLamp] {
-        try admit(within: most)
-        return map { lamp in BoundLamp(record: lamp.record) }
-    }
-
-    fileprivate func admit(within most: Int) throws(RenderingError) {
+    func surveyed(within most: Int, binding bind: (SceneLamp) throws(RenderingError) -> BoundLamp = { BoundLamp(record: $0.record) }) throws(RenderingError) -> [BoundLamp] {
         try RenderingError.require(count: count, within: 0...most, at: "lamps")
-        try enumerated().forEach { index, lamp throws(RenderingError) in try lamp.requirePortable(at: "lamps[\(index)]") }
+        return try enumerated().map { index, lamp throws(RenderingError) in
+            try lamp.requirePortable(at: "lamps[\(index)]")
+            return try bind(lamp)
+        }
     }
 }

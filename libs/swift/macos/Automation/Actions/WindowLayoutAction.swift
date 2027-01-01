@@ -54,7 +54,8 @@ extension ApplicationSession.ArrangementState {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    private static let placeRequest = ElementSnapshotRequest(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window], retryingOmissions: true)
+    private static let placeRequest = ElementSnapshotRequest(
+        attributes: [.role, .subrole, .enabled, .position, .size, Element.Names().frame.name], details: [.settableValue, .window], retryingOmissions: true)
 
     func place(
         _ element: Element, for target: ElementReference, at frame: CGRect, among windowRecords: IdentifiedArrayOf<WindowRecord>, policy: ActionPolicy, clock: some Clock<Duration>
@@ -184,16 +185,24 @@ extension ApplicationSession {
     }
 
     private func windowFrame(of element: Element, among records: IdentifiedArrayOf<WindowRecord>) async throws(AutomationError) -> (number: CGWindowID, frame: CGRect) {
-        let asked = accessibility.currentInstant()
         let (fields, number) = try await AutomationError.catching {
-            try await element.access(startingAt: asked) { raw throws(AccessibilityError) in (try raw.attributes([.role, .enabled, .position, .size]).answered(), try raw.drawingWindow(using: records))
+            try await element.access { raw throws(AccessibilityError) in
+                (try raw.attributes([.role, .enabled, .position, .size, Element.Names().frame.name]).answered(), try raw.drawingWindow(using: records))
             }
         }
-        let role = try AutomationError.catching { try fields.value(.role)?.string.required() }
-        try AutomationError.require(role == NSAccessibility.Role.window.rawValue, .absent)
-        let isEnabled = try AutomationError.catching { try fields.value(.enabled)?.flag.required() }
-        try AutomationError.require(isEnabled != false, .disabled)
-        let frame = try AutomationError.catching { try CGRect(origin: fields.value(.position).required().geometry.point.required(), size: fields.value(.size).required().geometry.size.required()) }
+        let role = try AutomationError.catching { try fields.value(.role).map { value throws(AccessibilityError) in try NSAccessibility.Role(rawValue: value.string.required()) } }
+        try AutomationError.require(role == .window, .absent)
+        let enabled = try AutomationError.catching { try fields.value(.enabled)?.flag.required() }
+        try AutomationError.require(enabled != false, .disabled)
+        let frame = try AutomationError.catching {
+            let origin = try fields.value(.position)?.geometry.point.required()
+            let size = try fields.value(.size)?.geometry.size.required()
+            return switch (origin, size) {
+            case (let origin?, let size?) where size.isPositiveFinite: CGRect(origin: origin, size: size)
+            default: try fields.value(Element.Names().frame.name).required().rect.required()
+            }
+        }
+        try AutomationError.require(frame.isFiniteNonEmpty, .absent)
         return (try AutomationError.require(number, or: .notOpen(nearest: nil)), frame)
     }
 

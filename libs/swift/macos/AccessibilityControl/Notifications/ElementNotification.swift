@@ -15,6 +15,20 @@ public struct ElementNotification<Reference: Hashable & Sendable>: Sendable {
     public var referenceErrors: [NSAccessibility.NotificationUserInfoKey: [Int: AccessibilityError]] = [:]
     public internal(set) var missed = 0
 
+    public var eventSource: (processID: pid_t, userData: Int64, stateID: Int64)? {
+        switch (name, fields[.eventSourceProcessID]?.integer.flatMap(pid_t.init(exactly:)), fields[.eventSourceUserData]?.integer, fields[.eventSourceStateID]?.integer) {
+        case (.eventProcessed, let process?, let data?, let state?): (process, Int64(data), Int64(state))
+        default: nil
+        }
+    }
+
+    public var announcement: (text: String, priority: AXPriority?)? {
+        switch (name, fields[.announcement]?.string) {
+        case (.announcementRequested, let text?): (text, fields[.priority]?.integer.flatMap(AXPriority.init(rawValue:)))
+        default: nil
+        }
+    }
+
     public func elements(_ field: NSAccessibility.NotificationUserInfoKey) -> [Reference] { fields[field]?.references ?? [] }
 }
 
@@ -46,7 +60,7 @@ extension ElementNotification where Reference == AXElementHandle {
         try source.receiver()
         return ElementNotification<Element>(
             name: name, rawValue: rawValue, binding: bindings[element] ?? .failure(.notOpen), target: source, fields: bound.mapValues { $0.value },
-            referenceErrors: bound.mapValues { $0.failures }.filter { !$0.value.isEmpty }, missed: missed)
+            referenceErrors: bound.compactMapValues { $0.failures.isEmpty ? nil : $0.failures }, missed: missed)
     }
 }
 
@@ -76,6 +90,8 @@ extension NSAccessibility.NotificationUserInfoKey {
     public static let eventSourceProcessID = ax_event_source_process_id_key()
     public static let eventSourceStateID = ax_event_source_state_id_key()
     public static let eventSourceUserData = ax_event_source_user_data_key()
+    public static let eventTimestamp = ax_event_timestamp_key()
+    public static let mainThreadIdleUntil = ax_main_thread_idle_until_key()
     public static let remoteApplicationElements = ax_remote_application_elements_key()
     public static let uiElementTitle = Self(rawValue: kAXUIElementTitleKey)
 }

@@ -37,6 +37,9 @@ struct AccessibilitySnapshot: Editable, Sendable {
     let focused: ElementID?
     var truncated: [ElementID]
     let bars: OrderedDictionary<ElementID, NSAccessibility.Attribute>
+    var applicationRead: ContinuousClock.Instant?
+    var walked: [ElementID: ContinuousClock.Instant] = [:]
+    var hosted: [ElementID: [ElementID]] = [:]
     var listedWindows: (ids: Set<ElementID>, asked: ContinuousClock.Instant)?
     var full: Set<ElementID> = []
     var headers: Set<ElementID> = []
@@ -48,7 +51,7 @@ struct AccessibilitySnapshot: Editable, Sendable {
 
     var incomplete: Set<ElementID> {
         let partial = elements.lazy.filter { element in
-            !element.referenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.failures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
+            !element.unpositionedReferenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.failures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
         }
         return Set(truncated).union(headers).union(page.map { [$0.collection] } ?? []).union(partial.map(\.id))
     }
@@ -76,7 +79,9 @@ struct AccessibilitySnapshot: Editable, Sendable {
         let read = Set(elements.map(\.id))
         let partial = incomplete
         let surfaces = elements.compactMap { element in window(of: element, within: tolerance).map { (number: $0, element: element) } }
-        let covered = Set(surfaces.filter { _, element in partial.contains(element.id) || !element.canDisclose || element.children(paging: page).contains(where: read.contains) }.map(\.number))
+        let covered = Set(
+            surfaces.filter { _, element in partial.contains(element.id) || !element.canDisclose || hosted[element.id] != nil || element.children(paging: page).contains(where: read.contains) }.map(
+                \.number))
         let candidates = surfaces.filter { number, element in !covered.contains(number) && (element.role == .window || element.role.map(Self.transientRoles.contains) == true) }
         let owners: [CGWindowID: ElementID?] = Dictionary(candidates.map { ($0.number, Optional($0.element.id)) }) { first, next in first == next ? first : nil }
         let hosts = owners.compactMapValues(\.self)
@@ -99,15 +104,16 @@ extension ElementSnapshot<ElementID> {
     }
 
     func hasCompleteReferences(in attribute: NSAccessibility.Attribute) -> Bool {
-        observations.firstIndex { $0.name == attribute }.map { index in referenceFailures[index] == nil && observations[index].hasCompleteReferences } ?? false
+        observations.firstIndex { $0.name == attribute }.map { index in unpositionedReferenceFailures[index] == nil && observations[index].hasCompleteReferences } ?? false
     }
 }
 
 extension ElementSnapshot.Field where Reference == ElementID {
     fileprivate var hasCompleteReferences: Bool {
         switch (observation, offset) {
+        case _ where truncated || !referenceErrors.isEmpty: false
         case (.refused(.noValue), 0), (.refused(.attributeUnsupported), 0): (count ?? 0) == 0 && error?.isAbsent != false && countError?.isAbsent != false
-        case _ where error != nil || countError != nil || truncated: false
+        case _ where error != nil || countError != nil: false
         case (.value(.list(let slots)), 0): (count ?? slots.count) == slots.count && Set(slots.lazy.compactMap(\.element)).count == slots.count
         case (.value(.element), 0): name == .header && (count ?? 1) == 1
         default: false
@@ -116,7 +122,7 @@ extension ElementSnapshot.Field where Reference == ElementID {
 
     fileprivate var unresolved: Bool {
         switch observation {
-        case _ where truncated: true
+        case _ where truncated || !referenceErrors.isEmpty: true
         case .refused(let status): !status.isAbsent || (count ?? 0) > offset
         case .missing, .unanswered, .malformed, .value(.malformed), .value(.refused), .value(.unresolved), .value(.truncated), .value(.null): true
         case .null: (count ?? 0) > offset || [NSAccessibility.Attribute.role, .subrole, .containsProtectedContent, .parent, .children, .value, .enabled, .position, .size].contains(name)
@@ -127,7 +133,7 @@ extension ElementSnapshot.Field where Reference == ElementID {
             case .parent: value.element == nil
             case .position: value.point?.isFinite != true
             case .size: value.size.map { $0.isFinite && $0.width >= 0 && $0.height >= 0 } != true
-            case .children, .rows, .columns, .visibleRows, .visibleColumns, .visibleChildren, .tabs, .windows: !hasCompleteReferences
+            case .children, .childrenInNavigationOrderAttribute, .rows, .columns, .visibleRows, .visibleColumns, .visibleChildren, .tabs, .windows, .linkedUIElements: !hasCompleteReferences
             default: false
             }
         }

@@ -1,4 +1,10 @@
+internal import Algorithms
 internal import Foundation
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let briefDuration: Duration.UnitsFormatStyle = .units(allowed: [.milliseconds, .microseconds, .nanoseconds], width: .narrow).locale(Locale(languageCode: .english))
+private let elapsedTime: Duration.UnitsFormatStyle = .units(allowed: [.hours, .minutes, .seconds, .milliseconds], width: .narrow).locale(Locale(languageCode: .english))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,7 +81,7 @@ private func text(of value: Any) -> String? {
         switch value {
         case Optional<Any>.none: ""
         case let error as any Error: error.encodedMessage
-        case let duration as Duration: text(of: duration)
+        case let duration as Duration: duration.formatted(duration != .zero && (.milliseconds(-1)...(.milliseconds(1))).contains(duration) ? briefDuration : elapsedTime)
         case let string as String: string
         case let number as any Numeric: String(describing: number)
         case let flag as Bool: flag.description
@@ -86,12 +92,6 @@ private func text(of value: Any) -> String? {
             } ?? description(of: value)
         }
     return rendered.isEmpty ? nil : rendered
-}
-
-private func text(of duration: Duration) -> String {
-    let isBrief = duration != .zero && (.milliseconds(-1)...(.milliseconds(1))).contains(duration)
-    let units: Set<Duration.UnitsFormatStyle.Unit> = isBrief ? [.milliseconds, .microseconds, .nanoseconds] : [.hours, .minutes, .seconds, .milliseconds]
-    return duration.formatted(.units(allowed: units, width: .narrow).locale(Locale(identifier: "en")))
 }
 
 private func description(of value: Any) -> String {
@@ -141,10 +141,11 @@ extension DecodingError {
 }
 
 private func words(in name: String) -> String {
-    let characters = Array(name)
-    return characters.indices.map { index in
-        let (current, next) = (characters[index], characters.dropFirst(index + 1).first)
-        let opensWord = characters.prefix(index).last.map { previous in previous.isNumber != current.isNumber || (current.isUppercase && (!previous.isUppercase || next?.isLowercase == true)) }
-        return (opensWord == true ? " " : "") + current.lowercased()
-    }.joined()
+    let rest = name.indices.adjacentPairs().lazy.map { before, index in
+        let (previous, current) = (name[before], name[index])
+        let next = name.index(after: index)
+        let opensWord = previous.isNumber != current.isNumber || current.isUppercase && (!previous.isUppercase || next != name.endIndex && name[next].isLowercase)
+        return (opensWord ? " " : "") + current.lowercased()
+    }
+    return (name.first?.lowercased() ?? "") + rest.joined()
 }

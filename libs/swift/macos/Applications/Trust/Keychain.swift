@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 internal import Dispatch
 internal import Encoding
@@ -63,29 +64,34 @@ public enum Keychain: Equatable, Sendable {
 
     public enum Scope: Hashable, Sendable {
         case service(String)
-        case server(String, protocol: InternetProtocol? = nil, port: Int? = nil)
+        case server(String, protocol: InternetProtocol? = nil, port: Int? = nil, path: String? = nil, securityDomain: String? = nil, authenticationType: String? = nil)
 
         var attributes: [CFString: Any?] {
             switch self {
             case .service(let name): [kSecClass: kSecClassGenericPassword, kSecAttrService: name]
-            case .server(let name, let proto, let port): [kSecClass: kSecClassInternetPassword, kSecAttrServer: name, kSecAttrProtocol: proto?.rawValue, kSecAttrPort: port]
+            case .server(let name, let proto, let port, let path, let domain, let authentication):
+                [
+                    kSecClass: kSecClassInternetPassword, kSecAttrServer: name, kSecAttrProtocol: proto?.rawValue, kSecAttrPort: port, kSecAttrPath: path, kSecAttrSecurityDomain: domain,
+                    kSecAttrAuthenticationType: authentication
+                ]
             }
         }
     }
 
     public actor Authentication {
         private let context: LAContext
-        private let queue = DispatchSerialQueue(label: String(reflecting: Authentication.self), target: blockingCalls)
+        private let queue = DispatchSerialQueue(label: #fileID, target: blockingCalls)
 
         public init(_ context: sending LAContext) { self.context = context }
 
         public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
         static func asking<Value: Sendable>(_ owner: Authentication?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
-            try ApplicationError.checkCancellation()
-            return switch owner {
-            case let owner?: try await owner.perform(call)
-            case nil: try await blocking { () throws(ApplicationError) in try call(nil) }
+            switch owner {
+            case let owner?:
+                try ApplicationError.checkCancellation()
+                return try await owner.perform(call)
+            case nil: return try await blocking { () throws(ApplicationError) in try call(nil) }
             }
         }
 
@@ -93,6 +99,8 @@ public enum Keychain: Equatable, Sendable {
             try ApplicationError.checkCancellation()
             return try call(context)
         }
+
+        public func invalidate() { context.invalidate() }
     }
 
     case dataProtection(accessGroup: String? = nil, accessibility: Accessibility = .afterFirstUnlock, authorization: SecAccessControlCreateFlags = [])
@@ -113,7 +121,8 @@ extension Keychain {
     public func accounts(in scope: Scope, context: Authentication? = nil) async throws(ApplicationError) -> [String] {
         try await Authentication.asking(context) { context throws(ApplicationError) in
             let items: [[String: Any]]? = try matching(query(scope, context: context), [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll])
-            return Set((items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }).sorted()
+            let accounts = try (items ?? []).map { item throws(ApplicationError) -> String? in try item.securityAttribute(kSecAttrAccount) }
+            return Set(accounts.compacted()).sorted()
         }
     }
 
@@ -121,8 +130,8 @@ extension Keychain {
         try await Authentication.asking(context) { context throws(ApplicationError) in
             let match = query(scope, account: account, context: context)
             let changes = try protection().merging([kSecValueData: secret]) { _, value in value }
-            let item = match.merging(changes) { _, value in value }
-            return try Self.stored(add: { SecItemAdd(item as CFDictionary, nil) }, update: { SecItemUpdate(match as CFDictionary, changes as CFDictionary) })
+            let item = match.merging(changes) { _, value in value } as CFDictionary
+            return try Self.stored(add: { SecItemAdd(item, nil) }, update: { SecItemUpdate(match as CFDictionary, changes as CFDictionary) })
         }
     }
 
@@ -171,7 +180,8 @@ extension Keychain {
             case .fileBased: [:]
             }
         let item: [CFString: Any?] = [kSecAttrAccount: account, kSecUseAuthenticationContext: context]
-        return scope.attributes.merging(item) { _, value in value }.merging(keychain) { _, value in value }.compactMapValues(\.self)
+        let fields = [scope.attributes, item, keychain].joined().lazy.compactMap { key, value in value.map { (key, $0) } }
+        return Dictionary(uniqueKeysWithValues: fields)
     }
 
     func protection() throws(ApplicationError) -> [CFString: Any] {

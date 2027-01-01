@@ -90,11 +90,13 @@ private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> Multitou
             (touch.path_index, touch.finger_id, touch.state, touch.z_total, touch.force) = (Int32(index + 1), Int32(index + 40), index == 0 ? -1 : 4, 9, Float(index))
             return touch
         }
-        let copied = touches.withUnsafeBufferPointer { buffer in unsafe MultitouchDevice.Frame(of: 9, touches: buffer.baseAddress, count: Int32(buffer.count), timestamp: 1.5, number: 42) }
+        let copied = touches.withUnsafeBufferPointer { buffer in
+            unsafe MultitouchDevice.Frame(of: 9, touches: buffer.baseAddress, count: Int32(buffer.count), timestamp: 1.5, number: 42, supportsForce: true)
+        }
         touches[0].path_index = 999
         let frame = try #require(copied)
         expectNoDifference(frame.contacts.map(\.identity), touches.indices.map { index in MultitouchContact.Identity(pathID: Int32(index + 1), fingerID: Int32(index + 40)) })
-        expectNoDifference(frame.contacts.map(\.forceGrams), touches.indices.map(Double.init))
+        expectNoDifference(frame.contacts.map(\.force), touches.indices.map(Double.init))
         expectNoDifference([frame.contacts[0].zTotal, frame.contacts[0].absolutePosition.map { point in Double(point.x) }], [9, 0])
         expectNoDifference(frame.contacts[0].state, .init(rawValue: .max))
         expectNoDifference([frame.contacts[0].state.isTouching, frame.contacts[1].state.isTouching], [false, true])
@@ -103,11 +105,11 @@ private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> Multitou
     }
 
     @Test(arguments: malformed) func aCallbackOutsideItsLimitsIsNoFrame(count: Int32, timestamp: Double) {
-        #expect(unsafe MultitouchDevice.Frame(of: 9, touches: nil, count: count, timestamp: timestamp, number: 1) == nil)
+        #expect(unsafe MultitouchDevice.Frame(of: 9, touches: nil, count: count, timestamp: timestamp, number: 1, supportsForce: false) == nil)
     }
 
     @Test(arguments: [0, Double(Int64.max).nextDown]) func anEmptyFrameNeedsNoStorage(timestamp: Double) {
-        #expect(unsafe MultitouchDevice.Frame(of: 9, touches: nil, count: 0, timestamp: timestamp, number: 1)?.contacts == [])
+        #expect(unsafe MultitouchDevice.Frame(of: 9, touches: nil, count: 0, timestamp: timestamp, number: 1, supportsForce: false)?.contacts == [])
     }
 
     // --- [OWNERSHIP]

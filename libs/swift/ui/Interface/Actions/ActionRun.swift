@@ -8,7 +8,7 @@ private import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
+public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Codable, Sendable {
     case ignoreWhileRunning
     case restartLatest
     case cancelWhileRunning
@@ -16,38 +16,24 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 
 @MainActor @Observable public final class ActionRun {
     @MainActor private final class Attempt {
+        enum State {
+            case running
+            case stopping
+            case superseded
+        }
+
         let progress = ProgressManager(totalCount: nil)
         let owner: ObjectIdentifier?
-        var run: ActionRun?
-        private var task: Task<Void, Never>?
-        private var isStopping = false
+        var state: State = .running
 
-        init(of run: ActionRun, owner: ObjectIdentifier?) { (self.run, self.owner) = (run, owner) }
+        init(_ owner: ObjectIdentifier?) { self.owner = owner }
 
-        func launch<Output: Sendable, Failure: Error>(
-            _ action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Output, onCompletion: @escaping @MainActor (Result<Output, Failure>?) -> Void
-        ) {
-            let launched = Task.immediate { @MainActor in
-                let outcome: Result<Output, Failure>? = isStopping ? nil : await Result { () async throws(Failure) in try await action(progress) }
-                run?.settle(answer(to: outcome), onCompletion: onCompletion)
-            }
-            switch run {
-            case let run? where run.progress === progress && !isStopping: task = launched
-            default: launched.cancel()
-            }
-        }
-
-        func cancel() -> Bool {
-            let accepted = !exchange(&isStopping, with: true)
-            task.take()?.cancel()
-            return accepted
-        }
-
-        private func answer<Output, Failure: Error>(to outcome: Result<Output, Failure>?) -> Result<Output, Failure>? {
-            switch outcome {
-            case .failure(let failure)? where failure is CancellationError || (failure as? InterfaceError)?.is(\.cancelled) == true: nil
-            case .success? where isStopping: nil
-            case .success?, .failure?, nil: outcome
+        func perform<Output: Sendable, Failure: Error>(_ action: @MainActor (ProgressManager) async throws(Failure) -> Output) async -> Result<Output, Failure>? {
+            let outcome: Result<Output, Failure>? = state == .running ? await Result { () async throws(Failure) in try await action(self.progress) } : nil
+            return switch outcome {
+            case .failure(let error)? where error is CancellationError || (error as? InterfaceError)?.is(\.cancelled) == true: nil
+            case .success? where state != .running: nil
+            default: outcome
             }
         }
     }
@@ -57,9 +43,12 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     private var attempt: Attempt?
     private var ending: ExecutionState<any Error> = .idle
 
+    @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var launches: OrderedDictionary<ObjectIdentifier, @MainActor () -> Bool> = [:]
 
     public init() {}
+
+    isolated deinit { cancel(ownedBy: attempt?.owner) }
 
     public var execution: ExecutionState<any Error> { attempt.map { .running(progress: $0.progress.determinateFraction) } ?? ending }
     public var isRunning: Bool { attempt != nil }
@@ -84,27 +73,53 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
             cancel()
             return false
         case (nil, _), (_?, .restartLatest):
-            let next = Attempt(of: self, owner: owner)
-            let previous = exchange(&attempt, with: next)
+            let next = Attempt(owner)
+            let previous = task.take()
+            exchange(&attempt, with: next)?.state = .superseded
             progress = next.progress
-            previous?.run = nil
-            _ = previous?.cancel()
-            next.launch(action, onCompletion: onCompletion)
+            previous?.cancel()
+            let launched = Task.immediate { @MainActor [weak self] in
+                let answer = await next.perform(action)
+                switch next.state {
+                case .superseded: break
+                case .running, .stopping:
+                    self?.settle(answer)
+                    onCompletion(answer)
+                }
+            }
+            switch next.state {
+            case .running where attempt === next: task = launched
+            default: launched.cancel()
+            }
             return true
         }
     }
 
-    @discardableResult public func cancel() -> Bool { attempt?.cancel() ?? false }
+    @discardableResult public func cancel() -> Bool {
+        switch attempt {
+        case let attempt? where attempt.state == .running:
+            attempt.state = .stopping
+            task.take()?.cancel()
+            return true
+        default: return false
+        }
+    }
 
-    private func settle<Output: Sendable, Failure: Error>(_ outcome: Result<Output, Failure>?, onCompletion: @MainActor (Result<Output, Failure>?) -> Void) {
-        exchange(&attempt, with: nil)?.run = nil
+    private func cancel(ownedBy owner: ObjectIdentifier?) {
+        switch attempt?.owner {
+        case let id? where id == owner: cancel()
+        default: ()
+        }
+    }
+
+    private func settle<Output: Sendable, Failure: Error>(_ outcome: Result<Output, Failure>?) {
+        (attempt, task) = (nil, nil)
         (ending, failures) =
             switch outcome {
             case .success?: (.succeeded, failures)
-            case .failure(let failure)?: (.failed(failure), failures + 1)
+            case .failure(let error)?: (.failed(error), failures + 1)
             case nil: (.idle, failures)
             }
-        onCompletion(outcome)
     }
 
     // --- [OWNERSHIP]
@@ -113,7 +128,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 
     func detach(_ owner: ObjectIdentifier) {
         launches.removeValue(forKey: owner)
-        _ = attempt?.owner == owner && cancel()
+        cancel(ownedBy: owner)
     }
 }
 

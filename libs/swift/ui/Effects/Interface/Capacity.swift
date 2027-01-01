@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Foundation
+internal import Imaging
 internal import Rendering
 internal import SwiftUI
 internal import Synchronization
@@ -61,10 +62,25 @@ struct Capacity: Sendable {
         let height = min(key.samples / width, max(1, Int(exactly: (heightInPixels * scale).rounded()) ?? 1))
         let cell = SIMD2(Double(extent.width) / Double(width), Double(extent.height) / Double(height))
         let origin = SIMD2(Double(extent.minX), Double(extent.minY)) + 0.5 * cell
-        let rows = try Self.filled(silhouette, over: extent, width: width, height: height).chunks(ofCount: width)
-        let samples = rows.enumerated().flatMap { down, row in
-            let amounts = key.depth == .round ? Self.turned(row)[...] : row
-            return amounts.enumerated().lazy.filter { amount in amount.element > 0 }.map { across, amount in Cell(place: origin + SIMD2(Double(across), Double(down)) * cell, amount: amount) }
+        let space = try RenderingError.require(CGColorSpace(name: CGColorSpace.linearGray), or: .unavailable(.colorSpace(CGColorSpace.linearGray as String)))
+        let context = try BitmapLayout(.byte, isGray: true, isOpaque: true).context(width: width, height: height, in: space)
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1 / cell.x, y: -1 / cell.y)
+        context.translateBy(x: -extent.minX, y: -extent.minY)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.addPath(silhouette.cgPath)
+        context.fillPath(using: .evenOdd)
+        let samples = try context.withBitmapBytes { bytes, stride in
+            (0..<height).flatMap { down -> [Cell] in
+                let start = down * stride
+                func coverage(_ column: Int) -> Double { Double(bytes.load(fromByteOffset: start + column, as: UInt8.self)) / Double(UInt8.max) }
+                let volumes = key.depth == .round ? Self.turned((0..<width).map(coverage)) : nil
+                return (0..<width).compactMap { across in
+                    let amount = volumes?[across] ?? coverage(across)
+                    return amount > 0 ? Cell(place: origin + SIMD2(Double(across), Double(down)) * cell, amount: amount) : nil
+                }
+            }
         }
         return (samples, cell)
     }
@@ -109,19 +125,6 @@ struct Capacity: Sendable {
             }
             return radius > 0 ? (0..<run.count).map { cell in passed(cell + 1) - passed(cell) } : Array(run)
         }
-    }
-
-    private static func filled(_ silhouette: Path, over extent: CGRect, width: Int, height: Int) throws(RenderingError) -> [Double] {
-        let scale = CGSize(width: CGFloat(width) / extent.width, height: CGFloat(height) / extent.height)
-        let made = unsafe CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
-        let context = try RenderingError.require(made, or: .refused(.init(.missing, at: "outline", stating: "Core Graphics gives no page of \(width) by \(height) to fill the outline on")))
-        let bytes = try unsafe RenderingError.require(context.data, or: .unmet(.requiredInput))
-        context.concatenate(CGAffineTransform(a: scale.width, b: 0, c: 0, d: -scale.height, tx: -extent.minX * scale.width, ty: CGFloat(height) + extent.minY * scale.height))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.addPath(silhouette.cgPath)
-        context.fillPath(using: .evenOdd)
-        return withExtendedLifetime(context) { unsafe UnsafeRawBufferPointer(start: bytes, count: width * height).map { share in Double(share) / Double(UInt8.max) } }
     }
 }
 

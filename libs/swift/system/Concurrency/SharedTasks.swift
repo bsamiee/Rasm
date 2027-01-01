@@ -4,14 +4,13 @@ private import Synchronization
 
 public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failure: Error>: Sendable {
     private struct Run: Sendable {
-        let outcome: Deferred<Value, Failure>
+        let answer: Deferred<Value, Failure>
+        let start: Deferred<Void, Never>
         let task: Task<Void, Never>
-        var start: Deferred<Void, Never>?
-        var waiters = 0
+        var readers = 0
 
         mutating func join() -> Self {
-            waiters += 1
-            defer { start = nil }
+            readers += 1
             return self
         }
     }
@@ -26,41 +25,47 @@ public final class SharedTasks<Key: Hashable & Sendable, Value: Sendable, Failur
         try await (outcome(for: key, work) ?? .failure(.cancelled)).get()
     }
 
+    public func value(for key: Key, _ work: @escaping @Sendable () async -> Value) async throws(CancellationError) -> Value where Failure == Never {
+        switch await outcome(for: key, work) {
+        case .success(let value)?: value
+        case nil: throw .cancelled
+        }
+    }
+
     private func join(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) async -> Result<Value, Failure>? {
-        let run = runs.withLock { held in held[key, default: prepare(key, work)].join() }
+        let run = runs.withLock { $0[key]?.join() } ?? prepare(key, work)
         return await withTaskCancellationHandler {
-            await withTaskPriorityEscalationHandler {
-                run.task.escalatePriority(to: Task.currentPriority)
-                run.start?.resolve()
-                return await run.outcome.outcome()
-            } onPriorityEscalated: { _, priority in
-                run.task.escalatePriority(to: priority)
+            await Task.withPriorityForwarded(to: run.task) {
+                run.start.resolve()
+                return await run.answer.outcome()
             }
         } onCancel: {
-            runs.withLock { held -> Run? in
-                switch held[key] {
-                case let active? where active.outcome === run.outcome:
-                    held[key]?.waiters -= 1
-                    return active.waiters == 1 ? held.removeValue(forKey: key) : nil
-                default: return nil
-                }
-            }?.task.cancel()
+            remove(key, for: run.answer) { active in
+                active.readers -= 1
+                return active.readers == 0
+            }?.value.task.cancel()
         }
     }
 
     private func prepare(_ key: Key, _ work: @escaping @Sendable () async throws(Failure) -> Value) -> Run {
         let start = Deferred<Void, Never>()
-        let outcome = Deferred<Value, Failure>()
-        let task = Task.immediate {
-            _ = await start.wait()
-            switch Task.isCancelled ? nil : await Result(catching: work) {
-            case let result?:
-                let finished = runs.withLock { held in held[key]?.outcome === outcome ? held.removeValue(forKey: key) : nil }
-                outcome.resolve(with: result)
+        let answer = Deferred<Value, Failure>()
+        let task = Task {
+            switch await start.outcome() {
+            case nil: return
+            case .some:
+                let result = await Result(catching: work)
+                let finished = remove(key, for: answer)
+                answer.resolve(with: result)
                 extendLifetime(finished)
-            case nil: break
             }
         }
-        return Run(outcome: outcome, task: task, start: start)
+        let run = runs.withLock { held in held[key, default: Run(answer: answer, start: start, task: task)].join() }
+        (run.answer === answer ? nil : task)?.cancel()
+        return run
+    }
+
+    private func remove(_ key: Key, for answer: Deferred<Value, Failure>, when retiring: (inout Run) -> Bool = { _ in true }) -> (key: Key, value: Run)? {
+        runs.withLock { held in held.index(forKey: key).flatMap { index in held.values[index].answer === answer && retiring(&held.values[index]) ? held.remove(at: index) : nil } }
     }
 }

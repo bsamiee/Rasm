@@ -52,11 +52,20 @@ private import IOKit
         }
     }
 
+    var revokesAccess: Bool {
+        switch self {
+        case .closed, .excluded, .accessChanged: true
+        default: false
+        }
+    }
+
     var isUnresolved: Bool {
         switch self {
         case .ioKit(kIOReturnTimeout), .ioKit(kIOReturnAborted), .ioKit(kIOReturnNotResponding), .ioKit(kIOReturnNoDevice), .ioKit(kIOReturnOffline): true
-        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .closed, .staleTarget, .excluded, .accessChanged, .inputLost: true
-        default: false
+        case .ioKit(kIOReturnIOError), .ioKit(kIOReturnDeviceError), .coreHID(.ioError), .coreHID(.deviceError): true
+        case .coreHID(.unknown(let status)): Self.ioKit(status).isUnresolved
+        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .staleTarget, .inputLost: true
+        default: revokesAccess
         }
     }
 

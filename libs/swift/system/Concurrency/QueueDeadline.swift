@@ -1,3 +1,5 @@
+private import DequeModule
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct QueueDeadline<ID: Equatable & Sendable>: Sendable {
@@ -8,23 +10,27 @@ public struct QueueDeadline<ID: Equatable & Sendable>: Sendable {
     }
 
     public let limit: Duration
-    private var pending: [ID] = []
-    private var oldestSince = Duration.zero
+    private var oldest: (id: ID, since: Duration)?
+    private var waiting: Deque<ID> = []
 
     public init(limit: Duration) { self.limit = max(limit, .zero) }
 
     public mutating func added(_ id: ID, at now: Duration) {
-        oldestSince = pending.isEmpty ? now : oldestSince
-        pending.append(id)
+        switch oldest {
+        case nil: oldest = (id, now)
+        case .some: waiting.append(id)
+        }
     }
 
     public mutating func completed(_ id: ID, at now: Duration) {
-        oldestSince = pending.first == id ? now : oldestSince
-        pending.removeAll { $0 == id }
+        waiting.removeAll { $0 == id }
+        oldest = oldest?.id == id ? waiting.popFirst().map { ($0, now) } : oldest
     }
 
     public func verdict(at now: Duration) -> Verdict {
-        let remaining = limit - (now - oldestSince)
-        return pending.first.map { oldest in remaining > .zero ? .waiting(remaining) : .overdue(oldest) } ?? .idle
+        oldest.map { id, since in
+            let remaining = limit - (now - since)
+            return remaining > .zero ? .waiting(remaining) : .overdue(id)
+        } ?? .idle
     }
 }

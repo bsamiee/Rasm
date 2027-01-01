@@ -14,7 +14,10 @@ struct BatteryPowerTests {
     }
 
     @Test func leavesOutMissingAndNonfiniteMeasurements() {
-        expectNoDifference(BatteryPower(["Voltage": 12_500]), BatteryPower(batteryIntake: nil, systemInput: nil))
+        let partial = BatteryPower(["Voltage": 12_500])
+        expectNoDifference(partial.voltage, Measurement(value: 12_500, unit: .millivolts))
+        expectNoDifference(partial.batteryIntake, nil)
+        expectNoDifference(partial.systemInput, nil)
         expectNoDifference(BatteryPower(["Voltage": 12_500, "Amperage": 4_000, "PowerTelemetryData": ["SystemPowerIn": Double.nan]]).systemInput, nil)
         expectNoDifference(BatteryPower(["Voltage": 12_500, "Amperage": 4_000, "PowerTelemetryData": ["SystemPowerIn": Double.infinity]]).systemInput, nil)
     }

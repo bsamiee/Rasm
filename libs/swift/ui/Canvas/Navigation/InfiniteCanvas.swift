@@ -78,10 +78,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     public var body: some View {
         let current = navigator
         let live = current.live
-        let available = CanvasZoomAction.allCases.filter { action in current.target(for: action) != nil }
+        let destination = current.viewport.requested ?? live
+        let available = CanvasZoomAction.allCases.filter { action in current.target(for: action, from: destination) != nil }
         let surface = CanvasContentLayer(live: live, projection: projection, layoutDirection: layoutDirection, content: content).environment(\.canvasExtent, extent).background {
             exposed(live, offering: available)
-        }.simultaneousGesture(transformGesture, isEnabled: !canvasStyle.transformInputKinds.isEmpty && !enabledNavigation.isDisjoint(with: [.magnify, .rotate])).background {
+        }.simultaneousGesture(transformGesture, isEnabled: !canvasStyle.transformInputKinds.isEmpty && enabledNavigation.permits(.transform)).background {
             TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: motion?.flying == nil || !animates)) { frame in
                 Color.clear.onChange(of: frame.date) { take(navigator.advancing) }
             }.allowsHitTesting(false).accessibilityHidden(true)
@@ -103,7 +104,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             resize(to: viewport.viewportSize)
         }.onChange(of: extent) { resize(to: viewport.viewportSize) }.onChange(of: viewport, initial: true) { take(navigator.reconciled) }.onChange(of: touchOwner, release).onChange(
             of: transformOwner, release
-        ).onChange(of: animates) { take(animates ? nil : navigator.landing) }.onChange(of: enabledNavigation) { take(navigator.cancelled) }.observeWindow(onEvent: { event, state in
+        ).onChange(of: animates) { take(animates ? nil : navigator.landing) }.onChange(of: enabledNavigation) { take(navigator.reconciled) }.observeWindow(onEvent: { event, state in
             let interrupts =
                 switch event {
                 case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: true
@@ -111,7 +112,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 default: false
                 }
             take(interrupts ? navigator.cancelled : nil)
-        }).onDisappear { take(navigator.cancelled) }
+        }).onDisappear {
+            $viewport.commit(navigator.cancelled.viewport)
+            motion = nil
+            displaced.removeAll()
+        }
     }
 
     func hosted(by host: CanvasHost) -> Self {
@@ -195,29 +200,33 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let input = transition.sample.map { sample in CanvasGesture.pan(.pointer, sample.translation, sample.velocity, CACurrentMediaTime()) }
         switch (transition.phase, input) {
         case (.active, let input?): track(input)
-        case (.ended, let input?): take((navigator.finishing(input) ?? navigator).ending(.pointer))
+        case (.ended, let input?): take(navigator.finishing(input))
         case (.active, nil), (.idle, _), (.pending, _), (.ended, nil), (.cancelled, _): take(navigator.ending(.pointer))
         }
     }
 
     private func track(_ input: CanvasGesture) {
         let current = navigator
-        switch current.beginning(input, displayed: projection.displayed(current.live)) {
-        case let begun?:
-            focus.wrappedValue = input.source == .transform ? focus.wrappedValue : keyTarget
-            take(begun, reporting: onNavigation)
-        case nil: take(current.tracking(input))
-        }
+        let begun = current.beginning(input, displayed: projection.presented)
+        take(
+            begun ?? current.tracking(input),
+            reporting: begun == nil
+                ? nil
+                : {
+                    let target = input.source == .transform ? nil : focus
+                    target?.wrappedValue = keyTarget
+                    onNavigation?()
+                })
     }
 
-    private func release(_ previous: CanvasGesture.Source?, _ owner: CanvasGesture.Source?) { take(owner == nil ? previous.map { source in navigator.ending(source) } : nil) }
+    private func release(_ previous: CanvasGesture.Source?, _ owner: CanvasGesture.Source?) { take(owner == nil ? previous.map(navigator.ending) : nil) }
 
     // --- [COMMANDS]
 
     private func scroll(_ delivery: WheelDelivery) -> Bool {
         switch delivery {
-        case .packet(let sample, _, let anchor, let onset?): return take(navigator.scrolling(sample, from: onset, at: anchor), reporting: onNavigation)
-        case .packet(let sample, _, _, nil): return take(navigator.scrolling(sample))
+        case .packet(let sample, _, let anchor, let onset):
+            return take(navigator.scrolling(sample, from: onset, at: anchor, displayed: projection.presented), reporting: onset == nil ? nil : onNavigation)
         case .interrupted:
             take(navigator.releasingWheel)
             return false
@@ -245,8 +254,10 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func smartZoom(at anchor: CGPoint) -> Bool {
         let current = navigator
-        let world = anchor.applying(projection.displayed(current.live).viewportToWorld)
-        return take(current.magnifying(at: anchor, onto: subject?(world)), reporting: onNavigation)
+        let start = current.starting(at: projection.presented)
+        let hit = current.navigation.contains(.magnify) ? subject?(anchor.applying(start.viewportToWorld)) : nil
+        let target = current.magnifying(from: start, at: anchor, onto: hit)
+        return viewport == current.viewport && take(target, reporting: onNavigation)
     }
 }
 
@@ -278,8 +289,8 @@ private struct CanvasContentLayer<Content: View>: View {
         let viewport = projection.displayed(live)
         CanvasPlacementLayout(viewport: viewport) { CanvasRegionContent(region: CanvasRegion(viewport, overscan: overscan), content: content).environment(\.layoutDirection, layoutDirection) }
             .environment(\.canvasScale, viewport.scale).environment(\.canvasRotation, viewport.rotation).environment(\.canvasProjection, projection).onChange(of: viewport, initial: true) {
-                _, viewport in projection.stand(at: viewport)
-            }
+                projection.stand(at: viewport)
+            }.onChange(of: ObjectIdentifier(projection)) { projection.stand(at: viewport) }
     }
 }
 

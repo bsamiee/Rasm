@@ -1,6 +1,6 @@
+internal import AsyncAlgorithms
 internal import ChartsLayout
 internal import Concurrency
-internal import Containers
 public import CoreGraphics
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -12,27 +12,41 @@ public import SwiftUI
 
 public struct ChartAxis: Equatable, Sendable {
     public let origin: Double
-    public var scale: shading_value_scale
+    public private(set) var lowest: Double
+    public private(set) var highest: Double
+    public var scale: shading_value_scale {
+        didSet {
+            lowest = scale.lowest.bitPattern == oldValue.lowest.bitPattern ? lowest : origin + Double(scale.lowest)
+            highest = scale.highest.bitPattern == oldValue.highest.bitPattern ? highest : origin + Double(scale.highest)
+        }
+    }
 
     public init(from lowest: Double, to highest: Double, transfer: shading_value_transfer = .linear) {
+        (self.lowest, self.highest) = (lowest, highest)
         let span = abs(highest - lowest)
         let step = span.significand == 1 ? span : span.binade * 2
         let isFar = span > 0 && max(abs(lowest), abs(highest)) > 0x1p10 * span
         let base = span == 0 ? lowest : isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
         let high = Double(Float(base))
-        origin = transfer == .linear && high.isFinite ? span == 0 ? lowest : high + Double(Float(base - high)) : 0
+        origin = transfer == .linear && high.isFinite ? high + Double(Float(base - high)) : 0
         let (low, end) = (Float(lowest - origin), Float(highest - origin))
         scale = shading_value_scale(from: low, to: lowest != highest && low == end ? .nan : end)
         scale.transfer = transfer
     }
 
-    public init(_ scale: shading_value_scale) { (origin, self.scale) = (0, scale) }
+    public init(_ scale: shading_value_scale) { (origin, lowest, highest, self.scale) = (0, Double(scale.lowest), Double(scale.highest), scale) }
 
-    public var lowest: Double { origin + Double(scale.lowest) }
-    public var highest: Double { origin + Double(scale.highest) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.lowest.bitPattern == rhs.lowest.bitPattern && lhs.highest.bitPattern == rhs.highest.bitPattern && lhs.origin == rhs.origin && lhs.scale == rhs.scale
+    }
 
-    var isProjectable: Bool { origin.isFinite && scale.transfer != .ranked && scale.isProjectable }
+    var isProjectable: Bool { origin.isFinite && scale.period.isFinite && scale.strength.isNormal && scale.transfer != .ranked && scale.isProjectable }
     var projection: ComputeEffectSession.Identity { .init(scale.transfer.rawValue, scale.strength, scale.period, scale.lowest > scale.highest, shading_value_scale_axis(scale).z) }
+
+    public func share(of value: Double) -> Double? {
+        let share = chart_frame.share(on: scale, of: Float(value - origin))
+        return isProjectable && share.isFinite ? Double(share) : nil
+    }
 
     public func widened(by share: Double) -> Self {
         var wide = self
@@ -68,8 +82,17 @@ extension ChartFrame {
     }
 
     public func values(at point: CGPoint, in area: CGRect) -> SIMD2<Double> {
-        let values = record(in: area).values(right: Float(point.x), down: Float(point.y))
-        return SIMD2(Double(values.x), Double(values.y)) + origin
+        let frame = record(in: area)
+        let shares = frame.shares(right: Float(point.x), down: Float(point.y))
+        func value(at share: Float, of axis: ChartAxis, on scale: shading_value_scale) -> Double {
+            switch share {
+            case _ where !share.isFinite || !axis.isProjectable: .nan
+            case 0: axis.lowest
+            case 1: axis.highest
+            default: axis.lowest == axis.highest ? axis.lowest : axis.origin + Double(scale.value(at: share))
+            }
+        }
+        return SIMD2(value(at: shares.x, of: across, on: frame.across), value(at: shares.y, of: up, on: frame.up))
     }
 
     func record(in area: CGRect) -> chart_frame { stated(in: area).held }
@@ -106,26 +129,24 @@ extension ChartFrame {
     @concurrent public func hit(
         at place: CGPoint, of layers: [any ChartLayer], size: CGSize, reach: Double = 4, raster: SIMD2<Int>? = nil, in context: EffectContext = .idle, on renderer: Renderer? = nil
     ) async throws(RenderingError) -> ChartHit? {
+        try RenderingError.checkCancellation()
         try requireDrawable(over: size)
         try RenderingError.require(place.x.isFinite && place.y.isFinite && reach.isFinite && raster.map { $0.min() > 0 } != false, .parameters)
         let renderer = try renderer.orShared()
         let drawing = EffectFrame(bounds: CGRect(origin: .zero, size: size), context: context, raster: raster)
         let pointer = ChartPointer(
             frame: self, area: drawing.bounds, place: place, reach: max(0, reach), renderer: renderer, context: context, pixelSize: drawing.pixelSize, ring: try renderer.offscreenRing())
-        func highest(in indices: Range<Int>) async throws(RenderingError) -> ChartHit? {
-            try RenderingError.checkCancellation()
-            switch indices.last {
-            case let index?:
-                switch try await layers[index].hit(by: pointer) {
-                case var hit?:
-                    hit.layer = index
-                    return hit
-                case nil: return try await highest(in: indices.dropLast())
-                }
-            case nil: return nil
+        let result = await layers.indices.reversed().async.map { index in
+            await Result { () async throws(RenderingError) -> ChartHit? in
+                try RenderingError.checkCancellation()
+                var hit = try await layers[index].hit(by: pointer)
+                hit?.layer = index
+                return hit
             }
-        }
-        return try await highest(in: layers.indices)
+        }.first { $0 != .success(nil) }
+        let hit = try result?.get()
+        try RenderingError.checkCancellation()
+        return hit
     }
 }
 

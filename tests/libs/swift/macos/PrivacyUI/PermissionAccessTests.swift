@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import Host
@@ -99,7 +100,7 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         let (announcements, announce) = AsyncStream<String>.makeStream()
         let (destinations, open) = AsyncStream<URL>.makeStream()
         let rows = PermissionList([.init(camera, symbol: .system("camera"))], animation: .instant).rows(
-            observe: { permissions throws(PrivacyError) in
+            observe: { permissions, _ throws(PrivacyError) in
                 registrations.append(permissions)
                 switch registrations.elements.count {
                 case 1: throw .host(HostError.absent(.notification("tests.camera")))
@@ -163,9 +164,13 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         let list = Group(
             subviews: Group {
                 PermissionList(repeated, forResponsibleProcess: responsible).rows(
-                    observe: { permissions in
-                        read.yield(permissions)
-                        return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield([camera: .notDetermined, granted: .granted]) }, [])
+                    observe: { permissions, refreshes in
+                        (
+                            refreshes.readings {
+                                read.yield(permissions)
+                                return [camera: Permission.Status.notDetermined, granted: .granted]
+                            }, []
+                        )
                     },
                     request: { permissions, forResponsibleProcess in
                         asked.append(forResponsibleProcess)
@@ -202,9 +207,12 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         let granted = Recorded<Permission>()
         let rows = Group {
             PermissionList(items, forResponsibleProcess: true).rows(
-                observe: { permissions in
-                    let answer = Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, granted.elements.contains(permission) ? Permission.Status.granted : .notDetermined) })
-                    return (AsyncStream<[Permission: Permission.Status]> { changes in changes.yield(answer) }, [])
+                observe: { permissions, refreshes in
+                    (
+                        refreshes.readings {
+                            Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, granted.elements.contains(permission) ? Permission.Status.granted : .notDetermined) })
+                        }, []
+                    )
                 },
                 request: { permissions, _ in
                     permissions.forEach(granted.append)

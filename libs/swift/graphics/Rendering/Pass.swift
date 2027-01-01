@@ -23,7 +23,7 @@ public struct Pass: Sendable {
 
         var bundles: [ShaderBundle] {
             switch self {
-            case .bundle(let first, let dependencies): Array(([first] + dependencies + [.rendering]).uniqued())
+            case .bundle(let first, let dependencies): Array(chain([first], chain(dependencies, [.rendering])).uniqued())
             case .rendering, .pipeline: [.rendering]
             }
         }
@@ -51,27 +51,31 @@ public struct Pass: Sendable {
         }
 
         public static func value<Value: BitwiseCopyable>(_ value: Value, storage: RecordStorage<Value>? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []) -> Self {
-            let layout = storage?.layout ?? RecordLayout(of: Value.self)
-            return .bytes(layout.bytes(copying: Span(ofOne: value)), layout: layout, accesses: accesses, samplers: samplers)
+            .array(Span(ofOne: value), storage: storage, accesses: accesses, samplers: samplers)
         }
 
         public static func array<Element: BitwiseCopyable>(
             _ values: [Element], storage: RecordStorage<Element>? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []
+        ) -> Self { .array(values.span, storage: storage, accesses: accesses, samplers: samplers) }
+
+        public static func array<Element: BitwiseCopyable>(
+            _ values: Span<Element>, storage: RecordStorage<Element>? = nil, accesses: [PassResourceUsage]? = nil, samplers: [any MTLSamplerState] = []
         ) -> Self {
             let layout = storage?.layout ?? RecordLayout(of: Element.self)
-            return .bytes(layout.bytes(copying: values.span), layout: layout, accesses: accesses, samplers: samplers)
+            return .bytes(layout.bytes(copying: values), layout: layout, accesses: accesses, samplers: samplers)
         }
 
         public static func texture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
 
         func usages(for access: ResourceAccess) throws(RenderingError) -> [PassResourceUsage] {
+            func usage(_ resource: any MTLAllocation) -> PassResourceUsage { PassResourceUsage(resource: resource, access: access) }
             switch self {
-            case .textures(let textures): return textures.compactMap { texture in texture.map { texture in PassResourceUsage(resource: texture, access: access) } }
+            case .textures(let textures): return textures.compactMap { $0.map(usage) }
             case .buffer(let buffer, let offset, let length, _, _, _, _): return [try PassResourceUsage(buffer: buffer, bytes: buffer.region(offset: offset, length: length), access: access)]
-            case .tensor(let tensor): return [PassResourceUsage(resource: tensor, access: access)]
-            case .accelerationStructure(let structure, _): return [PassResourceUsage(resource: structure, access: access)]
-            case .visibleFunctionTable(let table): return [PassResourceUsage(resource: table, access: access)]
-            case .intersectionFunctionTable(let table, _, _): return [PassResourceUsage(resource: table, access: access)]
+            case .tensor(let tensor): return [usage(tensor)]
+            case .accelerationStructure(let structure, _): return [usage(structure)]
+            case .visibleFunctionTable(let table): return [usage(table)]
+            case .intersectionFunctionTable(let table, _, _): return [usage(table)]
             case .sampler, .threadgroupMemory, .bytes: return []
             }
         }
@@ -88,7 +92,7 @@ public struct Pass: Sendable {
         case visibleFunctionTable(Int)
         case intersectionFunctionTable(Int)
 
-        init?(_ binding: any MTLBinding) {
+        public init?(_ binding: any MTLBinding) {
             let index = binding.index
             switch binding.type {
             case .buffer: self = .buffer(index)
@@ -138,23 +142,28 @@ public struct Pass: Sendable {
         }
 
         public static func functions(
-            vertex: String, fragment: String, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], vertexConstants: [Int: FunctionConstantValue]? = nil,
-            linkage: FunctionLinkage = FunctionLinkage(), blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
+            vertex: String, fragment: String? = nil, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], vertexConstants: [Int: FunctionConstantValue]? = nil,
+            linkage: FunctionLinkage = FunctionLinkage(), vertexLinkage: FunctionLinkage? = nil, blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
         ) -> Self {
-            let attachments = RenderRequest.Attachment.listed(blendModes, writeMasks)
-            return .request(RenderRequest(.vertex(vertex), fragment: fragment, attachments: attachments, constants: constants, geometryConstants: vertexConstants, linkage: linkage), library: library)
+            let request = RenderRequest(
+                .vertex(vertex), fragment: fragment, attachments: RenderRequest.Attachment.listed(blendModes, writeMasks), constants: constants, geometryConstants: vertexConstants, linkage: linkage,
+                geometryLinkage: vertexLinkage)
+            return .request(request, library: library)
         }
 
         public static func mesh(
-            _ mesh: String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], linkage: FunctionLinkage = FunctionLinkage(),
+            _ mesh: String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:],
+            geometryConstants: [Int: FunctionConstantValue]? = nil, linkage: FunctionLinkage = FunctionLinkage(), meshLinkage: FunctionLinkage? = nil, objectLinkage: FunctionLinkage? = nil,
             blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
         ) -> Self {
-            let attachments = RenderRequest.Attachment.listed(blendModes, writeMasks)
-            return .request(RenderRequest(.mesh(mesh, object: object), fragment: fragment, attachments: attachments, constants: constants, linkage: linkage), library: library)
+            let request = RenderRequest(
+                .mesh(mesh, object: object), fragment: fragment, attachments: RenderRequest.Attachment.listed(blendModes, writeMasks), constants: constants, geometryConstants: geometryConstants,
+                linkage: linkage, geometryLinkage: meshLinkage, objectLinkage: objectLinkage)
+            return .request(request, library: library)
         }
 
-        public static func tile(_ function: String, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:]) -> Self {
-            .request(RenderRequest(.tile(function), constants: constants), library: library)
+        public static func tile(_ function: String, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], linkage: FunctionLinkage = FunctionLinkage()) -> Self {
+            .request(RenderRequest(.tile(function), constants: constants, linkage: linkage), library: library)
         }
     }
 
@@ -233,7 +242,7 @@ public struct Pass: Sendable {
         case render(Render, [RenderCommand])
         case transfer(Transfer)
         case recorded(label: String, filling: (any MTLTexture)?, record: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
-        case model(name: String, tensors: [Binding: any MTLTensor], dimensions: [Int: [Int]], library: Library?)
+        case model(ModelRequest, tensors: [Binding: any MTLTensor], library: Library?)
         case plan(Plan)
         case prepared(PreparedPass)
         case transient(@Sendable (inout TransientPool) throws(RenderingError) -> (memory: any MTLResource, passes: Result<[Pass], RenderingError>))
@@ -260,48 +269,44 @@ public struct Pass: Sendable {
 
     init(_ prepared: PreparedPass) { self.init(.prepared(prepared)) }
 
-    init(_ operation: Operation, cut: scheduling_axis_flags = [], weight: Double = 1) {
-        self.operation = operation
-        (self.cut, self.weight) = (cut, weight)
-    }
+    init(_ operation: Operation, cut: scheduling_axis_flags = [], weight: Double = 1) { (self.operation, self.cut, self.weight) = (operation, cut, weight) }
 
-    // --- [RENDERING]
+    // --- [RENDERING] -------------------------------------------------------------------
 
     public static func render(
         into target: any MTLTexture, load: MTLLoadAction = .clear, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil, label: String? = nil,
         weight: Double = 1, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }
     ) -> Self {
         let commands = commands()
-        return render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.shader.label ?? "Render", weight: weight, { commands })
+        let render = Render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.shader.label ?? String(describing: Render.self))
+        return Self(.render(render, commands), weight: weight)
     }
 
     public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, weight: Double = 1, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }) -> Self {
         Self(.render(Render(descriptor: descriptor, label: label), commands()), weight: weight)
     }
 
-    // --- [TRANSFERS]
+    // --- [TRANSFERS] -------------------------------------------------------------------
 
     public static func copy(
         from source: any MTLTexture, region: MTLRegion? = nil, sourceLevel: Int = 0, sourceSlice: Int = 0, to target: any MTLTexture, at origin: MTLOrigin? = nil, destinationLevel: Int = 0,
         destinationSlice: Int = 0
     ) -> Self {
-        Self(
-            .transfer(Transfer(copying: source, region: region, level: sourceLevel, slice: sourceSlice, to: target, at: origin, destinationLevel: destinationLevel, destinationSlice: destinationSlice))
-        )
+        Self(.transfer(.init(copying: source, region: region, level: sourceLevel, slice: sourceSlice, to: target, at: origin, destinationLevel: destinationLevel, destinationSlice: destinationSlice)))
     }
 
     public static func copy(
         from source: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, to target: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, options: MTLBlitOption = []
     ) -> Self {
         let rows = Transfer.Rows(buffer: source, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
-        return Self(.transfer(Transfer.upload(rows, to: Transfer.Place(texture: target, level: level, slice: slice, origin: region.origin), size: region.size)))
+        return Self(.transfer(.upload(rows, to: .init(texture: target, level: level, slice: slice, origin: region.origin), size: region.size)))
     }
 
     public static func copy(
         from source: any MTLTexture, region: MTLRegion, level: Int = 0, slice: Int = 0, to target: any MTLBuffer, offset: Int = 0, bytesPerRow: Int, bytesPerImage: Int = 0, options: MTLBlitOption = []
     ) -> Self {
         let rows = Transfer.Rows(buffer: target, offset: offset, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerImage, options: options)
-        return Self(.transfer(Transfer.read(Transfer.Place(texture: source, level: level, slice: slice, origin: region.origin), to: rows, size: region.size)))
+        return Self(.transfer(.read(.init(texture: source, level: level, slice: slice, origin: region.origin), to: rows, size: region.size)))
     }
 
     public static func copy(from source: any MTLBuffer, to target: any MTLBuffer, size: Int, sourceOffset: Int = 0, targetOffset: Int = 0) -> Self {
@@ -311,7 +316,7 @@ public struct Pass: Sendable {
     public static func copy(from source: TensorSlice, to target: TensorSlice) -> Self { Self(.transfer(.tensor(source, to: target))) }
     public static func fill(_ buffer: any MTLBuffer, range: Range<Int>, value: UInt8) -> Self { Self(.transfer(.fill(buffer, range: range, value: value))) }
 
-    // --- [RECORDINGS]
+    // --- [RECORDINGS] ------------------------------------------------------------------
 
     public static func recorded(_ label: String, filling target: (any MTLTexture)? = nil, _ record: @escaping @Sendable (inout PassGraph) throws(RenderingError) -> Void) -> Self {
         Self(.recorded(label: label, filling: target, record: record))
@@ -324,17 +329,21 @@ public struct Pass: Sendable {
         let usages: [PassResourceUsage] =
             reads.map { resource in PassResourceUsage(resource: resource, access: .read(stages: stages)) }
             + writes.map { resource in PassResourceUsage(resource: resource, access: .write(stages: stages)) }
-        return .recorded(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
+        return encode(label: label, usages: usages, body)
     }
 
-    public static func model(_ tensors: [Binding: any MTLTensor], function: String = "main", library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {
-        Self(.model(name: function, tensors: tensors, dimensions: inputDimensions, library: library))
+    public static func encode(label: String, usages: [PassResourceUsage], _ body: @escaping @Sendable (inout ComputePassScope) throws(RenderingError) -> Void) -> Self {
+        .recorded(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
     }
 
-    // --- [PROGRAMS]
+    public static func model(_ tensors: [Binding: any MTLTensor], function: String = ModelRequest().function, library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {
+        Self(.model(ModelRequest(function, inputDimensions: inputDimensions), tensors: tensors, library: library))
+    }
+
+    // --- [PROGRAMS] --------------------------------------------------------------------
 
     public static func plan(_ plan: Plan) -> Self { Self(.plan(plan)) }
-    public static func awaiting(_ passes: @escaping @Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass]) -> Self { Self(.awaited(passes)) }
+    public static func awaiting(@ListBuilder<Pass> _ passes: @escaping @Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass]) -> Self { Self(.awaited(passes)) }
 
     public static func transient(
         _ descriptor: sending MTLTextureDescriptor, label: String? = nil, @ListBuilder<Pass> _ passes: @escaping @Sendable (any MTLTexture) throws(RenderingError) -> [Pass]
@@ -348,35 +357,58 @@ public struct Pass: Sendable {
     }
 
     public static func transient(bytes: Int, label: String? = nil, @ListBuilder<Pass> _ passes: @escaping @Sendable (any MTLBuffer) throws(RenderingError) -> [Pass]) -> Self {
+        transient(of: UInt8.self, count: bytes, label: label, passes)
+    }
+
+    public static func transient<Element: SendableMetatype>(
+        of type: Element.Type, count: Int, label: String? = nil, @ListBuilder<Pass> _ passes: @escaping @Sendable (any MTLBuffer) throws(RenderingError) -> [Pass]
+    ) -> Self {
         Self(
             .transient { pool throws(RenderingError) in
-                let buffer = try pool.buffer(length: bytes, label: label)
+                let length = try pool.device.bufferLength(of: type, count: count)
+                let buffer = try pool.buffer(length: length, label: label)
                 return (buffer, Result { () throws(RenderingError) in try passes(buffer) })
             })
     }
 
+    var requiresPlacement: Bool {
+        switch operation {
+        case .transient, .plan: true
+        default: false
+        }
+    }
+
+    var isAsynchronous: Bool {
+        switch operation {
+        case .awaited, .model, .transient: true
+        case .compute, .render, .transfer, .recorded, .plan, .prepared: false
+        }
+    }
+
     static func expanding(_ passes: [Self], in pool: inout TransientPool, resolving lower: (Plan, inout TransientPool) throws(RenderingError) -> [Self]) throws(RenderingError) -> [Self] {
-        try passes.map { pass throws(RenderingError) -> [Self] in
+        func expand(_ pass: Self) throws(RenderingError) -> [Self] {
             switch pass.operation {
             case .plan(let plan): return try lower(plan, &pool)
             case .transient(let lend):
                 let (memory, children) = try lend(&pool)
-                let expanded = children.flatMap { children in Result { () throws(RenderingError) in try expanding(children, in: &pool, resolving: lower) } }
+                let expanded = Result { () throws(RenderingError) in try expanding(children.get(), in: &pool, resolving: lower) }
                 switch expanded {
-                case .success(let children) where children.contains(where: \.isAsynchronous): ()
-                default: pool.giveBack(memory)
+                case .success(let children) where children.contains(where: \.isAsynchronous): return children
+                default:
+                    pool.giveBack(memory)
+                    return try expanded.get()
                 }
-                return try expanded.get()
             default: return [pass]
             }
-        }.flatMap(\.self)
+        }
+        return try passes.contains(where: \.requiresPlacement) ? passes.map(expand).flatMap(\.self) : passes
     }
 
     static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory, library: Library) throws(RenderingError) -> [Self] {
         try expanding(passes, in: &pool) { plan, pool throws(RenderingError) in try pool.passes(of: plan, changing: &plans, history: history, library: library).passes }
     }
 
-    // --- [ARGUMENTS]
+    // --- [ARGUMENTS] -------------------------------------------------------------------
 
     public static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
         let inputs = textures.enumerated().lazy.map { index, texture in (Binding.texture(index), Argument.texture(texture)) }
@@ -384,11 +416,14 @@ public struct Pass: Sendable {
             argument.map { value in
                 let slot: Binding =
                     switch value {
+                    case .textures where index >= textures.count: .texture(index)
+                    case .sampler: .sampler(index)
+                    case .threadgroupMemory: .threadgroupMemory(index)
                     case .accelerationStructure: .accelerationStructure(index)
                     case .visibleFunctionTable: .visibleFunctionTable(index)
                     case .intersectionFunctionTable: .intersectionFunctionTable(index)
                     case .tensor: .tensor(index)
-                    default: .buffer(index)
+                    case .buffer, .bytes, .textures: .buffer(index)
                     }
                 return (slot, value)
             }
@@ -400,11 +435,12 @@ public struct Pass: Sendable {
 @resultBuilder public enum ListBuilder<Element>: Sendable {
     public static func buildExpression(_ element: Element) -> [Element] { [element] }
     public static func buildExpression(_ elements: [Element]) -> [Element] { elements }
-    public static func buildBlock(_ components: [Element]...) -> [Element] { components.flatMap(\.self) }
+    public static func buildExpression(_ elements: some Sequence<Element>) -> [Element] { Array(elements) }
+    public static func buildBlock(_ components: [Element]...) -> [Element] { buildArray(components) }
     public static func buildOptional(_ component: [Element]?) -> [Element] { component ?? [] }
     public static func buildEither(first: [Element]) -> [Element] { first }
     public static func buildEither(second: [Element]) -> [Element] { second }
-    public static func buildArray(_ components: [[Element]]) -> [Element] { components.flatMap(\.self) }
+    public static func buildArray(_ components: [[Element]]) -> [Element] { components.count == 1 ? components[0] : components.flatMap(\.self) }
     public static func buildLimitedAvailability(_ component: [Element]) -> [Element] { component }
 }
 

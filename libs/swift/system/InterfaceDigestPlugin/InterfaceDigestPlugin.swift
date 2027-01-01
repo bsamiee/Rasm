@@ -3,86 +3,68 @@ internal import PackagePlugin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CMake {
-    fileprivate func interface(in files: [URL], excluding contents: String) throws(any Error) -> [URL] {
-        let excluded = Set(
-            contents.split(whereSeparator: \.isNewline).compactMap { line in line.wholeMatch(of: #/ *exclude header "(.+)"/#).map { match in directory.appending(path: String(match.1)).filePath } })
-        let headers = files.filter { $0.pathExtension == "h" && !excluded.contains($0.filePath) }.ordered
-        let declared = Set(arguments(for: "target_interface").compactMap(\.first))
-        let loops = arguments(for: "foreach").filter { $0.dropFirst().starts(with: ["IN", "LISTS"]) && declared.contains("${\($0[0])}") }
-        let names = Set(loops.flatMap { $0.dropFirst(3) })
-        let appended = arguments(for: "list").filter { $0.first == "APPEND" }.map { $0.dropFirst() }
-        let definitions = arguments(for: "set").map { $0[...] } + appended
-        let exposed = declared.union(definitions.filter { $0.first.map(names.contains) == true }.flatMap { $0.dropFirst() })
-        let targets = arguments(for: "add_library").filter { !$0.contains("IMPORTED") }
-        let libraries = targets.filter { $0.dropFirst().first == "SHARED" }.compactMap(\.first)
-        let local = Set(targets.compactMap(\.first)).subtracting(libraries)
-        let links = Dictionary(grouping: arguments(for: "target_link_libraries"), by: \.first)
-        func exported(by member: String) -> [String] {
-            links[member, default: []].flatMap { call -> [String] in
-                let dependencies = call.dropFirst()
-                let groups = dependencies.clauses(["PUBLIC", "INTERFACE", "PRIVATE"])
-                return groups.isEmpty ? Array(dependencies) : groups.filter { $0.first != "PRIVATE" }.flatMap { $0.dropFirst() }
-            }
-        }
-        func owned(_ name: String) throws(any Error) -> [URL] { try (exposed.contains(name) ? headers : []) + paths(for: name).filter { $0.pathExtension == "h" } }
-        let sets = try libraries.flatMap { library -> [URL] in
-            let components = arguments(for: "target_components").filter { $0.first == library }.flatMap { $0.dropFirst() }
-            let queue = sequence(first: (members: components, visited: Set<String>())) { level in
-                let visited = level.visited.union(level.members)
-                let next = level.members.flatMap(exported).filter { name in local.contains(name) && !visited.contains(name) && !name.hasPrefix("-") && !name.contains(where: { "$/".contains($0) }) }
-                    .distinct(by: \.self)
-                return next.isEmpty ? nil : (next, visited)
-            }
-            return try owned(library) + queue.flatMap(\.members).flatMap(owned)
-        }
-        return sets.distinct { Data($0.filePath.utf8) }
-    }
-}
-
 extension NativeModules {
     fileprivate func commands(for client: SwiftSourceModuleTarget, in folder: URL) throws(any Error) -> [Command] {
         let requested = client.selections("INTERFACE_DIGEST_")
-        let native = root.resolvingSymlinksInPath()
-        let candidates = client.native.filter { !requested.isEmpty || $0 is SystemLibraryTarget && $0.directoryURL.resolvingSymlinksInPath().lies(in: native) }
-        let targets = Dictionary(grouping: candidates, by: \.name)
-        let names = requested.isEmpty ? Array(targets.keys) : requested
-        let commands = try names.sorted().compactMap { name -> Command? in
-            let matches = targets[name, default: []]
+        let automatic = requested.isEmpty
+        let native = destination(root)
+        let direct = client.native
+        let candidates = Dictionary(grouping: direct.filter { (automatic ? $0 is SystemLibraryTarget : requested.contains($0.name)) && destination($0.directoryURL).lies(in: native) }, by: \.name)
+        let names = automatic ? Array(candidates.keys) : requested
+        let claims = try names.sorted().compactMap { name -> (target: any Target, project: String, headers: [URL])? in
+            let matches = candidates[name, default: []]
             let target: any Target =
                 switch matches.count {
                 case 1 where !name.isEmpty: matches[0]
-                default: throw PluginError.selection(client.name, name, matches.map(\.directoryURL))
+                default: throw PluginError.selection(client.name, name, (matches.isEmpty ? direct : matches).map(\.directoryURL).ordered)
                 }
             let directory = target.directoryURL
             let manifest = directory.appending(component: "CMakeLists.txt")
             let headers = (target as? ClangSourceModuleTarget)?.publicHeadersDirectoryURL ?? directory
+            let map = headers.appending(component: "module.modulemap")
+            let imported = try map.isFile
+            let build = try imported ? self.manifest(at: manifest) : nil
+            let files = try build?.project == nil ? [] : self.files(in: directory)
             let processor = directory.appending(component: "processor")
-            let eligible = try directory.resolvingSymlinksInPath().lies(in: native) && manifest.isFile && headers.appending(component: "module.modulemap").isFile
-            let files = try eligible ? self.files(in: directory) : []
             let unit = files.contains { ["c", "cc", "cpp", "cxx", "m", "mm"].contains($0.pathExtension) && !$0.lies(in: processor) }
-            let package = try unit && files.contains { $0.pathExtension == "h" } ? self.manifest(at: manifest) : nil
-            let local = directory.appending(component: "module.modulemap")
-            let seeds = try package?.interface(in: files, excluding: local.isFile ? contents(of: local) : "") ?? []
-            let image: String
-            switch package?.project {
-            case let project? where !seeds.isEmpty: image = project
-            case _ where requested.isEmpty: return nil
-            default: throw PluginError.declaration(manifest, "shared library interface for \(name)")
+            let missing = [
+                (map, "import map", imported), (manifest, "build manifest", build != nil), (manifest, "project", build?.project != nil), (directory, "native sources", unit),
+                (directory, "C headers", files.contains { $0.pathExtension == "h" })
+            ].first { !$0.2 }
+            let local = directory.appending(component: map.lastPathComponent)
+            let seeds = try missing == nil ? build?.interface(in: files, excluding: local == map || local.isFile ? contents(of: local) : "") ?? [] : []
+            return switch build?.project {
+            case let project? where !seeds.isEmpty: (target, project, seeds)
+            case _ where automatic: nil
+            default: throw PluginError.declaration(missing?.0 ?? manifest, "\(missing?.1 ?? "shared library interface") for \(name)")
             }
-            let modules = try reachable(from: module(target))
-            let roots = modules.flatMap { [$0.directory, $0.headers] }.distinct(by: \.filePath)
-            let sources = try roots.flatMap { root in root == target.directoryURL ? files : try self.files(in: root) }.filter { file in
-                file.isHeader || ["CMakeLists.txt", "module.modulemap"].contains(file.lastPathComponent)
-            }
-            let reached = try includes(from: seeds, in: [native])
-            let inputs = sources + maps(for: modules) + seeds + reached + [checkout.appending(path: ".config/cmake/package.cmake")]
-            let content = "let interfaceDigestFor\(name): UInt64 = 0x@digest@\\nlet libraryNameFor\(name) = \"\(image)\""
-            let output = folder.appending(component: "\(name)Interface.swift")
-            return try InterfaceDigest(self, root: native, headers: seeds, reading: inputs).command(name, writing: content, to: output)
         }
         try Task.checkCancellation()
-        return commands
+        let sensitive =
+            try claims.count < 2 || (folder.parents.first { try $0.kind == .directory }?.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames ?? true)
+        let owners = Dictionary(grouping: claims.map(\.target)) { sensitive ? $0.name : $0.name.folding(options: .caseInsensitive, locale: nil) }
+        let conflict = owners.lazy.filter { $0.value.count > 1 }.min { first, second in first.key < second.key }?.value
+        return switch conflict {
+        case let group?: throw PluginError.selection(client.name, group.map(\.name).joined(separator: ", "), group.map(\.directoryURL))
+        case nil:
+            try claims.map { target, project, headers in
+                let name = target.name
+                let modules = try reachable(from: module(target))
+                let roots = modules.flatMap { [$0.directory, $0.headers] }.distinct { Array($0.filePath.utf8) }
+                let sources = try roots.flatMap { try files(in: $0) }.filter { $0.isHeader || $0.lastPathComponent == "CMakeLists.txt" || $0.lastPathComponent == "module.modulemap" }
+                let reached = try includes(from: headers, in: [native])
+                let inputs = sources + maps(for: modules) + headers + reached + [checkout.appending(path: ".config/cmake/package.cmake")]
+                let library = project.unicodeScalars.map { scalar in
+                    switch scalar {
+                    case "@", ";", "\\", "\n": "\\u{\(String(scalar.value, radix: 16))}"
+                    default: scalar.escaped(asASCII: false)
+                    }
+                }.joined()
+                let content = "nonisolated let `interfaceDigestFor\(name)`: UInt64 = 0x@digest@\\nnonisolated let `libraryNameFor\(name)` = \"\(library)\""
+                let output = folder.appending(component: "\(name)Interface.swift")
+                return try InterfaceDigest(self, root: native, headers: headers, reading: inputs).command(name, writing: content, to: output)
+            }
+        }
     }
 }
 

@@ -23,32 +23,32 @@ internal import WindowServer
         let stopObserving: @MainActor @Sendable () -> Void
         let joining: Task<Void, Never>
         var applications: [NSRunningApplication]
-        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<RunningApplication>)] = [:]
-        var failures: [AutomationError] = []
+        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<RunningApplication>, failures: [AutomationError])] = [:]
 
         func permits(_ application: NSRunningApplication) -> Bool { holds.values.allSatisfy { hold in !hold.excludes(application) || hold.permitted.contains { $0.matches(application) } } }
 
         func sync() throws(AutomationError) {
-            let candidates = applications.filter { $0.processIdentifier > 0 && $0.activationPolicy != .prohibited && !$0.isTerminated && permits($0) }
-            let permitted = candidates.compactMap { application in
-                ProcessSerial.of(application.processIdentifier).flatMap { serial in NSRunningApplication(processIdentifier: application.processIdentifier)?.isEqual(application) == true ? serial : nil
-                }
+            let permitted = applications.compactMap { application -> ProcessSerial? in
+                let pid = application.processIdentifier
+                let candidate = pid > 0 && application.activationPolicy != .prohibited && !application.isTerminated && permits(application)
+                return candidate ? ProcessSerial.of(pid).flatMap { NSRunningApplication(processIdentifier: pid)?.isEqual(application) == true ? $0 : nil } : nil
             }
             try list.replace(with: list.holders.union(permitted))
         }
 
         mutating func permit(_ instance: RunningApplication) throws(AutomationError) {
             try AutomationError.catching(instance.requireLive)
-            holds = holds.mapValues { hold in (hold.excludes, hold.permitted.union([instance])) }
+            holds.keys.forEach { id in holds[id]?.permitted.insert(instance) }
             try sync()
         }
+
+        mutating func record(_ failure: AutomationError) { holds.keys.forEach { id in holds[id]?.failures.append(failure) } }
 
         nonisolated(nonsending) consuming func end() async -> AutomationError? {
             joining.cancel()
             await stopObserving()
-            let settled = failures.map(Optional.some) + [Result(catching: list.clear).failure]
-            do throws(Errno) { try lock.close() } catch { return AutomationError(settled + [.system(error)]) }
-            return AutomationError(settled)
+            await joining.value
+            return list.clear(holding: lock)
         }
     }
 
@@ -62,16 +62,13 @@ internal import WindowServer
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    private nonisolated func opened() throws(AutomationError) -> OwnedFileDescriptor {
-        OwnedFileDescriptor(try AutomationError.catching { try FileDescriptor.open(path, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite) })
-    }
-
     // --- [RECOVERY]
 
     nonisolated func recover() throws(AutomationError) {
-        let lock = try opened()
-        defer { extendLifetime(lock) }
-        do throws(AutomationError) { try lock.descriptor.withLock(.exclusive, list.clear) } catch .system(.wouldBlock) { return }
+        switch try AutomationError.catching({ try OwnedFileDescriptor.tryOpenLocked(at: path) }) {
+        case nil: return
+        case let lock?: try list.clear(holding: lock)?.raise()
+        }
     }
 
     // --- [HOLDS]
@@ -82,68 +79,71 @@ internal import WindowServer
     ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
         try admission()
         let holders = try AutomationError.catching { try list.holders.compactMap { serial in try list.application(serial) } }
-        try admission()
-        return try await holders.contains(where: target) ? (Result(catching: body), nil) : holding(acquire(excluding: target, requiring: admission), body)
-    }
-
-    private nonisolated func holding<Value, Failure: Error>(_ hold: UUID, _ body: () async throws(Failure) -> Value) async -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let timer = Task { await releaseOnExpiryOrCancellation(hold) }
-        let value = await Result(catching: body)
-        timer.cancel()
-        return (value, await timer.value)
+        let timer = try await holders.contains(where: target) ? nil : acquire(excluding: target, requiring: admission)
+        let outcome = await withTaskCancellationHandler {
+            defer { timer?.cancel() }
+            return await Result { () async throws(AutomationError) in
+                try admission()
+                return await Result(catching: body)
+            }
+        } onCancel: {
+            timer?.cancel()
+        }
+        let released = await timer?.value
+        return (try outcome.mapError { $0.adding([released]) }.get(), released)
     }
 
     func permit(_ instance: RunningApplication, _: ForegroundConsent) throws(AutomationError) { try held?.permit(instance) }
 
-    private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, requiring admission: @Sendable () throws(AutomationError) -> Void) async throws(AutomationError) -> UUID
-    {
-        try await acquiring.withLock { () async throws(AutomationError) -> UUID in
+    private func acquire(
+        excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, requiring admission: @Sendable () throws(AutomationError) -> Void
+    ) async throws(AutomationError) -> Task<AutomationError?, Never> {
+        try await acquiring.withLock { () async throws(AutomationError) -> Task<AutomationError?, Never> in
             try admission()
             let hold = UUID()
-            held =
-                switch held.take() {
-                case let existing?: existing
-                case nil: try await open(requiring: admission)
-                }
-            held?.holds[hold] = (target, [])
-            do throws(AutomationError) {
-                try held?.sync()
-                try admission()
-            } catch { throw error.adding([await release(hold)]) }
-            return hold
+            switch held {
+            case nil: held = try await open(requiring: admission)
+            case .some: break
+            }
+            held?.holds[hold] = (target, [], [])
+            do throws(AutomationError) { try held?.sync() } catch { throw error.adding([await release(hold)]) }
+            return Task.immediate { await self.releaseOnExpiryOrCancellation(hold) }
         }
     }
 
     private func open(requiring admission: @Sendable () throws(AutomationError) -> Void) async throws(AutomationError) -> Held {
-        let lock = try opened()
-        do throws(Errno) { try await lock.descriptor.lock(.exclusive) } catch .canceled { throw .cancelled } catch { throw .system(error) }
-        try admission()
-        let (launches, launched) = AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.makeStream()
-        let (stopObserving, applications) = await MainActor.run { [list] in (list.observe(launched), list.running()) }
+        let lock = try await AutomationError.catching { try await OwnedFileDescriptor.openLocked(at: path) }
         do throws(AutomationError) {
             try admission()
-            try list.clear()
-        } catch {
-            await stopObserving()
-            let refusal = error
+            let (launches, launched) = AsyncStream<(application: NSRunningApplication, serial: ProcessSerial)?>.makeStream()
+            let (stopObserving, applications) = await MainActor.run { [list] in (list.observe(launched), list.running()) }
+            do throws(AutomationError) {
+                try admission()
+                try list.clear()
+            } catch {
+                await stopObserving()
+                throw error
+            }
+            return Held(list: list, lock: lock, stopObserving: stopObserving, joining: Task { await launches.forEach { launch in await self.join(launch) } }, applications: applications)
+        } catch let refusal {
             do throws(Errno) { try lock.close() } catch { throw refusal.adding([.system(error)]) }
             throw refusal
         }
-        return Held(list: list, lock: lock, stopObserving: stopObserving, joining: Task { await launches.forEach { launch in await self.join(launch) } }, applications: applications)
     }
 
     private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)?) async {
         do throws(AutomationError) {
             try AutomationError.checkCancellation()
             switch launch {
-            case let launch?: try list.insert(!launch.application.isTerminated && held?.permits(launch.application) == true ? [launch.serial] : [])
+            case let launch? where !launch.application.isTerminated && held?.permits(launch.application) == true: try list.insert(CollectionOfOne(launch.serial))
+            case .some: break
             case nil:
                 let applications = await list.running()
                 try AutomationError.checkCancellation()
                 held?.applications = applications
                 try held?.sync()
             }
-        } catch { held?.failures += error == .cancelled ? [] : [error] }
+        } catch .cancelled { return } catch { held?.record(error) }
     }
 
     private func releaseOnExpiryOrCancellation(_ hold: UUID) async -> AutomationError? {
@@ -159,10 +159,11 @@ internal import WindowServer
     }
 
     private func release(_ hold: UUID) async -> AutomationError? {
-        held?.holds[hold] = nil
-        return switch held?.holds.count {
-        case 0?: await held.take()?.end()
-        case .some, nil: AutomationError.failure { () throws(AutomationError) in try held?.sync() }
+        switch held?.holds.removeValue(forKey: hold) {
+        case nil: return nil
+        case let removed?:
+            let settled = held?.holds.isEmpty == true ? await held.take()?.end() : AutomationError.failure { () throws(AutomationError) in try held?.sync() }
+            return AutomationError(removed.failures.map(Optional.some) + [settled])
         }
     }
 }
@@ -194,13 +195,19 @@ struct PermittedFront: Sendable {
     func replace(with wanted: OrderedSet<ProcessSerial>) throws(AutomationError) {
         let present = OrderedSet(try AutomationError.catching(listed))
         try AutomationError.withCleanup { () throws(AutomationError) in
-            try Self.change(wanted.subtracting(present), by: add)
+            try insert(wanted.subtracting(present))
         } cleanup: { () throws(AutomationError) in
             try Self.change(present.subtracting(wanted), by: remove)
         }
     }
 
-    func insert(_ serials: [ProcessSerial]) throws(AutomationError) { try Self.change(serials, by: add) }
+    func insert(_ serials: some Sequence<ProcessSerial>) throws(AutomationError) { try Self.change(serials, by: add) }
+
+    fileprivate func clear(holding lock: consuming OwnedFileDescriptor) -> AutomationError? {
+        let cleared = AutomationError.failure(of: clear)
+        do throws(Errno) { try lock.close() } catch { return AutomationError([cleared, .system(error)]) }
+        return cleared
+    }
 
     func clear() throws(AutomationError) {
         let current = Result(catching: front).mapError(AutomationError.init)

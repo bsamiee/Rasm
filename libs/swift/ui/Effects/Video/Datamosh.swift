@@ -63,12 +63,12 @@ internal import ShadingLayout
         of picture: any MTLTexture, holding pixels: shading_color_pixel, reading given: [imaging_codec_role: any MTLTexture]?, at step: SimulationStep, by clock: SimulationClock,
         in context: EffectContext, on stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
-        func count(in seconds: Double) -> Double { (seconds * clock.stepsPerSecond + 1e-6).rounded(.down) }
+        func count(in seconds: Double) -> Double { EffectClock.periods(through: seconds, at: clock.stepsPerSecond) }
         func since(_ moments: [Double]) -> Double? { moments.lazy.map { moment in count(in: context.looped(step.time - moment)) }.filter { count in (0..<Double.infinity).contains(count) }.min() }
         let (time, opening) = (context.looped(step.time), since(openings))
         let opens = opening == 0
         let sinceStart = count(in: context.loop.map { loop in step.time < loop ? step.time : loop + time } ?? step.time)
-        let draw = (time * (drawLength > 0 ? 1 / drawLength : clock.stepsPerSecond) + 1e-6).rounded(.down)
+        let draw = drawLength > 0 ? EffectClock.periods(through: time, every: drawLength) : count(in: time)
         let elapsed = [since(cuts), opening].compactMap(\.self).min() ?? sinceStart
         try RenderingError.require(elapsed.isFinite, .parameters)
         var coded = self.stream.held

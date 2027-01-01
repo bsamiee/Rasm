@@ -18,15 +18,17 @@ package final class GPUAccess: Sendable {
     private let window: Duration
     private let state = Mutex(State())
 
-    init(tolerance: Int = 1, window: Duration = .seconds(60), scheduler: Scheduler = .system) { (self.tolerance, self.window, self.scheduler) = (tolerance, window, scheduler) }
+    init(tolerance: Int = 1, window: Duration = .seconds(60), scheduler: Scheduler = .system) {
+        self.tolerance = max(0, tolerance)
+        self.window = max(.zero, window)
+        self.scheduler = scheduler
+    }
 
     func check() throws(RenderingError) {
-        let now = scheduler.elapsed()
-        try state.withLock { held in
-            held.offenses.removeAll { offense in now - offense >= window }
-            let rest = held.offenses.count > tolerance ? held.offenses.first.map { offense in RenderingError.suspended(for: window - (now - offense)) } : nil
-            return held.refusal ?? held.overdue.values.first ?? rest
-        }?.raise()
+        let (refusal, oldest) = state.withLock { held in (held.refusal ?? held.overdue.values.first, held.offenses.count > tolerance ? held.offenses.first : nil) }
+        try refusal?.raise()
+        let rest = oldest.map { offense in window - (max(scheduler.elapsed(), offense) - offense) } ?? .zero
+        try RenderingError.require(rest <= .zero, .suspended(for: rest))
     }
 
     func record(_ fault: FrameSchedule.Fault?, following earlier: GPUFault?, for schedule: FrameSchedule, overdue: RenderingError?, at now: Duration) {
@@ -35,7 +37,8 @@ package final class GPUAccess: Sendable {
         state.withLock { held in
             held.overdue[ObjectIdentifier(schedule)] = overdue
             held.refusal = held.refusal ?? (fault?.reason == .refused ? fault?.failure : nil)
-            held.offenses = isNew ? Array((held.offenses + [now]).sorted().suffix(tolerance + 1)) : held.offenses
+            let retained = min(held.offenses.count, tolerance) + 1
+            held.offenses = isNew ? Array((held.offenses + [now]).sorted().suffix(retained)) : held.offenses
         }
     }
 }
@@ -45,7 +48,10 @@ struct Scheduler: Sendable {
         let start = SuspendingClock.now
         return Self(
             elapsed: { start.duration(to: .now) },
-            after: { delay, action in DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: delay.attoseconds / 1_000_000_000)), execute: action) })
+            after: { delay, action in
+                let nanoseconds = Int(clamping: delay.attoseconds / Duration.nanoseconds(1).attoseconds)
+                DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: action)
+            })
     }()
 
     let elapsed: @Sendable () -> Duration

@@ -22,7 +22,7 @@ public enum WindowArrangement: Hashable, Sendable {
         var sized: [(id: ID, least: CGSize, most: CGSize?)] { bounds.isFiniteNonEmpty ? windows.map { window in (window.id, minimumSize(window.id), maximumSize(window.id)) } : [] }
         let placed: [(ID, CGRect)] =
             switch self {
-            case .tile(let columns): tiled(sized, in: bounds, columns: columns ?? Int(Double(windows.count).squareRoot().rounded(.up)), gap: max(0, gap))
+            case .tile(let columns): tiled(sized, in: bounds, columns: columns ?? Int(Double(windows.count).squareRoot().rounded(.up)), gap: gap.isFinite ? max(0, gap) : 0)
             case .cascade(let cascade): cascade.placing(sized, in: bounds)
             case .reverse: zip(windows, windows.reversed()).map { window, source in (window.id, source.frame) }
             }
@@ -44,6 +44,7 @@ public enum WindowArrangement: Hashable, Sendable {
 
 extension WindowArrangement.Cascade {
     fileprivate func placing<ID>(_ windows: [(id: ID, least: CGSize, most: CGSize?)], in bounds: CGRect) -> [(ID, CGRect)] {
+        let offset = offset.finiteOrZero
         let base = CGSize(width: width.resolved(in: bounds.width, ratios: 0...1) ?? bounds.width, height: height.resolved(in: bounds.height, ratios: 0...1) ?? bounds.height)
         let placements = windows.lazy.reductions((step: CGFloat.zero, frame: CGRect.zero)) { previous, window in
             let desired = CGSize(width: max(0, min(base.width, window.most?.width ?? bounds.width)), height: max(0, min(base.height, window.most?.height ?? bounds.height)))

@@ -4,6 +4,7 @@ public import AppKit
 public import CasePaths
 internal import Encoding
 public import Foundation
+internal import Search
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -105,6 +106,14 @@ public struct Locator: Codable, Hashable, Sendable {
         let role: Role
         let key: Key
 
+        var hasDocument: Bool {
+            switch key {
+            case .document: true
+            case .offset(let from, _): from?.hasDocument == true
+            case .attribute, .identifier, .label, .sole, .members: false
+            }
+        }
+
         var stored: Self {
             let normalized: Key =
                 switch key {
@@ -115,21 +124,23 @@ public struct Locator: Codable, Hashable, Sendable {
             return Self(role: role, key: normalized)
         }
 
-        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])], reserved: Set<Self> = []) -> [Self] {
+        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])], reserved: Set<Self> = [], retaining: [Int: Self] = [:]) -> [Self] {
             let candidates = siblings.enumerated().lazy.flatMap { index, sibling in sibling.keys.lazy.map { key in (step: Self(role: .element(sibling.role), key: key), index: index) } }
             let groups = Dictionary(grouping: candidates, by: \.step.key.case)
-            let unique = Key.allCasePaths.compactMap { groups[$0] }.reduce([Int: Self]()) { resolved, group in
+            let unique = Key.allCasePaths.compactMap { groups[$0] }.reduce(retaining) { resolved, group in
                 let available = group.lazy.uniqued(on: \.index).filter { resolved[$0.index] == nil && !reserved.contains($0.step) }
                 let open = Dictionary(omittingRepeatedKeysIn: available.map { ($0.step, $0.index) })
                 return resolved.merging(open.lazy.map { ($0.value, $0.key) }) { first, _ in first }
             }
+            let taken = reserved.union(unique.values)
             let walks = siblings.indices.lazy.reductions((reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
                 switch unique[index] {
-                case let step?: return (step, [:])
+                case let step? where step.key.offset == nil: return (step, [:])
+                case .some: return walk
                 case nil:
                     let role = siblings[index].role
                     let first = walk.offsets[role, default: 0] + 1
-                    let next = (first...).first { count in !reserved.contains(Self(role: .element(role), key: .offset(from: walk.reference, by: count))) } ?? first
+                    let next = (first...).first { count in !taken.contains(Self(role: .element(role), key: .offset(from: walk.reference, by: count))) } ?? first
                     return (walk.reference, walk.offsets.merging([role: next]) { _, updated in updated })
                 }
             }
@@ -181,6 +192,6 @@ public struct Locator: Codable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension String {
-    fileprivate var comparable: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
+    fileprivate var comparable: String { folding(options: .localizedSearch, locale: nil) }
     fileprivate var words: [Substring] { split { character in !character.isLetter && !character.isNumber } }
 }

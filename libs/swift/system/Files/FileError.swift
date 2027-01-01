@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CasePaths
 public import Concurrency
 public import Encoding
@@ -14,11 +15,12 @@ public import System
     case lockLost(FilePath)
     case replacementCommitted(FilePath, Errno)
     case copyFailed(from: FilePath, to: FilePath, cause: Errno)
+    case sourceRemovalFailed(from: FilePath, to: FilePath, cause: Errno)
     case cancelled
     case system(Errno, at: FilePath?)
     case cocoa(CocoaError)
     case decoding(DecodingError, at: FilePath?)
-    case encoding(Swift.EncodingError)
+    case encoding(Swift.EncodingError, at: FilePath?)
     case aggregate([Self])
     case foundation(NSError)
 
@@ -27,17 +29,24 @@ public import System
     init(classifying error: any Error, at path: FilePath?) {
         self =
             switch error {
-            case FileError.system(let code, at: nil): .system(code, at: path)
-            case FileError.decoding(let cause, at: nil): .decoding(cause, at: path)
+            case FileError.system(let code, at: nil), let code as Errno: .system(code, at: path)
+            case FileError.decoding(let cause, at: nil), let cause as DecodingError: .decoding(cause, at: path)
+            case FileError.encoding(let cause, at: nil), let cause as Swift.EncodingError: .encoding(cause, at: path)
+            case FileError.aggregate(let failures) where path != nil: .aggregate(failures.map { Self(classifying: $0, at: path) })
             case let failure as Self: failure
             case is CancellationError: .cancelled
-            case let code as Errno: .system(code, at: path)
             case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: path)
             case let cocoa as CocoaError: .cocoa(cocoa)
-            case let decoding as DecodingError: .decoding(decoding, at: path)
-            case let encoding as Swift.EncodingError: .encoding(encoding)
             default: .foundation(error as NSError)
             }
+    }
+
+    public var committedReplacement: FilePath? {
+        switch self {
+        case .replacementCommitted(let path, _): path
+        case .aggregate(let errors): errors.firstNonNil(\.committedReplacement)
+        default: nil
+        }
     }
 
     public static func catching<Value: ~Copyable>(at path: FilePath, _ body: () throws(any Error) -> Value) throws(Self) -> Value {

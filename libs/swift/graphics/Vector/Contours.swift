@@ -4,6 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ParametersLayout
 public import Rendering
+internal import ShadingLayout
 internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,65 +19,74 @@ internal import VectorLayout
 }
 
 extension VectorContours {
-    public func traced(in field: any MTLTexture, along slopes: (any MTLTexture)? = nil, on ring: FrameRing) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
+    @concurrent public func traced(in field: any MTLTexture, along slopes: (any MTLTexture)? = nil, on ring: FrameRing) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
+        try RenderingError.checkCancellation()
         try RenderingError.require(field.device === ring.device, .sameDevice)
-        let guides = [slopes].compactMap(\.self)
-        try RenderingError.requireMatchingExtent(guides, field)
-        try RenderingError.require(field.allows(.shaderRead) && guides.allSatisfy { guide in guide.allows(.shaderRead) }, .textureUsage(.shaderRead))
-        try RenderingError.require(Double(levels.count), in: 1...Double(vector_level_limit), at: "level_count")
-        let levelCount = UInt32(levels.count)
-        let reading: [vector_contours_role: Pass.Plan.Resource?] = [.field: .texture(field), .slopes: slopes.map { slopes in .texture(slopes) }]
+        let inputs = [field, slopes].compactMap(\.self)
+        try RenderingError.requireMatchingExtent(inputs, field)
+        try RenderingError.require(inputs.allSatisfy { $0.allows(.shaderRead) }, .textureUsage(.shaderRead))
+        try RenderingError.require(inputs.allSatisfy { $0.pixelFormat.layout.sampled == .float }, .parameters)
+        let levelCount = try UInt32(rows: levels.count)
+        let reading: [vector_contours_role: Pass.Plan.Resource?] = [.field: .texture(field), .slopes: slopes.map { .texture($0) }]
+        let limit = min(Int(vector_curve_limit), ring.device.maxBufferLength / MemoryLayout<vector_curve>.stride)
+        try RenderingError.require(limit > 0, .capacity(1, limit: limit))
+        let curves = UInt32(min(limit, max(field.extent.max() - 1, levels.count)))
         var paths: [(level: Int, path: VectorPath)] = []
-        func needed(_ size: SIMD2<UInt32>) async throws(RenderingError) -> SIMD2<UInt32>? {
+        func trace(_ room: (curves: UInt32, paths: UInt32)) async throws(RenderingError) -> (curves: UInt32, paths: UInt32)? {
             try RenderingError.checkCancellation()
-            let bytes = max(Int(size.x) * MemoryLayout<vector_curve>.stride, (Int(size.x) * (smoothness > 0 ? 3 : 1) + Int(size.y)) * MemoryLayout<SIMD2<Float>>.stride)
-            try RenderingError.require(bytes <= ring.device.maxBufferLength, .capacity(bytes, limit: ring.device.maxBufferLength))
-            let plan = unsafe Pass.Plan(vector_contours_plan, reading: reading, making: [.paths, .verbs, .points, .levels, .counts], library: .bundle(VectorScene.shaders)) { arena in
-                unsafe vector_contours(
-                    frame: frame, channels: channels, levels: arena.copy(levels), level_count: levelCount, period: period, smoothness: smoothness, curve_capacity: size.x, path_capacity: size.y,
-                    least_loop: leastLoop)
+            let plan = Pass.Plan(reading: reading, making: [.paths, .verbs, .points, .levels, .counts], library: .bundle(VectorScene.shaders)) { request, storage, bytes, refusal in
+                @unsafe func apply(_ values: UnsafePointer<Float>) -> Int {
+                    var shape = unsafe vector_contours(
+                        frame: frame, channels: channels, levels: values, level_count: levelCount, period: period, smoothness: smoothness, curve_capacity: room.curves, path_capacity: room.paths,
+                        least_loop: leastLoop)
+                    return unsafe vector_contours_plan(&shape, request, storage, bytes, refusal)
+                }
+                return unsafe apply(levels)
             }
             let results = try await plan.run(label: "VectorContours", on: ring)
             try RenderingError.checkCancellation()
             let counts = try unsafe results.withRows(of: vector_contour_counts.self, for: vector_contours_role.counts, in: 0..<1) { rows in rows[0] }
-            let room = pointwiseMax(size, SIMD2(counts.curve_count, counts.path_count))
-            try RenderingError.require(room.max() <= vector_curve_limit, .capacity(Int(room.max()), limit: Int(vector_curve_limit)))
-            paths = try room == size ? lines(in: results, counts: counts) : []
-            return room == size ? nil : room
+            try RenderingError.require(counts.curve_count <= limit, .capacity(Int(counts.curve_count), limit: limit))
+            try RenderingError.require(counts.path_count <= counts.curve_count, .unavailable(.plan))
+            switch (counts.curve_count, counts.path_count) {
+            case (let required, _) where required > room.curves: return (required, room.paths)
+            case (_, let required) where required > room.paths: return (room.curves, required)
+            default:
+                paths = try lines(in: results, counts: counts)
+                return nil
+            }
         }
-        var size = SIMD2<UInt32>(1 << 16, 1 << 12)
-        while let larger = try await needed(size) { size = larger }
+        var room = (curves: curves, paths: min(levelCount, curves))
+        while let needed = try await trace(room) { room = needed }
         return paths
     }
 
     private func lines(in results: Pass.Plan.Results, counts: vector_contour_counts) throws(RenderingError) -> [(level: Int, path: VectorPath)] {
         let (paths, verbs, points) = (Int(counts.path_count), Int(counts.verb_count), Int(counts.point_count))
-        let (joined, rest) = (points - paths).quotientAndRemainder(dividingBy: smoothness > 0 ? 3 : 1)
-        let closed = verbs - paths - joined
-        try RenderingError.require(rest == 0 && (0...Int(counts.curve_count)).contains(joined) && (0...paths).contains(closed), .unavailable(.plan))
-        try RenderingError.require(paths > 0 || (points == 0 && verbs == 0), .unavailable(.plan))
-        switch paths {
-        case 0: return []
-        default: break
+        try RenderingError.require(paths > 0 || points == 0 && verbs == 0, .unavailable(.plan))
+        let kind: vector_verb = smoothness > 0 ? .cubic : .line
+        func column<Row: BitwiseCopyable, Value>(_ type: Row.Type, _ role: vector_contours_role, _ count: Int, _ read: (Span<Row>) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+            try unsafe results.withRows(of: type, for: role, in: 0..<count, read)
         }
-        let outlines: [VectorPath] = try unsafe results.withRows(of: vector_path.self, for: vector_contours_role.paths, in: 0..<paths) { rows throws(RenderingError) in
-            try RenderingError.require(rows.indices.allSatisfy { index in rows[index].sample_count == 0 }, .unavailable(.plan))
-            return try unsafe results.withRows(of: vector_verb.self, for: vector_contours_role.verbs, in: 0..<verbs) { codes throws(RenderingError) in
-                try unsafe results.withRows(of: SIMD2<Float>.self, for: vector_contours_role.points, in: 0..<points) { places throws(RenderingError) in
-                    try VectorPath.paths(rows, verbs: codes, points: places, weights: Span())
+        return try paths == 0
+            ? []
+            : column(vector_path.self, .paths, paths) { rows throws(RenderingError) in
+                try column(vector_verb.self, .verbs, verbs) { codes throws(RenderingError) in
+                    try column(SIMD2<Float>.self, .points, points) { places throws(RenderingError) in
+                        try column(UInt32.self, .levels, paths) { indices throws(RenderingError) in
+                            var joined = 0
+                            return try VectorPath.paths(rows, verbs: codes, points: places, weights: Span()) { path, index, samples throws(RenderingError) in
+                                try RenderingError.checkCancellation()
+                                let level = Int(indices[index])
+                                let segments = path.verbs.dropFirst().dropLast(path.verbs.last == .close ? 1 : 0)
+                                joined += segments.count
+                                try RenderingError.require(samples == 0 && levels.indices.contains(level) && joined <= counts.curve_count, .unavailable(.plan))
+                                try RenderingError.require(!segments.isEmpty && segments.allSatisfy { $0 == kind }, .unavailable(.plan))
+                                return (level: level, path: path)
+                            }
+                        }
+                    }
                 }
             }
-        }
-        let loops = outlines.count { path in path.verbs.last == .close }
-        try RenderingError.require(loops == closed, .unavailable(.plan))
-        let kind: vector_verb = smoothness > 0 ? .cubic : .line
-        return try unsafe results.withRows(of: UInt32.self, for: vector_contours_role.levels, in: 0..<paths) { indices throws(RenderingError) in
-            try outlines.enumerated().map { index, path throws(RenderingError) in
-                let level = Int(indices[index])
-                let codes = path.verbs.dropFirst().dropLast(path.verbs.last == .close ? 1 : 0)
-                try RenderingError.require(levels.indices.contains(level) && path.verbs.first == .move && codes.allSatisfy { verb in verb == kind }, .unavailable(.plan))
-                return (level: level, path: path)
-            }
-        }
     }
 }

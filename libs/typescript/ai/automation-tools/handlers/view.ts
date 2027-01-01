@@ -94,7 +94,7 @@ const reportElapsed = (duration: Duration.Duration) => {
 };
 
 const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>) =>
-    Effect.fnUntraced(function* ({ of = 'front', id, in: container, space, annotations = false, names = false, text = false, duration, keyFrameLimit, movie }: Tool.Parameters<(typeof AutomationTools)['tools']['view']>) {
+    Effect.fnUntraced(function* ({ of = 'front', id, in: container, space, annotations = false, names = false, text = false, duration, movie, ...recording }: Tool.Parameters<(typeof AutomationTools)['tools']['view']>) {
         const [client, { longestSide, keyFrames }, { current, currentOption, lease, watch, hostState }] = yield* Effect.all([AutomationClient, AutomationTools.Limits, Target]);
         const target = yield* Effect.cached(current);
         const windows = (selectNumbers: Parameters<typeof windowsOf>[1]) => Effect.flatMap(target, (application) => windowsOf(application, selectNumbers));
@@ -177,7 +177,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
                 const mode: Capture['mode'] =
                     duration === undefined
                         ? { _tag: 'still', annotations: labels.map(Struct.omit(['ref'])), text, ...(typeof annotations === 'object' && { annotationStyle: annotations }), ...(names !== false && { names: true }), ...(typeof names === 'object' && { labelPolicy: names }) }
-                        : { _tag: 'recording', keyFrameLimit: keyFrameLimit ?? keyFrames, duration, ...recorded };
+                        : { _tag: 'recording', keyFrameLimit: keyFrames, duration, ...recording, ...recorded };
                 const capture = client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
                 const { frames, ...outcome } = yield* shots.length === 1 ? capture : capture.pipe(Effect.orElseSucceed((failure): typeof Capture.Outcome.Type => ({ frames: [Result.fail(AutomationError.classify(failure))] })));
                 const after = Option.getOrUndefined(Option.flatMap(client.instances.latest, (rows) => rows.get(instance)))?.state;

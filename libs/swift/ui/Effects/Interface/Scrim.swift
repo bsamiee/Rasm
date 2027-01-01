@@ -1,5 +1,6 @@
 public import Color
 internal import ColorUI
+internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
@@ -61,6 +62,7 @@ internal import simd
         let held = record.held
         return EffectDraw(
             effect_scrim_legible(held, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(3 * held.spread), spread: .zero, refusal: edge.refusal ?? shown.refusal,
-            refusals: record.refusals)
+            refusals: record.refusals
+        ).with { $0.usesPyramid = held.spread > 0 }
     }
 }

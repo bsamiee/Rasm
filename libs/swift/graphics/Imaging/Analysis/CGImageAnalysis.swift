@@ -2,8 +2,9 @@ internal import Accelerate
 internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
-@unsafe @preconcurrency public import CoreImage
+public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+internal import Encoding
 internal import Foundation
 public import Rendering
 
@@ -25,8 +26,8 @@ private struct RGBByteLayout {
             let kernel: SIMD4<Float>
             let mask: UInt32
             switch alpha {
-            case .first, .premultipliedFirst, .noneSkipFirst: (kernel, mask) = (SIMD4(0, rec709.R_Yp, rec709.G_Yp, rec709.B_Yp), alpha == .noneSkipFirst ? 0x00FF_FFFF : .max)
-            case .last, .premultipliedLast, .noneSkipLast: (kernel, mask) = (SIMD4(rec709.R_Yp, rec709.G_Yp, rec709.B_Yp, 0), alpha == .noneSkipLast ? 0xFFFF_FF00 : .max)
+            case .premultipliedFirst, .noneSkipFirst: (kernel, mask) = (SIMD4(0, rec709.R_Yp, rec709.G_Yp, rec709.B_Yp), alpha == .noneSkipFirst ? 0x00FF_FFFF : .max)
+            case .premultipliedLast, .noneSkipLast: (kernel, mask) = (SIMD4(rec709.R_Yp, rec709.G_Yp, rec709.B_Yp, 0), alpha == .noneSkipLast ? 0xFFFF_FF00 : .max)
             default: return nil
             }
             switch info.byteOrder {
@@ -45,37 +46,39 @@ extension CGImage {
     private func withPixelBytes<Value>(_ body: (RawSpan) -> Value?) -> Value? {
         let rowBytes = Int128(width) * Int128(MemoryLayout<UInt32>.stride)
         switch Int(exactly: Int128(height - 1) * Int128(bytesPerRow) + rowBytes) {
-        case let required? where bytesPerRow >= rowBytes && utType == nil: return (dataProvider?.data as Data?).flatMap { pixels in pixels.count >= required ? body(pixels.bytes) : nil }
+        case let required? where bytesPerRow >= rowBytes && utType == nil:
+            return (dataProvider?.data as Data?).flatMap { pixels in pixels.count >= required && Int128(pixels.count) <= Int128(height) * Int128(bytesPerRow) ? body(pixels.bytes) : nil }
         default: return nil
         }
     }
 
     // --- [SCALING]
 
-    public func scaled(longestSide: Int, using context: CIContext? = nil) async throws(RenderingError) -> CGImage {
+    public func scaled(longestSide: Int, in topLeftRegion: CGRect? = nil, using context: CIContext? = nil, within memory: PixelBudget = .memory) async throws(RenderingError) -> CGImage {
+        try RenderingError.checkCancellation()
         try RenderingError.require(min(width, height, longestSide) > 0, .parameters)
-        let space = colorSpace.flatMap { space in space.model == .rgb || space.model == .monochrome ? space : nil }
-        return try await longestSide < max(width, height) ? RasterRevision(self).preview(longestSide: longestSide, colorSpace: space, context: context).stating(contentHeadroom) : self
-    }
-
-    private func stating(_ headroom: Float) -> CGImage {
-        switch (colorSpace, dataProvider) {
-        case (let space?, let provider?) where headroom > 1:
-            unsafe CGImage(
-                headroom: headroom, width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel, bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo,
-                provider: provider, decode: nil, shouldInterpolate: shouldInterpolate, intent: renderingIntent) ?? self
-        default: self
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let region = topLeftRegion.map { $0.hasFinitePixels ? bounds.intersection($0).integral : .null } ?? bounds
+        try RenderingError.require(region.hasFinitePixels, .region)
+        switch max(region.width, region.height) {
+        case ...CGFloat(longestSide): return try region == bounds ? self : RenderingError.require(cropping(to: region), or: .renderFailed(nil))
+        default:
+            let space = colorSpace?.base
+            let output = space?.model == .rgb || space?.model == .monochrome ? space : nil
+            let image = try await RasterRevision(self).preview(longestSide: longestSide, in: region, colorSpace: output, context: context, within: memory)
+            return try contentHeadroom > 1 ? RenderingError.require(CGImageCreateCopyWithContentHeadroom(contentHeadroom, image), or: .renderFailed(nil)) : image
         }
     }
 
     // --- [COMPARISON]
 
-    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) async throws(RenderingError) -> Bool {
+    @concurrent public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) async throws(RenderingError) -> Bool {
+        try RenderingError.checkCancellation()
         switch (first.width, first.height, second.width, second.height, self === second) {
         case (width, height, width, height, false) where width > 0 && height > 0:
             switch drewInProvider(after: first, second) {
             case let result?: return result
-            case nil: return try await drewWithCoreImage(after: first, second, context: context ?? ImageResources.bitmapContext())
+            case nil: return try await drewWithCoreImage(after: first, second, context: context ?? ImageResources.bitmapContext(for: .rgba32Float))
             }
         case (width, height, width, height, _): return false
         default: return true
@@ -126,9 +129,11 @@ extension CGImage {
 
     private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) async throws(RenderingError) -> Bool {
         let (before, reference, current) = (CIImage(cgImage: first), CIImage(cgImage: second), CIImage(cgImage: self))
-        let stripHeight = 32
+        let strip = try PixelBudget.memory.strip(width: width, height: height, layout: .rgba32Float, base: nil, maximum: nil)
+        let stripHeight = strip.bytes / strip.row
         return try await RenderingError.bridging(as: RenderingError.renderFailed) {
             try await stride(from: 0, to: height, by: stripHeight).async.contains { y in
+                try RenderingError.checkCancellation()
                 let bounds = CGRect(x: 0, y: y, width: width, height: min(stripHeight, height - y))
                 let (kept, shown) = try await (context.floatPixels(of: reference, in: bounds), context.floatPixels(of: current, in: bounds))
                 return try await kept == shown ? false : zip(context.floatPixels(of: before, in: bounds), zip(kept, shown)).contains { old, pair in old == pair.0 && pair.0 != pair.1 }
@@ -138,42 +143,46 @@ extension CGImage {
 
     // --- [CONTRAST]
 
-    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) async throws(RenderingError) -> [Float] {
+    @concurrent public func contrasts(in regions: [CGRect], using context: CIContext? = nil) async throws(RenderingError) -> [Float] {
+        try RenderingError.checkCancellation()
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let clipped = regions.map { bounds.intersection($0).integral }
-        switch clipped.first(where: \.hasFinitePixels) {
-        case nil: return Array(repeating: 0, count: regions.count)
-        case _?:
-            switch RGBByteLayout(image: self).flatMap({ layout in withPixelBytes { pixels in contrasts(in: clipped, pixels: pixels, weights: layout.weights) } }) {
-            case let contrasts?: return contrasts
-            case nil: return try await contrastsWithCoreImage(in: clipped, context: context ?? ImageResources.bitmapContext())
-            }
+        let clipped = regions.map { region in region.hasFinitePixels || region.isInfinite ? bounds.intersection(region).integral : .null }
+        let area = clipped.lazy.filter(\.hasFinitePixels).reduce((sum: CGFloat.zero, bounds: CGRect.null)) { coverage, region in
+            (coverage.sum + region.width * region.height, coverage.bounds.union(region))
+        }
+        let layout = area.bounds == bounds && area.sum >= bounds.width * bounds.height ? RGBByteLayout(image: self) : nil
+        let result = layout.flatMap { layout in withPixelBytes { pixels in contrasts(in: clipped, pixels: pixels, weights: layout.weights) } }
+        return switch (area.sum, result) {
+        case (0, _): Array(repeating: 0, count: regions.count)
+        case (_, let result?): result
+        case (_, nil): try await contrastsWithCoreImage(in: clipped, context: context ?? ImageResources.bitmapContext(for: .rgba32Float))
         }
     }
 
     private func contrasts(in regions: [CGRect], pixels: RawSpan, weights: SIMD4<Float>) -> [Float] {
-        let kernel = weights.indices.map { lane in weights[lane] }
+        let kernel = Span<Float>(viewing: Span(ofOne: weights).bytes)
         let widest = Int(regions.lazy.filter(\.hasFinitePixels).map(\.width).max() ?? 0)
-        return pixels.withUnsafeBytes { source in
-            let bytes = unsafe source.bindMemory(to: UInt8.self)
-            return withUnsafeTemporaryAllocation(of: Float.self, capacity: widest * (kernel.count + 1)) { scratch in
-                regions.map { region in
-                    switch region {
-                    case let region where region.hasFinitePixels:
-                        let columns = Int(region.width)
-                        let count = columns * kernel.count
-                        var rgba = unsafe UnsafeMutableBufferPointer(rebasing: scratch.prefix(count))
-                        var luma = unsafe UnsafeMutableBufferPointer(rebasing: scratch.suffix(columns))
-                        let firstByte = Int(region.minX) * kernel.count
-                        let rows = (height - Int(region.maxY))..<(height - Int(region.minY))
-                        let extrema = rows.reduce((low: Float.infinity, high: -Float.infinity)) { extrema, row in
-                            let start = row * bytesPerRow + firstByte
-                            unsafe vDSP.convertElements(of: bytes[start..<(start + count)], to: &rgba)
-                            unsafe vDSP.downsample(rgba, decimationFactor: kernel.count, filter: kernel, result: &luma)
-                            return unsafe (min(extrema.low, vDSP.minimum(luma)), max(extrema.high, vDSP.maximum(luma)))
+        return Span<UInt8>(viewing: pixels).withUnsafeBufferPointer { bytes in
+            kernel.withUnsafeBufferPointer { filter in
+                withUnsafeTemporaryAllocation(of: Float.self, capacity: widest * (kernel.count + 1)) { scratch in
+                    regions.map { region in
+                        switch region {
+                        case let region where region.hasFinitePixels:
+                            let columns = Int(region.width)
+                            let count = columns * kernel.count
+                            var rgba = unsafe UnsafeMutableBufferPointer(rebasing: scratch.prefix(count))
+                            var luma = unsafe UnsafeMutableBufferPointer(rebasing: scratch.suffix(columns))
+                            let firstByte = Int(region.minX) * kernel.count
+                            let rows = (height - Int(region.maxY))..<(height - Int(region.minY))
+                            let extrema = rows.reduce((low: Float.infinity, high: -Float.infinity)) { extrema, row in
+                                let start = row * bytesPerRow + firstByte
+                                unsafe vDSP.convertElements(of: bytes[start..<(start + count)], to: &rgba)
+                                unsafe vDSP.downsample(rgba, decimationFactor: kernel.count, filter: filter, result: &luma)
+                                return unsafe (min(extrema.low, vDSP.minimum(luma)), max(extrema.high, vDSP.maximum(luma)))
+                            }
+                            return extrema.high - extrema.low
+                        default: return 0
                         }
-                        return extrema.high - extrema.low
-                    default: return 0
                     }
                 }
             }
@@ -186,15 +195,18 @@ extension CGImage {
         let options: [CIImageOption: Any] = colorSpace?.model == .rgb ? [.colorSpace: NSNull()] : [:]
         matrix.inputImage = CIImage(cgImage: self, options: options)
         matrix.rVector = weights
-        let luminance = matrix.outputImage
+        let luminance = try RenderingError.require(matrix.outputImage, or: .renderFailed(nil))
         return try await regions.concurrentMap { region throws(RenderingError) in
-            let range = CIFilter.areaMinMaxRed()
-            range.inputImage = luminance
-            range.extent = region
-            switch (region.hasFinitePixels, range.outputImage) {
-            case (true, let output?): return try await context.floatPixels(of: output, in: output.extent).first.map { pixel in pixel.y - pixel.x } ?? 0
-            case (true, nil): throw .renderFailed(nil)
-            case (false, _): return 0
+            switch region {
+            case _ where region.hasFinitePixels:
+                let range = CIFilter.areaMinMaxRed()
+                range.inputImage = luminance
+                range.extent = region
+                let output = try RenderingError.require(range.outputImage, or: .renderFailed(nil))
+                let samples = try await context.floatPixels(of: output, in: output.extent)
+                let pixel = try RenderingError.require(samples.first, or: .renderFailed(nil))
+                return pixel.y - pixel.x
+            default: return 0
             }
         }
     }

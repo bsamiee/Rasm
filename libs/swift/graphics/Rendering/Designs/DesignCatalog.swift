@@ -1,3 +1,4 @@
+internal import Algorithms
 package import Foundation
 internal import OrderedCollections
 internal import ShadingLayout
@@ -11,8 +12,10 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
     ])
 
     private var types: OrderedDictionary<String, Any.Type>
-    private var files: [URL: Result<any Sendable, RenderingError>]
+    private var files: [URL: Result<any Sendable, RenderingError>] = [:]
+}
 
+extension DesignCatalog {
     public init(dictionaryLiteral types: (String, Any.Type)...) { self.init(types) }
 
     public init(_ types: [Any.Type], under scope: Any.Type? = nil) {
@@ -20,28 +23,21 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
         self.init(types.map { type in (prefix + Self.name(of: type), type) })
     }
 
-    package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([], files: files) }
+    package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init(types: [:], files: files) }
+    private init(_ types: [(String, Any.Type)]) { self.types = OrderedDictionary(types) { first, _ in first } }
 
-    private init(_ types: [(String, Any.Type)], files: [URL: Result<any Sendable, RenderingError>] = [:]) {
-        self.types = OrderedDictionary(types) { first, _ in first }
-        self.files = files
-    }
-
-    public static func + (left: Self, right: Self) -> Self {
-        var joined = left
-        joined += right
-        return joined
+    public static func + (left: consuming Self, right: Self) -> Self {
+        left += right
+        return left
     }
 
     public static func += (left: inout Self, right: Self) {
         left.types.merge(right.types) { first, _ in first }
         left.files.merge(right.files) { first, _ in first }
     }
-}
 
-extension DesignCatalog {
     public var names: [String] { Array(types.keys) }
-    var registrations: Self { Self(Array(types.elements)) }
+    var registrations: Self { Self(types: types) }
 
     public subscript(name: String) -> Any.Type? { types[name] }
 
@@ -51,8 +47,7 @@ extension DesignCatalog {
         switch types.elements.first(where: { $0.value == type }) {
         case let pair?: return pair.key
         case nil:
-            let stem = Self.name(of: type)
-            let name = DesignParts.unused(stem, among: Set(types.keys))
+            let name = DesignParts.unused(Self.name(of: type), among: types.keys)
             types[name] = type
             return name
         }
@@ -60,6 +55,6 @@ extension DesignCatalog {
 
     private static func name(of type: Any.Type) -> String {
         let words = String(describing: type).prefix { letter in letter != "<" }
-        return words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
+        return words.chunked { prior, next in !next.isUppercase || prior.lowercased().last?.isLowercase != true }.map { $0.lowercased() }.joined(separator: "_")
     }
 }

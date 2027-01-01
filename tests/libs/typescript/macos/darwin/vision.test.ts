@@ -45,10 +45,11 @@ const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], list
 
 const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
-const mockVision = Effect.fnUntraced(function* (reply: unknown, { status = darwin_vision_status_ready, writers, output }: { readonly status?: number; readonly writers?: DisposableStack; readonly output?: 'null' | 'json' | 'malformed' | 'unreadable' } = {}) {
+const mockVision = Effect.fnUntraced(function* (reply: unknown, { status = darwin_vision_status_ready, writers }: { readonly status?: number; readonly writers?: DisposableStack } = {}) {
     const [{ ffi, functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
-    const job = yield* Effect.fromResult(createValue(output === 'malformed' ? '{"lines":' : yield* encodeReply(reply), stack));
+    const bytes = Buffer.isBuffer(reply) ? reply : Buffer.from(yield* encodeReply(reply));
+    const job = yield* Effect.fromResult(createValue(bytes, stack));
     const complete = writers === undefined ? closeSync : (writer: number) => writers.adopt(writer, closeSync);
     const start: CallbackFunctionFromSignature<typeof sdk.functions.darwin_vision_text_start> = (_image, _input, _length, completion) => {
         assertInstanceOf(completion, Int32Array);
@@ -62,10 +63,10 @@ const mockVision = Effect.fnUntraced(function* (reply: unknown, { status = darwi
     const text = vi.spyOn(functions, 'darwin_vision_text_start').mockImplementation(start);
     const document = vi.spyOn(functions, 'darwin_vision_document_start').mockImplementation(start);
     const closed = vi.spyOn(functions, 'darwin_vision_request_close').mockReturnValue(undefined);
-    const copied = vi.spyOn(functions, 'darwin_vision_request_copy_result').mockImplementation((request, result) => {
+    const copied = vi.spyOn(functions, 'darwin_vision_request_copy_data').mockImplementation((request, result) => {
         assert.strictEqual(request, job);
         assertInstanceOf(result, BigUint64Array);
-        result.set([output === 'null' ? 0n : functions.CFRetain(job)]);
+        result.set([reply === null ? 0n : functions.CFRetain(job)]);
         return status;
     });
     return { vision: yield* Vision.make, text, document, copied, closed, job };
@@ -191,31 +192,25 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect.each([
-        { status: darwin_vision_status_ready, output: 'null' },
-        { status: darwin_vision_status_pending, output: 'null' },
-        { status: darwin_vision_status_failed, output: 'null' },
-        { status: darwin_vision_status_pending, output: 'json' },
-        { status: darwin_vision_status_failed, output: 'json' },
-        { status: darwin_vision_status_ready, output: 'malformed' },
-        { status: darwin_vision_status_ready, output: 'unreadable' },
+        { status: darwin_vision_status_ready, name: 'a null reference', reply: null },
+        { status: darwin_vision_status_pending, name: 'a null reference', reply: null },
+        { status: darwin_vision_status_failed, name: 'a null reference', reply: null },
+        { status: darwin_vision_status_pending, name: 'a spurious reply', reply: [] },
+        { status: darwin_vision_status_failed, name: 'a spurious reply', reply: [] },
+        { status: darwin_vision_status_ready, name: 'incomplete JSON', reply: Buffer.from('[') },
+        { status: darwin_vision_status_ready, name: 'invalid UTF-8 in a line', reply: Buffer.from('[{"text":"\u00FF","words":[],"languages":[]}]', 'latin1') },
     ] as const)(
-        'rejects $output for status $status after EOF and balances the transferred retain',
-        Effect.fnUntraced(function* ({ status, output }) {
+        'rejects $name for status $status after EOF and balances the transferred retain',
+        Effect.fnUntraced(function* ({ status, reply }) {
             const { functions } = yield* Ffi;
-            const { vision, job, copied, closed } = yield* mockVision([], { status, output });
+            const { vision, job, copied, closed } = yield* mockVision(reply, { status });
             const retained = vi.spyOn(functions, 'CFRetain');
             const released = vi.spyOn(functions, 'CFRelease');
-            const decode = vi.spyOn(functions, 'CFStringCreateExternalRepresentation');
-            const conversion = output === 'unreadable' ? decode.mockReturnValueOnce(0n) : decode;
             const failed = yield* Effect.flip(vision.recognizeText(IMAGE, textRequest));
             assert.strictEqual(failed.reason._tag, 'InvalidData');
             assert.strictEqual(copied.mock.calls.length, 1);
             assert.deepStrictEqual(closed.mock.calls, [[job]]);
-            const transfers: [bigint][] = output === 'null' ? [] : [[job]];
-            assert.deepStrictEqual(
-                conversion.mock.calls.filter(([, text]) => text === job).map(([, text]) => [text]),
-                transfers,
-            );
+            const transfers: [bigint][] = reply === null ? [] : [[job]];
             assert.deepStrictEqual(
                 retained.mock.calls.filter(([ref]) => ref === job),
                 transfers,

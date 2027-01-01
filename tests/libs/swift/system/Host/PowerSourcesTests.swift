@@ -40,7 +40,7 @@ private func read(
     _ descriptions: [String: Any]..., accessories: PowerSources.AccessoryReadings = .read(sources: [], issues: []), providing provider: String = kIOPMACPowerKey,
     seconds: TimeInterval = kIOPSTimeRemainingUnlimited
 ) throws(HostError) -> PowerSources {
-    try PowerSources(descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
+    try PowerSources(descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapter: nil)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

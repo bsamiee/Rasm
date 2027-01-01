@@ -51,12 +51,10 @@ internal import ShadingLayout
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, reading: [effect_trails_role: Pass.Plan.Resource] = [:], from starts: LoweredRecord? = nil) -> Pass.Plan {
             let walk = effect_trails_step(trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(count))
-            return Pass.Plan(size: size, reading: reading, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
-                let sites = starts.map { starts in unsafe starts.bytes.withUnsafeBytes { data in unsafe data.loadUnaligned(as: shading_scatter_settings.self) } } ?? shading_scatter_settings()
-                return unsafe (starts?.chain ?? Data()).withUnsafeBytes { chain in
-                    var scene = unsafe effect_trails_scene(step: walk, span: extent, starts: sites, fields: chain.isEmpty ? nil : chain.baseAddress)
-                    return unsafe effect_trails_plan(&scene, request, storage, bytes, refusal)
-                }
+            let sites = starts.map { starts in unsafe starts.bytes.bytes.unsafeLoadUnaligned(as: shading_scatter_settings.self) } ?? shading_scatter_settings()
+            let fields = starts?.chain
+            return unsafe Pass.Plan(effect_trails_plan, size: size, reading: reading, stream: stream, step: step.index, library: EffectLibrary.planLibrary) { arena in
+                unsafe effect_trails_scene(step: walk, span: extent, starts: sites, fields: arena.fields(fields))
             }
         }
         let grown = try textures.session.solver(Self.self, as: id, of: .init(ComputeEffectSession.RecordKey(trails), span, count, food, starts, cells, clock, seed), in: &graph).evolve(

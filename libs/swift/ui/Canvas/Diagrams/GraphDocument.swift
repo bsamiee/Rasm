@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import Foundation
 internal import Interface
+internal import Observation
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,12 +13,9 @@ internal import SwiftUI
 
     func attached(to model: Binding<GraphModel<NodeID, PortID, EdgeID, PortKind>>, _ viewport: Binding<CanvasViewport>, limits: CanvasLimits, undoManager next: UndoManager?) -> Self {
         inputs = (model, viewport, limits)
-        switch undoManager {
-        case let previous where previous !== next:
-            previous?.removeAllActions(withTarget: self)
-            endNudge()
-        default: ()
-        }
+        let changed = undoManager !== next
+        (changed ? undoManager : nil)?.removeAllActions(withTarget: self)
+        nudged = changed ? nil : nudged
         undoManager = next
         return self
     }
@@ -45,17 +43,21 @@ internal import SwiftUI
     // --- [EDITING]
 
     @discardableResult func commit(_ next: GraphModel<NodeID, PortID, EdgeID, PortKind>, as name: LocalizedStringResource) -> Bool {
-        let previous = replace(with: next)
-        switch previous {
-        case let previous?:
+        endNudge()
+        switch (replace(with: next), inputs?.model.wrappedValue.selectionAndFocus) {
+        case (let previous?, let accepted?):
             undoManager?.registerUndo(withTarget: self) { document in
-                let undone = document.inputs?.model.wrappedValue
-                document.reveal(document.commit(previous, as: name) ? previous.nodes.filter { undone?.node(for: $0.id) != $0 }.map(\.frame) : [])
+                let current = document.inputs?.model.wrappedValue
+                let selection = current?.selectionAndFocus ?? accepted
+                var restored = previous
+                restored.selectionAndFocus = selection == accepted ? previous.selectionAndFocus : selection
+                let changed = document.commit(restored, as: name)
+                document.reveal(changed ? restored.nodes.compactMap { node in current?.node(for: node.id) == node ? nil : node.frame } : [])
             }
             undoManager?.setActionName(name)
-        case nil: ()
+            return true
+        default: return false
         }
-        return previous != nil
     }
 
     func nudge(by offset: CGVector, holding key: KeyEquivalent, phase: KeyPress.Phases) -> Bool {
@@ -82,27 +84,62 @@ internal import SwiftUI
     }
 }
 
-@MainActor final class GraphArrangement<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable> {
-    private var routed: (revision: GraphRevision, style: GraphStyle.Edge, requests: GraphRouteRequests<EdgeID>, bounds: CGRect?)?
-    private var mapped: (revision: GraphRevision, highlighted: Set<NodeID>, layers: (plain: [CGRect], highlighted: [CGRect]))?
+@MainActor @Observable final class GraphArrangement<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable> {
+    @ObservationIgnored private var routed: (revision: GraphRevision, layout: GraphRevision, style: GraphStyle.Edge, origins: [NodeID: CGPoint], requests: GraphRouteRequests<EdgeID>, bounds: CGRect?)?
+    @ObservationIgnored private var mapped: (layout: GraphRevision, selection: Set<NodeID>, pinned: Set<NodeID>, layers: (plain: [CGRect], highlighted: [CGRect]))?
+    private var settled = GraphRouteCache<EdgeID>()
+    private var moved: GraphRouteCache<EdgeID>?
 
-    func routes(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>, edgeStyle: GraphStyle.Edge) -> (requests: GraphRouteRequests<EdgeID>, bounds: CGRect?) {
-        let held = routed.flatMap { $0.revision === model.revision && $0.style == edgeStyle ? $0 : nil }
-        let current = held ?? (model.revision, edgeStyle, model.routeRequests(edgeStyle: edgeStyle), model.contentBounds)
-        routed = current
-        return (current.requests, current.bounds)
+    func outcome(for id: EdgeID, request: GraphRouteRequest) -> Result<GraphEdgeRoute, GraphRouteFailure>? { moved?.outcome(for: id, request: request) ?? settled.outcome(for: id, request: request) }
+
+    func update(from previous: GraphRouteRequests<EdgeID>, to current: GraphRouteRequests<EdgeID>) {
+        switch current.atRest {
+        case previous.atRest: ()
+        case let requests:
+            settled.add(moved ?? .init(), for: requests)
+            settled.prune(keeping: requests.pending.keys)
+        }
+        moved = current.moved.isEmpty ? nil : moved ?? .init()
+        moved?.prune(keeping: current.moved.keys)
+    }
+
+    func settle(_ requests: GraphRouteRequests<EdgeID>) async { receive(await settled.resolving(requests, previous: moved)) }
+
+    func follow(_ requests: GraphRouteRequests<EdgeID>) async { receive(requests.moved.isEmpty ? nil : await (moved ?? .init()).resolving(requests, previous: settled)) }
+
+    private func receive(_ found: GraphRouteCache<EdgeID>?) {
+        switch (routed?.requests, found) {
+        case (let current?, let found?) where found.count > 0:
+            settled.add(found, for: current.atRest)
+            moved?.add(found, for: current)
+        default: ()
+        }
+    }
+
+    func routes(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>, edgeStyle: GraphStyle.Edge, moving origins: [NodeID: CGPoint] = [:]) -> (requests: GraphRouteRequests<EdgeID>, bounds: CGRect?)
+    {
+        let held = routed.flatMap { $0.style == edgeStyle ? $0 : nil }
+        switch held {
+        case let held? where held.revision === model.revision && held.origins == origins: return (held.requests, held.bounds)
+        default:
+            let settled = model.routeRequests(edgeStyle: edgeStyle, since: held.map { ($0.revision, $0.requests) })
+            let requests = origins.isEmpty ? settled : model.routeRequests(settled, moving: origins, edgeStyle: edgeStyle)
+            let bounds = routed?.layout === model.layout ? routed?.bounds : model.contentBounds
+            routed = (model.revision, model.layout, edgeStyle, origins, requests, bounds)
+            return (requests, bounds)
+        }
     }
 
     func map(of model: GraphModel<NodeID, PortID, EdgeID, PortKind>) -> (plain: [CGRect], highlighted: [CGRect]) {
-        let highlighted = model.pinnedNodes.union(model.selection)
         switch mapped {
-        case let held? where held.revision === model.revision && held.highlighted == highlighted: return held.layers
+        case let held? where held.layout === model.layout && held.selection == model.selection && held.pinned == model.pinnedNodes: return held.layers
         case .some, nil:
+            let highlighted = model.pinnedNodes.union(model.selection)
             let nodes =
                 model.focusableNodes.compactMap { id in model.node(for: id).map { (frame: $0.frame, highlighted: highlighted.contains(id)) } }
                 + model.groups.filter(\.isCollapsed).compactMap { group in model.groupBounds(for: group).map { (frame: $0, highlighted: !group.memberNodeIDs.isDisjoint(with: highlighted)) } }
             let layers = GraphOverview.layers(of: nodes)
-            mapped = (model.revision, highlighted, layers)
+            mapped = (model.layout, model.selection, model.pinnedNodes, layers)
             return layers
         }
     }

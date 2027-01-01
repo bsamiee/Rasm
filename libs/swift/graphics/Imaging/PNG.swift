@@ -1,9 +1,13 @@
 internal import Compression
+internal import Concurrency
+internal import Dispatch
 internal import Encoding
+internal import Files
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
 public import Rendering
+internal import System
 internal import zlib
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,52 +44,35 @@ internal import zlib
 }
 
 public actor PNGWriter {
+    private let queue = DispatchSerialQueue(label: String(reflecting: PNGWriter.self))
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
+
     private let picture: PNG
     private var stream: PNGStream?
-    private var above: [UInt8]
-    private var filtered: [UInt8] = []
-    private var check = adler32(0, nil, 0)
     private var lines = 0
 
     public init(_ picture: PNG, to url: URL) throws(RenderingError) {
-        stream = try PNGStream(picture.opening, to: url)
-        (self.picture, above) = (picture, Array(repeating: 0, count: picture.width * picture.step))
+        try RenderingError.checkCancellation()
+        let header = try picture.opening
+        stream = try [url].withSecurityScope { () throws(RenderingError) in try PNGStream(header, to: url, rowBytes: picture.width * picture.step) }
+        self.picture = picture
     }
 
     public func append(_ samples: [UInt16]) throws(RenderingError) {
-        let (across, length, step) = (picture.width * picture.channels, picture.width * picture.step, picture.step)
+        let across = picture.width * picture.channels
         let rows = samples.count / across
         try RenderingError.require(rows > 0 && samples.count == rows * across && rows <= picture.height - lines, .parameters)
-        let (isDeep, held) = (picture.isDeep, above)
-        func code(_ place: Int) -> Int {
-            let at = place - length
-            func sample() -> UInt16 { isDeep ? samples[at / 2].bigEndian >> (8 * (at % 2)) : samples[at] }
-            return Int(at < 0 ? held[place] : UInt8(truncatingIfNeeded: sample()))
-        }
-        filtered.removeAll(keepingCapacity: true)
-        filtered.reserveCapacity(rows * (length + 1))
-        (1...rows).forEach { row in
-            filtered.append(4)
-            (0..<length).forEach { column in
-                let place = row * length + column
-                let (left, corner) = column < step ? (0, 0) : (code(place - step), code(place - length - step))
-                filtered.append(UInt8(truncatingIfNeeded: code(place) - Self.nearest(left, code(place - length), corner)))
-            }
-        }
         let writing = try RenderingError.require(stream.take(), or: .unwritten(nil))
-        try writing.write(filtered)
-        (0..<length).forEach { column in above[column] = UInt8(code(rows * length + column)) }
-        (lines, check) = (lines + rows, unsafe adler32_z(check, filtered, filtered.count))
+        try stride(from: 0, to: samples.count, by: across).forEach { start throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            try writing.write(samples.span.extracting(start..<(start + across)), in: picture)
+        }
+        try RenderingError.checkCancellation()
+        lines += rows
         switch lines {
-        case picture.height: try writing.finish(with: check)
+        case picture.height: try writing.finish()
         default: stream = writing
         }
-    }
-
-    private static func nearest(_ left: Int, _ above: Int, _ corner: Int) -> Int {
-        let guess = left + above - corner
-        let (across, down, slanted) = (abs(guess - left), abs(guess - above), abs(guess - corner))
-        return across <= down && across <= slanted ? left : down <= slanted ? above : corner
     }
 }
 
@@ -94,34 +81,57 @@ private final class PNGStream {
     let staging: StagingFolder
     let file: FileHandle
     let packing: OutputFilter
+    private var above: [UInt8]
+    private var filtered: [UInt8]
+    private var check = adler32(0, nil, 0)
 
-    init(_ opening: Data, to url: URL) throws(RenderingError) {
+    init(_ opening: Data, to url: URL, rowBytes: Int) throws(RenderingError) {
         let staging = try StagingFolder(beside: url.deletingLastPathComponent())
         (self.url, self.staging) = (url, staging)
-        (file, packing) = try RenderingError.bridging(as: RenderingError.unwritten) {
-            let staged = staging.url.appending(component: url.lastPathComponent)
-            try opening.write(to: staged)
-            let file = try FileHandle(forWritingTo: staged)
-            _ = try file.seekToEnd()
-            let packing = try OutputFilter(.compress, using: .zlib) { packed in
-                let chunk = try packed.map { packed throws(RenderingError) in try Data.chunk("IDAT", packed) }
-                try file.write(contentsOf: chunk ?? Data())
+        let owner = try OwnedFileDescriptor(writing: opening, to: staging.url.appending(component: url.lastPathComponent))
+        let file = FileHandle(fileDescriptor: owner.relinquish().rawValue, closeOnDealloc: true)
+        self.file = file
+        packing = try RenderingError.bridging(as: RenderingError.unwritten) {
+            try OutputFilter(.compress, using: .zlib) { packed in
+                try RenderingError.checkCancellation()
+                switch packed {
+                case let bytes?: try file.write(contentsOf: Data.chunk("IDAT", bytes))
+                case nil: return
+                }
             }
-            return (file, packing)
         }
+        above = Array(repeating: 0, count: rowBytes)
+        filtered = Array(repeating: 0, count: rowBytes + 1)
+        filtered[0] = 4
     }
 
-    deinit { try? file.close() }
+    func write(_ row: Span<UInt16>, in picture: PNG) throws(RenderingError) {
+        let step = picture.step
+        above.indices.reversed().forEach { column in
+            let (index, shift) = picture.isDeep ? (column / 2, column.isMultiple(of: 2) ? UInt8.bitWidth : 0) : (column, 0)
+            let current = UInt8(truncatingIfNeeded: row[index] >> shift)
+            let (left, corner) = column < step ? (0, 0) : (Int(UInt8(truncatingIfNeeded: row[index - picture.channels] >> shift)), Int(above[column - step]))
+            filtered[column + 1] = current &- UInt8(Self.nearest(left, Int(above[column]), corner))
+            above[column] = current
+        }
+        check = unsafe adler32_z(check, filtered, filtered.count)
+        try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(filtered) }
+    }
 
-    func write(_ rows: [UInt8]) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try packing.write(rows) } }
+    private static func nearest(_ left: Int, _ above: Int, _ corner: Int) -> Int {
+        let guess = left + above - corner
+        let (across, down, slanted) = (abs(guess - left), abs(guess - above), abs(guess - corner))
+        return across <= down && across <= slanted ? left : down <= slanted ? above : corner
+    }
 
-    func finish(with check: uLong) throws(RenderingError) {
+    func finish() throws(RenderingError) {
         try RenderingError.bridging(as: RenderingError.unwritten) {
             try packing.finalize()
             try file.write(contentsOf: Data.chunk("IDAT", UInt32(truncatingIfNeeded: check).stored) + Data.chunk("IEND", Data()))
             try file.close()
         }
-        try publish(staging.url.appending(component: url.lastPathComponent), at: url)
+        defer { extendLifetime(staging) }
+        try [url].withSecurityScope { () throws(RenderingError) in try publish(staging.url.appending(component: url.lastPathComponent), at: url) }
     }
 }
 

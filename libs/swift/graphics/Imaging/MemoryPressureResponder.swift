@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Foundation
 public import Host
 internal import Synchronization
 
@@ -17,17 +16,12 @@ extension MemoryPressureResponder {
     public func observeSystemPressure() { observePressure(MemoryPressure.levels(from: .warning)) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.follow { [weak self, weak pressure] id in
-            Task {
-                await levels.prefix { _ in pressure?.admits(id) == true }.forEach { level in _ = await self?.applyMemoryPressure(level) }
-                pressure?.finish(id)
-            }
-        }
+        pressure.follow(levels) { [weak self] level in _ = await self?.applyMemoryPressure(level) }
     }
 }
 
 public final class PressureSubscription: Sendable {
-    private let following = Mutex<(id: UUID, task: Task<Void, Never>)?>(nil)
+    private let following = Mutex<(start: Deferred<Void, Never>, task: Task<Void, Never>)?>(nil)
 
     public init() {}
 
@@ -35,16 +29,18 @@ public final class PressureSubscription: Sendable {
 
     public func stop() { following.withLock { held in held.take() }?.task.cancel() }
 
-    fileprivate func follow(_ start: (UUID) -> Task<Void, Never>) -> Task<Void, Never> {
-        let id = UUID()
-        let (next, previous) = following.withLock { held in
-            let task = start(id)
-            return (task, exchange(&held, with: (id, task))?.task)
+    fileprivate func follow<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S, receive: @escaping @Sendable (MemoryPressure) async -> Void) -> Task<Void, Never> {
+        let start = Deferred<Void, Never>()
+        let next = Task { [weak self] in
+            defer { self?.following.withLock { held in held = held?.start === start ? nil : held } }
+            switch await start.outcome() {
+            case nil: return
+            case .success?: await levels.prefix { _ in !Task.isCancelled && self?.following.withLock { held in held?.start === start } == true }.forEach(receive)
+            }
         }
-        previous?.cancel()
+        let previous = following.withLock { held in exchange(&held, with: (start, next)) }
+        start.resolve()
+        previous?.task.cancel()
         return next
     }
-
-    fileprivate func admits(_ id: UUID) -> Bool { following.withLock { held in held?.id == id && !Task.isCancelled } }
-    fileprivate func finish(_ id: UUID) { following.withLock { held in held = held?.id == id ? nil : held } }
 }

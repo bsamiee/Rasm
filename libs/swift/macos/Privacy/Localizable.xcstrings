@@ -11,6 +11,9 @@
     "Automation": {
       "comment": "Capability name for sending Apple events to another application."
     },
+    "Bluetooth": {
+      "comment": "Capability name for an app’s Bluetooth access in Privacy & Security."
+    },
     "Camera": {
       "comment": "Capability name for camera access."
     },

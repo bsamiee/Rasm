@@ -8,5 +8,5 @@ public struct RemoteMethod<Params: Sendable, Output: Sendable>: Hashable, Sendab
     public init(_ name: String) { key = UTF8Key(name) }
     public init(stringLiteral name: String) { self.init(name) }
 
-    public var name: String { key.text }
+    public var name: String { borrow { key.text } }
 }

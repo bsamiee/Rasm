@@ -116,6 +116,7 @@ disabled_rules:
     - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
     # Report correct code
     - accessibility_trait_for_button # Reads no conditional trait, `accessibilityRepresentation`, or control inside the tapped view
+    - block_based_kvo # Dynamic preference keys have no Swift key path. The registration rule reads the key path at the call.
     - capture_variable # Views and locks copy a property into a closure on purpose, and `weak` needs the list
     - convenience_type # Macro-attributed types such as `@MemberwiseInit` expand to instances, `no-convenience-type` reads attributes
     - direct_return # Typed bindings a `switch` expression needs to infer its cases
@@ -167,8 +168,8 @@ discouraged_direct_init:
         - PersonNameComponentsFormatter
         - RelativeDateTimeFormatter
 legacy_objc_type:
-    # `NSDictionary` compares a property list, which `[String: Any]` cannot, and `NSArray` is what a C callback hands over
-    allowed_types: [NSArray, NSDictionary, NSNumber, NSString, NSURL]
+    # Foundation owns one-shot compression, decimal class identity, property-list equality and the C collection bridges
+    allowed_types: [NSArray, NSData, NSDecimalNumber, NSDictionary, NSNumber, NSString, NSURL]
 modifier_order:
     preferred_modifier_order: [acl, setterACL, override, isolation, dynamic, mutators, lazy, final, required, convenience, typeMethods, owned]
 non_optional_string_data_conversion:

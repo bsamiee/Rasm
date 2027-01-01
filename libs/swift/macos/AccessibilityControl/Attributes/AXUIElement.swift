@@ -28,6 +28,7 @@ extension NSAccessibility.Attribute {
     public static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
     public static let ariaSetSize = Self(rawValue: kAXARIASetSizeAttribute)
     public static let attributedDescription = Self(rawValue: "AXAttributedDescription")
+    public static let attributedUserInputLabels = ax_attributed_user_input_labels_attribute()
     public static let chromeAXNodeId = Self(rawValue: "ChromeAXNodeId")
     public static let contentSize = ax_content_size_attribute()
     public static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
@@ -36,6 +37,7 @@ extension NSAccessibility.Attribute {
     public static let enhancedUserInterface = ax_enhanced_user_interface_attribute()
     public static let fullScreen = ax_full_screen_attribute()
     public static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
+    public static let intersectionWithSelectionRange = Self(rawValue: kAXIntersectionWithSelectionRangeAttribute)
     public static let invalid = Self(rawValue: kAXInvalidAttribute)
     public static let loaded = Self(rawValue: kAXLoadedAttribute)
     public static let loadingProgress = Self(rawValue: kAXLoadingProgressAttribute)
@@ -75,28 +77,31 @@ extension NSAccessibility.ParameterizedAttribute {
 
 extension NSAccessibility.Role {
     public static let dateField = Self(rawValue: kAXDateFieldRole)
+    public static let dockItem = Self(rawValue: kAXDockItemRole)
+    public static let imageMap = Self(rawValue: kAXImageMapRole)
     public static let timeField = Self(rawValue: kAXTimeFieldRole)
 }
 
 extension NSAccessibility.Subrole {
     public static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
     public static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
+    public static let applicationDockItem = Self(rawValue: kAXApplicationDockItemSubrole)
+    public static let dockExtraDockItem = Self(rawValue: kAXDockExtraDockItemSubrole)
+    public static let documentDockItem = Self(rawValue: kAXDocumentDockItemSubrole)
+    public static let folderDockItem = Self(rawValue: kAXFolderDockItemSubrole)
+    public static let minimizedWindowDockItem = Self(rawValue: kAXMinimizedWindowDockItemSubrole)
+    public static let processSwitcherList = Self(rawValue: kAXProcessSwitcherListSubrole)
     public static let segment = ax_segment_subrole()
+    public static let separatorDockItem = Self(rawValue: kAXSeparatorDockItemSubrole)
+    public static let trashDockItem = Self(rawValue: kAXTrashDockItemSubrole)
+    public static let urlDockItem = Self(rawValue: kAXURLDockItemSubrole)
 }
 
-extension NSAccessibility.Action {
-    public var customName: String? {
-        let lines = rawValue.split(separator: "\n", omittingEmptySubsequences: false)
-        let prefixes = ["Name:", "Target:", "Selector:"]
-        let isCustom = lines.count == prefixes.count && zip(lines, prefixes).allSatisfy { line, prefix in line.hasPrefix(prefix) }
-        return isCustom ? lines.first.map { String($0.dropFirst(prefixes[0].count)) } : nil
-    }
-}
+extension NSAccessibility.Action { public var customName: String? { rawValue.wholeMatch(of: /Name:(?<name>[^\n]*)\nTarget:[^\n]*\nSelector:[^\n]*/).map { String($0.output.name) } } }
 
-func written<Value, Status, Failure: Error>(_ initial: Value, by call: (inout Value) throws(Failure) -> Status) throws(Failure) -> (Status, Value) {
-    var value = initial
+func written<Value, Status, Failure: Error>(_ value: consuming Value, by call: (inout Value) throws(Failure) -> Status) throws(Failure) -> (Status, Value) {
     let status = try call(&value)
-    return (status, value)
+    return (status, consume value)
 }
 
 extension AXTextMarker: CoreFoundationType { static var typeID: CFTypeID { AXTextMarkerGetTypeID() } }
@@ -122,14 +127,27 @@ extension AXValue {
 
 extension AXUIElement {
     func readOutcome<Value>(
-        _ initial: Value, call: AccessibilityCall = .read, until deadline: ContinuousClock.Instant? = nil, by operation: (inout Value) -> AXError
-    ) throws(AccessibilityError) -> (AXError, Value) { try written(initial) { value throws(AccessibilityError) in try ProcessRequests.send(self, call: call, until: deadline) { operation(&value) } } }
+        _ initial: consuming Value, call: AccessibilityCall = .read, until deadline: ContinuousClock.Instant? = nil, by operation: (inout Value) throws(AccessibilityError) -> AXError
+    ) throws(AccessibilityError) -> (AXError, Value) {
+        try written(consume initial) { value throws(AccessibilityError) in try ProcessRequests.send(self, call: call, until: deadline) { () throws(AccessibilityError) in try operation(&value) } }
+    }
 
     private func copyNames<Name: RawRepresentable<String>>(by copy: (inout CFArray?) -> AXError) throws(AccessibilityError) -> [Name] {
         let (answer, list) = try readOutcome(nil, by: copy)
         try answer.check()
-        let names = try (list.required(or: .missing) as? [String]).required()
-        return try names.map { name throws(AccessibilityError) in try Name(rawValue: name).required() }
+        return try list.required(or: .missing).objects.map { item throws(AccessibilityError) in try (item as? String).flatMap(Name.init(rawValue:)).required() }
+    }
+
+    private func copyValue(call: AccessibilityCall = .read, by copy: (inout CFTypeRef?) -> AXError) throws(AccessibilityError) -> (AXError, CFTypeRef?) {
+        try readOutcome(CFTypeRef?.none, call: call) { value throws(AccessibilityError) in
+            let answer = copy(&value)
+            switch answer == .success ? value.flatMap(AXValue.decode) : nil {
+            case let error? where AXValueGetType(error) == .axError:
+                value = nil
+                return try error.decode(AXError.success) { $0 != .success }.required()
+            default: return answer
+            }
+        }
     }
 
     // --- [IDENTITY]
@@ -153,10 +171,14 @@ extension AXUIElement {
 
     package var frame: CGRect? {
         get throws(AccessibilityError) {
-            let read = try attributes([.position, .size]).answered()
-            let origin = try read.value(.position).map { value throws(AccessibilityError) in try value.point.required() }
-            let size = try read.value(.size).map { value throws(AccessibilityError) in try value.size.required() }
-            return origin.flatMap { origin in size.map { CGRect(origin: origin, size: $0) } }
+            let frame = Element.names.frame.name
+            let read = attributes([.position, .size, frame])
+            let origin = try read.value(.position)?.point.required()
+            let size = try read.value(.size)?.size.required()
+            return switch (origin, size) {
+            case (let origin?, let size?): CGRect(origin: origin, size: size)
+            default: try read.value(frame)?.rect.required()
+            }
         }
     }
 
@@ -164,8 +186,10 @@ extension AXUIElement {
     package func value(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? { try observation(of: attribute).value() }
 
     func observeField(_ attribute: NSAccessibility.Attribute, decoding: AttributeDecoding) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
-        let (status, value) = try readAttribute(attribute)
-        return .init(attribute, answer: status, raw: value, decoding: decoding)
+        do throws(AccessibilityError) {
+            let (status, value) = try readAttribute(attribute)
+            return .init(attribute, answer: status, raw: value, decoding: decoding)
+        } catch where error.cause == .malformed { return .init(name: attribute, observation: .malformed) }
     }
 
     func rawAttribute(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> CFTypeRef? {
@@ -174,7 +198,7 @@ extension AXUIElement {
     }
 
     private func readAttribute(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> (AXError, CFTypeRef?) {
-        try readOutcome(nil) { value in unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value) }
+        try copyValue { value in unsafe AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value) }
     }
 
     // --- [COLLECTIONS]
@@ -201,8 +225,9 @@ extension AXUIElement {
         switch limit {
         case ...0: return ([], (try count(of: attribute) ?? 0) > 0)
         default:
-            let items = try page(attribute, in: 0..<(min(limit, Int.max - 1) + 1)).observation.offeredValue()?.list ?? []
-            return (items.prefix(limit).map(\.reference), items.count > limit)
+            let field = try page(attribute, in: 0..<(min(limit, Int.max - 1) + 1))
+            let items = try field.observation.offeredValue()?.list ?? []
+            return (items.prefix(limit).map(\.reference), field.truncated || items.count > limit || (field.count ?? 0) > items.count)
         }
     }
 
@@ -219,27 +244,37 @@ extension AXUIElement {
         return count
     }
 
-    func page(_ attribute: NSAccessibility.Attribute, in range: Range<Int>, decoding: AttributeDecoding = .init()) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
-        func slice(to end: Int) throws(AccessibilityError) -> (answer: AXError, values: CFArray?, count: Int) {
-            let count = end - range.lowerBound
-            let (answer, values): (AXError, CFArray?) =
-                switch count {
-                case 0: (.success, [] as CFArray)
-                default: try readOutcome(nil) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, range.lowerBound, count, &values) }
+    func page(_ attribute: NSAccessibility.Attribute, in range: Range<Int>) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
+        let decoding = AttributeDecoding()
+        let first = try page(attribute, in: range, decoding: decoding)
+        switch first.observation {
+        case .refused(.illegalArgument):
+            let total = try count(of: attribute)
+            let read =
+                switch total {
+                case let end? where range.contains(end): try page(attribute, in: range.lowerBound..<end, decoding: decoding)
+                default: first
                 }
-            return (answer, values, count)
+            return .init(name: attribute, observation: read.observation, count: total, offset: range.lowerBound, truncated: read.truncated)
+        default: return first
         }
-        try AccessibilityError.require(range.lowerBound >= 0, .accessibility(AccessibilityStatus(.illegalArgument)))
-        let first = try slice(to: range.upperBound)
-        let total = first.answer == .illegalArgument ? try count(of: attribute) : nil
-        let read =
-            switch total {
-            case let count? where range.contains(count): try slice(to: count)
-            default: first
-            }
-        let isSurplus = read.values.map { CFArrayGetCount($0) > read.count } == true
-        let field = ElementSnapshot<AXElementHandle>.Field(attribute, answer: read.answer, raw: read.values, decoding: decoding)
-        return .init(name: attribute, observation: isSurplus ? .malformed : field.observation, count: total, offset: range.lowerBound, truncated: field.truncated)
+    }
+
+    func page(_ attribute: NSAccessibility.Attribute, in range: Range<Int>, decoding: AttributeDecoding) throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field {
+        let start = range.lowerBound
+        try AccessibilityError.require(start >= 0, .init(.illegalArgument))
+        switch range.count {
+        case 0: return .init(name: attribute, observation: .value(.list(values: [])), offset: start)
+        case let length:
+            let (answer, values) = try readOutcome(CFArray?.none) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, start, length, &values) }
+            decoding.beginField()
+            let observation: AttributeObservation<AXElementHandle> =
+                switch (answer, values) {
+                case (.success, let values?) where CFArrayGetCount(values) > length: .malformed
+                default: .init(answer: answer, raw: values, decoding: decoding)
+                }
+            return .init(name: attribute, observation: observation, offset: start, truncated: decoding.hasCutField)
+        }
     }
 
     // --- [CAPABILITIES]
@@ -252,9 +287,11 @@ extension AXUIElement {
 
     func attributeNames() throws(AccessibilityError) -> [NSAccessibility.Attribute] { try copyNames { list in unsafe AXUIElementCopyAttributeNames(self, &list) } }
 
-    func parameterizedAttributes() throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> {
-        try Set(copyNames { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) })
+    func parameterizedAttributeNames() throws(AccessibilityError) -> [NSAccessibility.ParameterizedAttribute] {
+        try copyNames { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) }
     }
+
+    func parameterizedAttributes() throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> { try Set(parameterizedAttributeNames()) }
 
     // --- [WRITES]
 
@@ -267,7 +304,7 @@ extension AXUIElement {
     // --- [PARAMETERIZED_ATTRIBUTES]
 
     func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?)
-    { try readOutcome(nil, call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) } }
+    { try copyValue(call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) } }
 
     func value(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> CFTypeRef? {
         let (answer, value) = try self.answer(to: attribute, passing: parameter, call: call)

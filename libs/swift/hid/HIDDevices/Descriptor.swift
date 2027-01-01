@@ -1,7 +1,10 @@
 private import Algorithms
 public import CoreHID
+private import CryptoKit
 private import Encoding
 public import Foundation
+private import IOKit.hid
+private import IOKit.hidsystem
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +40,7 @@ extension HIDConnection {
                 let first: UInt16
                 let positions: Range<Int>
 
-                func value(at index: Int) -> UInt16 { first + UInt16(index - positions.lowerBound) }
+                func usage(at index: Int) -> HIDUsage { HIDUsage(page: page, usage: first + UInt16(index - positions.lowerBound)) }
             }
 
             public let type: HIDReportType
@@ -57,24 +60,25 @@ extension HIDConnection {
 
             fileprivate let usages: [Usages]
 
-            public var isConstant: Bool { flags & 1 != 0 }
-            public var isVariable: Bool { flags & 2 != 0 }
-            public var isRelative: Bool { flags & 4 != 0 }
-            public var hasNullState: Bool { flags & 0x40 != 0 }
+            public var isConstant: Bool { flags & UInt32(kIOHIDElementFlagsConstantMask) != 0 }
+            public var isVariable: Bool { flags & UInt32(kIOHIDElementFlagsVariableMask) != 0 }
+            public var isRelative: Bool { flags & UInt32(kIOHIDElementFlagsRelativeMask) != 0 }
+            public var hasNullState: Bool { flags & UInt32(kIOHIDElementFlagsNullStateMask) != 0 }
             public var usageCount: Int { usages.last?.positions.upperBound ?? 0 }
 
             public func usage(at position: Int) -> HIDUsage? {
                 let index = (0..<(isVariable ? count : usageCount)).contains(position) ? min(position, usageCount - 1) : usageCount
-                return usages[usages.partitioningIndex { $0.positions.upperBound > index }...].first.map { HIDUsage(page: $0.page, usage: $0.value(at: index)) }
+                return usages[usages.partitioningIndex { $0.positions.upperBound > index }...].first?.usage(at: index)
             }
 
             func positions(of usage: HIDUsage) -> (first: Int, last: Int)? {
-                let matches = usages.lazy.compactMap { group -> Int? in
-                    usage.usage.flatMap { value in group.page == usage.page && value >= group.first ? group.positions.lowerBound + Int(value - group.first) : nil }.flatMap { index in
-                        group.positions.contains(index) && (!isVariable || index < count) ? index : nil
+                usage.usage.flatMap { value in
+                    let matches = usages.lazy.compactMap { group -> Int? in
+                        let index = group.positions.lowerBound + (Int(value) - Int(group.first))
+                        return group.page == usage.page && group.positions.contains(index) && (!isVariable || index < count) ? index : nil
                     }
+                    return matches.first.flatMap { first in matches.last.map { last in (first, isVariable && last == usageCount - 1 ? count - 1 : last) } }
                 }
-                return matches.first.flatMap { first in matches.last.map { last in (first, isVariable && last == usageCount - 1 ? count - 1 : last) } }
             }
 
             func holds(page: UInt16) -> Bool { usagePage == page || usages.contains { $0.page == page } }
@@ -87,15 +91,19 @@ extension HIDConnection {
 
             mutating func append(dataField: Int?, endingAt end: Int, root: Int?) {
                 bits = end
-                dataField.map { index in
+                switch dataField {
+                case let index?:
                     application = indices.isEmpty || application == .some(root) ? .some(root) : nil
                     indices.append(index)
+                case nil: ()
                 }
             }
         }
 
         public let bytes: Data
+        public let registryID: UInt64?
         public let vendorID: UInt32?
+        public let vendorIDSource: UInt32?
         public let productID: UInt32?
         public let usages: [HIDUsage]
         public let usbInterfaceNumber: UInt8?
@@ -106,12 +114,15 @@ extension HIDConnection {
         public let versionNumber: UInt64?
         public let locationID: UInt64?
         public let isBuiltIn: Bool?
+        public let isVirtual: Bool?
         public let localizationCode: HIDDeviceLocalizationCode?
         public let product: String?
         public let manufacturer: String?
         public let modelNumber: String?
         public let serialNumber: String?
         public let uniqueID: String?
+        public let physicalDeviceUniqueID: String?
+        public let hidRMHash: Data?
 
         public let fields: [Field]
         public let collections: [Collection]
@@ -120,36 +131,59 @@ extension HIDConnection {
         package let hasCompleteInput: Bool
 
         private let layouts: [HIDReportType: [HIDReportID?: Layout]]
-        private let declared: [HIDUsage]
 
         init(
             bytes: Data, vendorID: UInt32? = nil, productID: UInt32? = nil, usages: [HIDUsage] = [], usbInterfaceNumber: UInt8? = nil, standardType: Int? = nil, keyboardLayoutValue: Int? = nil,
             primaryUsage: HIDUsage? = nil, transport: HIDDeviceTransport? = nil, versionNumber: UInt64? = nil, locationID: UInt64? = nil, isBuiltIn: Bool? = nil,
-            localizationCode: HIDDeviceLocalizationCode? = nil, product: String? = nil, manufacturer: String? = nil, modelNumber: String? = nil, serialNumber: String? = nil, uniqueID: String? = nil
+            localizationCode: HIDDeviceLocalizationCode? = nil, product: String? = nil, manufacturer: String? = nil, modelNumber: String? = nil, serialNumber: String? = nil, uniqueID: String? = nil,
+            registryID: UInt64? = nil, service: RegistryEntry.Device? = nil, property: (String) -> Any? = { _ in nil }
         ) {
+            func read(_ key: String) -> Any? { property(key) ?? service?.entry.property(key) }
+            let link = transport?.normalized ?? (read(kIOHIDTransportKey) as? String).map(HIDDeviceTransport.init(property:))
             var parser = Parser()
             parser.read(bytes.bytes)
-            (self.bytes, self.vendorID, self.productID, self.usages, self.primaryUsage) = (bytes, vendorID, productID, usages, primaryUsage)
-            (self.usbInterfaceNumber, self.standardType, self.keyboardLayoutValue) = (usbInterfaceNumber, standardType, keyboardLayoutValue)
-            (self.transport, self.versionNumber, self.locationID, self.isBuiltIn) = (transport, versionNumber, locationID, isBuiltIn)
-            (self.localizationCode, self.product, self.manufacturer) = (localizationCode, product, manufacturer)
-            (self.modelNumber, self.serialNumber, self.uniqueID) = (modelNumber, serialNumber, uniqueID)
+            (self.bytes, self.primaryUsage, self.transport) = (bytes, primaryUsage, link)
+            self.usages = Array(HIDUsage.declared(primaryUsage, usages).uniqued())
+            self.registryID = service?.id ?? (registryID == 0 ? nil : registryID)
+            self.vendorID = vendorID ?? RegistryEntry.integer(read(kIOHIDVendorIDKey))
+            vendorIDSource = RegistryEntry.integer(read(kIOHIDVendorIDSourceKey))
+            self.productID = productID ?? RegistryEntry.integer(read(kIOHIDProductIDKey))
+            self.versionNumber = versionNumber ?? RegistryEntry.integer(read(kIOHIDVersionNumberKey))
+            self.locationID = locationID ?? RegistryEntry.integer(read(kIOHIDLocationIDKey))
+            self.usbInterfaceNumber = usbInterfaceNumber ?? (link == .usb ? RegistryEntry.usbInterfaceNumber(for: service, read: read) : nil)
+            self.standardType = standardType ?? RegistryEntry.integer(read(kIOHIDStandardTypeKey))
+            self.keyboardLayoutValue = keyboardLayoutValue ?? RegistryEntry.integer(read(kIOHIDKeyboardLayoutValueKey))
+            self.localizationCode = localizationCode ?? RegistryEntry.integer(read(kIOHIDCountryCodeKey)).flatMap(HIDDeviceLocalizationCode.init(country:))
+            self.isBuiltIn = isBuiltIn ?? RegistryEntry.flag(read(kIOHIDBuiltInKey))
+            isVirtual = RegistryEntry.flag(read(kIOHIDVirtualHIDevice))
+            self.product = product ?? read(kIOHIDProductKey) as? String
+            self.manufacturer = manufacturer ?? read(kIOHIDManufacturerKey) as? String
+            self.modelNumber = modelNumber ?? read(kIOHIDModelNumberKey) as? String
+            self.serialNumber = serialNumber ?? read(kIOHIDSerialNumberKey) as? String
+            self.uniqueID = uniqueID ?? read(kIOHIDUniqueIDKey) as? String
+            physicalDeviceUniqueID = read(kIOHIDPhysicalDeviceUniqueIDKey) as? String
+            hidRMHash = (read(kIOHIDDeviceHIDRMHashKey) as? Data).flatMap { $0.count == SHA256.Digest.byteCount ? $0 : nil }
             fields = parser.fields
             collections = parser.collections
             failure = parser.failure
             layouts = parser.layouts
             hasCompleteInput = parser.layouts[.input]?.values.allSatisfy { $0.bits != nil } == true
-            declared = Array((usages + [primaryUsage].compactMap(\.self) + parser.collections.compactMap(\.usage)).uniqued())
+            extendLifetime(service)
         }
 
         var inputIDs: some Sequence<HIDReportID?> { layouts[.input, default: [:]].lazy.filter { $0.value.bits != nil }.map(\.key) }
 
         func fieldIndices(_ type: HIDReportType, id: HIDReportID?) -> [Int] { layouts[type]?[id]?.indices ?? [] }
 
-        public func ancestry(of field: Field) -> [Collection] {
-            let innermost = field.collection.flatMap { collections.indices.contains($0) ? collections[$0] : nil }
-            return innermost.map { sequence(first: $0) { [collections] child in child.parent.map { collections[$0] } }.reversed() } ?? []
+        func ancestors(of field: Field) -> some Sequence<Collection> {
+            sequence(state: field.collection) { [collections] index in
+                let current = index.flatMap { collections.indices.contains($0) ? collections[$0] : nil }
+                index = current?.parent
+                return current
+            }
         }
+
+        public func ancestry(of field: Field) -> [Collection] { ancestors(of: field).reversed() }
 
         public func payloadLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { layouts[type]?[id]?.bits.map { ($0 - 1) / UInt8.bitWidth + 1 } }
         public func wireLength(_ type: HIDReportType, id: HIDReportID?) -> Int? { payloadLength(type, id: id).map { $0 + (id == nil ? 0 : 1) } }
@@ -161,11 +195,16 @@ extension HIDConnection {
             try DeviceError.require(report.wireBytes.count == length, .malformed(report.wireBytes, offset: min(length, report.wireBytes.count)))
         }
 
-        func supports(_ usage: HIDUsage) -> Bool { declared.contains(where: usage.matches) }
+        func supports(_ usage: HIDUsage) -> Bool { usages.contains(where: usage.matches) || collections.contains { $0.usage.map(usage.matches) == true } }
     }
 }
 
-extension HIDUsage { func matches(_ candidate: Self) -> Bool { page == candidate.page && (usage == nil || usage == candidate.usage) } }
+extension HIDUsage {
+    static func declared(_ primary: Self?, _ reported: [Self]) -> some Sequence<Self> { chain([primary].compacted(), reported) }
+    func matches(_ candidate: Self) -> Bool { page == candidate.page && (usage == nil || usage == candidate.usage) }
+}
+
+extension Int8 { init(hidExponent: UInt32) { self = Int8(truncatingIfNeeded: hidExponent << 4) >> 4 } }
 
 extension HIDConnection.Descriptor {
     private struct Parser {
@@ -201,9 +240,8 @@ extension HIDConnection.Descriptor {
 
             func maximum(after minimum: Int64?) -> Int64 { (minimum ?? 0) < 0 ? signed : Int64(value) }
 
-            func usage(on page: UInt16?) throws(Failure) -> (page: UInt16, value: UInt16) {
-                (try require(width == 4 ? UInt16(value >> 16) : page, or: .invalidRange), UInt16(truncatingIfNeeded: value))
-            }
+            var usagePage: UInt16? { width == MemoryLayout<UInt32>.size ? UInt16(value >> UInt16.bitWidth) : nil }
+            var usage: UInt16 { UInt16(truncatingIfNeeded: value) }
 
             func require(_ condition: Bool, _ cause: Failure.Cause) throws(Failure) { try Failure.require(condition, Failure(offset: offset, cause: cause)) }
             func require<Value>(_ value: Value?, or cause: Failure.Cause) throws(Failure) -> Value { try Failure.require(value, or: Failure(offset: offset, cause: cause)) }
@@ -228,10 +266,10 @@ extension HIDConnection.Descriptor {
                 case 0x24: logicalMaximum = item
                 case 0x34: physicalMinimum = item.signed
                 case 0x44: physicalMaximum = item
-                case 0x54: exponent = Int8(truncatingIfNeeded: item.value << 4) >> 4
+                case 0x54: exponent = Int8(hidExponent: item.value)
                 case 0x64: unit = item.value
                 case 0x74: size = Int(item.value)
-                case 0x84: reportID = try item.require(item.width == 1 && item.value != 0 ? HIDReportID(rawValue: UInt8(item.value)) : nil, or: .invalidID)
+                case 0x84: reportID = try item.require(item.width == MemoryLayout<HIDReportID.RawValue>.size ? HIDReportID(rawValue: UInt8(item.value)) : nil, or: .invalidID)
                 case 0x94: count = Int(item.value)
                 default: throw Failure(offset: item.offset, cause: .unsupported)
                 }
@@ -240,42 +278,56 @@ extension HIDConnection.Descriptor {
 
         struct Locals {
             var entries: [Field.Usages] = []
-            var minimum: (page: UInt16, value: UInt16, extended: Bool, offset: Int)?
+            var bound: (item: Item, page: UInt16)?
+            var delimiter: (offset: Int, index: Int)?
+            var hasAliases = false
+
+            var unfinished: Int? { bound?.item.offset ?? delimiter?.offset }
 
             mutating func update(_ item: Item, page: UInt16?) throws(Failure) {
                 switch item.tag {
-                case 0x08:
-                    let usage = try item.usage(on: page)
-                    try append(usage.page, usage.value...usage.value, item)
-                case 0x18:
-                    let lower = try item.usage(on: page)
-                    try item.require(minimum == nil, .invalidRange)
-                    minimum = (lower.page, lower.value, item.width == 4, item.offset)
-                case 0x28:
-                    let upper = try item.usage(on: page)
-                    let lower = try item.require(minimum.take(), or: .invalidRange)
-                    try item.require(lower.page == upper.page && lower.extended == (item.width == 4) && lower.value <= upper.value, .invalidRange)
-                    try append(upper.page, lower.value...upper.value, item)
-                case 0x38, 0x48, 0x58, 0x78, 0x88, 0x98, 0xA8: break
+                case 0x08, 0x18, 0x28:
+                    let page = try item.require(item.usagePage ?? page, or: .invalidRange)
+                    switch (item.tag, bound) {
+                    case (0x08, _): try append(page, item.usage...item.usage, item)
+                    case (_, nil): bound = (item, page)
+                    case (_, let previous?):
+                        let (lower, upper) = item.tag == 0x18 ? (item, previous.item) : (previous.item, item)
+                        try item.require(lower.tag != upper.tag && previous.page == page && lower.usagePage == upper.usagePage && lower.usage <= upper.usage, .invalidRange)
+                        bound = nil
+                        try append(page, lower.usage...upper.usage, item)
+                    }
+                case 0xA8:
+                    try item.require(bound == nil, .invalidRange)
+                    switch (item.value, delimiter) {
+                    case (1, nil): delimiter = (item.offset, entries.count)
+                    case (0, let group?) where entries.count > group.index:
+                        delimiter = nil
+                        hasAliases = true
+                    default: throw Failure(offset: item.offset, cause: .invalidRange)
+                    }
+                case 0x38, 0x48, 0x58, 0x78, 0x88, 0x98: break
                 default: throw Failure(offset: item.offset, cause: .unsupported)
                 }
             }
 
             private mutating func append(_ page: UInt16, _ values: ClosedRange<UInt16>, _ item: Item) throws(Failure) {
                 let start = entries.last?.positions.upperBound ?? 0
-                let (end, overflow) = start.addingReportingOverflow(values.count)
+                let (end, overflow) = start.addingReportingOverflow(delimiter == nil ? values.count : 1)
                 try item.require(!overflow, .overflow)
-                entries.append(Field.Usages(page: page, first: values.lowerBound, positions: start..<end))
+                switch delimiter {
+                case let group? where group.index != entries.count: break
+                default: entries.append(Field.Usages(page: page, first: values.lowerBound, positions: start..<end))
+                }
             }
         }
 
         var globals = Globals()
         var stack: [Globals] = []
         var locals = Locals()
-        var parent: Int?
+        var path: [Int] = []
         var fields: [Field] = []
         var collections: [Collection] = []
-        var roots: [Int] = []
         var layouts: [HIDReportType: [HIDReportID?: Layout]] = [:]
         var failure: Failure?
         var numbered: Bool?
@@ -289,11 +341,11 @@ extension HIDConnection.Descriptor {
                     offset += 1 + item.width
                 }
                 try Failure.require(stack.isEmpty, Failure(offset: offset, cause: .unbalancedGlobals))
-                try Failure.require(parent == nil, Failure(offset: offset, cause: .unbalancedCollections))
-                try Failure.require(locals.minimum == nil && locals.entries.isEmpty, Failure(offset: offset, cause: .invalidRange))
+                try Failure.require(path.isEmpty, Failure(offset: offset, cause: .unbalancedCollections))
+                try Failure.require(locals.unfinished == nil && locals.entries.isEmpty, Failure(offset: locals.unfinished ?? offset, cause: .invalidRange))
             } catch {
                 failure = failure ?? error
-                layouts = layouts.mapValues { $0.mapValues { Layout(bits: nil, application: $0.application, indices: $0.indices) } }
+                layouts.removeAll()
             }
         }
 
@@ -307,7 +359,7 @@ extension HIDConnection.Descriptor {
             case _ where item.tag & 0x0C == 8: try locals.update(item, page: globals.page)
             default:
                 defer { locals = Locals() }
-                try Failure.require(locals.minimum == nil, Failure(offset: locals.minimum?.offset ?? item.offset, cause: .invalidRange))
+                try Failure.require(locals.unfinished == nil, Failure(offset: locals.unfinished ?? item.offset, cause: .invalidRange))
                 try main(item)
             }
         }
@@ -315,13 +367,13 @@ extension HIDConnection.Descriptor {
         private mutating func main(_ item: Item) throws(Failure) {
             switch item.tag {
             case 0xA0:
-                try item.require(item.width == 1, .unbalancedCollections)
-                let usage = locals.entries.first.map { HIDUsage(page: $0.page, usage: $0.first) } ?? globals.page.map { HIDUsage(page: $0, usage: nil) }
+                let type = try item.require(UInt8(exactly: item.value), or: .unbalancedCollections)
+                try item.require(!locals.hasAliases || item.value != kIOHIDElementCollectionTypeApplication.rawValue, .invalidRange)
+                let usage = locals.entries.first?.usage(at: 0) ?? globals.page.map { HIDUsage(page: $0, usage: nil) }
                 let id = collections.count
-                collections.append(Collection(id: id, parent: parent, usage: usage, type: UInt8(item.value)))
-                roots.append(parent.map { roots[$0] } ?? id)
-                parent = id
-            case 0xC0: parent = collections[try item.require(item.width == 0 ? parent : nil, or: .unbalancedCollections)].parent
+                collections.append(Collection(id: id, parent: path.last, usage: usage, type: type))
+                path.append(id)
+            case 0xC0: try item.require(item.width == 0 && path.popLast() != nil, .unbalancedCollections)
             case 0x80: try field(.input, item)
             case 0x90: try field(.output, item)
             case 0xB0: try field(.feature, item)
@@ -331,6 +383,7 @@ extension HIDConnection.Descriptor {
 
         private mutating func field(_ type: HIDReportType, _ item: Item) throws(Failure) {
             let id = globals.reportID
+            try item.require(!locals.hasAliases || item.value & UInt32(kIOHIDElementFlagsVariableMask) != 0, .invalidRange)
             try item.require(numbered == nil || numbered == (id != nil), .mixedNumbering)
             numbered = id != nil
             let offset = layouts[type, default: [:]][id, default: Layout()].bits
@@ -338,6 +391,7 @@ extension HIDConnection.Descriptor {
             let (end, sumOverflow) = (offset ?? 0).addingReportingOverflow(width)
             let logicalMaximum = globals.logicalMaximum?.maximum(after: globals.logicalMinimum)
             let physicalMaximum = globals.physicalMaximum?.maximum(after: globals.physicalMinimum)
+            let implicit = globals.physicalMinimum == 0 && physicalMaximum == 0
             let cause: Failure.Cause? =
                 switch (globals.logicalMinimum, logicalMaximum, globals.physicalMinimum, physicalMaximum) {
                 case _ where productOverflow || sumOverflow: .overflow
@@ -350,13 +404,13 @@ extension HIDConnection.Descriptor {
             case (nil, _): break
             case (_, let cause?):
                 failure = failure ?? Failure(offset: item.offset, cause: cause)
-                layouts[type, default: [:]][id, default: Layout()].bits = nil
+                layouts[type, default: [:]][id] = Layout(bits: nil)
             case (let start?, nil):
                 let field = Field(
-                    type: type, reportID: id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum, logicalMaximum: logicalMaximum,
-                    physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent, flags: item.value, usagePage: globals.page,
-                    usages: locals.entries)
-                layouts[type, default: [:]][id, default: Layout()].append(dataField: field.isConstant ? nil : fields.count, endingAt: end, root: parent.map { roots[$0] })
+                    type: type, reportID: id, collection: path.last, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum, logicalMaximum: logicalMaximum,
+                    physicalMinimum: implicit ? globals.logicalMinimum : globals.physicalMinimum, physicalMaximum: implicit ? logicalMaximum : physicalMaximum, unit: globals.unit,
+                    unitExponent: globals.exponent, flags: item.value, usagePage: globals.page, usages: locals.entries)
+                layouts[type, default: [:]][id, default: Layout()].append(dataField: field.isConstant ? nil : fields.count, endingAt: end, root: path.first)
                 fields.append(field)
             }
         }

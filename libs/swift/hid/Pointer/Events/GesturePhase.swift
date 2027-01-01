@@ -1,4 +1,5 @@
 public import AppKit
+public import CoreGraphics
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ public enum GesturePhase: Hashable, Sendable {
         }
     }
 
-    package init?(gesture phase: CGGesturePhase) {
+    public init?(gesture phase: CGGesturePhase) {
         switch phase {
         case .began: self = .began
         case .changed: self = .changed

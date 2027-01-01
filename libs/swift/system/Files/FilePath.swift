@@ -40,7 +40,7 @@ extension FilePath {
         }
     }
 
-    func url(isDirectory: Bool) -> URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: isDirectory, relativeTo: nil) } }
+    public func url(isDirectory: Bool) -> URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: isDirectory, relativeTo: nil) } }
 
     // --- [ENTRIES]
 
@@ -61,19 +61,27 @@ extension FilePath {
         _ = try fileCall { unsafe withPlatformString { path in unsafe unlinkat(directory.rawValue, path, 0) } }
     }
 
-    package func setPermissions(_ permissions: FilePermissions, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
+    public func setPermissions(_ permissions: FilePermissions, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
         _ = try fileCall { unsafe withPlatformString { path in unsafe fchmodat(directory.rawValue, path, permissions.rawValue, AT_SYMLINK_NOFOLLOW) } }
     }
 
-    func makeDirectory(permissions: FilePermissions) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe mkdir(path, permissions.rawValue) } } }
+    public func makeDirectory(permissions: FilePermissions, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
+        _ = try fileCall { unsafe withPlatformString { path in unsafe mkdirat(directory.rawValue, path, permissions.rawValue) } }
+    }
 
-    func status(followingLinks: Bool = true, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> Stat? {
+    public func status(followingLinks: Bool = true, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> Stat? {
         do throws(Errno) { return try stat(relativeTo: directory, flags: followingLinks ? [] : .symlinkNoFollow) } catch .noSuchFileOrDirectory { return nil }
     }
 
     // --- [LINKS]
 
-    func resolved() throws(Errno) -> FilePath {
+    public func createSymbolicLink(pointingTo target: FilePath, relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) {
+        _ = try fileCall { unsafe withPlatformString { path in unsafe target.withPlatformString { target in unsafe symlinkat(target, directory.rawValue, path) } } }
+    }
+
+    public func symbolicLinkTarget(relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> FilePath { FilePath(platformString: try linkBytes(relativeTo: directory)) }
+
+    public func resolved() throws(Errno) -> FilePath {
         switch unsafe withPlatformString({ path in unsafe realpath(path, nil) }) {
         case nil: throw Errno(rawValue: errno)
         case let resolved?:
@@ -82,44 +90,50 @@ extension FilePath {
         }
     }
 
-    func followingLinks(creatingParents: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> FilePath {
-        var directory: FilePath = try isAbsolute ? "/" : FilePath(".").resolved()
+    func followingLinks(creatingParents: Bool = false, followingLast: Bool = true, allowingPartial: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> FilePath {
+        var directory = try isAbsolute ? FilePath(root: root) : FilePath(".").resolved()
         var pending = Array(components.reversed())
         var remaining = MAXSYMLINKS
         while let component = pending.popLast() {
             let candidate = directory.appending(component)
             switch component.kind {
             case .currentDirectory, .parentDirectory:
-                _ = try candidate.stat()
+                do throws(Errno) { _ = try candidate.stat() } catch where allowingPartial { return candidate.appending(pending.reversed()) }
                 directory = component.kind == .parentDirectory ? directory.removingLastComponent() : directory
+            case .regular where !followingLast && pending.isEmpty: return candidate
             case .regular:
                 do throws(Errno) {
-                    let target = try candidate.linkTarget(requiringFile: creatingParents && pending.isEmpty)
+                    let bytes = try candidate.linkBytes()
+                    let target = FilePath(platformString: bytes)
+                    let needsName = creatingParents && pending.isEmpty
+                    try Errno.require(!needsName || (target.lastComponent?.kind == .regular && bytes.dropLast().last != CChar(UInt8(ascii: "/"))), .isDirectory)
                     crossing(candidate)
                     try Errno.require(remaining > 0, .tooManySymbolicLinkLevels)
                     remaining -= 1
-                    directory = target.isAbsolute ? "/" : directory
+                    directory = target.isAbsolute ? FilePath(root: target.root) : directory
                     pending.append(contentsOf: target.components.reversed())
                 } catch .invalidArgument { directory = candidate } catch .noSuchFileOrDirectory where creatingParents && !pending.isEmpty {
                     do throws(Errno) {
                         try candidate.makeDirectory(permissions: [.ownerReadWriteExecute, .groupReadWriteExecute, .otherReadWriteExecute])
                         directory = candidate
                     } catch .fileExists { pending.append(component) }
-                } catch .noSuchFileOrDirectory { return candidate.appending(pending.reversed()) }
+                } catch where allowingPartial || error == .noSuchFileOrDirectory { return candidate.appending(pending.reversed()) }
             }
         }
         return directory
     }
 
-    private func linkTarget(requiringFile: Bool) throws(Errno) -> FilePath {
+    func linkBytes(relativeTo directory: FileDescriptor = .workingDirectory) throws(Errno) -> [CChar] {
+        try unsafe Self.linkBytes { bytes, capacity in unsafe withPlatformString { path in unsafe readlinkat(directory.rawValue, path, bytes, capacity) } }
+    }
+
+    static func linkBytes(_ read: (UnsafeMutablePointer<CChar>, Int) -> Int) throws(Errno) -> [CChar] {
         try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) in
             let bytes = try unsafe Errno.require(buffer.baseAddress, or: .noMemory)
-            let count = try fileCall(retryingInterrupts: true) { unsafe withPlatformString { path in unsafe readlink(path, bytes, buffer.count) } }
+            let count = try fileCall(retryingInterrupts: true) { unsafe read(bytes, buffer.count) }
             try Errno.require(count < buffer.count, .fileNameTooLong)
             unsafe bytes[count] = 0
-            let target = unsafe FilePath(platformString: bytes)
-            try unsafe Errno.require(!requiringFile || (target.lastComponent?.kind == .regular && bytes[count - 1] != CChar(UInt8(ascii: "/"))), .isDirectory)
-            return target
+            return unsafe Array(UnsafeBufferPointer(start: bytes, count: count + 1))
         }
     }
 

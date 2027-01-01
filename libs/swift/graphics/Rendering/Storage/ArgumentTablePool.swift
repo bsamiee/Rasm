@@ -1,3 +1,4 @@
+internal import Encoding
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,11 +8,20 @@ public enum BufferBinding: Sendable {
     case buffer(any MTLBuffer, offset: Int = 0, attributeStride: Int? = nil)
     case resource(MTLResourceID)
 
-    fileprivate var attributeStride: Int? {
+    fileprivate func strideMask(at index: Int, on device: any MTLDevice) throws(RenderingError) -> UInt32 {
+        let stride: Int?
         switch self {
-        case .address(_, let stride), .buffer(_, _, let stride): stride
-        case .resource: nil
+        case .resource: return 0
+        case .address(_, let value): stride = value
+        case .buffer(let buffer, let offset, let value):
+            try RenderingError.require(buffer.device === device, .sameDevice)
+            try RenderingError.require(0..<buffer.length ~= offset && UInt64(offset) <= MTLGPUAddress.max - buffer.gpuAddress, .argument(.buffer(index)))
+            stride = value
         }
+        return try stride.map { value throws(RenderingError) in
+            try RenderingError.require(value > 0, .argument(.buffer(index)))
+            return 1 << index
+        } ?? 0
     }
 
     func bind(to table: any MTL4ArgumentTable, at index: Int, retaining residency: inout RecordingResidency) {
@@ -45,41 +55,44 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
 
     public mutating func acquire(
         residency: inout RecordingResidency, buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []
+    ) throws(RenderingError) -> any MTL4ArgumentTable { try acquire(residency: &residency, buffers: buffers.span, textures: textures.span, samplers: samplers.span) }
+
+    public mutating func acquire(
+        residency: inout RecordingResidency, buffers: Span<BufferBinding>, textures: Span<(any MTLTexture)?> = Span(), samplers: Span<(any MTLSamplerState)?> = Span()
+    ) throws(RenderingError) -> any MTL4ArgumentTable { try acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers) { _ in } }
+
+    mutating func acquire(
+        residency: inout RecordingResidency, buffers: Span<BufferBinding>, textures: Span<(any MTLTexture)?>, samplers: Span<(any MTLSamplerState)?>, mapping: (any MTLTexture) -> Void
     ) throws(RenderingError) -> any MTL4ArgumentTable {
-        let outside = buffers.firstIndex { binding in
-            switch binding {
-            case .address(_, let stride?) where stride <= 0, .buffer(_, _, let stride?) where stride <= 0: true
-            case .buffer(let buffer, let offset, _): !(0..<buffer.length ~= offset)
-            case .address, .resource: false
-            }
-        }
-        try RenderingError.require(outside == nil, .argument(.buffer(outside ?? 0)))
-        let local = buffers.allSatisfy { binding in
-            switch binding {
-            case .buffer(let buffer, _, _): buffer.device === device
-            case .address, .resource: true
-            }
-        }
-        try RenderingError.require(local && textures.allSatisfy { texture in texture == nil || texture?.device === device }, .sameDevice)
-        try RenderingError.require(samplers.allSatisfy { sampler in sampler == nil || sampler?.device === device }, .sameDevice)
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
-        let strides = buffers.indices.reduce(UInt32.zero) { mask, index in buffers[index].attributeStride == nil ? mask : mask | (1 << index) }
+        try RenderingError.require(all(slots .<= Self.limits), .parameters)
+        let strides = try buffers.indices.folded(from: UInt32.zero) { mask, index throws(RenderingError) in try mask | buffers[index].strideMask(at: index, on: device) }
+        try RenderingError.require(textures.indices.allSatisfy { index in textures[index].map { $0.device === device } ?? true }, .sameDevice)
+        try RenderingError.require(samplers.indices.allSatisfy { index in samplers[index].map { $0.device === device } ?? true }, .sameDevice)
         let table = try acquire(Layout(slots: slots, stages: 0, strides: strides, bindings: []))
-        buffers.enumerated().forEach { index, binding in binding.bind(to: table, at: index, retaining: &residency) }
-        textures.enumerated().forEach { index, texture in
-            texture.map { residency.retain($0) }
-            table.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index)
+        residency.retain(table)
+        buffers.indices.forEach { index in buffers[index].bind(to: table, at: index, retaining: &residency) }
+        textures.indices.forEach { index in
+            let id = textures[index].map { texture in
+                residency.retain(texture)
+                mapping(texture)
+                return texture.gpuResourceID
+            }
+            table.setTexture(id ?? MTLResourceID(), index: index)
         }
-        samplers.enumerated().forEach { index, sampler in
-            sampler.map { residency.retain(object: $0) }
-            table.setSamplerState(sampler?.gpuResourceID ?? MTLResourceID(), index: index)
+        samplers.indices.forEach { index in
+            let id = samplers[index].map { sampler in
+                residency.retain(object: sampler)
+                return sampler.gpuResourceID
+            }
+            table.setSamplerState(id ?? MTLResourceID(), index: index)
         }
         return table
     }
 
     mutating func acquire(_ layout: Layout) throws(RenderingError) -> any MTL4ArgumentTable {
         let slots = layout.slots
-        try RenderingError.require(all(slots .<= Self.limits), .parameters)
+        try RenderingError.require(all(slots .>= .zero) && all(slots .<= Self.limits), .parameters)
         let shared = layout.stages != 0
         return try tables.lend(layout, shared: shared) { [device] () throws(RenderingError) in
             try RenderingError.bridging(as: { error in .creationFailed(.argumentTable, error) }) {

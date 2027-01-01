@@ -19,10 +19,10 @@ internal import Vector
         case branches(_ parameters: simulation_branch_parameters = .tree_root)
         case discharge(_ parameters: simulation_discharge_parameters = .lightning)
 
-        fileprivate var shared: (step: Float, most: UInt32, girth: field_branch_girth) {
+        fileprivate var shared: (step: Float, most: Int, girth: field_branch_girth, refusals: [RenderingError.Refusal]) {
             switch self {
-            case .branches(let asked): (asked.step, asked.most, asked.girth)
-            case .discharge(let asked): (asked.step, asked.most, asked.girth)
+            case .branches(let asked): (asked.step, Int(asked.most), asked.girth, asked.refusals)
+            case .discharge(let asked): (asked.step, Int(asked.most), asked.girth, asked.refusals)
             }
         }
     }
@@ -34,11 +34,11 @@ internal import Vector
         public var seconds: Double { Double(stations.lazy.map(\.arrival).max() ?? 0) }
 
         public func stations(at time: Double) -> [field_branch_station] {
-            withUnsafePointer(to: girth) { girth in
-                unsafe [field_branch_station](unsafeUninitializedCapacity: stations.count) { rows, count in
-                    count = unsafe field_branches_trim(stations, stations.count, Float(time), girth, rows.baseAddress, rows.count)
-                }
-            }
+            var trimmed = [field_branch_station](repeating: .init(), count: stations.count)
+            var rows = trimmed.mutableSpan
+            let count = withUnsafePointer(to: girth) { girth in unsafe field_branches_trim(stations.span, Float(time), girth, &rows) }
+            trimmed.removeLast(trimmed.count - count)
+            return trimmed
         }
     }
 
@@ -51,8 +51,11 @@ internal import Vector
     public var space: SimulationSpace = SimulationSpace()
 
     @concurrent public func grown(in frame: EffectFrame, over picture: (any MTLTexture)? = nil, using renderer: Renderer) async throws(RenderingError) -> Trees {
+        try RenderingError.checkCancellation()
+        let (step, most, girth, refusals) = form.shared
+        try RenderingError.require(none: refusals)
+        try RenderingError.require(count: starts.count, within: 1...most, at: "tips")
         let grid = try space.grid(in: frame)
-        let (step, most, girth) = form.shared
         let meters = grid.size.x / Float(frame.bounds.width)
         let fertile = ground?.combined(.greatest, with: .value(0x1p-10)) ?? .value(1)
         let fields = [fertile.combined(.product, with: walls?.inverted ?? .value(1)), opening].compactMap(\.self)
@@ -68,7 +71,7 @@ internal import Vector
                     let scene = unsafe simulation_growth_scene(
                         domain: domain, cells: grid.counts, openness: openness.isEmpty ? nil : openness.baseAddress, opening: opening.isEmpty ? nil : opening.baseAddress, tips: arena.buffer(tips),
                         tip_count: tips.count, targets: arena.buffer(places), target_count: places.count)
-                    return try unsafe stations(of: scene, room: Int(most))
+                    return try unsafe stations(of: scene, room: most)
                 }
             }
         }
@@ -80,21 +83,18 @@ internal import Vector
 
     @unsafe private func stations(of scene: simulation_growth_scene, room: Int) throws(RenderingError) -> [field_branch_station] {
         try RenderingError.checkCancellation()
-        var (count, refusal) = unsafe (0, scheduling_refusal())
-        let rows = withUnsafePointer(to: scene) { scene in
-            unsafe [field_branch_station](unsafeUninitializedCapacity: room) { rows, written in
-                count =
+        return try withUnsafePointer(to: scene) { scene throws(RenderingError) in
+            try unsafe [field_branch_station](unsafeUninitializedCapacity: room) { rows, written throws(RenderingError) in
+                let count = try unsafe RenderingError.written { refusal in
                     switch form {
-                    case .branches(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_branches_grow(scene, asked, rows.baseAddress, room, &refusal) }
-                    case .discharge(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_discharge_grow(scene, asked, rows.baseAddress, room, &refusal) }
+                    case .branches(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_branches_grow(scene, asked, rows.baseAddress, rows.count, refusal) }
+                    case .discharge(let asked): withUnsafePointer(to: asked) { asked in unsafe simulation_discharge_grow(scene, asked, rows.baseAddress, rows.count, refusal) }
                     }
-                written = count > room ? 0 : count
+                }
+                try RenderingError.checkCancellation()
+                try RenderingError.require(count <= rows.count, .capacity(count, limit: rows.count))
+                written = count
             }
-        }
-        return switch count {
-        case 0: throw unsafe RenderingError(refusal)
-        case ...room: rows
-        default: try unsafe stations(of: scene, room: count)
         }
     }
 

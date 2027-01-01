@@ -21,6 +21,13 @@ internal import ShadingLayout
         case frame(_ offset: Int)
         case place(_ offset: SIMD2<Float>)
         case picture(_ picture: FieldPicture, as: imaging_repair_donor = .init(.recorded), motion: FieldPicture? = nil)
+
+        fileprivate var frameOffset: Int? {
+            switch self {
+            case .frame(let offset): offset
+            case .place, .picture: nil
+            }
+        }
     }
 
     private struct Shot {
@@ -59,15 +66,14 @@ extension Retouch {
 
     public var drivers: EffectDriver { [masks.drivers, given.drivers, neighbors == nil ? [] : .clock] }
     public var authoredColors: [EffectColor] { masks.authoredColors + given.authoredColors }
-    public var appliesLimit: Bool { (neighbors?.ahead ?? 0) > 0 }
+    public var appliesLimit: Bool { (neighbors?.span.upperBound ?? 0) > 0 }
 
     private var excess: [RenderingError.Refusal] {
-        let farthest = 0x1p16
+        let farthest = Double(Pass.Plan.Past.longestInterval)
         let crowded = RenderingError.Refusal.count(donors.count, within: 0...repair.donorLimit, at: "donors")
-        let astray = donors.enumerated().compactMap { index, donor -> RenderingError.Refusal? in
-            switch donor {
-            case .frame(let offset) where Double(offset).magnitude > farthest: .init(Double(offset), outside: -farthest...farthest, at: "donors[\(index)]", titled: "The frame of a donor")
-            case .frame, .place, .picture: nil
+        let astray = donors.enumerated().compactMap { index, donor in
+            donor.frameOffset.flatMap { offset -> RenderingError.Refusal? in
+                Double(offset).magnitude > farthest ? .init(Double(offset), outside: -farthest...farthest, at: "donors[\(index)]", titled: "The frame of a donor") : nil
             }
         }
         return astray + [crowded].compactMap(\.self)
@@ -83,12 +89,10 @@ extension Retouch {
     public func sourceTime(at time: Double) -> Double { time + (neighbors?.lead ?? 0) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let scale = scale(in: frame)
+        let scale = Float(frame.pixels(span))
         let sought = detection?.search.scaled(by: scale).refusals ?? []
         return filling(by: scale).refusals + flow.refusals + sought + excess
     }
-
-    private func scale(in frame: EffectFrame) -> Float { Float(frame.pixels(span)) }
 
     private func filling(by scale: Float) -> imaging_picture_repair {
         let spot = detection.map { search, compares in compares ? 0 : 2 * (search.spots + search.growth) } ?? 0
@@ -100,18 +104,11 @@ extension Retouch {
 
     // --- [TIME]
 
-    private var neighbors: (offsets: [Int], ahead: Int, lead: Double)? {
-        let given = donors.compactMap { donor -> Int? in
-            switch donor {
-            case .frame(let offset): offset
-            case .place, .picture: nil
-            }
-        }
-        let beside: [Int] = detection?.compares == true ? [-1, 1] : []
-        let offsets = Array((given + beside).uniqued())
-        return offsets.max().map { latest in
-            let ahead = max(latest, 0)
-            return (offsets, ahead, Double(ahead) / clock.stepsPerSecond)
+    private var neighbors: (span: ClosedRange<Int>, lead: Double)? {
+        let beside = detection?.compares == true ? [-1, 1] : []
+        return chain(donors.lazy.compactMap(\.frameOffset), beside).minAndMax().map { ends in
+            let span = min(0, ends.min)...max(0, ends.max)
+            return (span, Double(span.upperBound) / clock.stepsPerSecond)
         }
     }
 
@@ -121,11 +118,12 @@ extension Retouch {
         try RenderingError.require(count: Int(repair.searches), within: 0...1, at: "repair.searches", of: "searches")
         try RenderingError.require(none: excess)
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
-        let scale = scale(in: frame)
+        let scale = Float(frame.pixels(span))
         let filling = filling(by: scale).held
         let selection = detection.map { search, compares in Holes.defects(search.scaled(by: scale, light: frame.context.luminance(of: light)).held, betweenFrames: compares) } ?? holes
         let working = frame.with { working in working.context.destination = frame.context.destination.linear }
-        let (shown, beside) = try shots(of: light, by: selection, textures, in: working, into: &graph)
+        let offsets = Set(donors.lazy.compactMap(\.frameOffset))
+        let (shown, beside) = try shots(of: light, by: selection, from: offsets, textures, in: working, into: &graph)
 
         let spread = filling.with { spread in (spread.searches, spread.grain.amount) = (0, 0) }
         func filled(_ shot: Shot) throws(RenderingError) -> any MTLTexture {
@@ -134,13 +132,19 @@ extension Retouch {
             return around
         }
 
-        let still = try beside.isEmpty ? nil : filled(shown)
-        let frames = try beside.mapValues { shot throws(RenderingError) in
-            let around = try filled(shot)
-            let motion = try graph.encode(flow.held.plan(from: still ?? shown.picture, to: around, making: [.forward]))[imaging_flow_role.forward]?.texture
+        func donor(_ shot: Shot, moving motion: any MTLTexture) throws(RenderingError) -> (record: imaging_repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?) {
             let whole = Following(working.laid(shot.holes), at: [.init(0.25 / 255, 1), .init(0.75 / 255, 0)], lane: .w)
-            let cut = working.laid(shot.picture).combined(.product, with: whole.answered)
-            return (picture: around, motion: motion, donor: try graph.picture(of: cut, over: textures, format: .rgba16Float, in: working))
+            let picture = try graph.picture(of: working.laid(shot.picture).combined(.product, with: whole.answered), over: textures, format: .rgba16Float, in: working)
+            return (imaging_repair_donor(.recorded, motion: shading_motion_field_displacement(1)), picture, motion)
+        }
+
+        let still = try beside.isEmpty ? shown.picture : filled(shown)
+        let frames = try beside.mapKeyedValues { offset, shot throws(RenderingError) in
+            let around = try filled(shot)
+            let result = try graph.encode(flow.held.plan(from: still, to: around, making: [.forward]))
+            let motion = try RenderingError.require(result[imaging_flow_role.forward]?.texture, or: .unavailable(.plan))
+            let source = try offsets.contains(offset) ? donor(shot, moving: motion) : nil
+            return (picture: around, motion: motion, donor: source)
         }
 
         let marks: any MTLTexture
@@ -153,7 +157,7 @@ extension Retouch {
 
         let given = try donors.map { donor throws(RenderingError) -> (record: imaging_repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
             switch donor {
-            case .frame(let offset): return frames[offset].map { frame in (imaging_repair_donor(.recorded, motion: shading_motion_field_displacement(1)), frame.donor, frame.motion) }
+            case .frame(let offset): return frames[offset]?.donor
             case .place(let offset): return (imaging_repair_donor(.copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
             case .picture(let picture, let record, let motion):
                 let moved = try graph.texture(laying: motion?.holding(.data), over: textures, in: frame)
@@ -164,21 +168,13 @@ extension Retouch {
         let repaired = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Retouched")
         let seeded = filling.with { filling in filling.search.seed &+= UInt32(truncatingIfNeeded: shown.number) }
         try graph.encode(try seeded.plan(of: shown.picture, marked: marks, from: given, within: allowed, into: repaired))
-        try showing(shown.picture, as: encoding, textures, in: frame, into: &graph).mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
-            try textures.present(repaired, as: encoding, in: frame, into: &graph)
-        }
-    }
-
-    private func showing(
-        _ picture: any MTLTexture, as encoding: shading_color_pixel, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) -> EffectTextures {
-        switch textures.limit {
-        case nil: return textures
-        case .some:
-            let under = try graph.effectTexture(like: textures.destination, format: textures.destination.pixelFormat.working, label: "Effects.Retouch.Shown")
-            try textures.with { held in held.destination = under }.present(picture, as: encoding, in: frame, into: &graph)
+        func original() throws(RenderingError) -> EffectTextures {
+            let under = try graph.effectTexture(like: textures.destination, format: textures.destination.pixelFormat.working(on: textures.destination.device), label: "Effects.Retouch.Shown")
+            try textures.with { held in held.destination = under }.present(shown.picture, as: encoding, in: frame, into: &graph)
             return textures.with { held in held.source = under }
         }
+        let base = try textures.limit?.isWhole == false ? original() : textures
+        try base.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try textures.present(repaired, as: encoding, in: frame, into: &graph) }
     }
 
     // --- [FRAMES]
@@ -194,35 +190,31 @@ extension Retouch {
     }
 
     private func shots(
-        of light: any MTLTexture, by selection: Holes, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+        of light: any MTLTexture, by selection: Holes, from offsets: Set<Int>, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (shown: Shot, beside: [Int: Shot]) {
-        let (offsets, ahead, lead): ([Int], Int, Double)
+        let (span, lead): (ClosedRange<Int>, Double)
         switch neighbors {
         case nil: return (Shot(picture: light, holes: try holes(of: light, by: selection, textures, in: frame, into: &graph)), [:])
-        case let timing?: (offsets, ahead, lead) = timing
+        case let timing?: (span, lead) = timing
         }
-        let room = ahead - min(0, offsets.min() ?? 0) + 2
-        let run = try textures.session.staged { stage in stage.shift -= lead }.evolve(
-            Self.self, for: .init(room), over: [light.width, light.height], clock: clock, to: frame.context.time + lead, retakes: true, decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) },
-            into: &graph,
+        let (kept, newest) = try textures.session.recording(
+            Self.self, spanning: span.upperBound - span.lowerBound, at: "donors", over: light.extent, formats: [.rgba16Float, .rgba8Unorm], clock: clock, in: frame, lead: lead, into: &graph,
             make: { allocator throws(RenderingError) in
-                try (0..<room).map { _ throws(RenderingError) in
-                    Shot(
-                        picture: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Retouch.Picture"),
-                        holes: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba8Unorm, label: "Effects.Retouch.Holes"))
-                }
+                Shot(
+                    picture: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Retouch.Picture"),
+                    holes: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba8Unorm, label: "Effects.Retouch.Holes"))
             },
-            step: { kept, step, graph throws(RenderingError) in
+            step: { slot, step, graph throws(RenderingError) in
                 let marks = try holes(of: light, by: selection, textures, in: frame.at(step.time), into: &graph)
-                return try ImagePresentation.copy(light, into: kept[step.index % room].picture) + [.copy(from: marks, to: kept[step.index % room].holes)]
+                return try ImagePresentation.copy(light, into: slot.picture) + [.copy(from: marks, to: slot.holes)]
             })
-        let (kept, newest) = (run.state, run.last.index - (run.share > 0 ? 0 : 1))
-        let index = max(newest - ahead, 0)
-        let picture = kept[index % room].picture
-        let shown = Shot(picture: picture, holes: try holes(of: picture, by: selection, textures, in: frame, into: &graph), number: index)
-        try graph.encode(.copy(from: shown.holes, to: kept[index % room].holes))
-        let beside = offsets.filter { offset in offset != 0 && index + offset >= 0 && index + offset <= newest }
-        return (shown, Dictionary(uniqueKeysWithValues: beside.map { offset in (offset, kept[(index + offset) % room]) }))
+        let index = max(newest - span.upperBound, 0)
+        let current = kept[index % kept.count]
+        let shown = Shot(picture: current.picture, holes: try holes(of: current.picture, by: selection, textures, in: frame, into: &graph), number: index)
+        try graph.encode(.copy(from: shown.holes, to: current.holes))
+        let compares = detection?.compares == true && index > 0 && index < newest
+        let beside = (compares ? offsets.union([-1, 1]) : offsets).lazy.filter { offset in offset != 0 && offset >= -index && offset <= newest - index }
+        return (shown, Dictionary(uniqueKeysWithValues: beside.map { offset in (offset, kept[(index + offset) % kept.count]) }))
     }
 }
 

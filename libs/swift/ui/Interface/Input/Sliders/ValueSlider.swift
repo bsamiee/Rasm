@@ -56,7 +56,8 @@ public import SwiftUI
     public var thumbBorderColor: SolvedColorScheme.Role = .border
 
     fileprivate var usesNativeTrack: Bool {
-        layout.centeredTicks == nil && self == Self(layout: layout, hoverDwell: hoverDwell, thumb: thumb, feedback: feedback, spacing: spacing, trackLength: trackLength, tickSpacing: tickSpacing)
+        layout.centeredTicks == nil
+            && self == Self(layout: layout, hoverDwell: hoverDwell, thumb: thumb, showsThumb: showsThumb, feedback: feedback, spacing: spacing, trackLength: trackLength, tickSpacing: tickSpacing)
     }
 }
 
@@ -76,10 +77,12 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     private let unit: Text?
     private let minimumLabel: MinimumLabel
     private let maximumLabel: MaximumLabel
-    private var suggested: (value: Double, name: LocalizedStringResource, perform: @MainActor () -> Void)?
-    private var restoring: (name: LocalizedStringResource, perform: @MainActor () -> Void)?
+    private var suggested: (value: Double, help: Text, choice: (title: Text, action: @MainActor () -> Void))?
+    private var restoring: (title: Text, action: @MainActor () -> Void)?
+    private var display: (@MainActor (Double) -> Text)?
+    private var requests: [Binding<Bool>] = []
 
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme) private var theme
     @Environment(\.resolvedPalette) private var palette
     @Environment(\.surfaceGround) private var ground
     @Environment(\.isEnabled) private var isEnabled
@@ -87,8 +90,9 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
 
     @State private var isHovered = false
     @State private var isTitleHeld = false
-    @State private var entry: (part: Int, revision: UUID?, id: UUID)?
+    @State private var entry: Int?
     @State private var readoutSize = CGSize.zero
+    @FocusState private var focusedThumb: Int?
 
     public init(
         _ title: LocalizedStringResource, value: some EditSource<Double>, scale: NumericScale, limits: ClosedRange<Double>? = nil, axis: Axis = .horizontal, isReversed: Bool = false,
@@ -119,35 +123,58 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     }
 
     private var parts: [AdjustableAxis] {
-        switch leastSpan {
-        case nil: [AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis)]
-        case let span?:
-            zip([Text(.lowerBound), Text(.upperBound)], values.limits(on: scale.restricted(to: limits), leastSpan: span)).map { name, admitted in
-                AdjustableAxis(name, on: scale, admitted: admitted, field: admitted, format: format, unit: unit).along(axis)
+        let admitted = scale.restricted(to: limits)
+        func part(_ name: Text, _ bounds: NumericScale) -> AdjustableAxis {
+            switch display {
+            case let display?: AdjustableAxis(name, on: scale, admitted: bounds) { value, _ in display(value) }.along(axis)
+            case nil: AdjustableAxis(name, on: scale, admitted: bounds, field: leastSpan == nil ? scale.field(in: limits) : bounds, format: format, unit: unit).along(axis)
             }
+        }
+        return switch leastSpan {
+        case nil: [part(title, admitted)]
+        case let span?: zip([Text(.lowerBound), Text(.upperBound)], values.limits(on: admitted, leastSpan: span)).map(part)
         }
     }
 
     private var isEditable: Bool { isEnabled && !$values.isActive }
     private var isCentered: Bool { theme.slider.layout.centeredTicks != nil && scale.isBounded }
+    private var isEntering: Bool { entry != nil || requests.contains(where: \.wrappedValue) }
     private var spacing: CGFloat { theme.slider.spacing ?? theme.spacing.xs }
+
+    private func showsReadout(_ parts: [AdjustableAxis]) -> Bool { isCentered && !isEntering && parts.contains(where: \.admitted.canMove) }
 
     public var body: some View {
         let parts = parts
-        layout(parts).accessibilityElement(children: .contain).accessibilityLabel(title).contextMenu { actions }.onChange(of: isEditable ? $values.revision : nil) { _, revision in
-            entry = entry.flatMap { $0.revision == revision ? $0 : nil }
-        }.onChange(of: scale) { entry = nil }.onChange(of: limits) { entry = nil }.onDisappear { (entry, isTitleHeld, isHovered) = (nil, false, false) }
+        layout(parts).accessibilityElement(children: .contain).accessibilityLabel(title, isEnabled: leastSpan != nil).contextMenu { actions }.onDisappear {
+            requests.first(where: \.wrappedValue)?.wrappedValue = false
+            (entry, isTitleHeld, isHovered) = (nil, false, false)
+        }
     }
 
-    public func recommendation(_ value: Double, named name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
+    public func displayValue(_ content: @escaping @MainActor (Double) -> Text) -> Self {
         var slider = self
-        slider.suggested = value.isFinite ? (value, name, perform) : nil
+        slider.display = content
+        return slider
+    }
+
+    public func numericEntry<ID: Hashable>(_ focus: FocusState<ID?>.Binding, equals id: ID) -> Self { numericEntry(focus, lower: id, upper: id) }
+
+    public func numericEntry<ID: Hashable>(_ focus: FocusState<ID?>.Binding, lower: ID, upper: ID) -> Self {
+        var slider = self
+        slider.requests = leastSpan == nil || lower == upper ? [focus.matching(lower)] : [focus.matching(lower), focus.matching(upper)]
+        return slider
+    }
+
+    public func recommendation(_ value: Double, named name: LocalizedStringResource, reason: Text? = nil, perform: @escaping @MainActor () -> Void) -> Self {
+        var slider = self
+        let title = Text(name)
+        slider.suggested = value.isFinite ? (value, reason ?? title, (title, perform)) : nil
         return slider
     }
 
     public func reset(_ name: LocalizedStringResource, perform: @escaping @MainActor () -> Void) -> Self {
         var slider = self
-        slider.restoring = (name, perform)
+        slider.restoring = (Text(name), perform)
         return slider
     }
 
@@ -163,7 +190,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
                 track(parts)
             }
         case .inline(let swapsTitle):
-            let isSwapped = swapsTitle && !isTitleHeld && (isHovered || $values.isActive)
+            let isSwapped = swapsTitle && !isTitleHeld && (isHovered || $values.isEditing || isEntering)
             HStack(spacing: spacing) {
                 ForEach(isSwapped ? [Part.fields, .track] : [.title, .track, .fields], id: \.self) { part in
                     switch part {
@@ -177,42 +204,56 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
             HStack(spacing: spacing) {
                 name(parts)
                 ZStack {
-                    scale.isBounded ? slider(parts).theme { theme in theme.adjustment = theme.adjustment.centered } : nil
-                    !scale.isBounded || entry != nil || !parts.contains { $0.admitted.canMove } ? fields(parts) : nil
+                    scale.isBounded ? slider(parts) : nil
+                    showsReadout(parts) ? nil : fields(parts)
                 }
-            }
+            }.theme { theme in theme.adjustment = theme.adjustment.centered }
         }
     }
 
     // --- [ENTRY]
 
-    private var choices: (all: [(title: Text, action: @MainActor () -> Void)], reset: (@MainActor () -> Void)?) {
-        let reset = restoring.map { action($0.name, $0.perform) }
-        return ([reset, suggested.map { action($0.name, $0.perform) }].compactMap(\.self), reset?.action)
-    }
+    private var choices: [(title: Text, action: @MainActor () -> Void)] { [restoring, suggested?.choice].compactMap(\.self) }
 
-    private var actions: some View { ForEach(choices.all.enumerated(), id: \.offset) { _, choice in Button(action: choice.action) { choice.title }.disabled(!isEditable) } }
-
-    private func action(_ name: LocalizedStringResource, _ perform: @escaping @MainActor () -> Void) -> (title: Text, action: @MainActor () -> Void) {
+    private var actions: some View {
         let revision = $values.revision
-        return (Text(name), { (isEditable && revision == $values.revision ? perform : nil)?() })
+        return ForEach(choices.enumerated(), id: \.offset) { _, choice in
+            Button {
+                (isEditable && revision == $values.revision ? choice.action : nil)?()
+            } label: {
+                choice.title
+            }.disabled(!isEditable)
+        }
     }
 
     private func name(_ parts: [AdjustableAxis]) -> some View {
-        title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).modifier(
+        title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? $values.isEditing ? .accent : .primary : .disabled)).modifier(
             Adjusting(session: $values, parts: parts, pointer: .steps(), feedback: theme.slider.feedback, onCursor: { _, cursor in isTitleHeld = cursor != nil })
         ).allowsHitTesting(leastSpan == nil).accessibilityHidden(true)
+    }
+
+    private func focus(_ part: Int) -> Binding<Bool> {
+        let local = $entry[equals: part]
+        let external = requests.indices.contains(part) ? requests[part] : nil
+        return external.map { request in
+            Binding(
+                get: { @MainActor in request.wrappedValue },
+                set: { @MainActor selected in
+                    local.commit(selected)
+                    request.commit(selected)
+                })
+        } ?? local
     }
 
     private func fields(_ parts: [AdjustableAxis]) -> some View {
         HStack(spacing: spacing) {
             ForEach(parts.enumerated(), id: \.offset) { index, part in
-                let request = entry.flatMap { $0.part == index ? $0.id : nil }
                 NumberField(
                     part.title, value: Edited($values.part(\.[index])), scale: leastSpan == nil ? scale.field(in: limits) : part.admitted, format: format, unit: unit,
-                    scrubbing: scale.isBounded ? nil : axis, request: request, onDismiss: { entry = entry.flatMap { $0.id == request ? nil : $0 } })
+                    scrubbing: scale.isBounded ? nil : axis, display: display, request: focus(index), onDismiss: { focusedThumb = scale.isBounded && part.admitted.canMove ? index : nil }
+                ).accessibilityActions { scale.isBounded ? nil : actions }
             }
-        }.environment(\.fieldChrome, theme.field.compactChrome).accessibilityActions { scale.isBounded ? nil : actions }
+        }.environment(\.fieldChrome, theme.field.compactChrome)
     }
 
     // --- [TRACK]
@@ -229,24 +270,28 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     }
 
     @ContentBuilder private func slider(_ parts: [AdjustableAxis]) -> some View {
-        let isPlain = leastSpan == nil && axis == .horizontal && !isReversed && suggested == nil && restoring == nil && !scale.requiresProjection && parts[0].admitted.canMove
         let metrics = theme.slider
-        let native = isPlain && metrics.usesNativeTrack && theme.adjustment == AdjustmentMetrics()
-        switch native ? parts.first : nil {
-        case let part?: NativeSlider(session: $values, part: part).frame(minWidth: metrics.trackLength)
-        case nil: adjustableTrack(parts)
+        let plain = leastSpan == nil && axis == .horizontal && !isReversed && suggested == nil && restoring == nil && !scale.requiresProjection
+        switch parts.first {
+        case let part? where plain && part.admitted.canMove && metrics.usesNativeTrack && theme.adjustment == AdjustmentMetrics():
+            NativeSlider(session: $values, part: part).focused($focusedThumb, equals: 0).frame(minWidth: metrics.trackLength).onFieldKey([.return], phases: .down) { press in
+                let request = isEditable && press.heldModifiers.isEmpty ? focus(0) : nil
+                request?.wrappedValue = true
+                return request != nil
+            }
+        default: adjustableTrack(parts)
         }
     }
 
     private func adjustableTrack(_ parts: [AdjustableAxis]) -> some View {
         let metrics = theme.slider
         let track = theme.surfaceShape(metrics.trackShape).fill(.theme(metrics.trackColor))
-        let begin: @MainActor (Int) -> Void = { part in entry = isEditable ? (part, $values.revision, UUID()) : nil }
-        let (actions, reset) = choices
-        let visible = entry == nil && parts.contains { $0.admitted.canMove }
+        let begin: @MainActor (Int) -> Void = { part in focus(part).wrappedValue = true }
+        let marker = suggested.map { (value: $0.value, help: $0.help, perform: $0.choice.action) }
+        let visible = showsReadout(parts)
         return SliderTrack(
-            session: $values, parts: parts, isReversed: isReversed, readoutSize: readoutSize, onEdit: isCentered ? begin : nil, onReset: reset, actions: actions, recommendation: suggested?.value,
-            track: track
+            session: $values, parts: parts, isReversed: isReversed, readoutSize: readoutSize, onEdit: isCentered || !requests.isEmpty ? begin : nil, onReset: restoring?.action, actions: choices,
+            recommendation: marker, thumbFocus: $focusedThumb, track: track
         ) { frame, fill, thumbs in isCentered ? readout(parts, in: frame, fill: fill, thumbs: thumbs).opacity(visible ? 1 : 0) : nil }
     }
 
@@ -261,6 +306,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     private func readout(_ parts: [AdjustableAxis], in frame: SliderFrame, fill: SliderFrame.Placement, thumbs: [SliderFrame.Placement]) -> some View {
         let metrics = theme.slider
         let inset = metrics.trackPadding?.nonnegativeFinite ?? theme.spacing.xs
+        let values = values
         let reading = HStack(spacing: spacing) { ForEach(parts.enumerated(), id: \.offset) { index, part in part.describe(values[index], locale) } }.textRole(metrics.readoutFont).monospacedDigit()
             .fixedSize().padding(.horizontal, inset).onGeometryChange(for: CGSize.self, of: \.size) { readoutSize = $0 }
         let horizontal = axis == .horizontal
@@ -273,9 +319,9 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         }
         return ZStack {
             AnyLayout(along: axis, spacing: 0) {
-                endpoint(isMaximum: startsAtMaximum, room: room(atMaximum: startsAtMaximum), alignment: horizontal ? .leading : .top)
+                endpoint(isMaximum: startsAtMaximum, values: values, room: room(atMaximum: startsAtMaximum), alignment: horizontal ? .leading : .top)
                 Spacer(minLength: 0)
-                endpoint(isMaximum: !startsAtMaximum, room: room(atMaximum: !startsAtMaximum), alignment: horizontal ? .trailing : .bottom)
+                endpoint(isMaximum: !startsAtMaximum, values: values, room: room(atMaximum: !startsAtMaximum), alignment: horizontal ? .trailing : .bottom)
             }.padding(horizontal ? .horizontal : .vertical, inset + radius)
             metrics.readoutBackground.map { role in theme.surfaceShape(metrics.trackShape).fill(.theme(role)).frame(width: readoutSize.width, height: readoutSize.height) }
             readoutInk(parts, fill: fill, thumbs: thumbs).environment(\.layoutDirection, .leftToRight).mask { reading }
@@ -298,10 +344,10 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         }
     }
 
-    private func endpoint(isMaximum: Bool, room: CGFloat, alignment: Alignment) -> some View {
+    private func endpoint(isMaximum: Bool, values: SIMD2<Double>, room: CGFloat, alignment: Alignment) -> some View {
         let extreme = isMaximum ? scale.range.upperBound : scale.range.lowerBound
         let isReached = values.x == extreme || leastSpan != nil && values.y == extreme
-        let label = Text(verbatim: format.text(extreme, on: scale, locale: locale))
+        let label = display?(extreme) ?? Text(verbatim: format.text(extreme, on: scale, locale: locale))
         return ViewThatFits(in: axis == .horizontal ? .horizontal : .vertical) {
             end(isMaximum: isMaximum, fallback: label).font(theme.typography.caption).monospacedDigit().fixedSize()
             Color.clear.frame(width: 0, height: 0)
@@ -318,25 +364,28 @@ struct SliderTrack<Track: View, Readout: View>: View {
     var onEdit: (@MainActor (Int) -> Void)?
     var onReset: (@MainActor () -> Void)?
     var actions: [(title: Text, action: @MainActor () -> Void)] = []
-    var recommendation: Double?
+    var recommendation: (value: Double, help: Text, perform: @MainActor () -> Void)?
+    var thumbFocus: FocusState<Int?>.Binding?
     let track: Track
     @ContentBuilder let readout: (SliderFrame, SliderFrame.Placement, [SliderFrame.Placement]) -> Readout
 
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.layoutDirection) private var layoutDirection
 
-    @FocusState private var focused: Int?
+    @FocusState private var localFocus: Int?
 
     @State private var extent = CGSize.zero
     @State private var cursor: (index: Int, value: Double)?
+    @State private var isOverRecommendation = false
 
+    private var focused: FocusState<Int?>.Binding { thumbFocus ?? $localFocus }
     private var axis: Axis { parts[0].axis }
     private var scale: NumericScale { parts[0].scale }
     private var centered: Bool? { showsScale ? theme.slider.layout.centeredTicks : nil }
     private var dot: CGFloat { max(theme.slider.tickWidth, pixelLength) }
-    private var isMovable: Bool { isEnabled && parts.contains { $0.admitted.canMove } }
+    private var isMovable: Bool { isEnabled && parts.contains(where: \.admitted.canMove) }
 
     var body: some View {
         let metrics = theme.slider
@@ -346,7 +395,9 @@ struct SliderTrack<Track: View, Readout: View>: View {
         let breadth = max(diameter, readoutBreadth) + 2 * padding
         let thickness = centered == nil ? metrics.trackThickness?.positiveFinite ?? theme.spacing.xs : breadth
         let ring = dot * metrics.neutralTickLength
-        let extra = centered == true || recommendation != nil ? max(ring, dot * metrics.tickLength) + padding : 0
+        let marker = recommendation.flatMap { scale.range.contains($0.value) ? $0 : nil }
+        let marksHeight = max(ring, dot * metrics.tickLength) + padding
+        let extra = marker == nil ? centered == true ? marksHeight : 0 : max(diameter, marksHeight)
         let showsThumb = metrics.grab == .thumb || (metrics.showsThumb ?? (centered == nil))
         let isHorizontal = axis == .horizontal
         let room = max(metrics.trackLength, readoutLength + (showsThumb ? diameter : 0))
@@ -356,9 +407,10 @@ struct SliderTrack<Track: View, Readout: View>: View {
         let area = CGRect(origin: .zero, size: extent).insetBy(dx: dx, dy: dy)
         let line = AdjustmentTrack(in: area, of: extent, along: axis, isReversed: isReversed, layoutDirection: layoutDirection)
         let frame = SliderFrame(axis: axis, line: line, center: cross / 2)
+        let values = session.value
         let positions = parts.indices.map { index in
             let held = cursor.flatMap { $0.index == index && metrics.thumb == .continuous ? $0.value : nil }
-            return scale.fraction(of: held ?? session.value[index])
+            return scale.fraction(of: held ?? values[index])
         }
         let from = parts.count == 1 ? scale.fraction(of: scale.neutral ?? scale.range.lowerBound) : positions[0]
         let to = positions[parts.count - 1]
@@ -366,42 +418,56 @@ struct SliderTrack<Track: View, Readout: View>: View {
         let thumbs = positions.map { frame.placed(diameter, diameter, at: $0) }
         let adjusting = Adjusting(
             session: session, parts: parts, pointer: .position(in: area, isReversed: isReversed), feedback: metrics.feedback, thumbRadius: diameter / 2, needsThumb: metrics.grab == .thumb,
-            onHold: { focused = $0 }, onEdit: onEdit, onReset: onReset, onCursor: { index, value in cursor = value.map { (index, $0) } })
+            onHold: { focused.wrappedValue = $0 }, onEdit: onEdit, onReset: onReset, onCursor: { index, value in cursor = value.map { (index, $0) } })
+        let marksFrame = SliderFrame(axis: axis, line: line, center: cross + extra / 2)
         return ZStack {
             track.environment(\.layoutDirection, layoutDirection).modifier(frame.placed(line.length, thickness, at: 0.5)).accessibilityHidden(true)
             Group {
                 showsScale ? theme.surfaceShape(metrics.trackShape).fill(.theme(isMovable ? metrics.fillColor : .disabled)).modifier(fill) : nil
-                showsScale ? marks(in: frame, thickness: thickness, offset: (breadth + extra) / 2, ring: ring) : nil
+                showsScale ? marks(in: centered == nil ? frame : marksFrame, thickness: thickness) : nil
             }.allowsHitTesting(false).accessibilityHidden(true)
-            ForEach(thumbs.enumerated(), id: \.offset) { index, placement in thumb(index, isVisible: showsThumb).modifier(placement).zIndex(focused == index ? 1 : 0) }
+            ForEach(thumbs.enumerated(), id: \.offset) { index, placement in thumb(index, isVisible: showsThumb).modifier(placement).zIndex(focused.wrappedValue == index ? 1 : 0) }
             readout(frame, fill, showsThumb ? thumbs : []).environment(\.layoutDirection, layoutDirection).allowsHitTesting(false).accessibilityHidden(true).zIndex(2)
         }.environment(\.layoutDirection, .leftToRight).frame(maxWidth: .infinity, maxHeight: .infinity).modifier(adjusting).onGeometryChange(for: CGSize.self, of: \.size) { extent = $0 }.frame(
             minWidth: isHorizontal ? room : breadth, maxWidth: isHorizontal ? .infinity : breadth, minHeight: isHorizontal ? breadth : room, maxHeight: isHorizontal ? breadth : .infinity
-        ).padding(isHorizontal ? .bottom : layoutDirection == .rightToLeft ? .leading : .trailing, extra).disabled(!isMovable)
+        ).disabled(!isMovable).padding(isHorizontal ? .bottom : layoutDirection == .rightToLeft ? .leading : .trailing, extra).overlay {
+            switch marker {
+            case let marker?:
+                let placement = marksFrame.placed(extra, extra, at: scale.fraction(of: marker.value))
+                recommendationButton(marker.perform, help: marker.help, size: max(ring, diameter / 2)).modifier(placement).environment(\.layoutDirection, .leftToRight)
+            case nil: EmptyView()
+            }
+        }
     }
 
-    @ContentBuilder private func marks(in frame: SliderFrame, thickness: CGFloat, offset: CGFloat, ring: CGFloat) -> some View {
+    private func recommendationButton(_ perform: @escaping @MainActor () -> Void, help: Text, size: CGFloat) -> some View {
+        let revision = session.revision
+        return Button {
+            (isEnabled && !session.isActive && session.revision == revision ? perform : nil)?()
+        } label: {
+            Circle().strokeBorder(.theme(theme.slider.fillColor), lineWidth: isOverRecommendation ? dot : pixelLength).frame(width: size, height: size).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(.rect)
+        }.buttonStyle(.plain).focusable(false).disabled(session.isActive).help(help).pointerStyle(isEnabled && !session.isActive ? .link : nil).onHoverIntent(isPaused: !isEnabled || session.isActive)
+        { isOverRecommendation = $0 }.accessibilityHidden(true)
+    }
+
+    @ContentBuilder private func marks(in frame: SliderFrame, thickness: CGFloat) -> some View {
         let metrics = theme.slider
         let ticks = centered == false ? [] : scale.ticks(along: frame.line.length, every: metrics.tickSpacing ?? theme.spacing.lg, includingAttractions: true)
-        let beside = axis == .horizontal ? CGSize(width: 0, height: offset) : CGSize(width: offset, height: 0)
-        ForEach(ticks, id: \.self) { tick in
+        ForEach(ticks.filter { $0 != recommendation?.value }, id: \.self) { tick in
             let isNeutral = tick == scale.neutral
             let length = isNeutral ? metrics.neutralTickLength : metrics.tickLength
             Capsule().fill(.theme(isNeutral ? metrics.fillColor : metrics.tickColor)).modifier(
-                frame.placed(centered == nil ? dot : dot * length, centered == nil ? thickness * length : dot * length, at: scale.fraction(of: tick))
-            ).offset(centered == nil ? .zero : beside)
-        }
-        recommendation.flatMap { scale.range.contains($0) ? scale.fraction(of: $0) : nil }.map { place in
-            Circle().strokeBorder(.theme(metrics.fillColor), lineWidth: pixelLength).modifier(frame.placed(ring, ring, at: place)).offset(beside)
+                frame.placed(centered == nil ? dot : dot * length, centered == nil ? thickness * length : dot * length, at: scale.fraction(of: tick)))
         }
     }
 
     private func thumb(_ index: Int, isVisible: Bool) -> some View {
         let (metrics, isMovable) = (theme.slider, isEnabled && parts[index].admitted.canMove)
-        let element = AdjustingElement(session: session, parts: parts, pointer: .position(isReversed: isReversed), part: index, actions: index == 0 ? actions : [])
-        let border = cursor?.index == index ? metrics.fillColor : metrics.thumbBorderColor
+        let element = AdjustingElement(session: session, parts: parts, pointer: .position(isReversed: isReversed), part: index, actions: actions)
+        let border = cursor?.index == index || session.isEditing ? metrics.fillColor : metrics.thumbBorderColor
         return Circle().fill(.theme(isMovable ? metrics.thumbColor : .surface)).hairlineBorder(.theme(border), in: Circle()).opacity(isVisible ? 1 : 0).contentShape(.interaction, Circle())
-            .contentShape(.focusEffect, Circle()).modifier(element).focused($focused, equals: index).onFieldKey([.return], phases: .down) { press in
+            .contentShape(.focusEffect, Circle()).modifier(element).focused(focused, equals: index).onFieldKey([.return], phases: .down) { press in
                 let edit = isMovable && !session.isActive && press.heldModifiers.isEmpty ? onEdit : nil
                 edit?(index)
                 return edit != nil
@@ -432,7 +498,7 @@ private struct NativeSlider: View {
     let session: EditSession<SIMD2<Double>>
     let part: AdjustableAxis
 
-    @Environment(\.theme) private var theme
+    @Environment(\.configuredTheme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
@@ -460,12 +526,12 @@ private struct NativeSlider: View {
             (isTracking, hold) = (isBeginning, isBeginning && isEnabled ? session.claim() : nil)
         }
         let adjusting = Adjusting(session: session, parts: [part], pointer: .position(), feedback: theme.slider.feedback, receivesPointer: false)
-        let escape: (() -> Void)? = hold == nil ? nil : { end(reverting: true) }
-        let isKept = hold?.isCurrent(for: session) != false
-        let controlled = slider.labelsHidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.modifier(adjusting).modifier(
-            AdjustingByKey(session: session, parts: [part], pointer: .position())
-        ).accessibilityRepresentation { AdjustableElement(axis: part, session: session.part(\.x)) }
-        return controlled.onExitCommand(perform: escape).onChange(of: [isEnabled, isKept]) { end(reverting: true) }.onChange(of: part.admitted) { end(reverting: true) }.onDisappear {
+        let isKept = isEnabled && hold.map { $0.isCurrent(for: session) && $0.isUndisturbed } != false
+        let controlled = slider.sliderThumbVisibility(theme.slider.showsThumb == false ? .hidden : .automatic).labelsHidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+            .modifier(adjusting).modifier(AdjustingByKey(session: session, parts: [part], pointer: .position())).accessibilityRepresentation {
+                AdjustableElement(axis: part, session: session.part(\.x))
+            }
+        return controlled.onAdjustmentCancel(isEnabled: hold != nil) { end(reverting: true) }.onChange(of: isKept ? part.admitted : nil) { end(reverting: true) }.onDisappear {
             isTracking = false
             end(reverting: true)
         }
@@ -478,10 +544,10 @@ private struct NativeSlider: View {
         (isShown ? nil : target)?.binding.transaction(transaction).wrappedValue = SIMD2(part.admitted.resting(at: value), 0)
     }
 
-    private func end(reverting: Bool) {
+    @discardableResult private func end(reverting: Bool) -> Bool {
         let held = hold.take()
         withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
-        held?.end(reverting: reverting)
+        return held?.end(reverting: reverting) != nil
     }
 }
 

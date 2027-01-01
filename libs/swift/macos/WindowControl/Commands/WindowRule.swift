@@ -27,26 +27,22 @@ public import Tagged
 }
 
 public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
-    public let rawValue: String
+    private let source: UTF8Key
     private let expression: NSRegularExpression
 
+    public var rawValue: String { source.text }
+
     public init?(rawValue: String) {
-        do { expression = try NSRegularExpression(pattern: rawValue, options: .useUnicodeWordBoundaries) } catch { return nil }
-        self.rawValue = rawValue
+        source = UTF8Key(rawValue)
+        do { expression = try NSRegularExpression(pattern: source.text, options: .useUnicodeWordBoundaries) } catch { return nil }
     }
 
-    public static func == (lhs: RulePattern, rhs: RulePattern) -> Bool { UTF8Key(lhs.rawValue) == UTF8Key(rhs.rawValue) }
-    public static func != (lhs: RulePattern, rhs: RulePattern) -> Bool { !(lhs == rhs) }
+    public static func == (lhs: RulePattern, rhs: RulePattern) -> Bool { lhs.source == rhs.source }
+    public static func != (lhs: RulePattern, rhs: RulePattern) -> Bool { lhs.source != rhs.source }
 
-    public func hash(into hasher: inout Hasher) { hasher.combine(UTF8Key(rawValue)) }
+    public func hash(into hasher: inout Hasher) { hasher.combine(source) }
 
-    fileprivate func matches(_ text: String?, within limit: Duration) -> Bool? {
-        let clock = ContinuousClock()
-        return switch text {
-        case let text?: expression.containsMatch(in: text, range: NSRange(text.startIndex..., in: text), until: clock.now.advanced(by: limit), clock: clock)
-        case nil: false
-        }
-    }
+    fileprivate func matches(_ text: String?, within limit: Duration) -> Bool? { text.map { expression.containsMatch(in: $0, within: limit) } ?? false }
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct WindowRuleOutcome: Hashable, Codable, Sendable {
@@ -71,13 +67,16 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
 
     public func matches(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration? = nil) -> Bool {
         let timeout = limit ?? .milliseconds(50)
-        func results(for target: RuleTarget) -> some Sequence<Bool?> {
-            let constraints: [(pattern: RulePattern?, text: String?)] = [
-                (appBundlePattern, target.appBundleID), (titlePattern, target.title), (rolePattern, target.role), (subrolePattern, target.subrole)
-            ]
-            return constraints.lazy.map { pattern, text in pattern.map { $0.matches(text, within: timeout) } ?? true }
-        }
-        return results(for: target).allSatisfy { $0 == true } && (previous.map { results(for: $0).contains(false) } ?? true)
+        let fields: [4 of (pattern: RulePattern?, current: String?, prior: String?)] = [
+            (appBundlePattern, target.appBundleID, previous?.appBundleID), (titlePattern, target.title, previous?.title), (rolePattern, target.role, previous?.role),
+            (subrolePattern, target.subrole, previous?.subrole)
+        ]
+        return fields.indices.allSatisfy { index in fields[index].pattern.map { $0.matches(fields[index].current, within: timeout) == true } ?? true }
+            && (previous == nil
+                || fields.indices.contains { index in
+                    let (pattern, current, prior) = fields[index]
+                    return pattern != nil && current.map(UTF8Key.init) != prior.map(UTF8Key.init) && pattern?.matches(prior, within: timeout) == false
+                })
     }
 }
 

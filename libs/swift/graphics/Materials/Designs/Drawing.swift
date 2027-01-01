@@ -1,7 +1,9 @@
+internal import Algorithms
 internal import Encoding
 internal import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,46 +45,69 @@ extension MaterialDesign {
 
         public var cloth: Cloth? {
             switch (threading?.stated, treadling?.stated) {
-            case (let ends?, let picks?): Cloth(ends: ends.count, picks: picks.count, isWarpUp: picks.flatMap { pick in ends.map { end in raised.contains(letter(column: end - 1, row: pick - 1)) } })
-            case (nil, _), (_, nil): nil
+            case (let ends?, let picks?) where !ends.count.multipliedReportingOverflow(by: picks.count).overflow:
+                Cloth(ends: ends.count, picks: picks.count, isWarpUp: product(picks, ends).map { pick, end in raised.contains(letter(column: end - 1, row: pick - 1)) })
+            default: nil
             }
         }
 
         // --- [READING]
 
-        public func holds(_ control: Control) -> Bool { ([parameter, across] + lines.map(\.parameter)).contains { held in "\(place).\(held.name)" == control.place } }
+        public func holds(_ control: Control) -> Bool {
+            let name = control.parameter.name
+            return (name == parameter.name || name == across.name || name == threading?.id || name == treadling?.id) && control.place == "\(place).\(name)"
+        }
         public func letter(column: Int, row: Int) -> Int { (0..<columns).contains(column) && (0..<rows).contains(row) ? squares[row * columns + column] : 0 }
 
         // --- [EDITS]
 
-        public var restored: Edit { .stated(place) { [names = [across.name, parameter.name]] _, place in names.map { name in .restore("\(place).\(name)") } } }
+        public var restored: Edit { restoring([across.name, parameter.name]) }
 
         public func painted(_ letter: Int, at places: [Int]) -> Edit {
             let selected = Set(places)
-            return stated(squares.indices.map { square in selected.contains(square) ? letter : squares[square] }, across: columns)
+            return stated(columns: columns, rows: rows) { [squares] index in selected.contains(index) ? letter : squares[index] }
         }
 
         public func sized(columns wide: Int, rows high: Int) -> Edit {
-            stated((0..<max(1, high)).flatMap { row in (0..<max(1, wide)).map { column in letter(column: column, row: row) } }, across: max(1, wide))
+            let width = max(1, wide)
+            return stated(columns: width, rows: max(1, high)) { [self] index in letter(column: index % width, row: index / width) }
         }
 
-        public func numbered(_ line: Line, _ numbers: [Int]) -> Edit {
-            .write("\(place).\(line.parameter.name)", JSONValue.array(numbers.map { number in .object([line.member: .integer(Int128(number))]) }))
-        }
+        public func numbered(_ line: Line, _ numbers: [Int]) -> Edit { stated(line, count: numbers.count) { index in numbers[index] } }
 
         public func counted(_ line: Line, _ count: Int) -> Edit {
             let straight = line.numbers.isEmpty && count > 0 ? max(count, line.limit) : count
-            return numbered(line, (0..<max(0, straight)).map { index in index < line.numbers.count ? line.numbers[index] : index % max(line.limit, 1) + 1 })
+            return stated(line, count: max(0, straight)) { index in index < line.numbers.count ? line.numbers[index] : index % max(line.limit, 1) + 1 }
         }
 
-        public func restored(_ line: Line) -> Edit { .restore("\(place).\(line.parameter.name)") }
+        public func restored(_ line: Line) -> Edit { restoring([line.parameter.name]) }
 
-        private func stated(_ squares: [Int], across columns: Int) -> Edit {
-            let entries = squares.map { square -> JSONValue in
-                let name = square > 0 && square <= letters.count ? letters[square - 1] : nil
-                return .object([member: name.map(JSONValue.string) ?? .integer(Int128(square))])
+        private func restoring(_ members: [String]) -> Edit { .stated(place) { statement, place throws(RenderingError) in try statement.restoring(members, at: place) } }
+
+        private func stated(_ line: Line, count: Int, reading number: @escaping @Sendable (Int) -> Int) -> Edit {
+            .stated("\(place).\(line.parameter.name)") { _, place throws(RenderingError) in
+                let entries = try Self.indices(Int128(count), at: place).map { index in JSONValue.object([line.member: .integer(Int128(number(index)))]) }
+                return [.write(place, entries)]
             }
-            return .write(place, JSONValue.object([across.name: .integer(Int128(columns)), parameter.name: .array(entries)]))
+        }
+
+        private func stated(columns: Int, rows: Int, reading letter: @escaping @Sendable (Int) -> Int) -> Edit {
+            .stated(place) { [self] _, place throws(RenderingError) in
+                let list = "\(place).\(parameter.name)"
+                let entries = try Self.indices(Int128(columns) * Int128(rows), at: list).map { index -> JSONValue in
+                    let square = letter(index)
+                    let name = square > 0 && square <= letters.count ? letters[square - 1] : nil
+                    return .object([member: name.map(JSONValue.string) ?? .integer(Int128(square))])
+                }
+                let width: [Edit] = self.columns == columns ? [] : [.write("\(place).\(across.name)", columns)]
+                return width + [.write(list, entries)]
+            }
+        }
+
+        private static func indices(_ count: Int128, at place: String) throws(RenderingError) -> Range<Int> {
+            let most = Int128(field_rows_limit)
+            try RenderingError.require(count <= most, .refused(.init(.outside(0...Double(most)), at: place, value: Double(count), stating: "\(place) has \(count) entries and \(most) fit")))
+            return 0..<Int(count)
         }
     }
 }
@@ -112,16 +137,18 @@ extension MaterialDesign.Step {
     public func drawing(of controls: [MaterialDesign.Control], in part: MaterialLibrary.Stage, at place: String) -> MaterialDesign.Drawing? {
         DrawingMembers.known[part.name].flatMap { members -> MaterialDesign.Drawing? in
             func control(_ offset: Int?) -> MaterialDesign.Control? { offset.flatMap { offset in controls.first { control in control.parameter.offset == offset } } }
-            func member(_ control: MaterialDesign.Control) -> String { control.parameter.part.flatMap { part in graph.storage.declarations[part]?.parameters.keys.first } ?? "" }
+            func member(_ control: MaterialDesign.Control) -> String? { control.parameter.part.flatMap { part in graph.storage.declarations[part]?.parameters.keys.first } }
             func line(_ limit: Int, _ isWarp: Bool) -> MaterialDesign.Drawing.Line? {
-                control(isWarp ? members.threading : members.treadling).map { control in
-                    .init(
-                        parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, isStated: control.isStated,
-                        member: member(control))
+                control(isWarp ? members.threading : members.treadling).flatMap { control in
+                    member(control).map { name in
+                        .init(
+                            parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, isStated: control.isStated, member: name
+                        )
+                    }
                 }
             }
             return switch (control(members.letters), control(members.squares), control(members.columns)) {
-            case (let letters?, let squares?, let columns?): drawing(squares, letters, columns, member(squares), at: place, line)
+            case (let letters?, let squares?, let columns?): member(squares).map { name in drawing(squares, letters, columns, name, at: place, line) }
             case (nil, _, _), (_, nil, _), (_, _, nil): nil
             }
         }
@@ -136,10 +163,10 @@ extension MaterialDesign.Step {
         let named = self.names(in: String(letters.place.dropFirst(self.place.count + 1)))
         let names = letters.value.rows.indices.map { index in named[index, default: nil] }
         let (threading, treadling) = (line(wide, true), line(high, false))
-        let raised = letters.value.rows.enumerated().filter { _, row in threading != nil && (row.first?.value.whole ?? 0) > 0 }.map { index, _ in index + 1 }
+        let raised: Set<Int> = threading == nil ? [] : Set(letters.value.rows.enumerated().lazy.compactMap { index, row in (row.first?.value.whole ?? 0) > 0 ? index + 1 : nil })
         return MaterialDesign.Drawing(
             place: place, parameter: squares.parameter, across: columns.parameter, letters: names, columns: wide, squares: marks + repeatElement(0, count: high * wide - marks.count),
-            threading: threading, treadling: treadling, raised: Set(raised), isStated: squares.isStated || columns.isStated, member: member)
+            threading: threading, treadling: treadling, raised: raised, isStated: squares.isStated || columns.isStated, member: member)
     }
 }
 
@@ -153,7 +180,7 @@ extension MaterialDesign.Value {
 
     fileprivate var whole: Int {
         switch self {
-        case .numbers(let numbers): Int(numbers.first ?? 0)
+        case .numbers(let numbers): numbers.first.flatMap(Int.init(exactly:)) ?? 0
         case .reference(let number): number
         case .choice, .picture, .word, .part, .rows, .response, .guide: 0
         }

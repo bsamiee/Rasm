@@ -86,7 +86,7 @@ extension HIDPP {
         }
     }
 
-    public struct Pairing: Equatable, Sendable {
+    public struct Pairing: Codable, Equatable, Sendable {
         public let productID: UInt16
         public let kind: UInt8
         public let destination: UInt8?
@@ -95,7 +95,9 @@ extension HIDPP {
         public let reportTypes: Data?
         public let switchPosition: UInt8?
 
-        func matches(_ other: Self) -> Bool { productID == other.productID && kind == other.kind && destination == other.destination && serial == other.serial }
+        func matches(_ observed: Self, includingSerial: Bool = true) -> Bool {
+            productID == observed.productID && kind == observed.kind && destination == observed.destination && (!includingSerial || serial == observed.serial)
+        }
     }
 
     public struct Slot: Sendable {
@@ -144,14 +146,11 @@ extension Data { var isIdentifying: Bool { contains { $0 != 0 } && contains { $0
 extension HIDConnection.Turn {
     func identify(_ kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> HIDPP.Receiver {
         let (isBolt, information) = (kind == .bolt, HIDPP.Feature.register(0x83, on: target))
-        let info = try await query(information, isBolt ? 0xFB : 0xB5, isBolt ? [] : [3])
+        let info = try await query(information, isBolt ? 0xFB : 0xB5, isBolt ? [] : [3], minimum: .long)
         let (serial, capacity) = (info.bytes(isBolt ? 0..<4 : 1..<5), isBolt ? HIDPP.Receiver.positions.upperBound : info[6])
         try DeviceError.require(HIDPP.Receiver.positions.contains(capacity), .unsupportedRoute)
         let receiver = HIDPP.Receiver(target: target, kind: kind, capacity: capacity, serial: serial, receivedAt: info.receivedAt, connection: connection)
-        do throws(DeviceError) { try session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(receiver) } } catch .conflict {
-            _ = retire(target)
-            throw .conflict
-        }
+        do throws(DeviceError) { try session(HIDPP.Session.self) { session throws(DeviceError) in try session.open(receiver) } } catch .conflict { throw retire(target, with: .conflict) }
         return receiver
     }
 
@@ -159,27 +158,35 @@ extension HIDConnection.Turn {
 
     fileprivate func slot(_ index: UInt8, target subject: HIDConnection.Target, kind: HIDPP.Receiver.Kind) async -> HIDPP.Slot {
         let pair = await Result { () async throws(DeviceError) in try await pairing(subject, kind: kind) }.mapError(\.stage)
-        let paired = try? pair.get()
+        let paired = pair.success
         let ping = await outcome(when: paired == nil && kind == .unifying) { () async throws(DeviceError) in try await self.ping(subject) }
-        let name = await outcome(when: paired != nil) { () async throws(DeviceError) in try await slotName(subject, kind: kind) }?.mapError(\.stage)
-        var slot = HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: connection.watch.now(), pairing: pair.map(\.value), extended: paired?.extended, ping: ping, name: name)
-        (slot.occupancy, slot.link) =
-            switch (paired, ping, ping?.failure?.legacyRefusal?.code) {
+        var slot = HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: connection.watch.now(), pairing: pair.map(\.value), extended: paired?.extended, ping: ping)
+        let evidence: (occupancy: HIDPP.Slot.Occupancy, link: HIDPP.Slot.Link) =
+            switch (paired, ping, ping?.failure?.pingRefusal?.code) {
             case (.some, _, _): (.paired, .unknown)
             case (nil, .success?, _): (.unknown, .online)
-            case (nil, _, 8?): (.unpaired, .unknown)
-            case (nil, _, 9?): (.unknown, .offline)
+            case (nil, _, .unknownDevice?): (.unpaired, .unknown)
+            case (nil, _, .resourceError?): (.unknown, .offline)
             default: (.unknown, .unknown)
             }
         do throws(DeviceError) {
-            let (position, expired) = try session(HIDPP.Session.self, for: subject) { session throws(DeviceError) in
-                let expired = session.record(index, pairing: paired?.value, occupancy: slot.occupancy, link: slot.link)
+            let (position, expired) = try session(HIDPP.Session.self, for: subject) { session in
+                let observed: HIDPP.Pairing? = paired.flatMap { row in
+                    row.extended?.failure != nil && session.positions[index]?.pairing?.matches(row.value, includingSerial: false) == true ? nil : row.value
+                }
+                let expired = session.record(index, pairing: observed, occupancy: evidence.occupancy, link: evidence.link)
                 return (session.positions[index], expired)
             }
-            connection.revoke(expired)
-            (slot.target, slot.link) = (position?.target ?? subject, position?.link ?? slot.link)
+            connection.state.withLock { $0.revoke(expired) }
+            connection.interrupt(expired)
+            let current = try DeviceError.require(position, or: .staleTarget)
+            (slot.target, slot.link, slot.occupancy) = (current.target, current.link, evidence.occupancy)
+            slot.name = await outcome(when: paired != nil) { () async throws(DeviceError) in try await slotName(current.target, kind: kind) }?.mapError(\.stage)
+            try with(on: current.target) { _ in () }
             return slot
-        } catch { return HIDPP.Slot(receiver: target, target: subject, position: index, receivedAt: slot.receivedAt, pairing: .failure(error)) }
+        } catch where error == .deadline || error == .cancelled { return slot } catch {
+            return HIDPP.Slot(receiver: target, target: slot.target, position: index, receivedAt: slot.receivedAt, pairing: .failure(error))
+        }
     }
 
     private func pairing(_ subject: HIDConnection.Target, kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> (value: HIDPP.Pairing, extended: Result<HIDReport, DeviceError>?) {
@@ -191,7 +198,7 @@ extension HIDConnection.Turn {
             return (pairing, nil)
         case .unifying, .lightspeed:
             let extended = await Result { () async throws(DeviceError) in try await row(.extended, of: subject, kind: kind) }
-            let details = try? extended.get()
+            let details = extended.success
             let pairing = HIDPP.Pairing(
                 productID: reply.word(3), kind: reply[7] & 0x0F, destination: reply[1], interval: reply[2], serial: details?.bytes(1..<5), reportTypes: details?.bytes(5..<9),
                 switchPosition: details.map { $0[9] & 0x0F })
@@ -208,36 +215,38 @@ extension HIDConnection.Turn {
 
     private func row(_ row: HIDPP.Receiver.Kind.Row, of subject: HIDConnection.Target, kind: HIDPP.Receiver.Kind) async throws(DeviceError) -> HIDPP.Reading {
         let number = try DeviceError.require(subject.position.flatMap { kind.register(row, at: $0) }, or: .unsupportedRoute)
-        return try await query(.register(0x83, on: subject), 0xB5, [number] + (kind == .bolt && row == .name ? [1] : []))
+        return try await query(.register(0x83, on: subject), 0xB5, [number] + (kind == .bolt && row == .name ? [1] : []), minimum: .long)
     }
 
     // --- [OCCUPANTS]
 
     func verifyOccupant(_ subject: HIDConnection.Target) async throws(DeviceError) {
-        let isObserved = try subject.isOccupant ? observesLinks() : true
-        switch (subject.position, isObserved) {
-        case (let index?, false):
+        switch (subject.isOccupant, subject.position) {
+        case (true, let index?) where try !observesLinks():
             let (slot, receiver, unit) = try session(HIDPP.Session.self, for: subject) { session throws(DeviceError) in
                 (try DeviceError.require(session.positions[index], or: .staleTarget), try DeviceError.require(session.receiver, or: .staleTarget), session.devices[subject]?.unit)
             }
-            let observed = try await pairing(slot.target, kind: receiver).value
-            try DeviceError.require(slot.pairing?.matches(observed) == true, retire(subject))
-            switch unit {
-            case .some: _ = try await self.unit(subject)
-            case nil: try DeviceError.require(observed.serial?.isIdentifying == true, .staleTarget)
+            let expected = try DeviceError.require(slot.pairing, or: .staleTarget)
+            let (current, extended) = try await pairing(slot.target, kind: receiver)
+            try DeviceError.require(expected.matches(current, includingSerial: extended?.failure == nil), retire(subject))
+            switch (unit, extended?.failure) {
+            case (_, let error?) where expected.serial != nil || unit == nil: throw error.stage
+            case (.some, _): _ = try await self.unit(subject)
+            case (nil, _): try DeviceError.require(expected.serial?.isIdentifying == true, .staleTarget)
             }
-            try directory(subject) { _ in () }
-        default: ()
+        default: return
         }
     }
 
-    func retire(_ subject: HIDConnection.Target) -> DeviceError {
+    func retire(_ subject: HIDConnection.Target, with error: DeviceError = .staleTarget) -> DeviceError {
         let expired = connection.state.withLock { state -> Set<HIDConnection.Target> in
             var session = state.session as? HIDPP.Session
-            defer { state.session = session ?? state.session }
-            return session?.expire(subject, endpoint: state.endpoint) ?? []
+            let expired = session?.expire(subject, endpoint: state.endpoint) ?? []
+            state.session = session ?? state.session
+            state.revoke(expired)
+            return expired
         }
-        connection.revoke(expired)
-        return .staleTarget
+        connection.interrupt(expired)
+        return error
     }
 }

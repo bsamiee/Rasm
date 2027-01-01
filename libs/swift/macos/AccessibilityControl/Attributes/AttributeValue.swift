@@ -8,11 +8,16 @@ public import Encoding
 public import Foundation
 internal import MemberwiseInit
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package protocol AttributeProjecting {
     var string: String? { get }
     var geometry: (point: CGPoint?, size: CGSize?) { get }
+    var scalar: AttributeScalar? { get }
 }
 
 public enum AttributeScalar: Codable, CustomStringConvertible, Hashable, Sendable {
@@ -46,10 +51,10 @@ public enum AttributeScalar: Codable, CustomStringConvertible, Hashable, Sendabl
         case .number(let number) where number.isFinite: return number
         case .text(let text):
             let input = text.trimmingCharacters(in: .whitespaces)
-            return switch (Int128(input), Double(input)) {
-            case (let integer?, _): Double(exactly: integer)
-            case (nil, let number?) where number.isFinite && input.wholeMatch(of: /[+-]?[0-9]+/) == nil: number
-            case (nil, _): UInt128(input).flatMap(Double.init(exactly:))
+            return switch Int128(input) {
+            case let integer?: Double(exactly: integer)
+            case nil where input.wholeMatch(of: /[+-]?[0-9]+/) != nil: UInt128(input).flatMap(Double.init(exactly:))
+            case nil: Double(input).flatMap { $0.isFinite ? $0 : nil }
             }
         case .bool, .date, .number, .rect: return nil
         }
@@ -164,17 +169,20 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
         switch self {
         case .integer(let number): Double(exactly: number.value)
         case .unsigned(let number): Double(exactly: number.value)
-        case .real(let number): number
+        case .real(let number) where number.isFinite: number
         default: nil
         }
     }
 
     public var index: Int? {
-        let position = integer ?? self[case: \.unsigned].flatMap { Int(exactly: $0.value) } ?? self[case: \.real].flatMap(Int.init(exactly:))
-        return switch position {
-        case let index? where (0..<NSNotFound).contains(index): index
-        default: nil
-        }
+        let position: Int? =
+            switch self {
+            case .integer(let number): number.value
+            case .unsigned(let number): Int(exactly: number.value)
+            case .real(let number): Int(exactly: number)
+            default: nil
+            }
+        return position.flatMap { (0..<NSNotFound).contains($0) ? $0 : nil }
     }
 
     public var characterRange: Range<Int>? {
@@ -185,13 +193,20 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
     }
 
     public var documentURL: URL? { self[case: \.url] ?? self[case: \.text].flatMap { $0.hasPrefix("/") ? URL(filePath: $0) : URL(string: $0) } }
-    public var string: String? { self[case: \.text] ?? self[case: \.attributedText]?.text }
+
+    public var string: String? {
+        switch self {
+        case .text(let text): text
+        case .attributedText(let text): text.text
+        default: nil
+        }
+    }
 
     public var scalar: AttributeScalar? {
         switch self {
-        case .integer(let signed) where signed.value.magnitude >= 1 << (Double.significandBitCount + 1): .text(String(signed.value))
+        case .integer(let signed): signed.value.magnitude >= 1 << (Double.significandBitCount + 1) ? .text(String(signed.value)) : .number(Double(signed.value))
         case .unsigned(let unsigned): .text(String(unsigned.value))
-        case .integer, .real: number.map(AttributeScalar.number)
+        case .real(let number) where number.isFinite: .number(number)
         case .text(let value): .text(value)
         case .attributedText(let value): .text(value.text)
         case .url(let value): .text(value.absoluteString)
@@ -206,14 +221,20 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
 
     // --- [REFERENCES]
 
-    public var elements: [Element] { self[case: \.element].map { [$0] } ?? self[case: \.list]?.compactMap(\.element) ?? [] }
+    public var elements: [Element] {
+        switch self {
+        case .element(let element): [element]
+        case .list(let list): list.compactMap(\.element)
+        default: []
+        }
+    }
 
     public var references: [Element] {
         switch self {
         case .element(let element): [element]
         case .list(let list): list.flatMap(\.references)
-        case .record(let fields): Self.references(in: fields)
-        case .attributedText(let text): text.runs.flatMap { Self.references(in: $0.attributes) }
+        case .record(let fields): fields.orderedFields.flatMap(\.value.references)
+        case .attributedText(let text): text.runs.lazy.flatMap { $0.attributes.orderedFields }.flatMap(\.value.references)
         default: []
         }
     }
@@ -221,14 +242,12 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
     var reference: Result<Element, AccessibilityError> {
         switch self {
         case .element(let element): .success(element)
-        case .refused(.known(let status)): .failure(AccessibilityError(status))
+        case .refused(.known(let status)): .failure(status.responseError())
         case .null: .failure(.null)
         case .unresolved, .truncated: .failure(.incomplete(.unavailable))
         default: .failure(.malformed)
         }
     }
-
-    private static func references(in fields: [String: Self]) -> [Element] { fields.sorted { first, second in first.key < second.key }.flatMap(\.value.references) }
 
     public func map<Other: Hashable & Sendable, Failure: Error>(_ transform: (Element) throws(Failure) -> Other) throws(Failure) -> AttributeValue<Other> {
         try remapping { element, _ throws(Failure) in .element(id: try transform(element)) }
@@ -248,53 +267,49 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
     func binding<Other: Hashable & Sendable>(_ bind: (Element) -> Result<Other, AccessibilityError>?) -> (value: AttributeValue<Other>, failures: [Int: AccessibilityError]) {
         var failures: [Int: AccessibilityError] = [:]
         let value: AttributeValue<Other> = remapping { element, leaf in
-            let bound = bind(element)
-            failures[leaf] = bound?.failure
-            return bound?.success.map(AttributeValue<Other>.element(id:)) ?? .unresolved
+            let binding = bind(element)
+            failures[leaf] = binding?.failure
+            return binding?.success.map(AttributeValue<Other>.element(id:)) ?? .unresolved
         }
         return (value, failures)
     }
 
     private func remapping<Other: Hashable & Sendable, Failure: Error>(_ transform: (Element, _ leaf: Int) throws(Failure) -> AttributeValue<Other>) throws(Failure) -> AttributeValue<Other> {
         var leaf = 0
-        return try remapping(from: &leaf, transform)
-    }
-
-    private func remapping<Other: Hashable & Sendable, Failure: Error>(
-        from leaf: inout Int, _ transform: (Element, Int) throws(Failure) -> AttributeValue<Other>
-    ) throws(Failure) -> AttributeValue<Other> {
-        let start = leaf
-        defer { leaf = max(leaf, start + 1) }
         func fields(_ input: [String: Self]) throws(Failure) -> [String: AttributeValue<Other>] {
-            let ordered = input.sorted { first, second in first.key < second.key }
-            return Dictionary(uniqueKeysWithValues: try ordered.map { key, value throws(Failure) in (key, try value.remapping(from: &leaf, transform)) })
+            Dictionary(uniqueKeysWithValues: try input.orderedFields.map { key, value throws(Failure) in (key, try mapped(value)) })
         }
-        return switch self {
-        case .element(let element): try transform(element, start)
-        case .list(let values): .list(values: try values.map { value throws(Failure) in try value.remapping(from: &leaf, transform) })
-        case .record(let record): .record(fields: try fields(record))
-        case .attributedText(let value):
-            .attributedText(
-                value: AttributedText<Other>(value.text, runs: try value.runs.map { run throws(Failure) in AttributedText<Other>.Run(range: run.range, attributes: try fields(run.attributes)) }))
-        case .bool(let flag): .bool(value: flag)
-        case .integer(let number): .integer(value: number)
-        case .unsigned(let number): .unsigned(value: number)
-        case .real(let number): .real(value: number)
-        case .text(let text): .text(value: text)
-        case .data(let data): .data(value: data)
-        case .date(let date): .date(value: date)
-        case .url(let url): .url(value: url)
-        case .point(let point): .point(value: point)
-        case .size(let size): .size(value: size)
-        case .rect(let frame): .rect(value: frame)
-        case .color(let red, let green, let blue, let alpha): .color(red: red, green: green, blue: blue, alpha: alpha)
-        case .range(let location, let length): .range(location: location, length: length)
-        case .refused(let error): .refused(error: error)
-        case .null: .null
-        case .malformed: .malformed
-        case .unresolved: .unresolved
-        case .truncated: .truncated
+        func mapped(_ value: Self) throws(Failure) -> AttributeValue<Other> {
+            let start = leaf
+            defer { leaf = max(leaf, start + 1) }
+            return switch value {
+            case .element(let element): try transform(element, start)
+            case .list(let values): .list(values: try values.map(mapped))
+            case .record(let record): .record(fields: try fields(record))
+            case .attributedText(let value):
+                .attributedText(
+                    value: AttributedText<Other>(value.text, runs: try value.runs.map { run throws(Failure) in AttributedText<Other>.Run(range: run.range, attributes: try fields(run.attributes)) }))
+            case .bool(let flag): .bool(value: flag)
+            case .integer(let number): .integer(value: number)
+            case .unsigned(let number): .unsigned(value: number)
+            case .real(let number): .real(value: number)
+            case .text(let text): .text(value: text)
+            case .data(let data): .data(value: data)
+            case .date(let date): .date(value: date)
+            case .url(let url): .url(value: url)
+            case .point(let point): .point(value: point)
+            case .size(let size): .size(value: size)
+            case .rect(let frame): .rect(value: frame)
+            case .color(let red, let green, let blue, let alpha): .color(red: red, green: green, blue: blue, alpha: alpha)
+            case .range(let location, let length): .range(location: location, length: length)
+            case .refused(let error): .refused(error: error)
+            case .null: .null
+            case .malformed: .malformed
+            case .unresolved: .unresolved
+            case .truncated: .truncated
+            }
         }
+        return try mapped(self)
     }
 }
 
@@ -312,30 +327,33 @@ extension AttributeValue<AXElementHandle> {
 
     // --- [ENCODING]
 
-    func encoded() throws(AccessibilityError) -> CFTypeRef { try accessibility.required(or: .init(.illegalArgument)) }
+    package var accessibility: CFTypeRef? { try? encoded() }
 
-    package var accessibility: CFTypeRef? {
-        switch self {
-        case .integer(let number): number.value as NSNumber
-        case .unsigned(let number): number.value as NSNumber
-        case .url(let url): url as CFURL
-        case .data(let data): data as CFData
-        case .attributedText(let value): value.accessibility
-        case .point(let point) where point.isFinite: AXValue.encode(point)
-        case .size(let size) where size.isFinite: AXValue.encode(size)
-        case .rect(let frame) where frame.origin.isFinite && frame.size.isFinite: AXValue.encode(frame)
-        case .range: characterRange.flatMap { AXValue.encode(CFRange(location: $0.lowerBound, length: $0.count)) }
-        case .element(let handle): handle.element
-        case .list(let values): try? values.map { value throws(AccessibilityError) in try value.encoded() } as CFArray
-        case .record(let fields): try? fields.mapValues { value throws(AccessibilityError) in try value.encoded() } as CFDictionary
-        case .color(let red, let green, let blue, let alpha) where [red, green, blue, alpha].allSatisfy(\.isFinite): CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
-        case .null: kCFNull
-        case .real(let number) where number.isFinite: number as NSNumber
-        case .date(let date) where date.timeIntervalSinceReferenceDate.isFinite: CFDateCreate(nil, date.timeIntervalSinceReferenceDate)
-        case .bool(let flag): flag as NSNumber
-        case .text(let text): text as CFString
-        default: nil
-        }
+    func encoded() throws(AccessibilityError) -> CFTypeRef {
+        let native: CFTypeRef? =
+            switch self {
+            case .integer(let number): number.value as NSNumber
+            case .unsigned(let number): number.value as NSNumber
+            case .url(let url): url as CFURL
+            case .data(let data): data as CFData
+            case .attributedText(let value): try value.encoded()
+            case .point(let point) where point.isFinite: AXValue.encode(point)
+            case .size(let size) where size.isFinite: AXValue.encode(size)
+            case .rect(let frame) where frame.origin.isFinite && frame.size.isFinite: AXValue.encode(frame)
+            case .range: characterRange.flatMap { AXValue.encode(CFRange(location: $0.lowerBound, length: $0.count)) }
+            case .element(let handle): handle.element
+            case .list(let values): try values.map { value throws(AccessibilityError) in try value.encoded() } as CFArray
+            case .record(let fields): try fields.mapValues { value throws(AccessibilityError) in try value.encoded() } as CFDictionary
+            case .color(let red, let green, let blue, let alpha) where red.isFinite && green.isFinite && blue.isFinite && alpha.isFinite:
+                extendedSRGB.flatMap { unsafe CGColor(colorSpace: $0, components: [red, green, blue, alpha]) }
+            case .null: kCFNull
+            case .real(let number) where number.isFinite: number as NSNumber
+            case .date(let date) where date.timeIntervalSinceReferenceDate.isFinite: CFDateCreate(nil, date.timeIntervalSinceReferenceDate)
+            case .bool(let flag): flag ? kCFBooleanTrue : kCFBooleanFalse
+            case .text(let text): text as CFString
+            default: nil
+            }
+        return try native.required(or: .init(.illegalArgument))
     }
 
     // --- [DECODING]
@@ -343,23 +361,45 @@ extension AttributeValue<AXElementHandle> {
     package static func decode(_ value: CFTypeRef) -> Self? { decode(value, decoding: .init()) }
 
     static func decode(_ value: CFTypeRef, decoding: AttributeDecoding) -> Self? {
-        switch CFGetTypeID(value) {
+        defer { extendLifetime(value) }
+        func nested(_ member: CFTypeRef?) -> Self { member.flatMap { decode($0, decoding: decoding) } ?? .malformed }
+        return switch CFGetTypeID(value) {
         case CFBooleanGetTypeID(), CFNumberGetTypeID(): (value as? NSNumber).flatMap(numeric)
-        case CFStringGetTypeID(): .text(value: unsafe unsafeDowncast(value, to: CFString.self) as String)
-        case CFDateGetTypeID():
-            switch unsafe unsafeDowncast(value, to: CFDate.self) as Date {
-            case let date where date.timeIntervalSinceReferenceDate.isFinite: .date(value: date)
-            default: nil
+        case CFStringGetTypeID():
+            (value as? NSString).flatMap { source in
+                let range = CFRange(location: 0, length: source.length)
+                let length = CFStringGetBytes(source as CFString, range, CFStringBuiltInEncodings.UTF8.rawValue, 0, false, nil, 0, nil)
+                return length == range.length ? .text(value: source as String) : nil
             }
-        case CFURLGetTypeID(): .url(value: unsafe unsafeDowncast(value, to: CFURL.self) as URL)
-        case CFDataGetTypeID(): .data(value: unsafe unsafeDowncast(value, to: CFData.self) as Data)
+        case CFDateGetTypeID(): (value as? Date).flatMap { $0.timeIntervalSinceReferenceDate.isFinite ? .date(value: $0) : nil }
+        case CFURLGetTypeID(): (value as? URL).map(Self.url(value:))
+        case CFDataGetTypeID(): (value as? Data).map(Self.data(value:))
         case CFNullGetTypeID(): .null
-        case CFArrayGetTypeID(), CFDictionaryGetTypeID(), CFAttributedStringGetTypeID(): decoding.descend(into: value) { container(value, decoding: decoding) }
+        case CFArrayGetTypeID():
+            decoding.descend(into: value) {
+                let objects = unsafe unsafeDowncast(value, to: CFArray.self).objects
+                let admitted = decoding.take(objects.count, upTo: decoding.arrayLimit)
+                return .list(values: objects.prefix(admitted).map(nested))
+            }
+        case CFDictionaryGetTypeID():
+            decoding.descend(into: value) {
+                let count = CFDictionaryGetCount(unsafe unsafeDowncast(value, to: CFDictionary.self))
+                return switch decoding.take(count, minimum: count) {
+                case count:
+                    switch value as? [String: AnyObject] {
+                    case let fields? where fields.count == count: .record(fields: Dictionary(uniqueKeysWithValues: fields.orderedFields.lazy.map { ($0.key, nested($0.value)) }))
+                    default: nil
+                    }
+                default: .truncated
+                }
+            }
+        case CFAttributedStringGetTypeID(): decoding.descend(into: value) { (value as? NSAttributedString).flatMap { AttributedText($0, decoding: decoding) }.map(Self.attributedText(value:)) }
         case CGColor.typeID:
-            CGColorSpace(name: CGColorSpace.sRGB).flatMap { space in unsafe unsafeDowncast(value, to: CGColor.self).converted(to: space, intent: .defaultIntent, options: nil)?.components }.flatMap {
-                parts in
-                switch parts.count {
-                case 4 where parts.allSatisfy(\.isFinite): .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3])
+            extendedSRGB.flatMap { space in
+                let color = unsafe unsafeDowncast(value, to: CGColor.self)
+                let converted = color.colorSpace == space ? color : color.converted(to: space, intent: .defaultIntent, options: nil)
+                return switch converted?.components {
+                case let parts? where parts.count == 4 && parts.allSatisfy(\.isFinite): .color(red: parts[0], green: parts[1], blue: parts[2], alpha: parts[3])
                 default: nil
                 }
             }
@@ -371,31 +411,13 @@ extension AttributeValue<AXElementHandle> {
 
     static func observe(_ value: CFTypeRef) -> AttributeObservation<AXElementHandle> { .init(answer: .success, raw: value) }
 
-    private static func container(_ value: CFTypeRef, decoding: AttributeDecoding) -> Self? {
-        let nested = { (member: CFTypeRef) in decode(member, decoding: decoding) ?? .malformed }
-        switch CFGetTypeID(value) {
-        case CFArrayGetTypeID():
-            let objects = unsafe unsafeDowncast(value, to: CFArray.self).objects
-            return .list(values: objects.prefix(decoding.take(objects.count, upTo: decoding.arrayLimit)).map { $0.map(nested) ?? .malformed })
-        case CFDictionaryGetTypeID():
-            let count = CFDictionaryGetCount(unsafe unsafeDowncast(value, to: CFDictionary.self))
-            switch decoding.take(count, minimum: count) {
-            case count:
-                return (value as? [String: AnyObject]).flatMap { fields in
-                    let ordered = fields.sorted { left, right in left.key < right.key }
-                    return fields.count == count ? .record(fields: Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, nested($0.value)) })) : nil
-                }
-            default: return .truncated
-            }
-        default: return (value as? NSAttributedString).map { .attributedText(value: AttributedText($0, limits: decoding, decoding: nested)) }
-        }
-    }
-
     private static func numeric(_ number: NSNumber) -> Self? {
-        switch JSONValue(number) {
+        let native = JSONValue(number)
+        return switch native {
         case .bool(let flag): .bool(value: flag)
-        case .integer(let value): Int(exactly: value).map(Self.integer(value:)) ?? UInt(exactly: value).map { .unsigned(value: AttributeInteger($0)) }
         case .number(let value) where value.isFinite: .real(value: value)
+        case .decimal(let value) where value.exponent < 0: Double(exactly: native).map(Self.real(value:))
+        case .integer, .unsignedInteger, .decimal: native.whole(as: Int.self).map(Self.integer(value:)) ?? native.whole(as: UInt.self).map { .unsigned(value: AttributeInteger($0)) }
         default: nil
         }
     }
@@ -414,45 +436,78 @@ extension AttributeValue<AXElementHandle> {
 }
 
 extension AttributedText<AXElementHandle> {
-    fileprivate init(_ styled: NSAttributedString, limits: AttributeDecoding, decoding decode: (CFTypeRef) -> AttributeValue<AXElementHandle>) {
-        var runs: [Run] = []
-        unsafe styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length), options: .longestEffectiveRangeNotRequired) { fields, range, stop in
-            switch limits {
-            case _ where limits.take(1, upTo: limits.arrayLimit - runs.count) == 0 || limits.take(fields.count, minimum: fields.count) < fields.count: unsafe stop.pointee = true
-            default:
-                let ordered = fields.sorted { left, right in left.key.rawValue < right.key.rawValue }
-                let attributes = Dictionary(uniqueKeysWithValues: ordered.map { key, value in (key.rawValue, decode(value as CFTypeRef)) })
-                runs.append(Run(range: range.location..<(range.location + range.length), attributes: attributes))
+    fileprivate init?(_ styled: NSAttributedString, decoding: AttributeDecoding) {
+        let native = styled as CFAttributedString
+        let length = styled.length
+        let runs = sequence(state: (offset: 0, remaining: decoding.arrayLimit)) { state -> Result<Run, AccessibilityError>? in
+            let offset = state.offset
+            switch offset {
+            case ..<length where decoding.take(1, upTo: state.remaining) > 0:
+                let (fields, range): (CFDictionary?, CFRange) = written(CFRange()) { range in unsafe CFAttributedStringGetAttributes(native, offset, &range) }
+                let extent = AttributeValue<AXElementHandle>.range(location: range.location, length: range.length).characterRange
+                switch extent {
+                case let range? where range.contains(offset) && range.upperBound <= length:
+                    state = (range.upperBound, state.remaining - 1)
+                    return switch fields.flatMap({ AttributeValue<AXElementHandle>.decode($0, decoding: decoding) }) {
+                    case .record(let attributes)?: .success(Run(range: offset..<range.upperBound, attributes: attributes))
+                    case .truncated?: nil
+                    default: .failure(.malformed)
+                    }
+                default: return .failure(.malformed)
+                }
+            default: return nil
             }
         }
-        self.init(styled.string, runs: runs)
+        do throws(AccessibilityError) {
+            let source = try CFAttributedStringGetString(native).required()
+            let text = try (AttributeValue<AXElementHandle>.decode(source, decoding: decoding)?.text).required()
+            try AccessibilityError.require(text.utf16.count == length, .malformed)
+            try self.init(text, runs: runs.map { run throws(AccessibilityError) in try run.get() })
+        } catch { return nil }
     }
 
-    package var accessibility: CFAttributedString? {
-        let text = NSMutableAttributedString(string: text)
-        let encoded = runs.compactMap { run -> (range: NSRange, fields: [NSAttributedString.Key: Any])? in
-            let fields = run.attributes.compactMapValues(\.accessibility)
-            let isValid = run.range.lowerBound >= 0 && run.range.upperBound <= text.length && fields.count == run.attributes.count
-            return isValid ? (NSRange(run.range), Dictionary(uniqueKeysWithValues: fields.map { key, value in (NSAttributedString.Key(key), value as Any) })) : nil
+    package var accessibility: CFAttributedString? { try? encoded() }
+
+    fileprivate func encoded() throws(AccessibilityError) -> CFAttributedString {
+        let length = text.utf16.count
+        try AccessibilityError.require(runs.allSatisfy { $0.range.lowerBound >= 0 && $0.range.upperBound <= length }, .init(.illegalArgument))
+        let styled = NSMutableAttributedString(string: text) as CFMutableAttributedString
+        CFAttributedStringBeginEditing(styled)
+        defer { CFAttributedStringEndEditing(styled) }
+        try runs.forEach { run throws(AccessibilityError) in
+            let fields = try run.attributes.mapValues { value throws(AccessibilityError) in try value.encoded() }
+            CFAttributedStringSetAttributes(styled, CFRange(location: run.range.lowerBound, length: run.range.count), fields as CFDictionary, true)
         }
-        let isComplete = encoded.count == runs.count
-        (isComplete ? encoded : []).forEach { text.setAttributes($0.fields, range: $0.range) }
-        return isComplete ? text as CFAttributedString : nil
+        return styled
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Dictionary where Key == String { fileprivate var orderedFields: [(key: String, value: Value)] { sorted { first, second in first.key < second.key } } }
+
 extension Dictionary where Key == NSAccessibility.Attribute, Value: AttributeProjecting {
     package var role: NSAccessibility.Role? { text(.role).map(NSAccessibility.Role.init(rawValue:)) }
     package var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
-    package var frame: CGRect? { self[.position]?.geometry.point.flatMap { origin in self[.size]?.geometry.size.map { size in CGRect(origin: origin, size: size) } } }
+    package var frame: CGRect? {
+        switch (self[.position]?.geometry.point, self[.size]?.geometry.size) {
+        case (let origin?, let size?): CGRect(origin: origin, size: size)
+        default:
+            switch self[AccessibilityControl.Element.names.frame.name]?.scalar {
+            case .rect(let frame)?: frame
+            default: nil
+            }
+        }
+    }
 
     package func text(_ attribute: NSAccessibility.Attribute) -> String? { self[attribute]?.string.flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 extension CFArray {
     var objects: some RandomAccessCollection<AnyObject?> {
-        (0..<CFArrayGetCount(self)).lazy.map { index in unsafe CFArrayGetValueAtIndex(self, index).map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() } }
+        (0..<CFArrayGetCount(self)).lazy.map { index in
+            defer { extendLifetime(self) }
+            return unsafe CFArrayGetValueAtIndex(self, index).map { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() }
+        }
     }
 }

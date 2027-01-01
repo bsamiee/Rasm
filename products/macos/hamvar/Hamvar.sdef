@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Hamvar">
+    <suite name="Hamvar" code="Hmvr" description="Control Hamvar when AppleScript is enabled in Visual Indicators.">
+        <command name="run action" code="HmvrActn" description="Run an action available in the current configuration.">
+            <cocoa class="RunActionCommand"/>
+            <direct-parameter type="text" description="An action name such as “Show Panel”, or its identifier."/>
+        </command>
+        <command name="run macro" code="HmvrMacr" description="Run a saved macro.">
+            <cocoa class="RunMacroCommand"/>
+            <direct-parameter type="text" description="A unique macro name or the macro’s UUID."/>
+        </command>
+        <command name="show panel" code="HmvrPanl" description="Open the floating panel.">
+            <cocoa class="ShowPanelCommand"/>
+        </command>
+        <command name="set variable" code="HmvrVarb" description="Set a binding variable.">
+            <cocoa class="SetVariableCommand"/>
+            <direct-parameter type="text" description="The variable name."/>
+            <parameter name="to" code="data" type="integer" description="The new value to use when evaluating bindings."><cocoa key="value"/></parameter>
+        </command>
+        <command name="select configuration" code="HmvrConf" description="Switch to a saved configuration.">
+            <cocoa class="SelectConfigurationCommand"/>
+            <direct-parameter type="text" description="The saved configuration’s name without the file extension."/>
+        </command>
+    </suite>
+</dictionary>

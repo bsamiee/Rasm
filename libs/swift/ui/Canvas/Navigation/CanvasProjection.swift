@@ -8,9 +8,10 @@ internal import Synchronization
 @MainActor @Observable final class CanvasProjection {
     private nonisolated let current = Mutex<CanvasViewport?>(nil)
     @ObservationIgnored private var frames = 0
+    @ObservationIgnored private var group = 0...0
     @ObservationIgnored private var leaders = 0
     @ObservationIgnored private var shown = 0
-    private var presented: CanvasViewport?
+    private(set) var presented: CanvasViewport?
 
     nonisolated var viewport: CanvasViewport? {
         access(keyPath: \.viewport)
@@ -22,23 +23,29 @@ internal import Synchronization
 
     func frame(of viewport: CanvasViewport) -> SurfaceFrame {
         frames += 1
-        return SurfaceFrame(owner: self, leads: { [weak self] active in self?.lead(active) }, present: { [weak self, frames] in self?.present(viewport, order: frames) })
+        return SurfaceFrame(owner: self, leads: { [weak self, frames] active in self?.lead(active, order: frames) }, present: { [weak self, frames] in self?.present(viewport, order: frames) })
     }
 
-    private func lead(_ active: Bool) {
-        leaders = max(0, leaders + (active ? 1 : -1))
+    private func lead(_ active: Bool, order: Int) {
         switch leaders {
-        case 0: withTransaction(\.disablesAnimations, true) { presented = nil }
-        default: ()
+        case _ where order < group.lowerBound || leaders == 0 && !active: return
+        case 0: (group, leaders) = (order...order, 1)
+        case 1 where !active:
+            let next = max(order, shown, group.upperBound) + 1
+            (group, leaders) = (next...next, 0)
+            withTransaction(\.disablesAnimations, true) { presented = nil }
+        default:
+            group = group.lowerBound...max(order, group.upperBound)
+            leaders += active ? 1 : -1
         }
     }
 
     private func present(_ viewport: CanvasViewport, order: Int) {
         switch order {
-        case let next where leaders > 0 && next > shown:
-            shown = next
+        case group.lowerBound... where leaders > 0 && order > shown:
+            shown = order
             withTransaction(\.disablesAnimations, true) { presented = viewport }
-        default: ()
+        default: return
         }
     }
 }

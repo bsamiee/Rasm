@@ -3,7 +3,7 @@ public import CoreGraphics
 internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
-package import Rendering
+public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ public struct BitmapLayout: Hashable, Sendable {
 
     package init(holding image: CGImage) {
         self.init(
-            Depth(bits: image.bitsPerComponent, isFloating: image.bitmapInfo.component == .float), isGray: image.colorSpace?.model == .monochrome,
+            Depth(bits: image.bitsPerComponent, isFloating: image.bitmapInfo.component == .float), isGray: image.colorSpace?.base.model == .monochrome,
             isOpaque: [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo))
     }
 
@@ -52,23 +52,16 @@ public struct BitmapLayout: Hashable, Sendable {
     public var bytesPerPixel: Int { channels.count * traits.bits / UInt8.bitWidth }
     public var bitmapInfo: CGBitmapInfo { CGBitmapInfo(alpha: channels.alpha, component: isFloating ? .float : .integer, byteOrder: traits.order) }
 
-    public var ciFormat: CIFormat {
-        switch (isGray, isOpaque) {
-        case (false, false): traits.color
-        case (false, true): traits.opaqueColor
-        case (true, false): traits.gray
-        case (true, true): traits.opaqueGray
-        }
-    }
+    public var ciFormat: CIFormat { channels.image }
+    package var metalFormat: MTLPixelFormat { channels.metal }
 
-    package var metalFormat: MTLPixelFormat { isGray && isOpaque ? traits.single : traits.rgba }
-
-    private var channels: (count: Int, alpha: CGImageAlphaInfo) {
-        switch (isGray, isOpaque) {
-        case (false, false): (4, .premultipliedLast)
-        case (false, true): (4, .noneSkipLast)
-        case (true, false): (2, .premultipliedLast)
-        case (true, true): (1, .none)
+    private var channels: (count: Int, alpha: CGImageAlphaInfo, image: CIFormat, metal: MTLPixelFormat) {
+        let formats = traits
+        return switch (isGray, isOpaque) {
+        case (false, false): (4, .premultipliedLast, formats.color, formats.rgba)
+        case (false, true): (4, .noneSkipLast, formats.opaqueColor, formats.rgba)
+        case (true, false): (2, .premultipliedLast, formats.gray, formats.rgba)
+        case (true, true): (1, .none, formats.opaqueGray, formats.single)
         }
     }
 
@@ -94,12 +87,13 @@ public struct BitmapLayout: Hashable, Sendable {
         return CGColorSpace(name: name) ?? (isGray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB())
     }
 
+    var floating: Self { Self(needsFullPrecision ? .float : .half, isGray: isGray, isOpaque: isOpaque) }
+
     public func covering(_ range: DynamicRangeMode?) -> Self {
-        switch (range, depth) {
-        case (.edr?, .byte): Self(.half, isGray: isGray, isOpaque: isOpaque)
-        case (.edr?, .short): Self(.float, isGray: isGray, isOpaque: isOpaque)
-        case (.sdr?, .half), (.sdr?, .float): Self(.short, isGray: isGray, isOpaque: isOpaque)
-        case (nil, _), (.sdr?, .byte), (.sdr?, .short), (.edr?, .half), (.edr?, .float): self
+        switch range {
+        case .edr?: floating
+        case .sdr? where isFloating: Self(.short, isGray: isGray, isOpaque: isOpaque)
+        default: self
         }
     }
 
@@ -107,7 +101,10 @@ public struct BitmapLayout: Hashable, Sendable {
 
     // --- [BITMAPS]
 
-    package func context(width: Int, height: Int, in space: CGColorSpace) throws(RenderingError) -> CGContext {
+    public func context(width: Int, height: Int, in space: CGColorSpace) throws(RenderingError) -> CGContext {
+        let space = space.base
+        try RenderingError.require(space.supportsOutput && space.model == (isGray ? .monochrome : .rgb), .unsupported, at: "colorSpace", stating: "The bitmap cannot draw in this color space")
+        try RenderingError.require(width > 0 && height > 0 && width <= Int.max / bytesPerPixel / height, .region)
         let context = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: bitmapInfo)
         return try RenderingError.require(context, or: .unavailable(.bitmapContext(width: width, height: height)))
     }
@@ -122,6 +119,8 @@ public struct BitmapLayout: Hashable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGColorSpace { var base: CGColorSpace { model == .indexed ? baseColorSpace ?? self : self } }
 
 extension CIFormat {
     var bytesPerPixel: Int? {

@@ -30,7 +30,7 @@ public enum TagCasing: Sendable {
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: String = "_tag", cases: TagCasing = .declared) =
     #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
-// --- [ENCODERS]
+// --- [ENCODERS] ------------------------------------------------------------------------
 
 @MemberwiseInit(.fileprivate) private final class PayloadEncoder: Encoder {
     fileprivate let base: any Encoder
@@ -82,14 +82,14 @@ private struct PayloadEncodingFields<Key: CodingKey>: KeyedEncodingContainerProt
 
     private func record(_ key: some CodingKey) -> RefusedPayload<StringCodingKey>? {
         let name = key.stringValue
-        encoder.keys.insert(name)
         switch (encoder.reserved.contains(name), encoder.refusal) {
-        case (false, _): return nil
+        case (false, _):
+            encoder.keys.insert(name)
+            return nil
         case (true, let refusal?): return refusal
         case (true, nil):
-            let path = codingPath + [key]
-            let context = EncodingError.Context(codingPath: path, debugDescription: "The case around this payload writes key '\(name)' itself")
-            encoder.refusal = RefusedPayload(error: .invalidValue(name, context), codingPath: path, userInfo: encoder.userInfo)
+            let context = EncodingError.Context(codingPath: codingPath + [key], debugDescription: "The case around this payload writes key '\(name)' itself")
+            encoder.refusal = RefusedPayload(error: .invalidValue(name, context), userInfo: encoder.userInfo)
             return encoder.refusal
         }
     }
@@ -97,14 +97,12 @@ private struct PayloadEncodingFields<Key: CodingKey>: KeyedEncodingContainerProt
 
 private struct RefusedPayload<Key: CodingKey>: Encoder, SingleValueEncodingContainer, UnkeyedEncodingContainer, KeyedEncodingContainerProtocol {
     let error: EncodingError
-    let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
 
+    var codingPath: [any CodingKey] { error.codingPath }
     var count: Int { 0 }
 
-    func container<NestedKey: CodingKey>(keyedBy _: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
-        KeyedEncodingContainer(RefusedPayload<NestedKey>(error: error, codingPath: codingPath, userInfo: userInfo))
-    }
+    func container<NestedKey: CodingKey>(keyedBy _: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> { KeyedEncodingContainer(RefusedPayload<NestedKey>(error: error, userInfo: userInfo)) }
 
     func singleValueContainer() -> any SingleValueEncodingContainer { self }
     func unkeyedContainer() -> any UnkeyedEncodingContainer { self }
@@ -128,9 +126,9 @@ private struct RefusedPayload<Key: CodingKey>: Encoder, SingleValueEncodingConta
     func superEncoder(forKey _: Key) -> any Encoder { self }
 }
 
-// --- [DECODERS]
+// --- [DECODERS] ------------------------------------------------------------------------
 
-private struct PayloadDecoder: Decoder {
+struct PayloadDecoder: Decoder {
     let base: any Decoder
     let reserved: Set<String>
     let didQuery: (String) -> Void
@@ -138,26 +136,26 @@ private struct PayloadDecoder: Decoder {
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) throws(any Error) -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(PayloadDecodingFields(base: try base.container(keyedBy: type), decoder: self))
+    func decode<Value: Decodable>(_ type: Value.Type) throws(any Error) -> Value {
+        try isFoundationScalar(type) ? container(keyedBy: StringCodingKey.self).decode(type, forKey: .position) : type.init(from: self)
     }
+
+    func container<Key: CodingKey>(keyedBy type: Key.Type) throws(any Error) -> KeyedDecodingContainer<Key> { try observing(base.container(keyedBy: type)) }
 
     func unkeyedContainer() throws(any Error) -> any UnkeyedDecodingContainer { try container(keyedBy: StringCodingKey.self).nestedUnkeyedContainer(forKey: .position) }
     func singleValueContainer() throws(any Error) -> any SingleValueDecodingContainer { try container(keyedBy: StringCodingKey.self).superDecoder(forKey: .position).singleValueContainer() }
 
-    func admits(_ key: some CodingKey) -> Bool { !reserved.contains(key.stringValue) }
+    func observing<Key>(_ fields: KeyedDecodingContainer<Key>) -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(PayloadDecodingFields(base: fields, reserved: reserved, didQuery: didQuery)) }
 }
 
 private struct PayloadDecodingFields<Key: CodingKey>: KeyedDecodingAdapter {
     let base: KeyedDecodingContainer<Key>
-    let decoder: PayloadDecoder
+    let reserved: Set<String>
+    let didQuery: (String) -> Void
 
-    var allKeys: [Key] { base.allKeys.filter(decoder.admits) }
+    var allKeys: [Key] { reserved.isEmpty ? base.allKeys : base.allKeys.filter { !reserved.contains($0.stringValue) } }
 
-    func contains(_ key: Key) -> Bool {
-        decoder.didQuery(key.stringValue)
-        return decoder.admits(key) && base.contains(key)
-    }
+    func contains(_ key: Key) -> Bool { query(key) && base.contains(key) }
 
     func superDecoder() throws(any Error) -> any Decoder {
         _ = try prepareKey(StringCodingKey.superclass)
@@ -165,13 +163,16 @@ private struct PayloadDecodingFields<Key: CodingKey>: KeyedDecodingAdapter {
     }
 
     func prepareKey<Requested: CodingKey>(_ key: Requested) throws(DecodingError) -> Requested {
-        decoder.didQuery(key.stringValue)
-        try DecodingError.require(decoder.admits(key), .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Key '\(key.stringValue)' belongs to the case around this payload")))
+        try DecodingError.require(query(key), .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Key '\(key.stringValue)' belongs to the case around this payload")))
         return key
     }
-}
 
-private struct IgnoredValue: Decodable { init(from _: any Decoder) {} }
+    private func query(_ key: some CodingKey) -> Bool {
+        let name = key.stringValue
+        didQuery(name)
+        return !reserved.contains(name)
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -179,11 +180,15 @@ private func isFoundationScalar(_ type: Any.Type) -> Bool { type == Date.self ||
 
 extension Encoder {
     @discardableResult public func encodePayload<Value: Encodable>(_ payload: Value, besides reserved: Set<String> = []) throws(any Error) -> Set<String> {
-        let encoder = PayloadEncoder(base: self, reserved: reserved)
-        let attempt = Result {
+        try encodePayload(besides: reserved) { encoder in
             var fields = isFoundationScalar(Value.self) ? encoder.container(keyedBy: StringCodingKey.self) : nil
             try fields?.encode(payload, forKey: .position) ?? payload.encode(to: encoder)
         }
+    }
+
+    func encodePayload(besides reserved: Set<String> = [], writing write: (any Encoder) throws(any Error) -> Void) throws(any Error) -> Set<String> {
+        let encoder = PayloadEncoder(base: self, reserved: reserved)
+        let attempt = Result { try write(encoder) }
         try encoder.refusal?.error.raise()
         try attempt.get()
         return encoder.keys
@@ -192,14 +197,6 @@ extension Encoder {
 
 extension Decoder {
     public func decodePayload<Value: Decodable>(_ type: Value.Type = Value.self, besides reserved: Set<String> = [], didQuery: @escaping (String) -> Void = { _ in }) throws(any Error) -> Value {
-        let decoder = PayloadDecoder(base: self, reserved: reserved, didQuery: didQuery)
-        return try isFoundationScalar(type) ? decoder.container(keyedBy: StringCodingKey.self).decode(type, forKey: .position) : type.init(from: decoder)
-    }
-
-    func objectKeys() throws(any Error) -> Set<String> {
-        switch self {
-        case let payload as PayloadDecoder: try payload.base.objectKeys().subtracting(payload.reserved)
-        default: try Set(singleValueContainer().decode([String: IgnoredValue].self).keys)
-        }
+        try PayloadDecoder(base: self, reserved: reserved, didQuery: didQuery).decode(type)
     }
 }

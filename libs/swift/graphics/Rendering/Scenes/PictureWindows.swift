@@ -38,7 +38,7 @@ public struct PictureWindows: Equatable, Sendable {
         public var size: SIMD2<Int> { end &- start }
         public var drawn: MTLRegion { MTLRegion(start, end) }
         public var shown: MTLRegion { MTLRegion(shownStart &- start, shownEnd &- start) }
-        public var place: MTLOrigin { MTLRegion(shownStart, shownEnd).origin }
+        public var place: MTLOrigin { MTLOrigin(x: shownStart.x, y: shownStart.y, z: 0) }
 
         public func halved(_ times: Int) -> Self {
             let shift = PictureWindows.shift(by: times)
@@ -51,34 +51,36 @@ public struct PictureWindows: Equatable, Sendable {
 
     public let size: SIMD2<Int>
     private let margin: SIMD2<Int>
-    private let step: SIMD2<Int>
     private let cell: SIMD2<Int>
 
     public init(over size: SIMD2<Int>, reading reach: Reach, side: Int = Self.side) throws(RenderingError) {
         let margin = try RenderingError.require(reach.margin, or: .refused(.init(.unsupported, stating: "A pass reads the whole picture, so no part of it can be drawn alone")))
         try RenderingError.require(size.min() > 0, .region)
         self.init(over: size, beside: margin, step: reach.step, side: side)
-        let required = 2 * (Int128(margin.max()) + Int128(reach.step) - 1) + Int128(reach.step)
-        try RenderingError.require(cell.min() > 0, .capacity(Int(clamping: required), limit: side))
+        try RenderingError.require(cell.min() > 0, .capacity(Int(clamping: 2 * Int128(self.margin.max()) + Int128(reach.step)), limit: side))
     }
 
     public init<Failure: Error>(dividing size: SIMD2<Int>, above pixels: Int = Self.atOnce, side: Int = Self.side, reading read: () throws(Failure) -> Reach) throws(Failure) {
         let reach = try size.min() > 0 && Int128(size.x) * Int128(size.y) > Int128(pixels) ? read() : .whole
-        let beside = reach.margin.map { 2 * (Int128($0.max()) + Int128(reach.step) - 1) } ?? 0
-        let length = max(side, Int(clamping: beside + beside / 2 + Int128(reach.step)))
+        let padding = reach.margin.map { Self.padding($0.max(), step: reach.step) } ?? 0
+        let length = max(side, Int(clamping: 3 * padding + Int128(reach.step)))
         switch reach.margin {
         case let margin? where size.max() > length: self.init(over: size, beside: margin, step: reach.step, side: length)
         case .some, nil: self.init(over: size, beside: .zero, step: 1, side: max(size.max(), 1))
         }
     }
 
+    private static func padding(_ margin: Int, step: Int) -> Int128 { (Int128(margin) + Int128(step) - 1) / Int128(step) * Int128(step) }
+
     private init(over size: SIMD2<Int>, beside margin: SIMD2<Int>, step: Int, side: Int) {
-        func length(_ padding: Int) -> Int {
-            let room = Int128(side) - 2 * (Int128(padding) + Int128(step) - 1)
-            return Int(max(0, room) / Int128(step)) * step
+        func axis(_ extent: Int, _ margin: Int) -> (padding: Int, length: Int) {
+            let padding = Self.padding(margin, step: step)
+            let room = max(0, Int128(side) - 2 * padding)
+            return room < step && extent <= side ? (0, max(1, extent)) : (Int(clamping: padding), Int(room / Int128(step)) * step)
         }
-        (self.size, self.margin, self.step) = (size, margin, SIMD2(repeating: step))
-        cell = SIMD2(length(margin.x), length(margin.y))
+        let x = axis(size.x, margin.x)
+        let y = axis(size.y, margin.y)
+        (self.size, self.margin, cell) = (size, SIMD2(x.padding, y.padding), SIMD2(x.length, y.length))
     }
 
     public var whole: shading_kernel_origin { shading_kernel_origin(size) }
@@ -103,7 +105,7 @@ public struct PictureWindows: Equatable, Sendable {
         let (rows, columns) = (cells(1), cells(0))
         let count = Int128(rows.count) * Int128(columns.count)
         return count <= Int128(Int.max / MemoryLayout<Window>.stride)
-            ? product(rows, columns).map { row, column in window(at: SIMD2(column, row)) }.sorted { near, far in distance(near) < distance(far) } : []
+            ? product(rows, columns).lazy.map { row, column in window(at: SIMD2(column, row)) }.sorted { near, far in distance(near) < distance(far) } : []
     }
 
     package static func halvings(of size: SIMD2<Int>, fitting side: Int = Self.side / 2) -> Int { max(1, Int.bitWidth - ((max(1, size.max()) - 1) / max(side, 1)).leadingZeroBitCount) }
@@ -115,10 +117,8 @@ public struct PictureWindows: Equatable, Sendable {
     private func window(at place: SIMD2<Int>) -> Window {
         let shown = place &* cell
         let end = shown &+ pointwiseMin(cell, size &- shown)
-        let padding = pointwiseMin(margin, size &- end)
-        let past = end &+ padding
-        let rounded = past &+ pointwiseMin((step &- past % step) % step, size &- past)
-        return Window(start: pointwiseMax(shown &- margin, .zero) / step &* step, end: rounded, shownStart: shown, shownEnd: end)
+        let past = end &+ pointwiseMin(margin, size &- end)
+        return Window(start: pointwiseMax(shown &- margin, .zero), end: past, shownStart: shown, shownEnd: end)
     }
 }
 

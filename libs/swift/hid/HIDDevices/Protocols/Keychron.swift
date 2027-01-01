@@ -174,7 +174,7 @@ public struct Keychron: HIDConnection.Peripheral {
 
     struct Session: HIDConnection.Session {
         private let layouts: [Layout]
-        let isReceiver: Bool
+        fileprivate let isReceiver: Bool
         private let notice: Int?
         private let values: Int?
         private let selection: Int?
@@ -183,8 +183,8 @@ public struct Keychron: HIDConnection.Peripheral {
         static func open(_ descriptor: HIDConnection.Descriptor) -> Self? {
             func length(_ id: UInt8, atLeast minimum: Int = 1) -> Int? { descriptor.wireLength(.input, id: HIDReportID(rawValue: id)).flatMap { $0 >= minimum ? $0 : nil } }
             let (layouts, isReceiver): ([Layout], Bool) =
-                switch descriptor.productID ?? 0 {
-                case let product where mice.contains(product): ([.classic], false)
+                switch descriptor.productID {
+                case let product? where mice.contains(product): ([.classic], false)
                 case 0xD030, 0xD031: ([.classic], true)
                 case 0xD050: ([.m3HighRate], false)
                 case 0xD048: ([.m5Battery], false)
@@ -193,11 +193,11 @@ public struct Keychron: HIDConnection.Peripheral {
                 case 0xD038, 0xD043: ([.unidentified], true)
                 default: ([], false)
                 }
-            return descriptor.vendorID == 0x3434 && !layouts.isEmpty
+            return descriptor.vendorID == UInt32(vendorID) && !layouts.isEmpty
                 ? Self(layouts: layouts, isReceiver: isReceiver, notice: isReceiver ? length(0x54, atLeast: 3) : nil, values: length(0xB4, atLeast: 2), selection: length(0xB6)) : nil
         }
 
-        func layout(_ requested: Layout?, in descriptor: HIDConnection.Descriptor) -> Layout? {
+        fileprivate func layout(_ requested: Layout?, in descriptor: HIDConnection.Descriptor) -> Layout? {
             func holds(_ type: HIDReportType, _ id: UInt8, _ length: Int) -> Bool { descriptor.wireLength(type, id: HIDReportID(rawValue: id)) == length }
             let isHighRate = descriptor.supports(highRate) && holds(.output, 0xB3, 64)
             let choice = requested ?? (layouts.count == 1 ? layouts.first : nil)
@@ -212,13 +212,14 @@ public struct Keychron: HIDConnection.Peripheral {
             }
         }
 
+        var targets: Set<HIDConnection.Target> { link.map { [$0.target] } ?? [] }
         func accepts(_ target: HIDConnection.Target) -> Bool { link?.target == target }
 
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             func input(_ use: HIDConnection.Expectation.Use, _ id: UInt8, _ length: Int?, _ fields: [UInt8?] = []) -> [HIDConnection.Expectation] {
                 length.map { [.init(use: use, alternatives: [.fields(fields, id: id, length: $0, offset: 1)])] } ?? []
             }
-            let (code, id) = (request.payload.first ?? 0, request.id?.rawValue ?? 0)
+            let (code, id) = (request[ifPresent: 1], request.id?.rawValue)
             let isClassic = layouts == [.classic] && isReceiver == (notice != nil)
             let isHighRate = !layouts.contains(.classic) && !layouts.contains(.unidentified)
             func read(relayed: Bool) -> [HIDConnection.Expectation]? {
@@ -227,9 +228,9 @@ public struct Keychron: HIDConnection.Peripheral {
                 return isClassic ? [control] + input(.observe(.interrupt), 0x54, notice, [0xE4, 0]) + response : nil
             }
             return switch (request.type, id, code, request.wireBytes.count) {
-            case (.feature, 0x51, 0x03...0x04, 21), (.feature, 0x51, 0x06...0x07, 21): read(relayed: false)
-            case (.feature, 0x52, 0x61...0x62, 65), (.feature, 0x52, 0x67, 65), (.feature, 0x51, 0x12, 21): read(relayed: true)
-            case (.feature, 0x51, 0x22...0x23, 21), (.feature, 0x51, 0x27...0x28, 21), (.feature, 0x51, 0x40...0x43, 21), (.feature, 0x52, 0x52, 65), (.feature, 0x51, 0x0B, 64):
+            case (.feature, 0x51, .some(0x03...0x04), 21), (.feature, 0x51, .some(0x06...0x07), 21): read(relayed: false)
+            case (.feature, 0x52, .some(0x61...0x62), 65), (.feature, 0x52, 0x67, 65), (.feature, 0x51, 0x12, 21): read(relayed: true)
+            case (.feature, 0x51, .some(0x22...0x23), 21), (.feature, 0x51, .some(0x27...0x28), 21), (.feature, 0x51, .some(0x40...0x43), 21), (.feature, 0x52, 0x52, 65), (.feature, 0x51, 0x0B, 64):
                 isClassic ? input(.wait, 0x54, notice, [0xE4, 0]) : nil
             case (.output, 0xB3, 0x06, 64) where isHighRate && values != nil: input(.wait, 0xB4, values, [code])
             case (.output, 0xB5, 0x40, 21) where isHighRate: input(.observe(.interrupt), 0xB6, selection)
@@ -237,25 +238,31 @@ public struct Keychron: HIDConnection.Peripheral {
             }
         }
 
-        mutating func follow(_ productID: UInt16, isLinked: Bool, on endpoint: HIDConnection.Target) -> HIDConnection.Target? {
-            link = isLinked ? link.flatMap { $0.productID == productID ? $0 : nil } ?? (HIDConnection.Target(endpoint: endpoint.connectionID), productID) : nil
-            return link?.target
+        private static func identity(_ report: HIDReport) -> (vendor: UInt16, product: UInt16) { (report.word(at: 3, .littleEndian), report.word(at: 5, .littleEndian)) }
+        private static func linked(_ report: HIDReport) -> Bool { report[10] & 8 != 0 }
+
+        fileprivate mutating func mouse(_ pairing: HIDReport, status: HIDReport, at endpoint: HIDConnection.Target) -> Mouse {
+            let (vendor, product) = Self.identity(pairing)
+            let linked = Self.linked(status)
+            link = linked && vendor == vendorID && mice.contains(UInt32(product)) ? link ?? (HIDConnection.Target(endpoint: endpoint.connectionID), product) : nil
+            return Mouse(vendorID: vendor, productID: product, target: link?.target, linked: linked, report: pairing)
         }
 
         mutating func receive(_ report: HIDReport, at endpoint: HIDConnection.Target) -> HIDConnection.Classification {
-            let ended = link.flatMap { link -> HIDConnection.Target? in
-                switch (report.type, report.id?.rawValue, report.wireBytes.count, report.payload.first) {
-                case (.feature, 0x51, 21, 0x03): report.word(at: 3, .littleEndian) == 0x3434 && report.word(at: 5, .littleEndian) == link.productID ? nil : link.target
-                case (.feature, 0x51, 21, 0x06): report[10] & 8 == 0 ? link.target : nil
-                default: nil
-                }
+            func answers(_ query: HIDReport) -> Bool { report.type == query.type && report.id == query.id && report.wireBytes.count == query.wireBytes.count && report[1] == query[1] }
+            switch link {
+            case let current? where answers(pairing) && Self.identity(report) != (vendorID, current.productID) || answers(linkStatus) && !Self.linked(report):
+                link = nil
+                return .init(target: endpoint, expired: [current.target])
+            default: return .init(target: endpoint)
             }
-            link = ended == nil ? link : nil
-            return .init(target: endpoint, expired: ended.map { [$0] } ?? [])
         }
     }
 
+    private static let vendorID: UInt16 = 0x3434
     private static let mice: Set<UInt32> = [0xD032, 0xD033, 0xD035, 0xD036, 0xD03B, 0xD03D, 0xD03E, 0xD03F, 0xD044]
+    private static let pairing = request(0x51, [0x03])
+    private static let linkStatus = request(0x51, [0x06])
 
     public let target: HIDConnection.Target
     public let layout: Layout
@@ -265,7 +272,7 @@ public struct Keychron: HIDConnection.Peripheral {
 
     private static let classic = HIDUsage(page: 0x008C, usage: 1)
     private static let highRate = HIDUsage(page: 0xFF0A, usage: nil)
-    public static let collections: [HIDDiscovery.ReportCollection] = [classic, highRate].map { .init(vendorID: 0x3434, usage: $0) }
+    public static let collections: [HIDDiscovery.ReportCollection] = [classic, highRate].map { .init(vendorID: UInt32(vendorID), usage: $0) }
 
     fileprivate var selector: Int { receiver ? 4 : 3 }
 
@@ -301,19 +308,16 @@ public struct Keychron: HIDConnection.Peripheral {
 
     private func status(_ turn: HIDConnection.Turn) async throws(DeviceError) -> (mouse: Mouse, report: HIDReport) {
         try DeviceError.require(layout == .classic, .unsupportedRoute)
-        let cached = receiver ? try await turn.query(Self.request(0x51, [0x03])) : nil
-        let (vendor, product) = (cached?.word(at: 3, .littleEndian) ?? 0x3434, cached?.word(at: 5, .littleEndian) ?? UInt16(productID))
-        let report = try await turn.query(Self.request(0x51, [0x06]))
-        let linked = !receiver || report[10] & 8 != 0
-        let isKnown = linked && vendor == 0x3434 && Self.mice.contains(UInt32(product))
-        let subject: HIDConnection.Target? = receiver ? try turn.session(Session.self) { $0.follow(product, isLinked: isKnown, on: target) } : target
-        return (Mouse(vendorID: vendor, productID: product, target: subject, linked: linked, report: cached ?? report), report)
+        let pairing = receiver ? try await turn.query(Self.pairing) : nil
+        let report = try await turn.query(Self.linkStatus)
+        let mouse = try pairing.map { pairing throws(DeviceError) in try turn.session(Session.self) { $0.mouse(pairing, status: report, at: target) } }
+        return (mouse ?? Mouse(vendorID: Self.vendorID, productID: UInt16(productID), target: target, linked: true, report: report), report)
     }
 
     private func linkedMouse(_ turn: HIDConnection.Turn) async throws(DeviceError) -> (target: HIDConnection.Target, productID: UInt16) {
         try DeviceError.require(layout == .classic, .unsupportedRoute)
         let mouse = receiver ? try await status(turn).mouse : nil
-        return (try DeviceError.require(receiver ? mouse?.target : target, or: .staleTarget), mouse?.productID ?? UInt16(productID))
+        return try mouse.map { mouse throws(DeviceError) in (try DeviceError.require(mouse.target, or: .staleTarget), mouse.productID) } ?? (target, UInt16(productID))
     }
 
     private static func supports(button index: UInt8, on product: UInt16) -> Bool {

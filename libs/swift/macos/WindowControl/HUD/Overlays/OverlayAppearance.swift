@@ -152,14 +152,16 @@ extension Display {
     var isRetired: Bool { configuration.hasAttachment && !configuration.isCurrentAttachment }
     var canPresent: Bool { configuration.isUsable && !isRetired }
     var drawingScale: CGFloat {
-        let scale = backingScaleFactor ?? CGFloat(configuration.scale)
+        let scale = CGFloat(effectiveScale)
         return scale.isFinite && scale > 0 ? scale : 1
     }
 
     func placement(of frame: CGRect) -> (appKit: CGRect, quartz: CGRect)? {
-        (canPresent && frame.isFiniteNonEmpty ? quartzToAppKit : nil).flatMap { transform in
+        switch quartzToAppKit {
+        case let transform? where canPresent && frame.isFiniteNonEmpty:
             let aligned = frame.applying(transform).pixelAligned(scale: drawingScale)
             return aligned.isFiniteNonEmpty ? (aligned, aligned.applying(transform.inverted())) : nil
+        default: return nil
         }
     }
 }

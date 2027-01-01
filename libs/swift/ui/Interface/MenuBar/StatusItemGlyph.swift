@@ -30,19 +30,22 @@ public struct StatusItemGlyph<Artwork: View>: View {
     private let badge: StatusItemBadge?
     private let hasStatusDot: Bool
     private let lines: [String]
+    private let reading: (text: Text, axis: Axis)?
     private let sparkline: [Double]
     private let sparklineValue: Text?
     private let artwork: Artwork
 
-    @Environment(\.theme.statusItem) private var metrics
+    @Environment(\.configuredTheme.statusItem) private var metrics
     @Environment(\.displayScale) private var displayScale
 
     public init(
-        badge: StatusItemBadge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], sparklineValue: Text? = nil, @ContentBuilder artwork: () -> Artwork = { EmptyView() }
+        badge: StatusItemBadge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], sparklineValue: Text? = nil, reading: Text? = nil, axis: Axis = .vertical,
+        @ContentBuilder artwork: () -> Artwork = { EmptyView() }
     ) {
         self.badge = badge
         self.hasStatusDot = hasStatusDot
         self.lines = lines
+        self.reading = reading.map { ($0, axis) }
         self.sparkline = sparkline
         self.sparklineValue = sparklineValue
         self.artwork = artwork()
@@ -50,15 +53,28 @@ public struct StatusItemGlyph<Artwork: View>: View {
 
     public var body: some View {
         let size = metrics.size.isPositiveFinite ? metrics.size : StatusItemMetrics().size
+        switch reading {
+        case (let text, let axis)?:
+            AnyLayout(along: axis, spacing: metrics.haloWidth) {
+                glyph(in: size)
+                text.font(readingFont).lineLimit(1).fixedSize()
+            }
+        case nil: glyph(in: size)
+        }
+    }
+
+    private var readingFont: Font { .system(size: metrics.lineFontSize, weight: .semibold).monospacedDigit() }
+
+    private func glyph(in size: CGSize) -> some View {
         ZStack {
             artwork.padding(metrics.artworkInset)
-            StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width).padding(.vertical, metrics.sparklineInset.height)
-                .accessibilityElement().accessibilityValue(sparklineValue ?? reading).accessibilityHidden(sparkline.isEmpty)
-            VStack(spacing: 0) {
-                ForEach(lines.enumerated(), id: \.offset) { _, line in
-                    Text(verbatim: line).font(.system(size: metrics.lineFontSize, weight: .semibold).monospacedDigit()).lineLimit(1).frame(maxHeight: .infinity)
-                }
+            switch sparkline.last {
+            case let value?:
+                StatusItemSparkline(values: sparkline, metrics: metrics, scale: displayScale).padding(.horizontal, metrics.sparklineInset.width).padding(.vertical, metrics.sparklineInset.height)
+                    .accessibilityElement().accessibilityValue(sparklineValue ?? (value.isFinite ? Text(value, format: .percent.precision(.fractionLength(0))) : Text(.unavailable)))
+            case nil: EmptyView()
             }
+            VStack(spacing: 0) { ForEach(lines.enumerated(), id: \.offset) { _, line in Text(verbatim: line).font(readingFont).lineLimit(1).frame(maxHeight: .infinity) } }
         }.frame(width: size.width, height: size.height).overlay(alignment: .bottomTrailing) {
             hasStatusDot ? mark(size: CGSize(width: metrics.statusDotDiameter, height: metrics.statusDotDiameter)) : nil
         }.overlay(alignment: .topTrailing) {
@@ -71,8 +87,6 @@ public struct StatusItemGlyph<Artwork: View>: View {
             effect.scaleEffect(min(geometry.size.width / size.width, geometry.size.height / size.height))
         }.aspectRatio(size.width / size.height, contentMode: .fit)
     }
-
-    private var reading: Text { sparkline.last.flatMap { $0.isFinite ? Text($0, format: .percent.precision(.fractionLength(0))) : nil } ?? Text(.unavailable) }
 
     private func mark(_ text: String? = nil, size: CGSize) -> some View {
         let halo = metrics.haloWidth

@@ -8,10 +8,11 @@ internal import launch
 
 struct LaunchdPlist: Decodable, Sendable {
     let label: String
-    let bundleProgram: String?
-    let program: String?
-    let programArguments: [String]?
+    let machServices: Set<String>
     let exitTimeout: Duration?
+    private let bundleProgram: String?
+    private let program: String?
+    private let command: String?
 
     init(from decoder: any Decoder) throws(any Error) {
         let job = try decoder.container(keyedBy: StringCodingKey.self)
@@ -19,13 +20,31 @@ struct LaunchdPlist: Decodable, Sendable {
         label = try job.decode(String.self, forKey: StringCodingKey(stringValue: LAUNCH_JOBKEY_LABEL))
         bundleProgram = try read(LAUNCH_JOBKEY_BUNDLEPROGRAM)
         program = try read(LAUNCH_JOBKEY_PROGRAM)
-        programArguments = try read(LAUNCH_JOBKEY_PROGRAMARGUMENTS)
+        let arguments: [String]? = try read(LAUNCH_JOBKEY_PROGRAMARGUMENTS)
+        command = arguments?.first
         let seconds: Int64? = try read(LAUNCH_JOBKEY_EXITTIMEOUT)
         exitTimeout = seconds.flatMap { seconds in seconds > 0 ? .seconds(seconds) : nil }
+        let key = StringCodingKey(stringValue: LAUNCH_JOBKEY_MACHSERVICES)
+        let entries = try job.contains(key) ? job.nestedContainer(keyedBy: StringCodingKey.self, forKey: key) : nil
+        machServices =
+            try entries.map { services in
+                Set(
+                    try services.allKeys.compactMap { name in
+                        do { return try services.decode(Bool.self, forKey: name) ? name.stringValue : nil } catch DecodingError.typeMismatch {
+                            _ = try services.nestedContainer(keyedBy: StringCodingKey.self, forKey: name)
+                            return name.stringValue
+                        }
+                    })
+            } ?? []
+    }
+
+    static func read(_ data: Data, from file: URL, in bundle: URL) throws(HostingError) -> (job: Self, executable: FilePath) {
+        let job = try HostingError.catching(at: file) { try PropertyListDecoder().decode(Self.self, from: data) }
+        return try (job, HostingError.require(job.resolveExecutable(in: bundle), or: .noExecutable(file)))
     }
 
     func resolveExecutable(in bundle: URL, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }) -> FilePath? {
-        let stated = bundleProgram ?? program ?? programArguments?.first
+        let stated = bundleProgram ?? program ?? command
         let path = stated.flatMap { $0.isEmpty || $0.utf8.contains(0) ? nil : FilePath($0) }
         switch (path, bundleProgram, program) {
         case (let path?, .some, _) where path.isRelative:

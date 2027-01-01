@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
 
@@ -11,7 +12,7 @@ struct RenderCommand: Sendable {
 
         func encode(into graph: inout PassGraph) throws(RenderingError) {
             try graph.renderPass(descriptor: render.snapshot(), label: render.label, outputs: outputs.usages, usages: commands.flatMap(\.usages)) { scope, frame throws(RenderingError) in
-                try commands.forEach { command throws(RenderingError) in try command.encode(extent: outputs.extent, into: &scope, in: &frame) }
+                try commands.forEach { command throws(RenderingError) in try command.encode(outputs: outputs, into: &scope, in: &frame) }
             }
         }
     }
@@ -23,19 +24,25 @@ struct RenderCommand: Sendable {
     private let groups: (mesh: MTLSize, object: MTLSize)
     private let arguments: [(stage: MTLRenderStages, bindings: ReflectedArguments)]
     private let usages: [PassResourceUsage]
+    private let barriers: BarrierTracker.Barriers?
     private let holdsTileData: Bool
     private var memory: [ReflectedArguments.Memory]
 
-    init(_ command: Pass.RenderCommand, attachments: RenderAttachments, renderer: Renderer, library: Pass.Library) throws(RenderingError) {
-        try attachments.validate(command.state)
+    init(_ command: Pass.RenderCommand, attachments: RenderAttachments, renderer: Renderer, library: Pass.Library, after tracker: inout BarrierTracker) throws(RenderingError) {
         let device = renderer.device
-        let (pipeline, records): (any MTLRenderPipelineState, ReflectedRecords) =
-            switch command.shader {
-            case .request(let request, let source): try renderer.prepared(request.drawing(into: attachments), in: source ?? library)
-            case .compiled(let pipeline): (pipeline, ReflectedRecords())
+        try attachments.validate(command.state, on: device)
+        let (pipeline, records, hasObject): (any MTLRenderPipelineState, ReflectedRecords, Bool)
+        switch command.shader {
+        case .request(let request, let source):
+            switch (request.stages, command.invocation) {
+            case (.mesh(_, let object), .mesh): hasObject = object != nil
+            case (.vertex, .draw), (.tile, .tile): hasObject = false
+            default: throw .unmet(.parameters)
             }
+            (pipeline, records) = try renderer.prepared(request.drawing(into: attachments, state: command.state), in: source ?? library)
+        case .compiled(let compiled): (pipeline, records, hasObject) = (compiled, ReflectedRecords(), compiled.maxTotalThreadsPerObjectThreadgroup > 0)
+        }
         try RenderingError.require(pipeline.device === device && command.state.depthStencil.map { state in state.device === device } ?? true, .sameDevice)
-        let hasObject = pipeline.maxTotalThreadsPerObjectThreadgroup > 0
         let (groups, fetched): ((mesh: MTLSize, object: MTLSize), [PassResourceUsage]) =
             switch command.invocation {
             case .draw(let draw): ((.one, .one), try draw.usages())
@@ -53,29 +60,26 @@ struct RenderCommand: Sendable {
             return (stage: stage.table, bindings: bound)
         }
         usages = fetched + arguments.flatMap(\.bindings.usages)
+        try PassResourceUsage.validate(fetched, stages: RenderPassScope.awaitableStages, device: device)
         try PassResourceUsage.validateTextureBindings(usages)
         let outputs = attachments.usages.flatMap(\.storageRegions)
         try RenderingError.require(!usages.contains { usage in StorageIdentity.overlaps(usage.storageRegions, outputs) }, .disjointStorage)
         try arguments.first { entry in entry.stage == .object }?.bindings.requireMemory(on: device)
-        memory = arguments.filter { entry in entry.stage == .tile || entry.stage == .fragment }.flatMap(\.bindings.threadgroupMemory)
+        memory = arguments.flatMap { stage, bindings in stage == .tile || stage == .fragment ? bindings.threadgroupMemory : [] }
         holdsTileData = memory.contains { slot in slot.offset != nil } || bindings.contains { binding in binding.isUsed && [.imageblock, .imageblockData].contains(binding.type) }
         amount = (command.planned?.upperBound?.count ?? 0) * unit.count
         (self.pipeline, state, invocation, self.groups, self.arguments) = (pipeline, command.state, command.invocation, groups, arguments)
+        let accesses = BarrierTracker.Accesses(usages)
+        let earlier = tracker.barriers(for: accesses)
+        barriers = RenderPassScope.awaitableStages.isSuperset(of: earlier.producers) ? earlier : nil
+        tracker.discardHistory(when: barriers == nil)
+        tracker.record(accesses)
     }
 
     // --- [ORDERING]
 
     static func segments(_ commands: [Self], of descriptor: sending MTL4RenderPassDescriptor, label: String, outputs: RenderAttachments, device: any MTLDevice) throws(RenderingError) -> [Segment] {
-        var tracker = BarrierTracker()
-        let starts = commands.indices.filter { index in
-            let accesses = BarrierTracker.Accesses(commands[index].usages)
-            let isBlocked = !RenderPassScope.awaitableStages.isSuperset(of: tracker.barriers(for: accesses).producers)
-            tracker = isBlocked ? BarrierTracker() : tracker
-            tracker.record(accesses)
-            return isBlocked
-        }
-        let bounds = [0] + starts + [commands.count]
-        let groups = zip(bounds, bounds.dropFirst()).map { start, end in commands[start..<end] }
+        let groups = commands.isEmpty ? [commands[...]] : commands.chunked { _, next in next.barriers != nil }
         let holders = groups.lazy.filter { group in group.contains(where: \.holdsTileData) }
         try RenderingError.require(groups.count == 1 || holders.dropFirst().isEmpty, .encoderStages(RenderPassScope.awaitableStages))
         let template = Pass.Render(descriptor: descriptor, label: label)
@@ -83,7 +87,7 @@ struct RenderCommand: Sendable {
             let part = try template.snapshot()
             try part.continueDrawing(isFirst: group.startIndex == 0, isLast: group.endIndex == commands.count)
             let placed = try placing(group, in: part, limit: device.maxThreadgroupMemoryLength)
-            let attachments = try groups.count == 1 ? outputs : RenderAttachments(part, device: device, stages: group.map(\.invocation).attachmentStages)
+            let attachments = try groups.count == 1 ? outputs : RenderAttachments(part, device: device, stages: group.lazy.map(\.invocation).attachmentStages)
             return Segment(render: Pass.Render(descriptor: part, label: label), outputs: attachments, commands: placed)
         }
     }
@@ -108,10 +112,10 @@ struct RenderCommand: Sendable {
 
     // --- [ENCODING]
 
-    private func encode(extent: SIMD2<Int>, into scope: inout RenderPassScope, in frame: inout FrameSlot) throws(RenderingError) {
-        try scope.order(usages)
+    private func encode(outputs: RenderAttachments, into scope: inout RenderPassScope, in frame: inout FrameSlot) throws(RenderingError) {
+        barriers?.encode(in: scope.encoder, at: .encoder, fence: scope.recording.fence)
         scope.setRenderPipelineState(pipeline)
-        scope.configure(state, extent: extent)
+        scope.configure(state, outputs: outputs)
         try arguments.forEach { stage, bindings throws(RenderingError) in
             let table = try bindings.table(in: &frame, residency: &scope.recording.residency)
             scope.setArgumentTable(table, atStages: stage)
@@ -120,28 +124,40 @@ struct RenderCommand: Sendable {
         memory.forEach { slot in scope.encoder.setThreadgroupMemoryLength(slot.length, offset: slot.offset ?? 0, index: slot.index) }
         switch invocation {
         case .draw(let draw): draw.encode(in: scope.encoder)
-        case .tile(let threads):
-            let tile = MTLSize(width: scope.encoder.tileWidth, height: scope.encoder.tileHeight, depth: 1)
-            let required = pipeline.requiredThreadsPerTileThreadgroup.nonempty ?? (pipeline.threadgroupSizeMatchesTileSize ? tile : nil)
-            let group = threads ?? required ?? tile
-            try RenderingError.require(group.fits(pipeline.maxTotalThreadsPerThreadgroup, within: tile) && required.map { size in size.sides == group.sides } ?? true, .region)
-            scope.encoder.dispatchThreadsPerTile(group)
-        case .mesh(.threads(let threads), _, _): scope.encoder.drawMeshThreads(threadsPerGrid: threads, threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
-        case .mesh(.threadgroups(let count), _, _): scope.encoder.drawMeshThreadgroups(threadgroupsPerGrid: count, threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
-        case .mesh(.indirect(let buffer, let offset), _, _):
-            scope.encoder.drawMeshThreadgroups(indirectBuffer: buffer.gpuAddress + UInt64(offset), threadsPerObjectThreadgroup: groups.object, threadsPerMeshThreadgroup: groups.mesh)
+        case .tile(let threads): try scope.encoder.dispatchThreadsPerTile(pipeline.tileGroup(threads, in: scope.encoder))
+        case .mesh(let grid, _, _): grid.encode(groups, in: scope.encoder)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Pass.RenderCommand {
+    var mapsAttachments: Bool {
+        switch shader {
+        case .request(let request, _): request.mapsAttachments || !state.colorAttachmentMap.isEmpty
+        case .compiled: !state.colorAttachmentMap.isEmpty
+        }
+    }
+}
+
+extension MTLRenderPipelineState {
+    func tileGroup(_ threads: MTLSize?, in encoder: any MTL4RenderCommandEncoder) throws(RenderingError) -> MTLSize {
+        let tile = MTLSize(width: encoder.tileWidth, height: encoder.tileHeight, depth: 1)
+        let required = requiredThreadsPerTileThreadgroup.nonempty
+        let group = threads ?? required ?? tile
+        try RenderingError.require(group.fits(maxTotalThreadsPerThreadgroup, within: tile) && (required.map { $0.sides == group.sides } ?? true), .region)
+        try RenderingError.require(!threadgroupSizeMatchesTileSize || group.sides == tile.sides, .region)
+        return group
+    }
+}
+
 extension Sequence<Pass.RenderCommand.Invocation> {
     var attachmentStages: MTLStages {
-        let stages = reduce(into: MTLStages()) { stages, invocation in
+        let stages = reduce(MTLStages()) { stages, invocation in
             switch invocation {
-            case .tile: stages.formUnion(.tile)
-            case .draw, .mesh: stages.formUnion(.fragment)
+            case .tile: stages.union(.tile)
+            case .draw, .mesh: stages.union(.fragment)
             }
         }
         return stages.isEmpty ? .fragment : stages
@@ -149,10 +165,13 @@ extension Sequence<Pass.RenderCommand.Invocation> {
 }
 
 extension RenderRequest {
-    fileprivate func drawing(into target: RenderAttachments) -> Self {
+    fileprivate func drawing(into target: RenderAttachments, state: RenderState) -> Self {
         var request = self
         request.sampleCount = target.sampleCount
-        request.attachments = target.colorFormats.enumerated().map { index, format in
+        request.amplification = max(amplification, state.vertexAmplification.count)
+        request.mapsAttachments = mapsAttachments || !state.colorAttachmentMap.isEmpty
+        let formats = state.colorAttachmentMap.isEmpty ? target.colorFormats : state.colorAttachmentMap.map { physical in target.colorFormats[physical] }
+        request.attachments = formats.enumerated().map { index, format in
             let stated = index < attachments.count ? attachments[index] : Attachment()
             return Attachment(format, blend: stated.blend, writeMask: stated.writeMask)
         }

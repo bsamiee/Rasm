@@ -17,6 +17,8 @@ private let rootsToOklab = simd_double3x3(rows: [
 
 let oklabLMSToXYZ = xyzToOklabLMS.inverse
 let oklabToRoots = rootsToOklab.inverse
+private let cssNumber = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...5)).grouping(.never)
+private let powerlessChroma: Double = 1e-5
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,23 +72,37 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     }
 
     public init(oklch: OKLCH, headroom: Double? = nil) {
-        let radians = normalizedAngle(oklch.hue ?? 0) * .pi / 180
-        self.init(oklab: SIMD3(oklch.lightness, oklch.chroma * cos(radians), oklch.chroma * sin(radians)), alpha: oklch.alpha, headroom: headroom)
+        let axis = hueDirection(oklch.hue ?? 0) * oklch.chroma
+        self.init(oklab: SIMD3(oklch.lightness, axis.x, axis.y), alpha: oklch.alpha, headroom: headroom)
     }
 
     public init(gamut: Gamut, linear: SIMD3<Double>, alpha: Double = 1, headroom: Double? = nil) { self.init(xyz: gamut.toXYZ * linear, alpha: alpha, headroom: headroom) }
     public init(gamut: Gamut, encoded: SIMD3<Double>, alpha: Double = 1, headroom: Double? = nil) { self.init(gamut: gamut, linear: gamut.decode(encoded), alpha: alpha, headroom: headroom) }
 
+    public init(gamut: Gamut = .sRGB, encodedBytes: SIMD3<UInt8>, alpha: UInt8 = .max, headroom: Double? = nil) {
+        let scale = Double(UInt8.max)
+        self.init(gamut: gamut, encoded: SIMD3<Double>(encodedBytes) / scale, alpha: Double(alpha) / scale, headroom: headroom)
+    }
+
+    public init(gamut: Gamut, linearRGBA: SIMD4<Float>, premultiplied: Bool = false, headroom: Double? = nil) {
+        let components = SIMD4<Double>(linearRGBA)
+        let rgb = SIMD3(components.x, components.y, components.z)
+        let coverage = premultiplied ? components.w : 1
+        self.init(gamut: gamut, linear: coverage > 0 ? rgb / coverage : .zero, alpha: components.w, headroom: headroom)
+    }
+
     public init?(cgColor: CGColor) {
-        let converted = extendedLinearDisplayP3.flatMap { space in cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
+        let native = cgColor.colorSpace.flatMap(Gamut.extendedLinear)
+        let converted = native == nil ? extendedLinearDisplayP3.flatMap { cgColor.converted(to: $0, intent: .relativeColorimetric, options: nil) } : cgColor
         switch converted?.components {
         case let components? where components.count == 4 && components.allSatisfy(\.isFinite):
-            self.init(gamut: .displayP3, linear: SIMD3(components.prefix(3).lazy.map(Double.init)), alpha: Double(components[3]), headroom: Double(cgColor.contentHeadroom))
+            let linear = SIMD3(Double(components[0]), Double(components[1]), Double(components[2]))
+            self.init(gamut: native ?? .displayP3, linear: linear, alpha: Double(components[3]), headroom: Double(cgColor.contentHeadroom))
         default: return nil
         }
     }
 
-    // --- [CONVERSIONS]
+    // --- [CONVERSIONS] -----------------------------------------------------------------
 
     public var luminance: Double { max(xyz.y, 0) }
 
@@ -95,28 +111,35 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public var oklch: OKLCH {
         let lab = oklab
         let chroma = hypot(lab.y, lab.z)
-        let polar: (chroma: Double, hue: Double?) = chroma > 1e-5 ? (chroma, normalizedAngle(atan2(lab.z, lab.y) * 180 / .pi)) : (0, nil)
+        let polar: (chroma: Double, hue: Double?) = chroma > powerlessChroma ? (chroma, normalizedAngle(atan2(lab.z, lab.y) * 180 / .pi)) : (0, nil)
         return OKLCH(lightness: lab.x, chroma: polar.chroma, hue: polar.hue, alpha: alpha)
     }
 
     public var css: String {
         let color = oklch
-        let style = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).precision(.fractionLength(0...5)).grouping(.never)
-        let channels = [color.lightness, color.chroma, color.hue, color.alpha].map { (channel: Double?) in channel?.formatted(style) ?? "none" }
-        return "oklch(\(channels.prefix(3).joined(separator: " ")) / \(channels[3]))"
+        let hue = color.hue?.formatted(cssNumber) ?? "none"
+        return "oklch(\(color.lightness.formatted(cssNumber)) \(color.chroma.formatted(cssNumber)) \(hue) / \(alpha.formatted(cssNumber)))"
     }
 
     public var cgColor: CGColor {
-        func narrowed() -> CGColor {
+        switch wideCGColor(in: .displayP3) {
+        case let color?: return color
+        case nil:
             let narrow = encoded(.sRGB)
             return CGColor(srgbRed: narrow.x, green: narrow.y, blue: narrow.z, alpha: alpha)
         }
-        return wideCGColor ?? narrowed()
     }
 
-    var wideCGColor: CGColor? {
-        let wide = linear(.displayP3)
-        return extendedLinearDisplayP3.flatMap { space in CGColor(headroom: Float(headroom ?? 0), colorSpace: space, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }
+    private func wideCGColor(in gamut: Gamut) -> CGColor? {
+        let wide = linear(gamut)
+        return gamut.colorSpace(linear: true, extended: true).flatMap { CGColor(headroom: Float(headroom ?? 0), colorSpace: $0, red: wide.x, green: wide.y, blue: wide.z, alpha: alpha) }
+    }
+
+    public func cgColor(in space: CGColorSpace, intent: CGColorRenderingIntent = .relativeColorimetric) -> CGColor? {
+        switch intent == .relativeColorimetric ? Gamut.extendedLinear(space) : nil {
+        case let gamut?: wideCGColor(in: gamut)
+        case nil: wideCGColor(in: .displayP3)?.converted(to: space, intent: intent, options: nil)
+        }
     }
 
     public func linear(_ gamut: Gamut) -> SIMD3<Double> { gamut.fromXYZ * xyz }
@@ -124,55 +147,84 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public func linearRGBA(_ gamut: Gamut, premultiplied: Bool = false) -> SIMD4<Float> { SIMD4(SIMD3(linear(gamut) * (premultiplied ? alpha : 1)), Float(alpha)) }
 
     public func bytes(_ gamut: Gamut = .sRGB) -> [UInt8] {
+        let bytes = encodedBytes(gamut)
+        return bytes.indices.map { bytes[$0] }
+    }
+
+    func encodedBytes(_ gamut: Gamut) -> [4 of UInt8] {
         let channels = simd_clamp(SIMD4(encoded(gamut), alpha), .zero, .one) * Double(UInt8.max)
-        return channels.indices.map { index in UInt8(exactly: channels[index].rounded()) ?? 0 }
+        return .init { index in UInt8(exactly: channels[index].rounded()) ?? 0 }
     }
 
-    // --- [GAMUT]
+    // --- [GAMUT] -----------------------------------------------------------------------
 
-    public var gamut: Gamut? { Gamut.allCases.first { candidate in inGamut(candidate) } }
+    public var gamut: Gamut? { gamut(peak: 1) }
 
-    public func inGamut(_ gamut: Gamut, tolerance: Double = 1e-6) -> Bool {
+    private func gamut(peak: Double) -> Gamut? { Gamut.allCases.first { inGamut($0, peak: peak) } }
+
+    public func inGamut(_ gamut: Gamut, tolerance: Double = 1e-6, peak: Double = 1) -> Bool {
         let channels = linear(gamut)
-        return channels.min() >= -tolerance && channels.max() <= 1 + tolerance
+        return all(channels .>= -tolerance) && all(channels .<= (Self.channelLimit(peak) + tolerance))
     }
 
-    public func gamutMapped(to gamut: Gamut) -> Self { inGamut(gamut, tolerance: 0) ? self : adjusted(in: gamut) { _ in } }
+    public func gamutMapped(to gamut: Gamut, peak: Double = 1) -> Self {
+        lazy var source = ray
+        return inGamut(gamut, tolerance: 0, peak: peak) ? self : fitted(in: gamut, lightness: source.lightness, axis: source.axis, chroma: source.chroma, alpha: alpha, peak: peak)
+    }
 
-    // --- [ADJUSTMENTS]
+    private static func channelLimit(_ peak: Double) -> Double { peak.isFinite && peak > 0 ? peak : 1 }
+
+    var ray: (lightness: Double, axis: SIMD2<Double>, chroma: Double) {
+        let lab = oklab
+        let chroma = hypot(lab.y, lab.z)
+        return chroma.isFinite && chroma > powerlessChroma ? (lab.x, SIMD2(lab.y, lab.z) / chroma, chroma) : (lab.x, .zero, 0)
+    }
+
+    func fitted(in gamut: Gamut, lightness: Double, axis: SIMD2<Double>, chroma: Double, alpha: Double, peak: Double = 1) -> Self {
+        let peak = Self.channelLimit(peak)
+        let scale = peak == 1 ? 1 : cbrt(peak)
+        let lightness = lightness.isFinite ? min(max(lightness / scale, 0), 1) : 0
+        let fit = gamut.boundary(lightness: lightness, axis: axis, upTo: axis == .zero ? 0 : chroma / scale)
+        return Self(gamut: gamut, linear: simd_clamp(fit.linear, .zero, .one) * peak, alpha: alpha, headroom: headroom)
+    }
+
+    // --- [ADJUSTMENTS] -----------------------------------------------------------------
 
     public func withAlpha(_ alpha: Double) -> Self { Self(xyz: xyz, alpha: alpha, headroom: headroom) }
+    public func withHeadroom(_ headroom: Double?) -> Self { Self(xyz: xyz, alpha: alpha, headroom: headroom) }
 
-    public func adjusted(in gamut: Gamut? = nil, _ change: (inout OKLCH) -> Void) -> Self {
-        let gamut = gamut ?? self.gamut ?? .sRGB
-        var target = oklch
-        change(&target)
-        let lightness = target.lightness.isFinite ? min(max(target.lightness, 0), 1) : 0
-        let fitted: Self
-        switch target.hue {
-        case let hue? where hue.isFinite && target.chroma.isFinite && target.chroma > 1e-5:
-            let chroma = gamut.maximumChroma(lightness: lightness, hue: hue, upTo: target.chroma)
-            fitted = Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue))
-        default: fitted = Self(oklab: SIMD3(lightness, 0, 0))
-        }
-        return Self(gamut: gamut, linear: simd_clamp(fitted.linear(gamut), .zero, .one), alpha: target.alpha, headroom: headroom)
+    public func exposureAdjusted(stops: Double) -> Self {
+        let exposed = xyz * exp2(stops)
+        let representable = all(abs(exposed) .<= .greatestFiniteMagnitude) && all((xyz .== 0) .| (exposed .!= 0))
+        return stops.isFinite && representable ? Self(xyz: exposed, alpha: alpha, headroom: headroom) : self
     }
 
-    // --- [ADAPTATION]
+    public func adjusted(in gamut: Gamut? = nil, peak: Double = 1, _ change: (inout OKLCH) -> Void) -> Self {
+        let gamut = gamut ?? self.gamut(peak: peak) ?? .sRGB
+        var target = oklch
+        change(&target)
+        let axis: SIMD2<Double> =
+            switch target.hue {
+            case let hue? where hue.isFinite && target.chroma.isFinite && target.chroma > powerlessChroma: hueDirection(hue)
+            default: .zero
+            }
+        return fitted(in: gamut, lightness: target.lightness, axis: axis, chroma: target.chroma, alpha: target.alpha, peak: peak)
+    }
+
+    // --- [ADAPTATION] ------------------------------------------------------------------
 
     public func adaptation(to destination: Self = .white) -> simd_double3x3 {
-        let whites = [xyz, destination.xyz]
-        let areStimuli = whites.allSatisfy { white in
+        func isStimulus(_ white: SIMD3<Double>) -> Bool {
             let response = ChromaticAdaptation.bradford.toCones * white
             return white.y > 0 && all(response .> 0) && all(response .<= .greatestFiniteMagnitude)
         }
-        let matrix = areStimuli ? ChromaticAdaptation.bradford.matrix(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y) : matrix_identity_double3x3
-        return (0..<3).allSatisfy { column in all(abs(matrix[column]) .<= .greatestFiniteMagnitude) } ? matrix : matrix_identity_double3x3
+        let matrix = isStimulus(xyz) && isStimulus(destination.xyz) ? ChromaticAdaptation.bradford.matrix(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y) : matrix_identity_double3x3
+        return xyz.indices.allSatisfy { column in all(abs(matrix[column]) .<= .greatestFiniteMagnitude) } ? matrix : matrix_identity_double3x3
     }
 
     public func adapted(from source: Self, to destination: Self = .white) -> Self { Self(xyz: source.adaptation(to: destination) * xyz, alpha: alpha, headroom: headroom) }
 
-    // --- [MIXING]
+    // --- [MIXING] ----------------------------------------------------------------------
 
     public func composited(over backdrop: Self) -> Self {
         let transmitted = (1 - alpha) * backdrop.alpha
@@ -186,23 +238,28 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     }
 
     public func mixed(with other: Self, ratio: Double = 0.5, in space: Interpolation = .oklab, premultiplied: Bool = true) -> Self {
-        let t = ratio.isNaN ? 0 : min(max(ratio, 0), 1)
-        let coverage = (left: (1 - t) * self.alpha, right: t * other.alpha)
-        let alpha = self.alpha == other.alpha ? self.alpha : coverage.left + coverage.right
-        let weighsCoverage = premultiplied && self.alpha != other.alpha && alpha > 0
-        let weights = weighsCoverage ? (coverage.left / alpha, coverage.right / alpha) : (1 - t, t)
-        let headroom = Self.peak(weights.0 > 0 ? self.headroom : nil, weights.1 > 0 ? other.headroom : nil)
-        func blend(_ coordinates: (Self) -> SIMD3<Double>) -> SIMD3<Double> { coordinates(self) * weights.0 + coordinates(other) * weights.1 }
-        switch (t, space) {
-        case (0, _): return self
-        case (1, _): return other
-        case (_, .linear): return Self(xyz: blend(\.xyz), alpha: alpha, headroom: headroom)
-        case (_, .oklab): return Self(oklab: blend(\.oklab), alpha: alpha, headroom: headroom)
-        case (_, .encoded(let gamut)): return Self(gamut: gamut, encoded: blend { color in color.encoded(gamut) }, alpha: alpha, headroom: headroom)
-        case (_, .oklch(let path)):
-            let (start, end) = (oklch, other.oklch)
-            let channels = SIMD2(start.lightness, start.chroma) * weights.0 + SIMD2(end.lightness, end.chroma) * weights.1
-            return Self(oklch: OKLCH(lightness: channels.x, chroma: channels.y, hue: path.interpolate(start.hue, end.hue, ratio: t), alpha: alpha), headroom: headroom)
+        func interpolate(_ fraction: Double) -> Self {
+            let weights = SIMD2(1 - fraction, fraction)
+            let coverage = weights * SIMD2(alpha, other.alpha)
+            let equal = alpha == other.alpha
+            let opacity = equal ? alpha : coverage.sum()
+            let shares = premultiplied && !equal && opacity > 0 ? coverage / opacity : weights
+            let peak = Self.peak(shares.x > 0 ? headroom : nil, shares.y > 0 ? other.headroom : nil)
+            func blend<Vector: SIMD>(_ start: Vector, _ end: Vector) -> Vector where Vector.Scalar == Double { start * shares.x + end * shares.y }
+            switch space {
+            case .linear: return Self(xyz: blend(xyz, other.xyz), alpha: opacity, headroom: peak)
+            case .oklab: return Self(oklab: blend(oklab, other.oklab), alpha: opacity, headroom: peak)
+            case .encoded(let gamut): return Self(gamut: gamut, encoded: blend(encoded(gamut), other.encoded(gamut)), alpha: opacity, headroom: peak)
+            case .oklch(let path):
+                let (start, end) = (oklch, other.oklch)
+                let channels = blend(SIMD2(start.lightness, start.chroma), SIMD2(end.lightness, end.chroma))
+                return Self(oklch: OKLCH(lightness: channels.x, chroma: channels.y, hue: path.interpolate(start.hue, end.hue, ratio: fraction), alpha: opacity), headroom: peak)
+            }
+        }
+        return switch ratio {
+        case 1...: other
+        case let fraction where fraction > 0: interpolate(fraction)
+        default: self
         }
     }
 

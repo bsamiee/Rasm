@@ -112,7 +112,11 @@ extension ActionStep.Delivery {
                 case (nil, .success(let change?)?, _): .init(proof: .change, evidence: .init(ref: await session.number(of: target.control), change: change))
                 case (nil, _, let shot?):
                     switch await Result(catching: { () async throws(AutomationError) in
-                        try await AutomationError.catching { try await clock.sleep(for: readBack.pixels != nil ? environment.policy.inputTiming.settle : .zero) }
+                        try AutomationError.checkCancellation()
+                        switch readBack {
+                        case .pixels: try await AutomationError.catching { try await clock.sleep(for: environment.policy.inputTiming.settle) }
+                        default: break
+                        }
                         return try await drawn(shot)
                     }) {
                     case .success(let evidence?): .init(proof: .change, evidence: evidence)
@@ -123,9 +127,20 @@ extension ActionStep.Delivery {
                 }
             return observed.with { $0.observationFailure = AutomationError([$0.observationFailure, textChange?.failure]) }
         case .value(let element, let attribute, let before, let after, let increment, let emptyAllowsNewline):
-            let matches = { @Sendable (value: AttributeScalar?) in value.states(after, within: increment, emptyAllowsNewline: emptyAllowsNewline) }
+            let replacement: String? =
+                switch (execution.step.action, after) {
+                case (.replace, .text(let expected)): expected
+                default: nil
+                }
+            let matches = { @Sendable (value: AttributeScalar?) in
+                replacement.map { value?.text?.utf16.elementsEqual($0.utf16) == true } ?? value.states(after, within: increment, emptyAllowsNewline: emptyAllowsNewline)
+            }
             let read = { @Sendable () async throws(AutomationError) -> AttributeScalar? in
-                try await AutomationError.catching {
+                switch replacement {
+                case .some: return try await AutomationError.catching { try await element.fullText() }.map(AttributeScalar.text)
+                case nil: break
+                }
+                return try await AutomationError.catching {
                     let request = ElementSnapshotRequest(attributes: [attribute], retryingOmissions: true, excludingProtectedContent: true)
                     let sample = try await element.snapshot(request).readableContent
                     let value = try sample.observations.first { $0.name == attribute }?.observation.value()
@@ -135,7 +150,7 @@ extension ActionStep.Delivery {
                         default: value?.scalar
                         }
                     return switch (attribute, after, direct) {
-                    case (.value, .text, nil), (.value, .text, .text("")): try await element.access { raw throws(AccessibilityError) in try raw.markerText().map(AttributeScalar.text) } ?? direct
+                    case (.value, .text, nil), (.value, .text, .text("")): try await element.fullText().map(AttributeScalar.text) ?? direct
                     case (.value, .text(let goal), .text(let text)) where !goal.isEmpty && text.unicodeScalars.contains(where: { Int($0.value) == NSTextAttachment.character }):
                         try await element.hasToken(goal, budget: session.policy.limits.walk) ? after : direct
                     default: direct
@@ -203,8 +218,8 @@ extension ActionStep.Delivery {
                                 let markers = try indexed == nil ? selected.textMarkerRange(on: element) : nil
                                 let selection = try markers.flatMap { range throws(AccessibilityError) in try selected.textOffsets(of: range, on: element) }
                                 let value = try element.value(.value)?.scalar
-                                let isBlank = (value == nil || value == .text("")) && (characters ?? 0) == 0
-                                let content = try isBlank ? element.markerText().map(AttributeScalar.text) ?? value : value
+                                let incomplete = value == nil || value == .text("") || characters.map { value?.text?.utf16.count != $0 } == true
+                                let content = try incomplete ? element.fullText().map(AttributeScalar.text) ?? value : value
                                 return TextState(element: selected, value: content, characters: characters, selection: indexed ?? selection)
                             }
                         return clear ?? TextState(element: selected, value: nil, characters: characters, selection: indexed)
@@ -237,7 +252,7 @@ extension ActionStep.Delivery {
         let start = clock.now
         let deadline = start.advanced(by: limit + settle)
         let settled = await session.quiescence()
-        return try await Task.race(
+        let result = try await Task.race(
             { () async throws(AutomationError) -> Value? in try await wait(deadline) },
             against: { () async -> Result<Value?, AutomationError>? in
                 let quiet = { @Sendable () async throws(any Error) in extendLifetime(await settled.debounce(for: settle, clock: clock).first(where: \.self)) }
@@ -245,6 +260,8 @@ extension ActionStep.Delivery {
                 let waited = await arrived() ? quiet : expiry
                 return await Result(catching: waited).mapError(AutomationError.init(classifying:)).map { _ -> Value? in nil }
             })
+        try AutomationError.checkCancellation()
+        return result
     }
 
     private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
@@ -306,14 +323,20 @@ extension AttributeScalar {
         switch (self, asked) {
         case (_, .text) where masked: return false
         case (.text(let shown), .text("")) where emptyAllowsNewline: return shown.trimmingCharacters(in: .newlines).isEmpty
-        case (.text(let shown), .text(let goal)) where shown != goal && URL(string: goal)?.scheme.map(["http", "https"].contains) == true:
-            return URL(string: goal).flatMap { (written: URL) -> Bool? in
-                URL(string: "\(written.scheme ?? "")://\(shown)").map { (displayed: URL) -> Bool in
-                    let paths: [[String]] = [written, displayed].map { url in url.pathComponents.filter { component in component != "/" } }
-                    let parts: [[String?]] = [written, displayed].map { url in [url.host(), url.query(), url.fragment()] }
-                    return written.port == displayed.port && written.user() == displayed.user() && written.password() == displayed.password() && paths[0] == paths[1] && parts[0] == parts[1]
+        case (.text(let shown), .text(let goal)) where shown != goal:
+            switch URLComponents(string: goal, encodingInvalidCharacters: false) {
+            case var address? where address.encodedHost?.isEmpty == false && (address.scheme == "http" || address.scheme == "https"):
+                address.scheme = nil
+                let displayed = "//\(shown)"
+                switch address.percentEncodedPath {
+                case "", "/":
+                    let exact = address.string == displayed
+                    address.percentEncodedPath = address.percentEncodedPath.isEmpty ? "/" : ""
+                    return exact || address.string == displayed
+                default: return address.string == displayed
                 }
-            } == true
+            default: return false
+            }
         case (.number(0), .bool(let flag)): return !flag
         case (.number(1), .bool(let flag)): return flag
         case (.number, .text), (_, .number):

@@ -1,9 +1,13 @@
 private import Synchronization
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let lastCallbackToken = Atomic<UInt>(0)
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package final class CallbackRegistry<Handler: Sendable>: Sendable {
-    package final class Registration: Sendable {
+public final class CallbackRegistry<Handler: Sendable>: Sendable {
+    public final class Registration: Sendable {
         private let registry: CallbackRegistry
         private let token: UInt
 
@@ -11,16 +15,68 @@ package final class CallbackRegistry<Handler: Sendable>: Sendable {
 
         deinit { cancel() }
 
-        package var context: UnsafeMutableRawPointer? { unsafe UnsafeMutableRawPointer(bitPattern: token) }
+        public var context: UnsafeMutableRawPointer? { unsafe UnsafeMutableRawPointer(bitPattern: token) }
 
-        package func cancel() { _ = registry.handlers.withLock { handlers in handlers.entries.removeValue(forKey: token) } }
+        public func cancel() { extendLifetime(registry.revoke(token)) }
+
+        public func retire() async { _ = await registry.revoke(token)?.drained?.wait() }
     }
 
-    private let handlers = Mutex(Registrations<Handler>())
+    private struct Entry: Sendable {
+        let handler: Handler
+        var claims = 0
+        var drained: Deferred<Void, Never>?
 
-    package init() {}
+        var available: Handler? { drained == nil ? handler : nil }
 
-    package subscript(context: UnsafeRawPointer?) -> Handler? { handlers.withLock { handlers in handlers.entries[UInt(bitPattern: context)] } }
+        mutating func claim() -> Handler? {
+            available.map { handler in
+                claims += 1
+                return handler
+            }
+        }
+    }
 
-    package func register(_ handler: Handler) -> Registration { Registration(self, token: handlers.withLock { handlers in handlers.add(handler) }) }
+    private let entries = Mutex<[UInt: Entry]>([:])
+
+    public init() {}
+
+    public subscript(context: UnsafeRawPointer?) -> Handler? { entries.withLock { $0[UInt(bitPattern: context)]?.available } }
+
+    public func register(_ handler: Handler) -> Registration {
+        let token = lastCallbackToken.add(1, ordering: .relaxed).newValue
+        entries.withLock { $0[token] = Entry(handler: handler) }
+        return Registration(self, token: token)
+    }
+
+    public func withHandler<Value: ~Copyable, Failure: Error>(for context: UnsafeRawPointer?, _ body: (Handler) throws(Failure) -> Value) throws(Failure) -> Value? {
+        let token = UInt(bitPattern: context)
+        return try entries.withLock { $0[token]?.claim() }.map { handler throws(Failure) in
+            defer { finish(token) }
+            return try body(handler)
+        }
+    }
+
+    private func revoke(_ token: UInt) -> Entry? {
+        entries.withLock { held in
+            held.index(forKey: token).map { index in
+                switch held.values[index].claims {
+                case 0: return held.remove(at: index).value
+                default:
+                    held.values[index].drained = held.values[index].drained ?? Deferred()
+                    return held.values[index]
+                }
+            }
+        }
+    }
+
+    private func finish(_ token: UInt) {
+        let retired = entries.withLock { held -> Entry? in
+            held.index(forKey: token).flatMap { index in
+                held.values[index].claims -= 1
+                return held.values[index].claims == 0 && held.values[index].drained != nil ? held.remove(at: index).value : nil
+            }
+        }
+        retired?.drained?.resolve()
+    }
 }

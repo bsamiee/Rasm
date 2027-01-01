@@ -1,0 +1,12 @@
+id: prefer-key-path-observation
+snapshots:
+  "item.addObserver(observer, forKeyPath: #keyPath(Item.title), options: [], context: nil)":
+    labels:
+    - source: "item.addObserver(observer, forKeyPath: #keyPath(Item.title), options: [], context: nil)"
+      style: primary
+      start: 0
+      end: 87
+    - source: item.addObserver
+      style: secondary
+      start: 0
+      end: 16

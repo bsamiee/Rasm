@@ -6,12 +6,39 @@ internal import Encoding
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
+private import MemberwiseInit
 internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SystemSleep: Equatable, Sendable {
+    public struct ScheduledEvent: Hashable, Sendable {
+        @MemberwiseInit(.public) public struct Kind: RawRepresentable, Hashable, Sendable {
+            public static let wake = Self(rawValue: kIOPMAutoWake)
+            public static let powerOn = Self(rawValue: kIOPMAutoPowerOn)
+            public static let wakeOrPowerOn = Self(rawValue: kIOPMAutoWakeOrPowerOn)
+            public static let sleep = Self(rawValue: kIOPMAutoSleep)
+            public static let shutdown = Self(rawValue: kIOPMAutoShutdown)
+            public static let restart = Self(rawValue: kIOPMAutoRestart)
+
+            public let rawValue: String
+        }
+
+        public let time: Date
+        public let kind: Kind
+        public let scheduledBy: String?
+        public let processID: pid_t?
+
+        init(_ properties: [String: Any]) throws(HostError) {
+            let query = HostQuery.powerManagement
+            time = try query.decode(properties[kIOPMPowerEventTimeKey])
+            kind = try Kind(rawValue: query.decode(properties[kIOPMPowerEventTypeKey]))
+            scheduledBy = try properties[kIOPMPowerEventAppNameKey].map(query.decode)
+            processID = try properties[kIOPMPowerEventAppPIDKey].map(query.decode)
+        }
+    }
+
     public enum Acknowledgment: Equatable, Sendable {
         case automatic
         case manual
@@ -25,35 +52,51 @@ public struct SystemSleep: Equatable, Sendable {
 
         private enum Reply: Sendable {
             case pending(@Sendable (Answer) -> IOReturn)
-            case sent(Answer, Deferred<Void, HostError>?)
+            case sent(Answer, @Sendable () -> IOReturn)
+
+            var outstanding: (@Sendable (Answer) -> IOReturn)? {
+                switch self {
+                case .pending(let send): send
+                case .sent: nil
+                }
+            }
         }
 
         public let message: SystemPowerMessage
         private let reply: Mutex<Reply>
 
-        init(message: SystemPowerMessage, send: @escaping @Sendable (Answer) -> IOReturn) {
+        init(message: SystemPowerMessage, acknowledgment: Acknowledgment = .manual, send: @escaping @Sendable (Answer) -> IOReturn) {
             self.message = message
-            reply = Mutex([.canSleep, .willSleep].contains(message) ? .pending(send) : .sent(.allow, nil))
+            let initial: Reply =
+                switch (message, acknowledgment) {
+                case (.canSleep, .manual), (.willSleep, .manual): .pending(send)
+                case (.canSleep, .automatic), (.willSleep, .automatic): .sent(.allow, { [status = send(.allow)] in status })
+                case (.willNotSleep, _), (.willPowerOn, _), (.hasPoweredOn, _): .sent(.allow, { kIOReturnSuccess })
+                }
+            reply = Mutex(initial)
         }
 
-        deinit { _ = HostError.failure(of: allow) }
+        deinit { _ = reply.withLock(\.outstanding)?(.allow) }
 
         public func allow() throws(HostError) { try answer(.allow) }
         public func vetoIdleSleep() throws(HostError) { try answer(.veto) }
 
         private func answer(_ answer: Answer) throws(HostError) {
-            let (result, send) = try reply.withLock { reply throws(HostError) -> (Deferred<Void, HostError>?, (@Sendable (Answer) -> IOReturn)?) in
+            let perform = try reply.withLock { reply throws(HostError) -> @Sendable () -> IOReturn in
                 switch reply {
                 case .pending(let send) where answer == .allow || message == .canSleep:
-                    let result = Deferred<Void, HostError>()
-                    reply = .sent(answer, result)
-                    return (result, send)
-                case .sent(answer, let result): return (result, nil)
+                    let result = Deferred<IOReturn, Never>()
+                    reply = .sent(answer, { result.wait().get() })
+                    return {
+                        let status = send(answer)
+                        result.resolve(status)
+                        return status
+                    }
+                case .sent(answer, let status): return status
                 case .pending, .sent: throw .unsupported(.powerManagement)
                 }
             }
-            send.map { send in _ = result?.resolve(with: Result { () throws(HostError) in try HostQuery.powerManagement.check(send(answer)) }) }
-            try result?.wait().get()
+            try HostQuery.powerManagement.check(perform())
         }
     }
 
@@ -82,6 +125,19 @@ public struct SystemSleep: Equatable, Sendable {
 
         var destroy: @Sendable (UInt) -> Void = { port in unsafe IONotificationPortDestroy(OpaquePointer(bitPattern: port)) }
         var close: @Sendable (io_connect_t) -> Void = { connection in _ = IOServiceClose(connection) }
+
+        func connect(_ context: UnsafeMutableRawPointer?) throws(HostError) -> (connection: io_connect_t, port: UInt, notifier: io_object_t) {
+            let opened = unsafe open(context)
+            try HostError.require(opened.connection != IO_OBJECT_NULL, .absent(.powerManagement))
+            switch (opened.port, opened.notifier) {
+            case (0, IO_OBJECT_NULL): break
+            case (0, let notifier): deregister(notifier)
+            case (let port, IO_OBJECT_NULL): destroy(port)
+            default: return opened
+            }
+            close(opened.connection)
+            throw .absent(.powerManagement)
+        }
     }
 
     private static let handlers = CallbackRegistry<@Sendable (SystemPowerMessage, Int) -> Void>()
@@ -93,6 +149,14 @@ public struct SystemSleep: Equatable, Sendable {
 
 extension SystemSleep {
     public init() throws(HostError) { try self.init(sleepTime: Self.time(of: "kern.sleeptime"), wakeTime: Self.time(of: "kern.waketime"), wakeReason: Self.readWakeReason()) }
+
+    public static var supportsFullSleep: Bool { IOPMSleepEnabled() != 0 }
+
+    public static func scheduledEvents() throws(HostError) -> [ScheduledEvent] {
+        let schedule = unsafe IOPMCopyScheduledPowerEvents()?.takeRetainedValue()
+        let events: [[String: Any]] = try schedule.map(HostQuery.powerManagement.decode) ?? []
+        return try events.map(ScheduledEvent.init)
+    }
 
     private static func readWakeReason() throws(HostError) -> String? {
         do throws(HostError) {
@@ -131,39 +195,37 @@ extension SystemSleep {
     {
         try AsyncStream(
             bufferingPolicy: bufferingPolicy,
-            observing: { continuation throws(HostError) -> [Registration] in
-                let connection = Mutex<(id: io_connect_t, owner: Registration)?>(nil)
-                let handler = handlers.register { message, id in
-                    connection.withLock(\.self).map { service in
-                        let change = PowerChange(message: message) { answer in
-                            defer { extendLifetime(service.owner) }
-                            return calls.answer(service.id, answer, id)
-                        }
-                        _ = HostError.failure { () throws(HostError) in try (acknowledgment == .automatic ? change : nil)?.allow() }
-                        continuation.yield(change)
-                    }
-                }
-                let opened = unsafe calls.open(handler.context)
-                try HostError.require(opened.connection != IO_OBJECT_NULL, .absent(.powerManagement))
+            observing: { continuation throws(HostError) -> CollectionOfOne<Registration> in
+                let delivery = Mutex<(@Sendable (SystemPowerMessage, Int) -> Void)?>(nil)
+                let handler = handlers.register { message, id in delivery.withLock(\.self)?(message, id) }
+                let opened = try unsafe calls.connect(handler.context)
                 let root = Registration { calls.close(opened.connection) }
-                connection.withLock { $0 = (opened.connection, root) }
-                let queue = DispatchQueue(label: String(reflecting: PowerChange.self))
-                let registration = Registration {
-                    queue.async {
-                        handler.cancel()
-                        (opened.notifier == IO_OBJECT_NULL ? nil : calls.deregister)?(opened.notifier)
-                        (opened.port == 0 ? nil : calls.destroy)?(opened.port)
-                        extendLifetime(root)
+                let deliver: @Sendable (SystemPowerMessage, Int) -> Void = { message, id in
+                    let change = PowerChange(message: message, acknowledgment: acknowledgment) { answer in
+                        defer { extendLifetime(root) }
+                        return calls.answer(opened.connection, answer, id)
                     }
+                    continuation.yield(change)
                 }
-                try HostError.require(opened.port != 0 && opened.notifier != IO_OBJECT_NULL, .absent(.powerManagement))
+                delivery.withLock { $0 = deliver }
+                let queue = DispatchQueue(label: String(reflecting: PowerChange.self))
                 calls.schedule(opened.port, queue)
-                return [registration]
+                return CollectionOfOne(
+                    Registration {
+                        queue.async {
+                            handler.cancel()
+                            calls.deregister(opened.notifier)
+                            calls.destroy(opened.port)
+                            extendLifetime(root)
+                        }
+                    })
             })
     }
 
     static func receive(_ message: UInt32, _ id: Int, in context: UnsafeMutableRawPointer?) {
-        let handler = unsafe handlers[context]
-        SystemPowerMessage(rawValue: message).map { _ = handler?($0, id) }
+        switch SystemPowerMessage(rawValue: message) {
+        case let event?: unsafe handlers[context]?(event, id)
+        case nil: break
+        }
     }
 }

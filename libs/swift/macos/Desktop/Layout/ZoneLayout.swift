@@ -17,11 +17,13 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
     public let zones: [CGRect]
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
-        let transform = CGAffineTransform(translationX: bounds.minX, y: bounds.minY).scaledBy(x: bounds.width / referenceSize.width, y: bounds.height / referenceSize.height)
+        let reference = CGRect(origin: .zero, size: referenceSize)
         return referenceSize.isPositiveFinite
             ? zones.map { zone in
-                let scaled = zone.applying(transform)
-                return scaled.insetBy(dx: min(scaled.width, gap) / 2, dy: min(scaled.height, gap) / 2)
+                switch zone.size.isPositiveFinite ? zone.mapped(from: reference, to: bounds) : nil {
+                case let scaled?: scaled.insetBy(dx: min(scaled.width, gap) / 2, dy: min(scaled.height, gap) / 2)
+                case nil: .zero
+                }
             } : []
     }
 }
@@ -52,6 +54,16 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
     case priorityGrid(count: Int)
     case canvas(CanvasZoneModel)
 
+    public var editableGrid: GridZoneModel? {
+        switch self {
+        case .columns(let count): .uniform(rows: 1, columns: count)
+        case .rows(let count): .uniform(rows: count, columns: 1)
+        case .grid(let grid): grid
+        case .priorityGrid(let count): .priorityGrid(count: count)
+        case .blank, .focus, .canvas: nil
+        }
+    }
+
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
         switch self {
         case .blank: []
@@ -68,21 +80,23 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
         let size = CGSize(width: bounds.width * metrics.sizeRatio, height: bounds.height * metrics.sizeRatio)
         let inset = CGSize(width: min(metrics.maximumInset, bounds.width - size.width), height: min(metrics.maximumInset, bounds.height - size.height))
         let steps = Double(max(2, count) - 1)
-        let step = min(max(0, offset), (bounds.width - size.width - inset.width) / steps, (bounds.height - size.height - inset.height) / steps)
-        return (0..<max(0, count)).map { index in
-            CGRect(x: bounds.minX + inset.width, y: bounds.minY + inset.height, width: size.width, height: size.height).offsetBy(dx: Double(index) * step, dy: Double(index) * step)
-        }
+        let step = min(offset.isFinite ? max(0, offset) : 0, (bounds.width - size.width - inset.width) / steps, (bounds.height - size.height - inset.height) / steps)
+        let first = CGRect(origin: CGPoint(x: bounds.minX + inset.width, y: bounds.minY + inset.height), size: size)
+        return (0..<max(0, count)).map { index in first.offsetBy(dx: Double(index) * step, dy: Double(index) * step) }
     }
 
     private static func divisions(_ count: Int, in bounds: CGRect, gap: Double) -> [CGRect] {
-        let gap = min(gap, bounds.width / Double(count + 1), bounds.height / 2)
-        let width = max(0, bounds.width - gap * Double(count + 1)) / Double(count)
-        return (0..<count).map { index in CGRect(x: bounds.minX + (gap + Double(index) * (width + gap)), y: bounds.minY + gap, width: width, height: max(0, bounds.height - gap * 2)) }
+        let spaces = Double(count) + 1
+        let limit = bounds.width / spaces
+        let gap = min(gap, limit, bounds.height / 2)
+        let width = gap == limit ? 0 : (bounds.width - gap * spaces) / Double(count)
+        let first = CGRect(x: bounds.minX + gap, y: bounds.minY + gap, width: width, height: bounds.height - gap * 2)
+        return (0..<count).map { index in first.offsetBy(dx: Double(index) * (width + gap), dy: 0) }
     }
 }
 
-public struct ZoneLayout: Hashable, Codable, Sendable {
-    package static let quickHotkeys = 0...9
+public struct ZoneLayout: Identifiable, Hashable, Codable, Sendable {
+    public static let quickHotkeys = 0...9
 
     public struct Defaults: Hashable, Sendable {
         public static let standard = Self()
@@ -140,31 +154,48 @@ extension ZoneLayout {
             rects = bounds.isFiniteNonEmpty ? layout.kind.resolved(in: bounds, gap: layout.spacing) : []
         }
 
+        public func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
+
         public func zones(at point: CGPoint, sensitivityRadius radius: Double? = nil) -> [Int] {
             let reach = max(0, radius ?? layout.sensitivityRadius)
-            return rects.indices.filter { index in point.isFinite && rect(at: index)?.insetBy(dx: -reach, dy: -reach).contains(point) == true }
+            return point.isFinite ? rects.indices.filter { index in hits(index, at: point, reach: reach) } : []
         }
 
         public func selectZone(at point: CGPoint, cursorCycle: Int = 0, tieTolerance: CGFloat = 0.5) -> Int? {
-            let hits = zones(at: point)
-            func least(_ score: (CGRect) -> CGFloat) -> Int? {
-                let scores = hits.map { index in (index: index, score: score(rects[index])) }
-                return scores.lazy.map(\.score).min().flatMap { best in scores.first { hit in hit.score - best <= max(0, tieTolerance) }?.index }
+            let indices = point.isFinite ? rects.indices : 0..<0
+            let tolerance = max(0, tieTolerance)
+            func matches(_ index: Int) -> Bool { hits(index, at: point, reach: layout.sensitivityRadius) }
+            func least(_ score: (CGRect) -> CGFloat, breakingTie prefers: (CGRect, CGRect) -> Bool = { _, _ in true }) -> Int? {
+                indices.reversed().lazy.filter(matches).reduce((zone: Int?.none, best: CGFloat.infinity)) { choice, index in
+                    let rect = rects[index]
+                    let value = score(rect)
+                    return switch choice.zone {
+                    case let prior? where value == choice.best && (value.isInfinite || tolerance == 0 && !value.isNormal): prefers(rect, rects[prior]) ? (index, value) : choice
+                    case _ where value <= choice.best: (index, value)
+                    case _ where value - choice.best <= tolerance: (index, choice.best)
+                    default: choice
+                    }
+                }.zone
             }
-            return switch layout.overlappingAlgorithm {
-            case .smallest: least { rect in rect.width * rect.height }
-            case .largest: least { rect in -rect.width * rect.height }
-            case .positional: hits.isEmpty ? nil : hits[Int(cursorCycle.magnitude % UInt(hits.count))]
-            case .closestCenter: least { rect in hypot(rect.midX - point.x, rect.midY - point.y) }
+            switch layout.overlappingAlgorithm {
+            case .smallest: return least({ rect in rect.width * rect.height }, breakingTie: { candidate, prior in candidate.areaMagnitude <= prior.areaMagnitude })
+            case .largest: return least({ rect in -rect.width * rect.height }, breakingTie: { candidate, prior in candidate.areaMagnitude >= prior.areaMagnitude })
+            case .closestCenter: return least({ rect in hypot(rect.midX - point.x, rect.midY - point.y) })
+            case .positional where cursorCycle == 0: return indices.first(where: matches)
+            case .positional:
+                let hits = zones(at: point)
+                return hits.isEmpty ? nil : hits[Int(cursorCycle.magnitude % UInt(hits.count))]
             }
         }
 
         public func combinedZoneRange(from start: Int, to end: Int, minimumOverlap: CGFloat = 1) -> [Int] {
-            let span = rect(at: start).flatMap { first in rect(at: end).map(first.union) } ?? .null
-            return rects.indices.filter { index in
-                let overlap = rect(at: index)?.intersection(span) ?? .null
-                return min(overlap.width, overlap.height) > max(0, minimumOverlap)
-            }
+            let threshold = max(0, minimumOverlap)
+            return rect(at: start).flatMap { first in rect(at: end).map(first.union) }.map { span in
+                rects.indices.filter { index in
+                    let overlap = rect(at: index)?.intersection(span) ?? .null
+                    return min(overlap.width, overlap.height) > threshold
+                }
+            } ?? []
         }
 
         public func combinedZonesRect(_ indices: some Sequence<Int>) -> CGRect? { indices.lazy.compactMap(rect(at:)).union }
@@ -173,7 +204,10 @@ extension ZoneLayout {
             selections.lazy.compactMap { selection in selection.zones.combinedZonesRect(selection.indices) }.union
         }
 
-        package func rect(at index: Int) -> CGRect? { rects.element(at: index).flatMap { rect in rect.isFiniteNonEmpty ? rect : nil } }
+        private func hits(_ index: Int, at point: CGPoint, reach: Double) -> Bool {
+            let rect = rects[index]
+            return rect.isFiniteNonEmpty && rect.insetBy(dx: -reach, dy: -reach).contains(point)
+        }
     }
 }
 

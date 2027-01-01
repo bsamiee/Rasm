@@ -64,10 +64,10 @@ struct FrameScheduleTests {
         frames.finish(second)
         #expect(frames.record.answers == [])
         #expect(frames.record.retired == [], "Memory of a frame returned while an earlier one can read it")
-        #expect(frames.schedule.completedThrough == 0)
+        #expect(frames.schedule.nextSubmission.completed == 0)
         frames.finish(first)
         expectNoDifference(frames.record, .init(answers: [.init(first), .init(second)], signaled: [first, second], retired: [first, second]))
-        #expect(frames.schedule.completedThrough == second)
+        #expect(frames.schedule.nextSubmission.completed == second.rawValue)
     }
 
     @Test func aFailureTakesTheFramesBehindItAndNoneBefore() throws {

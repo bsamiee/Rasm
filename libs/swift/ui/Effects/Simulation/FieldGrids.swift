@@ -29,47 +29,45 @@ internal import Synchronization
 
     private struct State: Sendable {
         private(set) var solved: [FieldReading: Solved] = [:]
-        private var refused: [FieldReading: (frame: EffectFrame, error: RenderingError)] = [:]
+        private var refused: [FieldReading: (frame: EffectFrame, error: RenderingError, turn: Int)] = [:]
         private var wanted: [FieldReading: EffectFrame] = [:]
         private var running: [FieldReading: EffectFrame]?
-        private(set) var work: Task<Void, Never>?
+        private var work: Task<Void, Never>?
         private var turn = 0
-        private var lost: [Reader: RenderingError] = [:]
-        private var pending = Set<Reader>()
+        var lookups: [Reader: Result<Task<Void, Never>, RenderingError>] = [:]
+
+        var tasks: [Task<Void, Never>] { lookups.values.compactMap(\.success) + (work.map { [$0] } ?? []) }
 
         mutating func asking(for reading: FieldReading, in frame: EffectFrame, on grids: FieldGrids) -> Result<FieldPicture.Samples, RenderingError> {
             let refusal = refused[reading].flatMap { refused in refused.frame == frame ? refused.error : nil }
-            let isAnswered = refusal != nil || solved[reading]?.frame == frame || running?[reading] == frame
-            wanted[reading] = isAnswered ? nil : frame
+            let current = running?[reading]
+            let isAnswered = refusal != nil || solved[reading]?.frame == frame
+            func serves(_ prior: EffectFrame) -> Bool { prior.context.time <= frame.context.time && prior.at(frame.context.time) == frame }
+            running?[reading] = current.flatMap { prior in !isAnswered && serves(prior) ? prior : nil }
+            wanted[reading] = isAnswered || current == frame ? nil : frame
             solved[reading]?.turn = turn
-            work = work == nil && !wanted.isEmpty ? Task<Void, Never> { [weak grids] in await grids?.solve() } : work
-            let held = solved[reading].flatMap { solved in solved.frame.at(frame.context.time) == frame ? Result<FieldPicture.Samples, RenderingError>.success(solved.grid) : nil }
-            return refusal.map(Result.failure) ?? held ?? .failure(.unmet(.measuredField(reading.name)))
+            refused[reading]?.turn = turn
+            work = work ?? (wanted.isEmpty ? nil : grids.solve())
+            let held = solved[reading].flatMap { solved in serves(solved.frame) ? solved.grid : nil }
+            return refusal.map(Result.failure) ?? held.map(Result.success) ?? .failure(.unmet(.measuredField(reading.name)))
         }
 
         mutating func next() -> [FieldReading: EffectFrame]? {
             turn += 1
             solved = solved.filter { _, held in turn - held.turn < held.frame.budget.gridRetention }
+            refused = refused.filter { _, held in turn - held.turn < held.frame.budget.gridRetention }
             running = wanted.isEmpty ? nil : exchange(&wanted, with: [:])
             work = running == nil ? nil : work
             return running
         }
 
-        func refusal(of reader: Reader) -> RenderingError? { lost[reader] }
-
-        mutating func lookups(for reader: Reader, after waits: SubmissionWaits) -> SubmissionWaits? { lost[reader] == nil && !waits.isEmpty && pending.insert(reader).inserted ? waits : nil }
-
-        mutating func settle(_ reader: Reader, by error: RenderingError?) {
-            pending.remove(reader)
-            lost[reader] = error == .cancelled ? nil : error
-        }
-
-        mutating func take(_ answer: Result<Solved, RenderingError>, of reading: FieldReading, in frame: EffectFrame) {
-            switch answer {
-            case .success(var fresh):
+        mutating func take(_ answer: Result<Solved, RenderingError>, of reading: FieldReading) {
+            switch (running?.removeValue(forKey: reading), answer) {
+            case (nil, _): break
+            case (.some, .success(var fresh)):
                 fresh.turn = turn
                 (solved[reading], refused[reading]) = (fresh, nil)
-            case .failure(let error): refused[reading] = error == .cancelled ? nil : (frame, error)
+            case (let frame?, .failure(let error)): refused[reading] = error == .cancelled ? nil : (frame, error, turn)
             }
         }
     }
@@ -79,6 +77,8 @@ internal import Synchronization
     nonisolated let renderer: Renderer?
 
     nonisolated init(renderer: Renderer? = nil) { self.renderer = renderer }
+
+    deinit { state.withLock(\.tasks).forEach { $0.cancel() } }
 
     var observed: FieldGrids {
         _ = revision
@@ -90,49 +90,56 @@ internal import Synchronization
     // --- [ASKING]
 
     nonisolated func grid(of reading: FieldReading, in frame: EffectFrame, within most: Int) throws(RenderingError) -> FieldPicture.Samples {
+        try RenderingError.checkCancellation()
         let sides = try reading.sides(in: frame, within: most)
-        try RenderingError.require(sides.x <= most / sides.y, .capacity(sides.x * sides.y, limit: most))
+        let (count, overflow) = sides.x.multipliedReportingOverflow(by: sides.y)
+        try RenderingError.require(!overflow && count <= most, .capacity(overflow ? .max : count, limit: most))
         var asked = frame
         (asked.context, asked.grids, asked.survey) = (frame.context.read(by: reading.drivers), nil, nil)
         return try state.withLock { state in state.asking(for: reading, in: asked, on: self) }.get()
     }
 
-    nonisolated func pass(awaiting reader: Reader, after waits: SubmissionWaits) -> InlinePass {
-        refresh(reader, after: waits)
-        return state.withLock { state in state.refusal(of: reader) }.map(InlinePass.unsupported) ?? .awaitingField(reader.name)
-    }
+    nonisolated func pass(awaiting reader: Reader, after waits: SubmissionWaits) -> InlinePass { refresh(reader, after: waits).map(InlinePass.unsupported) ?? .awaitingField(reader.name) }
 
-    nonisolated func refresh(_ reader: Reader, after waits: SubmissionWaits) {
-        let pending = state.withLock { state in state.lookups(for: reader, after: waits) }
-        pending.map { waits in
-            _ = Task { @MainActor [weak self] in
-                let error = await RenderingError.failure { () async throws(RenderingError) in try await waits.arrive() }
-                self?.state.withLock { state in state.settle(reader, by: error) }
-                switch error {
-                case .cancelled?: break
-                case .some, nil: self?.refresh()
+    @discardableResult nonisolated func refresh(_ reader: Reader, after waits: SubmissionWaits) -> RenderingError? {
+        func lookup() -> Task<Void, Never> {
+            Task { @MainActor [weak self] in
+                let failure = await RenderingError.failure { () async throws(RenderingError) in try await waits.arrive() }
+                switch failure {
+                case .cancelled?: self?.state.withLock { $0.lookups[reader] = nil }
+                case let error:
+                    self?.state.withLock { $0.lookups[reader] = error.map(Result.failure) }
+                    self?.refresh()
                 }
             }
+        }
+        return state.withLock { state in
+            state.lookups[reader] = state.lookups[reader] ?? (waits.isEmpty ? nil : .success(lookup()))
+            return state.lookups[reader]?.failure
         }
     }
 
     // --- [SOLVING]
 
-    nonisolated func settle() async { await state.withLock(\.work)?.value }
+    nonisolated func settle() async { await state.withLock(\.tasks).concurrentForEach { task in await task.value } }
 
-    private nonisolated func solve() async {
-        while let batch = state.withLock({ state in state.next() }) {
-            let ring = Result { () throws(RenderingError) in try renderer.orShared().offscreenRing() }
-            await batch.concurrentForEach { reading, frame in
-                let answer = await Result { () async throws(RenderingError) in try await self.solve(reading, in: frame, on: ring.get()) }
-                self.state.withLock { state in state.take(answer, of: reading, in: frame) }
+    private nonisolated func solve() -> Task<Void, Never> {
+        Task { [weak self, renderer] in
+            while let batch = self?.state.withLock({ state in state.next() }) {
+                let ring = Result { () throws(RenderingError) in try renderer.orShared().offscreenRing() }
+                await batch.concurrentForEach { entry in
+                    let held = self?.state.withLock { state in state.solved[entry.key] }
+                    let answer = await Result { () async throws(RenderingError) in try await Self.solve(entry.key, in: entry.value, on: ring.get(), reusing: held) }
+                    self?.state.withLock { state in state.take(answer, of: entry.key) }
+                }
+                await self?.refresh()
             }
-            await refresh()
         }
     }
 
-    private nonisolated func solve(_ reading: FieldReading, in frame: EffectFrame, on ring: FrameRing) async throws(RenderingError) -> Solved {
-        let held = state.withLock { state in state.solved[reading].flatMap { held in held.ring === ring ? held : nil } }
+    private nonisolated static func solve(_ reading: FieldReading, in frame: EffectFrame, on ring: FrameRing, reusing prior: Solved?) async throws(RenderingError) -> Solved {
+        try RenderingError.checkCancellation()
+        let held = prior?.ring === ring ? prior : nil
         let session = held?.session ?? ComputeEffectSession(ring: ring)
         let target = try reading.target(in: frame, reusing: held?.target, on: ring.device)
         let ticket = try await ring.submit(label: "Effects.FieldGrids") { graph throws(RenderingError) in
@@ -152,10 +159,13 @@ internal import Synchronization
 
 extension FieldReading {
     fileprivate func sides(in frame: EffectFrame, within most: Int) throws(RenderingError) -> SIMD2<Int> {
-        try RenderingError.require(frame.isMeasured, .parameters)
+        let extent = frame.bounds.size.extent
+        try RenderingError.require(frame.isMeasured && extent.isFinite && extent.min() > 0 && most > 0, .parameters)
         try RenderingError.require(count: cells, within: 1...most, at: "cells")
         let size = SIMD2(Double(frame.bounds.width), Double(frame.bounds.height))
-        return SIMD2<Int>(pointwiseMax(size / size.max() * Double(cells), .one), rounding: .toNearestOrAwayFromZero)
+        let short = max(1, (size.min() / size.max() * Double(cells)).rounded())
+        let shorter = try short == Double(cells) ? cells : RenderingError.require(Int(exactly: short), or: .unmet(.parameters))
+        return size.x >= size.y ? SIMD2(cells, shorter) : SIMD2(shorter, cells)
     }
 
     fileprivate func target(in frame: EffectFrame, reusing held: (any MTLTexture)?, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {

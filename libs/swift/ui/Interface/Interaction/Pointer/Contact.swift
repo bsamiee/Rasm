@@ -1,5 +1,4 @@
 public import AppKit
-private import Combine
 public import CoreGraphics
 internal import Desktop
 public import Foundation
@@ -57,11 +56,20 @@ public import SwiftUI
 
 @MainActor struct ContactInterruption {
     private let window: WindowObservation
-    private let escape: EventMonitor?
+    private let monitor: EventMonitor?
 
-    init(in window: NSWindow, since timestamp: TimeInterval, cancelsOnEscape: Bool, cancel: @escaping @MainActor (Drag.Session.ReleaseReason) -> Bool) {
+    init(in window: NSWindow, since timestamp: TimeInterval, cancelsOnEscape: Bool, onModifiers: (@MainActor (NSEvent) -> Void)?, cancel: @escaping @MainActor (Drag.Session.ReleaseReason) -> Bool) {
         self.window = WindowObservation(for: window, onInterruption: { _ = cancel($0 == .application ? .applicationResigned : .windowInvalidated) })
-        escape = cancelsOnEscape ? EventMonitor.escape(in: window, since: timestamp, for: .contact) { _ in cancel(.escapeKey) } : nil
+        let mask: NSEvent.EventTypeMask = onModifiers == nil ? [] : .flagsChanged
+        monitor = EventMonitor.local(in: window, since: timestamp, matching: mask, escape: cancelsOnEscape ? .contact : nil) { [weak window] event in
+            switch event.type {
+            case .flagsChanged where event.window == nil || event.window === window:
+                onModifiers?(event)
+                return false
+            case .keyDown: return cancel(.escapeKey)
+            default: return false
+            }
+        }
     }
 }
 
@@ -74,6 +82,11 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         var stage: Int
         var stageTransition: CGFloat
         var pen: Contact.Pen?
+
+        func changing(to modifiers: EventModifiers, at timestamp: TimeInterval) -> Self? {
+            timestamp.isFinite && timestamp >= self.timestamp && modifiers != self.modifiers
+                ? Self(place: place, timestamp: timestamp, modifiers: modifiers, pressure: pressure, stage: stage, stageTransition: stageTransition, pen: pen) : nil
+        }
     }
 
     @MainActor private final class Press {
@@ -87,14 +100,14 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         weak var window: NSWindow?
         weak var scrolled: NSView?
         var interruption: ContactInterruption?
-        var proximity: AnyCancellable?
+        var proximity: NotificationCenter.ObservationToken?
         var movement: UncoalescedMovement?
         var hold: Task<Void, any Error>?
         var edgeScroll: FramePacer?
         var latest: Reading
         var event: NSEvent
         var unreported: [(reading: Reading, event: NSEvent?)] = []
-        var track: (origin: CGPoint, velocity: VelocityEstimator)?
+        var track: (origin: CGPoint, position: (location: CGPoint, local: CGPoint), translation: CGSize, velocity: VelocityEstimator)?
         var isReported = false
 
         init(_ event: NSEvent, _ start: Reading, button: MouseButton, rule: Contact.Rule) {
@@ -204,9 +217,25 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         cancel()
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        updateModifiers(event, during: press)
+    }
+
+    private func updateModifiers(_ event: NSEvent, during active: Press?) {
+        let next = active?.latest.changing(to: EventModifiers(appKitFlags: event.modifierFlags), at: event.timestamp)
+        switch (state, drag, next) {
+        case (.began, .some, let reading?) where active === press, (.changed, .some, let reading?) where active === press:
+            active?.latest = reading
+            active?.unreported.append((reading, event))
+            enter(.changed)
+        default: ()
+        }
+    }
+
     override func tabletPoint(with event: NSEvent) {
         super.tabletPoint(with: event)
-        read(event).map { advance($0, on: .dragged, event: event) }
+        advance(read(event), on: .dragged, event: event)
     }
 
     override func pressureChange(with event: NSEvent) {
@@ -224,21 +253,24 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     override func location(in view: NSView?) -> NSPoint { (projected ?? press?.latest.place).map { place in view?.convert(place, from: nil) ?? place } ?? super.location(in: view) }
 
     override func reset() {
+        let ending = press
         report()
         super.reset()
-        finish(nil, of: press)
+        finish(nil, of: ending)
     }
 
-    func cancel() {
-        let ending = press
+    func cancel() { _ = cancel(press) }
+
+    private func cancel(_ ending: Press?) -> Bool {
         let next: State? =
-            switch state {
-            case .began, .changed: .cancelled
-            case .possible where press != nil: .failed
+            switch (state, ending) {
+            case (.began, let active?) where active === press, (.changed, let active?) where active === press: .cancelled
+            case (.possible, let active?) where active === press: .failed
             default: nil
             }
         enter(next)
         finish(nil, of: ending)
+        return next != nil
     }
 
     // --- [RECOGNITION]
@@ -259,7 +291,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     private func receive(_ event: NSEvent) {
         switch (MouseButton.Change(event), press) {
         case (.button(let button, .down)?, nil) where state == .possible && rule.buttons.contains(button): begin(event, with: button)
-        case (.button(let button, let phase)?, let press?) where press.owns(button, in: event) && event.window === press.window: read(event).map { advance($0, on: phase, event: event) }
+        case (.button(let button, let phase)?, let press?) where press.owns(button, in: event) && event.window === press.window: advance(read(event), on: phase, event: event)
         case (.button(let button, .up)?, let press?) where press.owns(button, in: event): cancel()
         case (.cancelled?, _): cancel()
         default: ()
@@ -273,12 +305,11 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         self.press = press
         press?.scrolled = drag?.scrollsAtEdges == true ? event.hitView : nil
         press?.movement = rule.coalescesMovement ? nil : UncoalescedMovement.acquire()
-        let interrupt = { @MainActor [weak self, weak press] in
-            let owner = press != nil && self?.press === press ? self : nil
-            owner?.cancel()
-            return owner != nil
+        let interrupt = { @MainActor [weak self, weak press] in self?.cancel(press) == true }
+        press?.interruption = event.window.map { window in
+            let modifiers: @MainActor (NSEvent) -> Void = { [weak self, weak press] event in self?.updateModifiers(event, during: press) }
+            return ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: rule.isCancelledByEscape, onModifiers: drag == nil ? nil : modifiers) { _ in interrupt() }
         }
-        press?.interruption = event.window.map { window in ContactInterruption(in: window, since: event.timestamp, cancelsOnEscape: rule.isCancelledByEscape) { _ in interrupt() } }
         press?.proximity = reading?.pen.flatMap { pen in tablet?.onExit(of: pen.device) { _ = interrupt() } }
         press?.hold = press?.wake.map { instant in
             Task.queued(at: instant) { [weak self, weak press] in
@@ -288,7 +319,7 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
                 }
             }
         }
-        reading.map { advance($0, on: .down, event: event) }
+        advance(reading, on: .down, event: event)
     }
 
     private func repeatReading(of press: Press, at timestamp: TimeInterval) {
@@ -297,21 +328,22 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         advance(reading, on: .dragged)
     }
 
-    private func advance(_ candidate: Reading, on phase: MouseButton.Phase, event: NSEvent? = nil) {
-        switch press {
-        case let press? where candidate.pen?.device == press.start.pen?.device && candidate.timestamp >= press.latest.timestamp:
+    private func advance(_ candidate: Reading?, on phase: MouseButton.Phase, event: NSEvent? = nil) {
+        switch (press, candidate) {
+        case (let press?, let candidate?) where candidate.pen?.device == press.start.pen?.device && candidate.timestamp >= press.latest.timestamp:
             var reading = candidate
             reading.stage = press.hasStages ? reading.stage : max(reading.stage, rule.stage)
             let travel = press.travel(to: reading)
             let isMet = reading.timestamp >= press.deadline && reading.stage >= rule.stage && travel >= drag?.minimumDistance ?? 0
             let isStrayed = state == .possible && travel > press.maximumTravel
             let next = isStrayed ? .failed : state.following(phase, isMet: isMet)
-            event.map { _ in press.latest = candidate }
+            press.latest = event == nil ? press.latest : candidate
             switch next {
             case .began, .changed, .ended: press.unreported.append((reading, event))
             default: ()
             }
-            next.map { _ in press.hold.take()?.cancel() }
+            let hold = next.flatMap { _ in press.hold.take() }
+            hold?.cancel()
             let isAdmitted = next != .ended || state != .possible || enter(.began)
             enter(isAdmitted && self.press === press ? next : nil)
             finish(nil, of: state == .failed || state == .cancelled ? press : nil)
@@ -326,51 +358,56 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
     }
 
     @discardableResult private func enter(_ next: State?) -> Bool {
-        next.map { state = $0 }
-        return state == next
+        next.map { next in
+            state = next
+            return state == next
+        } ?? false
     }
 
     // --- [SCROLLING]
 
-    private func scroll(_ press: Press) {
+    @discardableResult private func scroll(_ press: Press) -> Bool {
         let isScrolling = (state == .began || state == .changed) && press.scrolled?.autoscroll(with: press.event) == true
-        press.edgeScroll = isScrolling ? press.edgeScroll ?? edgePacer(for: press) : nil
+        press.edgeScroll = isScrolling ? press.edgeScroll ?? (view ?? press.scrolled).map { edgePacer(for: press, on: $0) } : nil
+        return press.edgeScroll != nil
     }
 
-    private func edgePacer(for press: Press) -> FramePacer {
+    private func edgePacer(for press: Press, on host: NSView) -> FramePacer {
         let pacer = FramePacer { [weak self, weak press] tick in
-            let current = self?.press === press ? press : nil
-            current.map { self?.scroll($0) }
-            switch current {
-            case let press? where press.edgeScroll != nil: self?.repeatReading(of: press, at: tick.timestamp)
+            switch press {
+            case let press? where self?.press === press && self?.scroll(press) == true: self?.repeatReading(of: press, at: tick.timestamp)
             default: ()
             }
         }
-        (view ?? press.scrolled).map { pacer.attach(to: $0) }
+        pacer.attach(to: host)
         return pacer
     }
 
     // --- [REPORTS]
 
     func report() {
-        let isEnding = state == .ended
-        let current = isEnding || state == .began || state == .changed ? press : nil
-        let pending = current.map { exchange(&$0.unreported, with: []) } ?? []
-        pending.enumerated().forEach { offset, next in deliver(next, of: current === press ? current : nil, isRelease: isEnding && offset == pending.count - 1) }
-        finish(nil, of: state == .cancelled || state == .failed ? press : nil)
+        switch (state, press) {
+        case (.began, let current?), (.changed, let current?), (.ended, let current?):
+            let pending = exchange(&current.unreported, with: [])
+            let release = state == .ended ? pending.indices.last : nil
+            pending.indices.lazy.prefix { _ in self.press === current }.forEach { index in deliver(pending[index], of: current, isRelease: index == release) }
+        case (.cancelled, _), (.failed, _): finish(nil, of: press)
+        default: ()
+        }
     }
 
-    private func deliver(_ next: (reading: Reading, event: NSEvent?), of current: Press?, isRelease: Bool) {
-        current.map { press in
-            let aligning = next.event.flatMap { event in NSAlignmentFeedbackFilter.inputEventMask.contains(NSEvent.EventTypeMask(type: event.type)) ? alignmentFeedback : nil }
-            next.event.map { aligning?.update(with: $0) }
-            var value = contact(next.reading, of: press, isRelease: isRelease)
-            value.receivedAlignmentInput = aligning != nil
-            let change = isRelease && press.isReported ? nil : changed
-            press.isReported = true
-            change?(value)
-            finish(value, of: isRelease ? press : nil)
+    private func deliver(_ next: (reading: Reading, event: NSEvent?), of press: Press, isRelease: Bool) {
+        var value = contact(next.reading, of: press, isRelease: isRelease, isStationary: next.event?.type == .flagsChanged)
+        switch (next.event, alignmentFeedback) {
+        case (let event?, let filter?) where event.type != .flagsChanged && NSAlignmentFeedbackFilter.inputEventMask.contains(NSEvent.EventTypeMask(type: event.type)):
+            filter.update(with: event)
+            value.receivedAlignmentInput = true
+        default: ()
         }
+        let change = isRelease && press.isReported ? nil : changed
+        press.isReported = true
+        change?(value)
+        finish(value, of: isRelease ? press : nil)
     }
 
     private func finish(_ contact: Contact?, of ending: Press?) {
@@ -384,16 +421,19 @@ final class ContactRecognizer: NSGestureRecognizer, NSGestureRecognizerDelegate 
         report?(contact)
     }
 
-    private func contact(_ reading: Reading, of press: Press, isRelease: Bool = false) -> Contact {
-        let (here, start) = (project(reading), project(press.start))
-        let track = press.track ?? (start.location, VelocityEstimator(.window()).recording(start.location, at: .seconds(press.start.timestamp)))
-        let translation = CGSize(width: here.location.x - start.location.x, height: here.location.y - start.location.y)
-        let point = CGPoint(x: track.origin.x + translation.width, y: track.origin.y + translation.height)
-        let velocity = isRelease ? track.velocity : track.velocity.recording(point, at: .seconds(reading.timestamp))
-        press.track = (track.origin, velocity)
+    private func contact(_ reading: Reading, of press: Press, isRelease: Bool = false, isStationary: Bool = false) -> Contact {
+        let last = isStationary ? press.track : nil
+        let here = last?.position ?? project(reading)
+        let start = last?.origin ?? project(press.start).location
+        let origin = press.track?.origin ?? start
+        let previous = press.track?.velocity ?? VelocityEstimator(.window()).recording(start, at: .seconds(press.start.timestamp))
+        let translation = last?.translation ?? CGSize(width: here.location.x - start.x, height: here.location.y - start.y)
+        let point = CGPoint(x: origin.x + translation.width, y: origin.y + translation.height)
+        let velocity = isRelease || isStationary ? previous : previous.recording(point, at: .seconds(reading.timestamp))
+        press.track = (origin, here, translation, velocity)
         var contact = Contact(
-            start: track.origin, location: here.location, localLocation: here.local, translation: translation,
-            velocity: isRelease ? velocity.velocity(releasedAt: point, time: .seconds(reading.timestamp)) ?? .zero : velocity.velocity, timestamp: reading.timestamp,
+            start: origin, location: here.location, localLocation: here.local, translation: translation,
+            velocity: isRelease ? velocity.velocity(releasedAt: point, time: .seconds(reading.timestamp)) ?? .zero : isStationary ? .zero : velocity.velocity, timestamp: reading.timestamp,
             duration: reading.timestamp - press.start.timestamp, button: press.button, modifiers: reading.modifiers, pressure: reading.pressure, stage: reading.stage,
             stageTransition: reading.stageTransition, pen: reading.pen)
         contact.clickCount = press.clickCount

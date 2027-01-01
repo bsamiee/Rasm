@@ -3,10 +3,22 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package struct EndingIterator<Base: AsyncIteratorProtocol>: AsyncIteratorProtocol, ~Sendable {
+public struct PerIterator<Iterator: AsyncIteratorProtocol>: AsyncSequence, Sendable {
+    private let make: @Sendable () -> Iterator
+
+    public init<Base: AsyncSequence & SendableMetatype>(_ source: @escaping @Sendable () -> Base) where Base.AsyncIterator == Iterator, Iterator: SendableMetatype {
+        make = { source().makeAsyncIterator() }
+    }
+
+    package init(iterator: @escaping @Sendable () -> Iterator) { make = iterator }
+
+    public func makeAsyncIterator() -> Iterator { make() }
+}
+
+public struct EndingIterator<Base: AsyncIteratorProtocol>: AsyncIteratorProtocol, ~Sendable {
     fileprivate var base: Base?
 
-    package mutating func next(isolation actor: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
+    public mutating func next(isolation actor: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
         var current = base.take()
         let element = try await current?.next(isolation: actor)
         base = element == nil ? nil : current
@@ -14,60 +26,46 @@ package struct EndingIterator<Base: AsyncIteratorProtocol>: AsyncIteratorProtoco
     }
 }
 
-package final class SingleReader<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
+public final class SingleReader<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
     private let unclaimed: Mutex<Base?>
 
     fileprivate init(_ base: Base) { unclaimed = Mutex(base) }
 
-    package func makeAsyncIterator() -> EndingIterator<Base.AsyncIterator> { EndingIterator(base: unclaimed.withLock { base in base.take() }?.makeAsyncIterator()) }
+    public func makeAsyncIterator() -> EndingIterator<Base.AsyncIterator> { EndingIterator(base: unclaimed.withLock { base in base.take() }?.makeAsyncIterator()) }
 }
 
-private struct Results<Base: AsyncSequence & Sendable>: AsyncSequence, Sendable {
-    struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
-        var base: EndingIterator<Base.AsyncIterator>
+private struct Results<Base: AsyncIteratorProtocol>: AsyncIteratorProtocol, ~Sendable {
+    var base: EndingIterator<Base>
 
-        mutating func next(isolation actor: isolated (any Actor)?) async -> Result<Base.Element, Base.Failure>? {
-            do throws(Base.Failure) { return try await base.next(isolation: actor).map(Result.success) } catch { return .failure(error) }
-        }
+    mutating func next(isolation actor: isolated (any Actor)?) async -> Result<Base.Element, Base.Failure>? {
+        do throws(Base.Failure) { return try await base.next(isolation: actor).map(Result.success) } catch { return .failure(error) }
     }
-
-    let base: Base
-
-    func makeAsyncIterator() -> AsyncIterator { AsyncIterator(base: EndingIterator(base: base.makeAsyncIterator())) }
 }
 
-private struct Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendable>: AsyncSequence, Sendable where Base.Element: Sendable {
-    struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
-        let sequence: Coalesced
+private enum Coalesced<Base: AsyncSequence & Sendable, Key: Hashable & Sendable>: AsyncIteratorProtocol, ~Sendable where Base.Element: Sendable {
+    case idle(Base, @Sendable (Base.Element) -> Key?, Int)
+    case running(Backlog<Key, Base.Element>, ThrowingStream<Void, Base.Failure>.AsyncIterator)
+    case finished
+
+    mutating func next(isolation actor: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
         let backlog: Backlog<Key, Base.Element>
-        var arrivals: EndingIterator<ThrowingStream<Void, Base.Failure>.AsyncIterator>?
-
-        mutating func next(isolation actor: isolated (any Actor)?) async throws(Base.Failure) -> Base.Element? {
-            var current = arrivals ?? EndingIterator(base: Task.isCancelled ? nil : sequence.arrivals(filling: backlog))
-            defer {
-                (Task.isCancelled ? backlog : nil)?.cancel()
-                arrivals = current
+        var arrivals: ThrowingStream<Void, Base.Failure>.AsyncIterator
+        switch (Task.isCancelled, exchange(&self, with: .finished)) {
+        case (false, .idle(let source, let key, let limit)):
+            let (stream, arrival) = ThrowingStream<Void, Base.Failure>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            backlog = Backlog(limit: limit, arrival: arrival.elements)
+            arrival.onTermination = { [weak backlog] reason in (reason == .cancelled ? backlog : nil)?.cancel() }
+            arrival.produce(isolation: nil) { _ async throws(Base.Failure) in
+                var elements = source.makeAsyncIterator()
+                while !Task.isCancelled, let element = try await elements.next(isolation: nil), !Task.isCancelled { _ = await backlog.append(element, for: key(element))?.outcome() }
             }
-            return try await backlog.next(after: &current, isolation: actor)?.element
+            arrivals = stream.makeAsyncIterator()
+        case (false, .running(let pending, let iterator)): (backlog, arrivals) = (pending, iterator)
+        default: return nil
         }
-    }
-
-    let source: Base
-    let key: @Sendable (Base.Element) -> Key?
-    let limit: Int
-
-    func makeAsyncIterator() -> AsyncIterator { AsyncIterator(sequence: self, backlog: Backlog(limit: limit)) }
-
-    private func arrivals(filling backlog: Backlog<Key, Base.Element>) -> ThrowingStream<Void, Base.Failure>.AsyncIterator {
-        let arrivals = ThrowingStream<Void, Base.Failure>(bufferingPolicy: .bufferingNewest(1)) { [source, key] arrival async throws(Base.Failure) in
-            var elements = source.makeAsyncIterator()
-            while !Task.isCancelled, let element = try await elements.next(isolation: nil), !Task.isCancelled {
-                let space = backlog.append(element, for: key(element))
-                arrival.yield(())
-                _ = await space?.outcome()
-            }
-        }
-        return arrivals.makeAsyncIterator()
+        let next = try await backlog.next(after: &arrivals, isolation: actor)
+        self = next == nil ? .finished : .running(backlog, arrivals)
+        return next?.element
     }
 }
 
@@ -93,19 +91,16 @@ extension AsyncSequence where Self: Sendable, Element == Void, Failure == Never 
     public func compactReadings<Value: Sendable>(
         _ read: @escaping @Sendable () async -> Value?, removingDuplicates isRepeated: @escaping @Sendable (Value, Value) -> Bool
     ) -> some AsyncSequence<Value, Never> & Sendable {
-        chain([()].async, self).compactMap { _ in
-            let value = Task.isCancelled ? nil : await read()
-            return Task.isCancelled ? nil : value
-        }.removeDuplicates(by: isRepeated)
+        chain(CollectionOfOne(()).async, self).map { _ in Task.isCancelled ? nil : await read() }.prefix { _ in !Task.isCancelled }.compacted().removeDuplicates(by: isRepeated)
     }
 }
 
-extension AsyncSequence where Self: Sendable, Element: Sendable {
-    public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { Results(base: self) }
+extension AsyncSequence where Self: Sendable {
+    public func singleReader() -> SingleReader<Self> { SingleReader(self) }
 
-    public func coalesced<Key: Hashable & Sendable>(by key: @escaping @Sendable (Element) -> Key?, limit: Int) -> some AsyncSequence<Element, Failure> & Sendable {
-        Coalesced(source: self, key: key, limit: limit)
+    public func results() -> some AsyncSequence<Result<Element, Failure>, Never> & Sendable { PerIterator(iterator: { Results(base: EndingIterator(base: makeAsyncIterator())) }) }
+
+    public func coalesced<Key: Hashable & Sendable>(by key: @escaping @Sendable (Element) -> Key?, limit: Int) -> some AsyncSequence<Element, Failure> & Sendable where Element: Sendable {
+        PerIterator(iterator: { Coalesced.idle(self, key, limit) })
     }
 }
-
-extension AsyncSequence where Self: Sendable { package func singleReader() -> SingleReader<Self> { SingleReader(self) } }

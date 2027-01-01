@@ -14,9 +14,16 @@ struct Envelope {
 
         init() { self = .text(UTF8Key(UUID().uuidString)) }
 
+        private init(number: JSONValue) {
+            switch number {
+            case .number, .decimal: self = .scalar(number.whole(as: Int128.self).map(JSONValue.integer) ?? number.whole(as: UInt128.self).map(JSONValue.unsignedInteger) ?? number)
+            default: self = .scalar(number)
+            }
+        }
+
         init(from decoder: any Decoder) throws(any Error) {
             let scalar = try decoder.singleValueContainer()
-            let id: Self? = try scalar.decodeNil() ? .null : scalar.decodeIfMatching(String.self).map { Self.text(UTF8Key($0)) } ?? JSONValue.number(in: scalar).map(Self.scalar)
+            let id: Self? = try scalar.decodeNil() ? .null : scalar.decodeIfMatching(String.self).map { Self.text(UTF8Key($0)) } ?? JSONValue.number(in: scalar).map(Self.init(number:))
             self = try DecodingError.require(id, or: .typeMismatch(Self.self, .init(codingPath: scalar.codingPath, debugDescription: "Expected a string, number or null ID")))
         }
 
@@ -30,7 +37,7 @@ struct Envelope {
         func encode(to encoder: any Encoder) throws(any Error) { try value.encode(to: encoder) }
     }
 
-    enum Member {
+    enum Member: DecodableWithConfiguration {
         case call(Envelope, method: String)
         case reply(Envelope)
         case interrupt(ID)
@@ -40,8 +47,11 @@ struct Envelope {
         case invalidRequest(DecodingError)
         case invalidReply(DecodingError)
 
+        init(from decoder: any Decoder, configuration dialect: Dialect) throws(any Error) {
+            do { self = try Envelope.member(from: decoder, dialect: dialect) } catch let error as DecodingError { self = .invalidRequest(error) }
+        }
+
         var replyError: DecodingError? { if case .invalidReply(let error) = self { error } else { nil } }
-        var isReply: Bool { if case .reply = self { true } else { replyError != nil } }
     }
 
     let frame: JSONRPCError.Frame
@@ -53,44 +63,67 @@ struct Envelope {
 
     var isUncorrelated: Bool { frame == .failure && id == dialect.uncorrelated }
 
-    // --- [ROUTING]
-
-    static func members(from decoder: any Decoder, dialect: Dialect) throws(any Error) -> (members: [Member], isBatch: Bool) {
-        switch Result(catching: decoder.unkeyedContainer) {
-        case .failure(DecodingError.typeMismatch), .failure(DecodingError.valueNotFound): return ([try member(from: decoder, dialect: dialect)], false)
-        case .failure(let error): throw error
-        case .success(var list):
-            let members = try (0..<(list.count ?? 0)).map { _ throws(any Error) in try member(from: list.superDecoder(), dialect: dialect) }
-            let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC batch"))
-            return dialect.allowsBatches && !members.isEmpty ? (members, true) : ([members.contains(where: \.isReply) ? .invalidReply(invalid) : .invalidRequest(invalid)], false)
+    static func isScalar(_ type: Any.Type) -> Bool {
+        switch type {
+        case is Bool.Type, is String.Type, is any FixedWidthInteger.Type, is any BinaryFloatingPoint.Type, is Date.Type, is Data.Type, is URL.Type, is Decimal.Type, is UUID.Type: true
+        default: false
         }
     }
 
-    private static func member(from decoder: any Decoder, dialect: Dialect) throws(any Error) -> Member {
-        var isReply = false
-        do {
-            let fields = try decoder.container(keyedBy: Key.self)
-            let (hasResult, hasError) = (fields.contains(.result), fields.contains(.error))
-            isReply = hasResult || hasError || (fields.contains(.id) && !fields.contains(.method))
-            let (version, id, method) = try (fields.stated(Dialect.Version.self, at: .jsonrpc), fields.stated(ID.self, at: .id), fields.stated(String.self, at: .method))
-            let invalid = DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
-            try DecodingError.require(version == dialect.version && !(isReply && fields.contains(.params)), invalid)
-            let isAllowed = id.map(dialect.rules.allows)
-            let control = try isReply || (id ?? .null) != .null ? nil : method.flatMap { method throws(any Error) in try dialect.control(method, in: fields) }
-            func states(_ key: Key) throws(any Error) -> Bool { try fields.decodeIfPresent(Bool.self, forKey: key) == true }
-            func envelope(_ frame: JSONRPCError.Frame, discards: Bool = false) -> Self { Self(frame: frame, id: id, discards: discards, dialect: dialect, fields: fields, userInfo: decoder.userInfo) }
-            return switch (control, method, hasResult, hasError) {
-            case (let control?, _, _, _): control
-            case (nil, let method?, false, false) where isAllowed != false:
-                .call(envelope(id == nil ? .notification : .call, discards: try id != nil && dialect.rules == .effect && states(.discard)), method: method)
-            case (nil, nil, true, false) where isAllowed == true: .reply(envelope(try dialect.acknowledge != nil && states(.chunk) ? .chunk : .result))
-            case (nil, nil, false, true) where isAllowed == true || id == dialect.uncorrelated: .reply(envelope(.failure))
-            default: throw invalid
+    static func members(from decoder: any Decoder, dialect: Dialect) throws(any Error) -> (members: [Member], isBatch: Bool) {
+        do { return ([try member(from: decoder, dialect: dialect)], false) } catch let mismatch as DecodingError {
+            switch mismatch {
+            case .typeMismatch:
+                do {
+                    var invalid: DecodingError { .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC batch")) }
+                    let members = try dialect.allowsBatches ? [Member](from: decoder, configuration: dialect) : [rejection(from: decoder, invalid)]
+                    return members.isEmpty ? ([.invalidRequest(invalid)], false) : (members, dialect.allowsBatches)
+                } catch DecodingError.typeMismatch { return ([.invalidRequest(mismatch)], false) }
+            case .valueNotFound: return ([.invalidRequest(mismatch)], false)
+            default: throw mismatch
             }
-        } catch let error as DecodingError { return isReply ? .invalidReply(error) : .invalidRequest(error) }
+        }
     }
 
-    // --- [PAYLOADS]
+    private static func rejection(from decoder: any Decoder, _ error: DecodingError) throws(any Error) -> Member {
+        let items = sequence(state: try decoder.unkeyedContainer()) { list in list.isAtEnd ? nil : Result { try list.superDecoder() } }
+        let hasReply = try items.contains { entry in
+            let item = try entry.get()
+            do { return try item.container(keyedBy: Key.self).isReply } catch DecodingError.typeMismatch, DecodingError.valueNotFound { return false }
+        }
+        return hasReply ? .invalidReply(error) : .invalidRequest(error)
+    }
+
+    private static func member(from decoder: any Decoder, dialect: Dialect) throws(any Error) -> Member {
+        let fields = try decoder.container(keyedBy: Key.self)
+        do {
+            let version = try fields.stated(Dialect.Version.self, at: .jsonrpc)
+            try DecodingError.require(version == dialect.version, .dataCorruptedError(forKey: .jsonrpc, in: fields, debugDescription: "Unexpected JSON-RPC version"))
+            let id = try fields.stated(ID.self, at: .id)
+            func states(_ key: Key) throws(any Error) -> Bool { try fields.decodeIfPresent(Bool.self, forKey: key) == true }
+            func envelope(_ frame: JSONRPCError.Frame, discards: Bool = false) -> Self { Self(frame: frame, id: id, discards: discards, dialect: dialect, fields: fields, userInfo: decoder.userInfo) }
+            func request() throws(any Error) -> Member {
+                let method = try fields.decode(String.self, forKey: .method)
+                let control = try (id ?? .null) == .null ? dialect.control(method, in: fields) : nil
+                try DecodingError.require(control != nil || id.map(dialect.rules.allows) != false, .dataCorruptedError(forKey: .id, in: fields, debugDescription: "Invalid request ID"))
+                return try control ?? .call(envelope(id == nil ? .notification : .call, discards: id != nil && dialect.rules == .effect && states(.discard)), method: method)
+            }
+            func reply() throws(any Error) -> Member {
+                let failure = fields.contains(.error)
+                try DecodingError.require(!fields.contains(.method), .dataCorruptedError(forKey: .method, in: fields, debugDescription: "A reply cannot specify a method"))
+                try DecodingError.require(!fields.contains(.params), .dataCorruptedError(forKey: .params, in: fields, debugDescription: "A reply cannot specify parameters"))
+                try DecodingError.require(
+                    failure != fields.contains(.result),
+                    failure
+                        ? .dataCorruptedError(forKey: .error, in: fields, debugDescription: "A reply cannot contain both a result and an error")
+                        : .dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "A reply requires a result or an error")))
+                try DecodingError.require(
+                    id.map(dialect.rules.allows) == true || failure && id == dialect.uncorrelated, .dataCorruptedError(forKey: .id, in: fields, debugDescription: "Invalid reply ID"))
+                return try .reply(envelope(failure ? .failure : dialect.acknowledge != nil && states(.chunk) ? .chunk : .result))
+            }
+            return try fields.isReply ? reply() : request()
+        } catch let error as DecodingError { return fields.isReply ? .invalidReply(error) : .invalidRequest(error) }
+    }
 
     func result<Value: Decodable>(_ type: Value.Type = Value.self) throws(JSONRPCError) -> Value {
         switch frame {
@@ -117,6 +150,45 @@ struct Message<Payload: Encodable & Sendable>: Encodable, Sendable {
     var error: Fault?
 }
 
+private struct Arguments<Value: Encodable & Sendable>: Encodable, Sendable {
+    let value: Value
+    let rules: Dialect.Rules
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        let arguments = ArgumentEncoder(encoder)
+        try arguments.encode(value)
+        try EncodingError.require(rules != .modelContext || !arguments.isArray, .invalidValue(value, .init(codingPath: encoder.codingPath, debugDescription: "Expected named parameters")))
+    }
+}
+
+private final class ArgumentEncoder: Encoder, SingleValueEncodingContainer {
+    private let base: any Encoder
+    private(set) var isArray = false
+
+    init(_ base: any Encoder) { self.base = base }
+
+    var codingPath: [any CodingKey] { base.codingPath }
+    var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
+
+    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> { base.container(keyedBy: type) }
+    func unkeyedContainer() -> any UnkeyedEncodingContainer {
+        isArray = true
+        return base.unkeyedContainer()
+    }
+
+    func singleValueContainer() -> any SingleValueEncodingContainer { self }
+    func encodeNil() throws(EncodingError) { throw invalid(JSONValue.null) }
+    func encode(_ value: Int128) throws(EncodingError) { throw invalid(value) }
+    func encode(_ value: UInt128) throws(EncodingError) { throw invalid(value) }
+
+    func encode<Value: Encodable>(_ value: Value) throws(any Error) {
+        try EncodingError.require(!Envelope.isScalar(Value.self), invalid(value))
+        try value.encode(to: self)
+    }
+
+    private func invalid(_ value: Any) -> EncodingError { .invalidValue(value, .init(codingPath: codingPath, debugDescription: "Expected named or positional parameters")) }
+}
+
 private struct Projection<Output>: DecodableWithConfiguration {
     let output: Output
 
@@ -129,14 +201,9 @@ extension Wire {
     func encoded(_ value: some Encodable) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(value) }) }
 
     func call<Params: Encodable & Sendable>(_ id: Envelope.ID?, method: String, params: Params?) throws(JSONRPCError) -> Data {
-        let message = try encoded(Message(jsonrpc: dialect.version, id: id, method: method, params: params))
         switch (dialect.rules, params) {
-        case (.effect, _), (_, nil): return message
-        case (let rules, let params?):
-            do { try decoder.read(message) { decoder in try rules.requireArguments(in: decoder.container(keyedBy: Envelope.Key.self)) } } catch {
-                throw .encoding(.invalidValue(params, .init(codingPath: [Envelope.Key.params], debugDescription: "Invalid JSON-RPC parameters", underlyingError: error)))
-            }
-            return message
+        case (.effect, _), (_, nil): try encoded(Message(jsonrpc: dialect.version, id: id, method: method, params: params))
+        case (let rules, let params?): try encoded(Message(jsonrpc: dialect.version, id: id, method: method, params: Arguments(value: params, rules: rules)))
         }
     }
 
@@ -156,3 +223,5 @@ extension JSONDecoder {
 }
 
 extension KeyedDecodingContainer { func stated<Value: Decodable>(_ type: Value.Type, at key: Key) throws(any Error) -> Value? { try contains(key) ? decode(type, forKey: key) : nil } }
+
+extension KeyedDecodingContainer where Key == Envelope.Key { fileprivate var isReply: Bool { contains(.result) || contains(.error) || contains(.id) && !contains(.method) } }

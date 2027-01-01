@@ -6,6 +6,8 @@ private import MemberwiseInit
 
 extension HIDPP {
     public struct Wheel: ModeSwitchable {
+        static let featureID: UInt16 = 0x2121
+
         public enum Layout: Sendable {
             case vertical
             case twoAxis
@@ -22,8 +24,11 @@ extension HIDPP {
 
             public var vertical: Int16 { Int16(bitPattern: report.word(at: Frame.headerLength + 1)) }
             public var horizontal: Int16? { layout == .twoAxis && report.wireBytes.count == Frame.long.length ? Int16(bitPattern: report.word(at: Frame.headerLength + 3)) : nil }
-            public var highResolution: Bool { report[Frame.headerLength] & 16 != 0 }
-            public var periods: Periods { report[Frame.headerLength] & 15 == 15 ? .atLeast(15) : .exact(report[Frame.headerLength] & 15) }
+            public var highResolution: Bool { report[Frame.headerLength] & 0x10 != 0 }
+            public var periods: Periods {
+                let count = report[Frame.headerLength] & 0x0F
+                return count == 0x0F ? .atLeast(count) : .exact(count)
+            }
         }
 
         @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Change: Sendable {
@@ -47,9 +52,9 @@ extension HIDPP {
         public var diameterMillimeters: UInt8? { flags & 16 == 0 ? nil : capabilities[ifPresent: 3] }
         public var hasSwitch: Bool { flags & 4 != 0 }
         public var supportsInversion: Bool { flags & 8 != 0 }
-        public var diverted: Bool { reading[0] & 1 != 0 }
-        public var highResolution: Bool { reading[0] & 2 != 0 }
-        public var inverted: Bool { reading[0] & 4 != 0 }
+        public var diverted: Bool { enabled(.wheelDiversion) }
+        public var highResolution: Bool { enabled(.highResolution) }
+        public var inverted: Bool { enabled(.wheelInversion) }
 
         var eventFrames: [Frame] { layout == .twoAxis ? [.long] : Frame.allCases }
 
@@ -59,6 +64,8 @@ extension HIDPP {
     }
 
     public struct Thumbwheel: ModeSwitchable {
+        static let featureID: UInt16 = 0x2150
+
         public struct Movement: Sendable {
             public enum Phase: Equatable, Sendable {
                 case inactive
@@ -72,15 +79,23 @@ extension HIDPP {
             let flags: UInt8
             let microsecondsPerTick: UInt16
 
-            public var rotation: Int16 { Int16(bitPattern: report.word(at: 4)) }
-            public var ticks: UInt16 { report.word(at: 6) }
+            public var rotation: Int16 { Int16(bitPattern: report.word(at: Frame.headerLength)) }
+            public var ticks: UInt16 { report.word(at: Frame.headerLength + 2) }
             public var elapsed: Duration? { flags & 1 != 0 && microsecondsPerTick > 0 ? .microseconds(Int64(ticks) * Int64(microsecondsPerTick)) : nil }
-            public var phase: Phase { [.inactive, .start, .active, .stop].dropFirst(Int(report[8])).first ?? .unknown(report[8]) }
+            public var phase: Phase {
+                switch report[Frame.headerLength + 4] {
+                case 0: .inactive
+                case 1: .start
+                case 2: .active
+                case 3: .stop
+                case let value: .unknown(value)
+                }
+            }
             public var touch: Bool? { reported(2) }
             public var proximity: Bool? { reported(4) }
             public var tap: Bool? { reported(8) }
 
-            private func reported(_ bit: UInt8) -> Bool? { flags & bit == 0 ? nil : report[9] & bit != 0 }
+            private func reported(_ bit: UInt8) -> Bool? { flags & bit == 0 ? nil : report[Frame.headerLength + 5] & bit != 0 }
         }
 
         @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Change: Sendable {
@@ -100,8 +115,8 @@ extension HIDPP {
         public var defaultDirection: UInt8 { capabilities[4] & 1 }
         public var flags: UInt8 { capabilities[5] }
         public var microsecondsPerTick: UInt16 { capabilities.word(6) }
-        public var diverted: Bool { reading[0] == 1 }
-        public var inverted: Bool { reading[1] & 1 != 0 }
+        public var diverted: Bool { enabled(.thumbwheelDiversion) }
+        public var inverted: Bool { enabled(.thumbwheelInversion) }
         public var touch: Bool? { flags & 2 == 0 ? nil : reading[1] & 2 != 0 }
         public var proximity: Bool? { flags & 4 == 0 ? nil : reading[1] & 4 != 0 }
 
@@ -123,17 +138,17 @@ extension HIDPP {
             init?(_ value: UInt8) {
                 switch value {
                 case 0: return nil
-                case 255: self = .never
+                case .max: self = .never
                 default: self = .quarterTurnsPerSecond(value)
                 }
             }
 
-            public var turnsPerSecond: Double? { if case .quarterTurnsPerSecond(let value) = self, (1...254).contains(value) { Double(value) / 4 } else { nil } }
+            public var turnsPerSecond: Double? { encoded.flatMap { $0 == .max ? nil : Double($0) / 4 } }
 
             var encoded: UInt8? {
                 switch self {
-                case .never: 255
-                case .quarterTurnsPerSecond(let value): (1...254).contains(value) ? value : nil
+                case .never: .max
+                case .quarterTurnsPerSecond(let value): (1..<UInt8.max).contains(value) ? value : nil
                 }
             }
         }
@@ -197,22 +212,23 @@ extension HIDPP.Device {
             let (stored, torque) = (try live.difference(change.stored, expecting: shift) { $0.stored }, try live.difference(change.torque, expecting: shift) { $0.torque })
             try DeviceError.require(live.accepts(change), .unsupportedReport)
             let bytes = [mode?.rawValue, active?.encoded, live.capabilities == nil ? stored?.encoded : torque]
-            let fields = [mode.map { _ in HIDPP.Field.mode }, active.map { _ in .threshold } ?? stored.map { _ in .threshold }, stored.map { _ in .storedThreshold }, torque.map { _ in .torque }]
-            return bytes.allSatisfy { $0 == nil } ? [] : [live.reading.feature.write(live.capabilities == nil ? 1 : 2, bytes.map { $0 ?? 0 }, fields: fields.compactMap(\.self))]
+            let affected: [HIDPP.Field?] = [mode.map { _ in .mode }, (active ?? stored).map { _ in .threshold }, stored.map { _ in .storedThreshold }, torque.map { _ in .torque }]
+            let fields = affected.compactMap(\.self)
+            return fields.isEmpty ? [] : [live.reading.feature.write(live.capabilities == nil ? 1 : 2, bytes.map { $0 ?? 0 }, fields: fields)]
         }
     }
 }
 
 extension HIDConnection.Turn {
     fileprivate func wheel(_ layout: HIDPP.Wheel.Layout) async throws(DeviceError) -> HIDPP.Wheel {
-        let (capabilities, reading) = try await settings(require(0x2121))
+        let (capabilities, reading) = try await settings(require(HIDPP.Wheel.featureID))
         try directory(target) { $0.wheel = layout }
         let ratchet = await outcome(when: capabilities[1] & 4 != 0) { () async throws(DeviceError) in try await query(capabilities.feature, 3)[0] & 1 }
         return HIDPP.Wheel(reading: reading, capabilities: capabilities, layout: layout, ratchetSwitch: ratchet)
     }
 
     fileprivate func thumbwheel() async throws(DeviceError) -> HIDPP.Thumbwheel {
-        let (capabilities, reading) = try await settings(require(0x2150), minimum: .long)
+        let (capabilities, reading) = try await settings(require(HIDPP.Thumbwheel.featureID), minimum: .long)
         let wheel = HIDPP.Thumbwheel(reading: reading, capabilities: capabilities)
         try DeviceError.require(reading[0] <= 1, .malformed(reading.report.wireBytes, offset: HIDPP.Frame.headerLength))
         try directory(target) { $0.thumbwheel = wheel }

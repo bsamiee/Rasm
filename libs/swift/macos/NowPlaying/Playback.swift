@@ -9,11 +9,17 @@ internal import MemberwiseInit
         public let date: Date
         public let rate: Double
 
-        public func seconds(at now: Date) -> TimeInterval { (seconds + rate * now.timeIntervalSince(date)).flooredAtZero }
+        public func seconds(at now: Date) -> TimeInterval {
+            let value = projected(at: now)
+            return Playback.bounded(value, duration: nil) ?? value
+        }
+
+        fileprivate func projected(at now: Date) -> TimeInterval { seconds.addingProduct(rate, now.timeIntervalSince(date)) }
     }
 
     public enum Action: Equatable, Sendable {
         case pause
+        case resume
         case skip(by: Duration)
     }
 
@@ -25,16 +31,18 @@ internal import MemberwiseInit
     public var duration: TimeInterval? = nil
     public var position: Position? = nil
     public var isPlaying: Bool = false
+    public var trackIdentifier: String? = nil
+    public var artworkURL: URL? = nil
 
-    public func elapsed(at now: Date) -> TimeInterval? { position.flatMap { position in bounded(position.seconds(at: now)) } }
-    public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { elapsed(at: now).flatMap { elapsed in bounded(elapsed + offset / .seconds(1)) } }
+    public func elapsed(at now: Date) -> TimeInterval? { position.flatMap { Self.bounded($0.projected(at: now), duration: duration) } }
+    public func seekTarget(by offset: Duration, at now: Date) -> TimeInterval? { seek(by: offset, at: now)?.target }
 
-    private func bounded(_ seconds: TimeInterval) -> TimeInterval? {
+    func seek(by offset: Duration, at now: Date) -> (current: TimeInterval, target: TimeInterval)? {
+        elapsed(at: now).flatMap { current in Self.bounded(current + offset / .seconds(1), duration: duration).map { (current, $0) } }
+    }
+
+    static func bounded(_ seconds: TimeInterval, duration: TimeInterval?) -> TimeInterval? {
         let end = duration.flatMap { duration in duration.isFinite && duration > 0 ? duration : nil } ?? .infinity
-        return seconds.isFinite ? min(seconds.flooredAtZero, end) : nil
+        return seconds.isFinite ? min(max(0, seconds), end) : nil
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension TimeInterval { var flooredAtZero: Self { isFinite ? max(0, self) : self } }

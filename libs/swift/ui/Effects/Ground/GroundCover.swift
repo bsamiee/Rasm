@@ -40,11 +40,8 @@ internal import simd
         let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
         let fields = try stated.mapValues { field throws(RenderingError) in try field.map { field throws(RenderingError) in try open(field.holding(.data), picture.device) } }
         return unsafe Pass.Plan(effect_ground_cover_plan, reading: fields, writing: [.picture: .texture(picture)], library: EffectLibrary.planLibrary) { [plants, cover, snow, light] arena in
-            var scene = unsafe effect_ground_cover_scene()
-            unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)
-            unsafe (scene.plants, scene.plant_count) = (arena.buffer(plants), UInt32(plants.count))
-            unsafe (scene.clip, scene.eye, scene.comparison) = (clip, eye, comparison)
-            return unsafe scene
+            unsafe effect_ground_cover_scene(
+                time: time, plants: arena.buffer(plants), comparison: comparison, storm: weather, cover: cover, snow: snow, plant_count: UInt32(plants.count), clip: clip, eye: eye, light: light)
         }
     }
 }

@@ -38,5 +38,5 @@
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
-    "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch"
+    "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled agents and enabled daemons, and reports applications awaiting relaunch"
 }

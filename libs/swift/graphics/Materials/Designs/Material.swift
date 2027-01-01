@@ -16,7 +16,6 @@ public final class Material: Sendable {
     let second: Material?
     let isFormed: Bool
     let number: UInt32
-    let names: Set<String>
 
     public convenience init<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) { self.init(record.stated, before: nil, second: nil, isFormed: false) }
     public convenience init<Record: BitwiseCopyable>(_ record: Record, named name: String? = nil, _ members: MaterialMember<Record>...) { self.init(MaterialRecord(record, named: name, members)) }
@@ -28,7 +27,6 @@ public final class Material: Sendable {
     private init(_ record: StatedRecord, before: Material?, second: Material?, isFormed: Bool, number: UInt32? = nil) {
         (self.record, self.before, self.second, self.isFormed) = (record, before, second, isFormed)
         self.number = number ?? Self.made.wrappingAdd(1, ordering: .relaxed).newValue
-        names = Set([record.name].compactMap(\.self)).union(before?.names ?? []).union(second?.names ?? [])
     }
 
     public func then(_ next: Material) -> Material { next.laid(on: self) }
@@ -85,9 +83,11 @@ extension MaterialMember {
     public static func set<Value: BitwiseCopyable>(_ value: Value, at member: KeyPath<Record, Value>) -> Self {
         let (offset, title) = (MemoryLayout<Record>.place(of: member), "\(member)")
         let bytes = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
-        return Self { _, place, layout throws(RenderingError) in
+        return Self { statement, place, layout throws(RenderingError) in
             let start = try RenderingError.require(offset, or: .refused(.init(.unfit, at: place, stating: "\(title) has no stored number")))
-            return try layout.numbers(in: bytes, at: start).map { number in .write("\(place).\(number.place)", number.value) }
+            return try layout.numbers(in: bytes, at: start).map { number throws(RenderingError) in
+                try statement.merged(["value": number.value, "follows": .bool(false)], at: "\(place).\(number.place)")
+            }
         }
     }
 
@@ -106,11 +106,10 @@ extension MaterialMember {
 
     @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
 
-    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
-        unsafe Self(at: member) { statement, place throws(RenderingError) in
-            try RenderingError.require(picture.fileURL == nil || picture.region == nil, .unfit, at: place, stating: "A design links whole pages, and \(place) shows a part")
-            return JSONValue.object(["path": .string(try statement.link(picture)), "page": .stated(Double(picture.page)), "content": picture.holds.stated])
-        }
+    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self { Self.picture(picture, layer: nil, at: member) }
+
+    @safe public static func picture(_ picture: FieldPicture, layer: String?, at member: KeyPath<Record, field_picture_slot>) -> Self {
+        unsafe Self(at: member, stating: { statement, place throws(RenderingError) in [try statement.merged(statement.picture(picture, layer: layer, at: place), at: place)] })
     }
 
     public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(at: member) { statement, _ throws(RenderingError) in try statement.parts.stated(field) } }
@@ -120,14 +119,16 @@ extension MaterialMember {
     }
 
     @safe public static func response(_ response: FieldResponse, at member: KeyPath<Record, field_response>) -> Self {
-        unsafe Self(at: member) { statement, place throws(RenderingError) in JSONValue.object(response.stated(lanes: try statement.lanes(at: place), includingDefaults: true)) }
+        unsafe Self(at: member, stating: { statement, place throws(RenderingError) in [try statement.merged(response.stated(lanes: statement.lanes(at: place), includingDefaults: true), at: place)] })
     }
 
     @safe public static func guide(_ following: Following, over extent: SIMD2<Float> = .zero, at member: KeyPath<Record, material_guide>) -> Self {
-        unsafe Self(at: member) { statement, place throws(RenderingError) in
-            let stated = try following.stated(by: statement.parts, lanes: statement.lanes(at: place), includingDefaults: true).filter { key, _ in !["reach", "follows"].contains(key) }
-            return JSONValue.object(stated.merging(["extent": .array([.stated(extent.x), .stated(extent.y)])]) { _, extent in extent })
-        }
+        unsafe Self(
+            at: member,
+            stating: { statement, place throws(RenderingError) in
+                let stated = try following.stated(by: statement.parts, lanes: statement.lanes(at: place), includingDefaults: true).filter { key, _ in !["reach", "follows"].contains(key) }
+                return [try statement.merged(stated.merging(["extent": .array([.stated(extent.x), .stated(extent.y)])]) { _, extent in extent }, at: place)]
+            })
     }
 
     // --- [VARYING]
@@ -149,7 +150,11 @@ extension MaterialMember {
         Self { statement, place, layout throws(RenderingError) in
             let stated = try member.part.stated(by: statement.parts, includingDefaults: true)
             let path = try RenderingError.require(layout.path(of: member.part), or: .refused(.init(.unfit, at: place, stating: "\(place) has no such number to follow a field")))
-            return [.write("\(place).\(path)", stated ?? JSONValue.null)]
+            let address = "\(place).\(path)"
+            return switch stated?.entries {
+            case let keys?: [try statement.merged(keys, at: address)]
+            case nil: [.write(address, stated ?? JSONValue.null)]
+            }
         }
     }
 }
@@ -167,14 +172,14 @@ final class MaterialStatement {
         var name: String?
     }
 
-    let design: MaterialDesign
+    private(set) var design: MaterialDesign
     private lazy var taken = Set((design.steps + design.fields).compactMap(\.name))
     private var opened: DesignParts?
     private var laid: [ObjectIdentifier: Stage] = [:]
     private var latest: [UInt32: ObjectIdentifier] = [:]
     private var edits: [MaterialDesign.Edit] = []
     private var named: [MaterialDesign.Edit] = []
-    private var standing: MaterialDesign?
+    private var written: Set<String> = []
     private var selection: (variant: String, design: MaterialDesign)?
 
     init(on design: MaterialDesign) { self.design = design }
@@ -185,6 +190,18 @@ final class MaterialStatement {
 
     // --- [REFERENCES]
 
+    static func page(_ page: Int, at place: String) throws(RenderingError) -> JSONValue {
+        try RenderingError.require(page >= 0 && Int32(exactly: page) != nil, .unfit, at: "\(place).page", stating: "\(page) is no page number")
+        return .integer(Int128(page))
+    }
+
+    func picture(_ picture: FieldPicture, layer: String?, at place: String) throws(RenderingError) -> [String: JSONValue] {
+        try RenderingError.require(picture.fileURL == nil || picture.region == nil, .unfit, at: place, stating: "A design links whole pages, and \(place) shows a part")
+        let page = try Self.page(picture.page, at: place)
+        let stated: [String: JSONValue?] = ["path": .string(try link(picture)), "page": page, "content": picture.holds.stated, "layer": layer.map(JSONValue.string)]
+        return stated.compactMapValues(\.self)
+    }
+
     func link(_ picture: FieldPicture) throws(RenderingError) -> String {
         switch try parts.stated(picture)["path"] {
         case .string(let path)?: path
@@ -193,33 +210,63 @@ final class MaterialStatement {
     }
 
     func resolved(_ field: JSONValue, at place: String) throws(RenderingError) -> JSONValue {
-        switch field["surface"]?.stated.flatMap(UInt32.init(exactly:)) {
-        case let number? where number > 0: field.stating(["surface": .string(try name(of: number, at: place))])
-        default: field
+        let pages = field.entries?.compactMapKeyedValues { _, member in member["path"] == nil ? nil : member["page"] }
+        try pages?.forEach { key, page throws(RenderingError) in
+            let number = try RenderingError.require(page.whole(as: Int.self), or: .refused(.init(.unfit, at: "\(place).\(key).page", stating: "\(page.text) is no page number")))
+            _ = try Self.page(number, at: "\(place).\(key)")
+        }
+        switch field["surface"] {
+        case nil, .string?, .null?: return field
+        case let surface?:
+            let number = try RenderingError.require(surface.whole(as: UInt32.self), or: .refused(.init(.unfit, at: "\(place).surface", stating: "\(surface.text) is no surface number")))
+            return try number == 0 ? field : field.stating(["surface": .string(name(of: number, at: place))])
         }
     }
 
     // --- [EDITS]
 
     func add(_ more: [MaterialDesign.Edit]) {
-        (standing, selection) = (nil, nil)
+        selection = nil
         edits += more
     }
 
     func settled() throws(RenderingError) -> (edits: [MaterialDesign.Edit], pictures: [String: FieldPicture]) {
-        let added = (opened?.added[Field.section] ?? [:]).sorted { one, other in one.key < other.key }
+        let added = (opened?.added[Field.section] ?? [:]).filter { name, _ in !written.contains(name) }.sorted { one, other in one.key < other.key }
         let fields = try added.map { name, field throws(RenderingError) in MaterialDesign.Edit.write("fields.\(name)", try resolved(field, at: "fields.\(name)")) }
         return (edits + fields + named, opened?.held ?? design.held)
     }
 
     func made() throws(RenderingError) -> MaterialDesign {
-        try standing.cached { () throws(RenderingError) in
-            let (edits, pictures) = try settled()
-            return try edits.isEmpty ? design : design.made(by: edits, holding: pictures)
+        switch edits.first {
+        case nil: return design
+        case .some:
+            let (changes, pictures) = try settled()
+            design = try design.made(by: changes, holding: pictures)
+            edits.removeAll(keepingCapacity: true)
+            named.removeAll(keepingCapacity: true)
+            written.formUnion((opened?.added[Field.section] ?? [:]).keys)
+            return design
         }
     }
 
     // --- [VARIANTS]
+
+    func restoring(_ members: [String], at place: String) throws(RenderingError) -> [MaterialDesign.Edit] {
+        switch MaterialDesign.scope(of: place) {
+        case nil: return members.map { member in .restore("\(place).\(member)") }
+        case (let variant, let path)?:
+            let made = try made()
+            let keys = try made.content["variants"]?[variant]?["edits"]?.entries ?? [:]
+            let aliases = try showing(variant, on: made).addresses(of: path)
+            return aliases.flatMap { alias in
+                let root = "variants.\(variant).\(alias)"
+                let stated = members.compactMap { member in keys["\(alias).\(member)"].map { _ in MaterialDesign.Edit.restore("\(root).\(member)") } }
+                let nested = keys[alias]?.entries ?? [:]
+                let kept = nested.filter { name, _ in !members.contains(name) }
+                return nested.count == kept.count ? stated : stated + [kept.isEmpty ? .restore(root) : .write(root, kept)]
+            }
+        }
+    }
 
     func merged(_ keys: [String: JSONValue], at place: String) throws(RenderingError) -> MaterialDesign.Edit {
         switch MaterialDesign.scope(of: place) {
@@ -228,18 +275,25 @@ final class MaterialStatement {
             let made = try made()
             let shown = try showing(variant, on: made)
             let edits = try made.content["variants"]?[variant]?["edits"]?.entries ?? [:]
-            let own = shown.addresses(of: path).firstNonNil { key in edits[key].map { value in (key: key, value: value) } }
+            let addresses = shown.addresses(of: path)
+            let own = edits[path].map { value in (key: path, value: value) } ?? addresses.firstNonNil { key in edits[key].map { value in (key: key, value: value) } }
             let held: [String: JSONValue] =
                 switch (own?.value, shown.members(at: path).last?.parameter.kind) {
                 case (nil, _): [:]
                 case (.object(let held)?, _): held
                 case (let path?, .picture?): ["path": path]
                 case (let knots?, .response?): ["knots": knots]
+                case (let value?, .choice?), (let value?, .entry?), (let value?, .surface?): ["value": value]
                 case (.string(let field)?, _): ["field": .string(field)]
-                case (let value?, .guide?): ["field": .null, "knots": .array([.array([.number(0), value])])]
+                case (let value?, .guide?): ["field": .null, "knots": .array([.array([.integer(0), value])])]
                 case (let value?, _): ["value": value]
                 }
-            return .write("variants.\(variant).\(own?.key ?? path)", JSONValue.object(held.merging(keys) { _, key in key }))
+            let children = keys.mapKeyedValues { key, _ in addresses.map { address in "\(address).\(key)" }.filter { address in edits[address] != nil } }
+            let added = keys.filter { key, _ in held[key] != nil || children[key]?.isEmpty == true }
+            let current = held.merging(added) { _, value in value }
+            let parents: [String: JSONValue] = current.isEmpty ? [:] : [own?.key ?? path: .object(current)]
+            let repeated = keys.flatMap { key, value in (children[key] ?? []).map { address in (address, value) } }
+            return .write("variants.\(variant)", parents.merging(repeated) { _, child in child })
         }
     }
 
@@ -263,8 +317,20 @@ final class MaterialStatement {
 
     // --- [CONTROLS]
 
+    func nextRow(at place: String) throws(RenderingError) -> String {
+        switch MaterialDesign.scope(of: place) {
+        case nil: return "\(place)[]"
+        case .some:
+            let (shown, path) = try shown(at: place)
+            return switch shown.control(at: path)?.value {
+            case .rows(let rows)?: "\(place)[\(rows.count)]"
+            default: "\(place)[]"
+            }
+        }
+    }
+
     func lanes(at place: String) throws(RenderingError) -> Int {
-        let own = laid.values.filter { stage in place.hasPrefix("\(stage.place).") }.max { one, other in one.place.count < other.place.count }
+        let own = laid.values.lazy.filter { stage in place.hasPrefix("\(stage.place).") }.max { one, other in one.place.count < other.place.count }
         func current() throws(RenderingError) -> (parameter: MaterialLibrary.Parameter, indices: [Int])? {
             let (design, path) = try shown(at: place)
             return design.members(at: path).last
@@ -279,14 +345,13 @@ final class MaterialStatement {
 
     func holdsFollower(at place: String) throws(RenderingError) -> Bool {
         let (shown, path) = try shown(at: place)
-        switch shown.control(at: path) {
-        case let whole?: return whole.following.contains { source in source.isHeld && source.lanes == 0..<max(1, whole.parameter.lanes) }
-        case nil:
-            return path.lastIndex(of: "[").flatMap { start in
-                Int(path[start...].dropFirst().dropLast()).flatMap { lane in
-                    shown.control(at: String(path[..<start]))?.following.contains { source in source.isHeld && source.lanes.count == 1 && source.lanes.lowerBound == lane }
-                }
-            } ?? false
+        switch shown.members(at: path).last {
+        case (let parameter, let indices)?:
+            let lane = indices.dropFirst(parameter.count > 0 ? 1 : 0).first
+            let address = lane.flatMap { _ in path.lastIndex(of: "[") }.map { bracket in String(path[..<bracket]) } ?? path
+            let lanes = lane.map { lane in lane..<(lane + 1) } ?? 0..<max(1, parameter.lanes)
+            return shown.control(at: address)?.following.contains { source in source.isHeld && source.lanes == lanes } == true
+        case nil: return false
         }
     }
 
@@ -295,7 +360,13 @@ final class MaterialStatement {
     func edits(of material: Material) throws(RenderingError) -> [MaterialDesign.Edit] {
         let bodies = bodies(of: material)
         let formed = bodies.firstIndex(where: \.isFormed).map { index in index + 1 } ?? bodies.count
-        taken.formUnion(material.names)
+        var reserved: Set<ObjectIdentifier> = []
+        func reserve(_ material: Material) {
+            let path = sequence(first: material, next: \.before).prefix { body in reserved.insert(ObjectIdentifier(body)).inserted }
+            taken.formUnion(path.compactMap(\.record.name))
+            path.compactMap(\.second).forEach(reserve)
+        }
+        reserve(material)
         return try stages(bodies) { index in index < formed ? "formed[\(index)]" : "weathered[\(index - formed)]" }
     }
 

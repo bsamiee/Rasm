@@ -20,12 +20,50 @@ public import CasePaths
             }
     }
 
-    package var originalError: any Error {
+    public var originalError: any Error {
         switch self {
         case .decoding(let error): error
         case .encoding(let error): error
         case .source(let error): error
         case .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: self
+        }
+    }
+
+    public var codingPath: [any CodingKey]? {
+        switch self {
+        case .decoding(let error), .source(let error as DecodingError): error.codingPath
+        case .encoding(let error), .source(let error as EncodingError): error.codingPath
+        case .source(let error as Self): error.codingPath
+        case .source, .unexpectedByte, .oddLength, .prettyPrinted, .nullInMergePatch: nil
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DecodingError {
+    public var codingPath: [any CodingKey] {
+        switch self {
+        case .keyNotFound(let key, let context): context.codingPath + [key]
+        default: context?.codingPath ?? []
+        }
+    }
+
+    var context: Context? {
+        switch self {
+        case .typeMismatch(_, let context), .valueNotFound(_, let context), .keyNotFound(_, let context), .dataCorrupted(let context): context
+        @unknown default: nil
+        }
+    }
+}
+
+extension EncodingError {
+    public var codingPath: [any CodingKey] { context?.codingPath ?? [] }
+
+    var context: Context? {
+        switch self {
+        case .invalidValue(_, let context): context
+        @unknown default: nil
         }
     }
 }

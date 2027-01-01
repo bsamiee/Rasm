@@ -1,11 +1,12 @@
 public import Color
 public import CoreGraphics
 internal import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
+@MemberwiseInit(.public) public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
     public enum Kind: Equatable, Sendable {
         case color
         case distortion(maxSampleOffset: CGSize)
@@ -18,36 +19,32 @@ public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
         case time
         case pointer
         case pixelLength
+    }
 
-        fileprivate var drivers: EffectDriver {
-            switch self {
-            case .time: .clock
-            case .pointer: [.hover, .drag]
-            case .value, .theme, .pixelLength: []
-            }
-        }
+    @Init(.public, label: "_") private let function: ShaderFunction
+    @Init(.public, default: Kind.color) private let kind: Kind
+    @Init(.public, default: []) private let arguments: [Argument]
+    public var dithersColor = false
 
-        fileprivate func resolved(in context: EffectContext) -> Shader.Argument {
-            switch self {
-            case .value(let argument): argument
+    public var drivers: EffectDriver {
+        let pointer: EffectDriver = arguments.contains(.pointer) ? [.hover, .drag] : []
+        return arguments.contains(.time) ? pointer.union(.clock) : pointer
+    }
+
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        let context = frame.context
+        lazy var pointer = context.interaction.location()
+        let values = arguments.map { argument -> Shader.Argument in
+            switch argument {
+            case .value(let value): value
             case .theme(let role): .color(context.themeColor(role))
             case .time: .float(context.time)
-            case .pointer: .float2(context.interaction.location().x, context.interaction.location().y)
+            case .pointer: .float2(pointer.x, pointer.y)
             case .pixelLength: .float(context.pixelLength)
             }
         }
-    }
-
-    private let function: ShaderFunction
-    private let kind: Kind
-    private let arguments: [Argument]
-
-    public init(_ function: ShaderFunction, kind: Kind = .color, arguments: [Argument] = []) { (self.function, self.kind, self.arguments) = (function, kind, arguments) }
-
-    public var drivers: EffectDriver { EffectDriver(arguments.map(\.drivers)) }
-
-    public func inlinePass(in frame: EffectFrame) -> InlinePass {
-        let shader = Shader(function: function, arguments: arguments.map { argument in argument.resolved(in: frame.context) })
+        var shader = function.dynamicallyCall(withArguments: values)
+        shader.dithersColor = dithersColor
         return switch kind {
         case .color: .color(shader)
         case .distortion(let offset): .distortion(shader, maxSampleOffset: offset)

@@ -18,9 +18,9 @@ extension imaging_diffraction {
         }
     }
 
-    public func plan(through opening: (any MTLTexture)? = nil, into picture: any MTLTexture, reaching reach: (any MTLTexture)? = nil) -> Pass.Plan {
-        Pass.Plan(unsafe imaging_diffraction_plan, self, sampling: [imaging_diffraction_role.aperture: opening], writing: [.picture: picture, .reach: reach])
-    }
+    public func plan(
+        through opening: (any MTLTexture)? = nil, pupil: (any MTLTexture)? = nil, into picture: any MTLTexture, reaching reach: (any MTLTexture)? = nil, making made: Set<imaging_diffraction_role> = []
+    ) -> Pass.Plan { Pass.Plan(unsafe imaging_diffraction_plan, self, size: picture.extent, sampling: [.aperture: opening, .pupil: pupil], writing: [.picture: picture, .reach: reach], making: made) }
 }
 
 extension imaging_convolution {

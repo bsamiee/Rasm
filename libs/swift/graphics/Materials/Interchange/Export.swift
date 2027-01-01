@@ -11,19 +11,34 @@ public import USDKit
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MaterialFormat: String, CaseIterable, Sendable {
+    public enum Container: String, CaseIterable, Sendable {
+        case glb
+        case gltf
+        case usdz
+        case usda
+        case usdc
+        case mtlx
+        case exr
+
+        public init?(_ url: URL) { self.init(rawValue: url.pathExtension.lowercased()) }
+
+        public var format: MaterialFormat {
+            switch self {
+            case .glb, .gltf: .gltf
+            case .usdz, .usda, .usdc: .usd
+            case .mtlx: .materialX
+            case .exr: .properties
+            }
+        }
+    }
+
     case gltf
     case usd = "preview_surface"
     case materialX = "open_pbr"
     case properties = "exr"
 
-    public var extensions: [String] {
-        switch self {
-        case .gltf: ["glb", rawValue]
-        case .usd: ["usdz", "usda", "usdc"]
-        case .materialX: ["mtlx"]
-        case .properties: [rawValue]
-        }
-    }
+    public var containers: [Container] { Container.allCases.filter { container in container.format == self } }
+    public var extensions: [String] { containers.map(\.rawValue) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,13 +57,17 @@ extension MaterialBake {
         return try await turns.withLock { () async throws(RenderingError) in
             let packing = try await packing(of: profile)
             let initial = packing.credits.map(\.lost)
-            var lost = initial
-            try await scan(packing.creditedRows, within: packing.found) { texels in
-                texels.reduce(into: initial) { lost, texel in packing.compare(texel, losing: &lost) }
-            } take: { parts in
-                parts.forEach { part in lost.indices.forEach { index in lost[index] |= part[index] } }
-                return zip(packing.credits, lost).allSatisfy { credit, lost in !credit.isOpen || lost == credit.whole }
-            }
+            let lost = try await scan(
+                packing.creditedRows, within: packing.found, scratch: packing.scratch, starting: { initial },
+                { texels, _ in
+                    var part = initial
+                    packing.compare(texels.span, losing: &part)
+                    return part
+                },
+                take: { lost, parts in
+                    lost.indices.forEach { index in lost[index] = parts.reduce(lost[index]) { mask, part in mask | part[index] } }
+                    return zip(packing.credits, lost).allSatisfy { credit, lost in !credit.isOpen || lost == credit.whole }
+                })
             return packing.outcomes(in: delivery, losing: lost)
         }
     }
@@ -57,20 +76,23 @@ extension MaterialBake {
         switch assessed.withLock({ held in held?.found }) {
         case let found?: return found
         case nil:
-            var found = try MaterialFindings(try await measured(reporting: report?.part(0, of: 2)), over: domain, in: library)
-            let verdicts = MaterialDelivery.Condition.allCases.map { condition in (condition: condition, isMet: condition.verdict(on: found)) }
-            let open = verdicts.filter { verdict in verdict.isMet == nil }.map(\.condition)
-            found.seen = Set(verdicts.filter { verdict in verdict.isMet == true }.map(\.condition))
-            let rows = open.flatMap(\.sources.reads).rows | (found.isPartial ? material_property.coverage.rows : 0)
-            try await scan(rows, within: found, reporting: report?.part(1, of: 2)) { texels in
-                let covered = texels.lazy.filter(\.isCovered)
-                return (isCut: !texels.allSatisfy(\.isCovered), seen: open.filter { condition in covered.contains(where: condition.holds) })
-            } take: { parts in
-                found.seen.formUnion(parts.flatMap(\.seen))
-                found.isCut = found.isCut || parts.contains(where: \.isCut)
-                return found.seen.isSuperset(of: open) && (found.isCut || !found.isPartial)
-            }
-            assessed.withLock { [found] held in held = (found, nil) }
+            var initial = try MaterialFindings(try await measured(reporting: report?.part(0, of: 2)), over: domain, in: library, cost: cost)
+            let verdicts = Dictionary(grouping: MaterialDelivery.Condition.allCases) { condition in condition.verdict(on: initial) }
+            let open = verdicts[nil] ?? []
+            initial.seen = Set(verdicts[true] ?? [])
+            let rows = open.reduce(initial.isPartial ? material_property.coverage.rows : 0) { rows, condition in rows | condition.rows }
+            let found = try await scan(
+                rows, within: initial, reporting: report?.part(1, of: 2), starting: { initial },
+                { texels, _ in
+                    let seen = open.filter { condition in texels.contains { texel in texel.isCovered && condition.holds(texel) } }
+                    return (isCut: texels.contains { texel in !texel.isCovered }, seen: seen)
+                },
+                take: { found, parts in
+                    found.seen.formUnion(parts.lazy.flatMap(\.seen))
+                    found.isCut = found.isCut || parts.contains(where: \.isCut)
+                    return found.seen.isSuperset(of: open) && (found.isCut || !found.isPartial)
+                })
+            assessed.withLock { held in held = (found, nil) }
             return found
         }
     }
@@ -95,18 +117,18 @@ extension MaterialBake {
     @concurrent public func write(
         to url: URL, on shape: MaterialShape? = .sheet(), packaging options: USDStage.ExportOptions? = nil, progress: (@Sendable (Double) async -> Void)? = nil
     ) async throws(RenderingError) -> [URL] {
-        let kind = url.pathExtension.lowercased()
-        try RenderingError.require(options == nil || kind == "usdz", .parameters)
-        let names = MaterialFormat.allCases.flatMap(\.extensions).formatted()
-        let format = try RenderingError.require(
-            MaterialFormat.allCases.first { format in format.extensions.contains(kind) },
-            or: .refused(.init(.unsupported, stating: "\(url.lastPathComponent) ends on \(kind), and a material is written as \(names)")))
+        let ending = MaterialFormat.Container(url)
+        try RenderingError.require(options == nil || ending == .usdz, .parameters)
+        let container = try RenderingError.require(
+            ending,
+            or: .refused(
+                .init(.unsupported, stating: "\(url.lastPathComponent) ends on \(url.pathExtension), and a material is written as \(MaterialFormat.Container.allCases.map(\.rawValue).formatted())")))
         return try await turns.reporting(progress) { report async throws(RenderingError) in
             let found = try await findings(reporting: report?.part(0, of: 2))
             let output = report?.part(1, of: 2)
-            return switch format {
-            case .gltf: try await writeGltf(to: url, on: shape, from: found, reporting: output)
-            case .usd: try await writeUsd(to: url, on: shape, from: found, packaging: kind == "usdz" ? options ?? [] : nil, reporting: output)
+            return switch container.format {
+            case .gltf: try await writeGltf(to: url, on: shape, from: found, isPacked: container == .glb, reporting: output)
+            case .usd: try await writeUsd(to: url, on: shape, from: found, packaging: container == .usdz ? options ?? [] : nil, reporting: output)
             case .materialX: try await writeMaterialX(to: url, from: found, reporting: output)
             case .properties: try await writeProperties(to: url, from: found, reporting: output)
             }
@@ -118,7 +140,7 @@ extension MaterialBake {
             let packing = try await packing(of: profile, reporting: report?.part(0, of: 2))
             let pictures = try packing.pictures(named: stem, over: domain)
             return try await deliver(to: folder) { staging async throws(RenderingError) in
-                try await write(pictures, to: staging, from: packing.rows, within: packing.found, reporting: report?.part(1, of: 2), packing.projected)
+                try await write(pictures, to: staging, from: packing.rows, within: packing.found, reporting: report?.part(1, of: 2), scratch: packing.scratch, packing.project)
                 return pictures.map { picture in picture.file.name }
             }
         }
@@ -133,20 +155,27 @@ extension MaterialBake {
         let varying = library.independent.filter { channel in found.varies(channel.property) }
         let channels = varying.isEmpty ? [library.properties[.base]].compactMap(\.self) : varying
         let layers = channels.map { channel in OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes))) }
-        let limits = channels.map { channel in
+        let stored = Set(channels.flatMap(\.components))
+        let limits = channels.lazy.map { channel in
             let ranges = channel.components.map(found.range)
             return (channel.exchange, [ranges.map(\.lowerBound.finiteValue), ranges.map(\.upperBound.finiteValue)])
         }
         let reached = found.isPartial ? [] : [("material:limits", try MaterialFindings.json(Dictionary(uniqueKeysWithValues: limits)))]
         let stated =
             try [("colorInteropID", "data"), ("material:properties", MaterialFindings.json(library.channels.values.elements))] + reached
-            + found.fields(over: domain) { component in !channels.contains { channel in channel.components.contains(component) } }
-        let lanes = found.lanes(in: channels.map(\.property).rows)
+            + found.fields(over: domain) { component in !stored.contains(component) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
-        try await file.write(to: url, linesAtOnce: linesAtOnce(reading: lanes, writing: 2 * channels.count * MemoryLayout<SIMD4<Float>>.stride)) { lines async throws(RenderingError) in
-            let band = try await band(lines, of: lanes, across: domain.width, within: found)
-            report?(Double(lines.upperBound) / Double(domain.height))
-            return channels.map(band.values)
+        let values = channels.count * MemoryLayout<SIMD4<Float>>.stride
+        let samples = stored.count * MemoryLayout<UInt32>.stride
+        let plan = try TexelBand(self, reading: channels.map(\.property).rows, within: found, writing: values, scratch: 4 * samples, block: file.compression == .block ? 16 : 1)
+        try await PixelBudget.memory.holding(plan.bytes) { () async throws(RenderingError) in
+            var band = plan
+            try await file.write(to: url, linesAtOnce: plan.linesAtOnce) { lines async throws(RenderingError) in
+                try await band.load(lines, from: self)
+                let output = try await channels.concurrentMap { [band] channel throws(RenderingError) in try band.values(of: channel, lines: lines.count) }
+                report?(Double(lines.upperBound) / Double(domain.height))
+                return output
+            }
         }
         return [url]
     }
@@ -154,11 +183,7 @@ extension MaterialBake {
 
 extension MaterialFindings {
     static func json(_ value: some Encodable) throws(RenderingError) -> String {
-        try RenderingError.bridging(as: RenderingError.unwritten) {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            return String(decoding: try encoder.encode(value), as: UTF8.self)
-        }
+        try RenderingError.bridging(as: RenderingError.unwritten) { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
     }
 
     func statement(for format: MaterialFormat, over domain: MaterialProgram.Domain, besides others: Set<material_property> = []) throws(RenderingError) -> [String: String] {

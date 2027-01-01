@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
 internal import Concurrency
 public import CoreGraphics
+internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import FoundationModels
@@ -37,32 +39,40 @@ public struct GeneratedLabel: Encodable, Equatable, Sendable {
     public let name: String
 
     static func crop(_ control: CGRect, from image: CGImage, showing shown: CGRect, margin: CGFloat = Policy.standard.margin) -> CGImage? {
-        image.captureCrop(control.insetBy(dx: -margin, dy: -margin), in: shown)?.image
+        control.intersection(shown).isFiniteNonEmpty ? image.captureCrop(control.insetBy(dx: -margin, dy: -margin), in: shown)?.image : nil
     }
 
     static func labels(
         for controls: [(ref: Int, frame: CGRect)], in image: CGImage, showing shown: CGRect, language: Locale.Language, policy: Policy, session: ApplicationSession
     ) async throws(AutomationError) -> [Self] {
-        let instructions =
-            policy.instructions ?? """
-                The image shows one control of an app's interface. Say what the control does, in at most four words of the language \(language.minimalIdentifier). \
-                Answer with these words alone.
-                """
-        return try await controls.concurrentMap(maxConcurrent: max(1, policy.maxConcurrent)) { control throws(AutomationError) -> Self? in
+        let pictures = OrderedDictionary(
+            uniqueKeysWithValues: controls.lazy.map(\.frame).uniqued().compactMap { frame in crop(frame, from: image, showing: shown, margin: policy.margin).map { (frame, $0) } })
+        switch pictures.values.first {
+        case nil: return []
+        case .some: try AutomationError.checkCancellation()
+        }
+        let model = SystemLanguageModel.default
+        switch model.availability {
+        case .unavailable(let reason): throw AutomationError(SystemLanguageModel.Error.assetsUnavailable(.init(debugDescription: String(describing: reason))))
+        case .available where !model.capabilities.contains(.vision):
+            throw AutomationError(LanguageModelError.unsupportedCapability(.init(capability: .vision, debugDescription: "The on-device model cannot interpret images.")))
+        case .available: break
+        }
+        func instructions() -> String {
+            let identifier = language.minimalIdentifier
+            let locale = language.languageCode != nil && model.supportsLocale(Locale(identifier: identifier)) ? " Answer in \(identifier)." : ""
+            return "The image shows one control of an app's interface. Say what the control does in at most four words.\(locale) Give only the label."
+        }
+        let prompt = policy.instructions ?? instructions()
+        let names = try await pictures.values.concurrentMap(maxConcurrent: max(1, policy.maxConcurrent)) { picture throws(AutomationError) -> String? in
             try await session.requireOpen()
-            return switch crop(control.frame, from: image, showing: shown, margin: policy.margin) {
-            case let picture?: try await name(of: picture, instructions: instructions).map { name in Self(ref: control.ref, frame: control.frame, name: name) }
-            case nil: nil
-            }
-        }.compactMap(\.self)
-    }
-
-    private static func name(of image: CGImage, instructions: String) async throws(AutomationError) -> String? {
-        let session = LanguageModelSession(instructions: instructions)
-        do {
-            let text = try await session.respond(options: GenerationOptions(samplingMode: .greedy)) { Attachment(image) }.content
-            return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).nonEmpty
-        } catch LanguageModelError.guardrailViolation, LanguageModelError.refusal { return nil } catch { throw AutomationError(error) }
+            let request = LanguageModelSession(model: model, instructions: prompt)
+            do {
+                let text = try await request.respond(options: GenerationOptions(samplingMode: .greedy)) { Attachment(picture) }.content
+                return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).nonEmpty
+            } catch LanguageModelError.guardrailViolation, LanguageModelError.refusal { return nil } catch { throw AutomationError(error) }
+        }
+        return controls.compactMap { control in pictures.index(forKey: control.frame).flatMap { names[$0] }.map { Self(ref: control.ref, frame: control.frame, name: $0) } }
     }
 }
 

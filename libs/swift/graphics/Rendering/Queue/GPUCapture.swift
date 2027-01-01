@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Encoding
 public import Foundation
 @unsafe @preconcurrency internal import Metal
@@ -11,6 +12,7 @@ private let captureReserved = Atomic(false)
 
 extension FrameRing {
     public func captured<Value>(to url: URL, _ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try RenderingError.checkCancellation()
         try RenderingError.require(!captureReserved.exchange(true, ordering: .acquiring), .captureFailed(NSError(domain: MTLCaptureErrorDomain, code: MTLCaptureError.alreadyCapturing.rawValue)))
         let descriptor = MTLCaptureDescriptor()
         descriptor.captureObject = commandQueue
@@ -21,16 +23,28 @@ extension FrameRing {
             throw error
         }
         let outcome = await Result(catching: body)
-        let retirement = Task { [self] () async -> Result<Void, RenderingError> in
-            defer {
-                let manager = MTLCaptureManager.shared()
-                (manager.isCapturing ? manager.stopCapture : nil)?()
-                captureReserved.store(false, ordering: .releasing)
+        do throws(RenderingError) {
+            try await drained()
+            try await waitForRetirement()
+        } catch {
+            switch retirement {
+            case let pending?:
+                _ = Task.detached { [self] in
+                    _ = await pending.wait()
+                    stopCapture()
+                }
+            case nil: stopCapture()
             }
-            return await Result { () async throws(RenderingError) in try await waitForRetirement() }
+            throw error
         }
-        try await drained()
-        try await retirement.value.get()
+        stopCapture()
         return try outcome.get()
+    }
+
+    private func stopCapture() {
+        let manager = MTLCaptureManager.shared()
+        (manager.isCapturing ? manager.stopCapture : nil)?()
+        captureReserved.store(false, ordering: .releasing)
+        extendLifetime(self)
     }
 }

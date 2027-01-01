@@ -38,18 +38,20 @@ struct ReflectedArguments: Sendable {
             }
         }
         let reflected = try active.map { binding throws(RenderingError) in
-            let argument = arguments[binding] ?? shared[binding] ?? Self.implied(by: binding)
+            let argument = arguments[binding] ?? shared[binding] ?? (stages == .dispatch ? Self.implied(by: binding) : nil)
             return try Self.bind(try RenderingError.require(argument, or: .unmet(.binding(name: binding.name, index: binding.index))), to: binding, stages: stages, device: device, records: records)
         }
         let inputs = try (stages == .vertex ? shared.merging(arguments) { _, own in own } : [:]).map { slot, argument throws(RenderingError) -> Binding? in
-            switch (slot, argument.attributeStride) {
-            case (.buffer(let index), let stride?) where !known.contains(slot):
-                try RenderingError.require((0..<ArgumentTablePool.limits.x).contains(index) && stride > 0, .argument(slot))
+            switch (slot, argument) {
+            case (.buffer(let index), .buffer(let buffer, let offset, let length, _, _, _, let stride?)) where !known.contains(slot):
+                try RenderingError.require((0..<ArgumentTablePool.limits.x).contains(index) && stride > 0 && (0..<buffer.length).contains(offset) && (length ?? 1) > 0, .argument(slot))
+                try RenderingError.require(UInt64(offset) <= .max - buffer.gpuAddress, .region)
                 return Binding(value: argument, index: index, alignment: 1, usages: try argument.usages(for: .read(stages: stages)) + Self.referenced(by: argument, stages: stages, device: device))
             default: return nil
             }
         }
-        bindings = reflected + inputs.compactMap(\.self)
+        let attributes = inputs.compactMap(\.self)
+        bindings = reflected + attributes
         threadgroupMemory = bindings.compactMap { binding in
             switch binding.value {
             case .threadgroupMemory(let length, let offset): Memory(index: binding.index, length: length, alignment: binding.alignment, offset: offset)
@@ -78,7 +80,11 @@ struct ReflectedArguments: Sendable {
             default: [.buffer(binding.index)]
             }
         }
-        layout = ArgumentTablePool.Layout(slots: slots, stages: stages.rawValue, strides: strides, bindings: count == slots.x + slots.y + slots.z ? [] : Set(occupied))
+        try RenderingError.require(all(slots .<= ArgumentTablePool.limits), .parameters)
+        let dense = count == slots.x + slots.y + slots.z
+        let assigned = dense && attributes.isEmpty ? [] : Set(occupied)
+        try RenderingError.require(assigned.isEmpty || assigned.count == count, .bindingReflection)
+        layout = ArgumentTablePool.Layout(slots: slots, stages: stages.rawValue, strides: strides, bindings: dense ? [] : assigned)
     }
 
     // --- [GRID]
@@ -86,9 +92,9 @@ struct ReflectedArguments: Sendable {
     var gridOrigin: (index: Int, value: SIMD3<UInt32>)? {
         bindings.enumerated().firstNonNil { index, binding in
             switch binding.value {
-            case .bytes(let bytes, _, _, _) where binding.index == Int(shading_grid_origin_slot) && bytes.count >= MemoryLayout<(UInt32, UInt32, UInt32)>.size:
-                let (x, y, z) = bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: (UInt32, UInt32, UInt32).self) }
-                return (index, SIMD3(x, y, z))
+            case .bytes(let bytes, _, _, _) where binding.index == Int(shading_grid_origin_slot) && bytes.count >= MemoryLayout<[3 of UInt32]>.size:
+                let values = bytes.span.bytes.load(fromByteOffset: 0, as: [3 of UInt32].self)
+                return (index, SIMD3(values[0], values[1], values[2]))
             default: return nil
             }
         }
@@ -98,7 +104,9 @@ struct ReflectedArguments: Sendable {
         var moved = self
         switch bindings[index].value {
         case .bytes(var bytes, let layout, let accesses, let samplers):
-            withUnsafeBytes(of: (origin.x, origin.y, origin.z)) { place in unsafe bytes.replaceSubrange(0..<place.count, with: place) }
+            var elements = bytes.mutableSpan
+            var target = elements.mutableBytes
+            target.storeBytes(of: [origin.x, origin.y, origin.z], toByteOffset: 0, as: [3 of UInt32].self)
             moved.bindings[index].value = .bytes(bytes, layout: layout, accesses: accesses, samplers: samplers)
         default: ()
         }
@@ -164,7 +172,7 @@ struct ReflectedArguments: Sendable {
                 default: false
                 }
             case (.buffer, .buffer(let buffer, let offset, _, _, _, _, let stride)):
-                0..<buffer.length ~= offset && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment))
+                0..<buffer.length ~= offset && UInt64(offset) <= .max - buffer.gpuAddress && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment))
                     && (stride.map { $0 > 0 && stages == .vertex && binding.access == .readOnly } ?? true)
             case (.buffer, .bytes(let bytes, _, _, _)): binding.access == .readOnly && !bytes.isEmpty
             case (.sampler, .sampler(let sampler)): sampler.device === device
@@ -173,7 +181,8 @@ struct ReflectedArguments: Sendable {
                 (.intersectionFunctionTable, .intersectionFunctionTable):
                 true
             case (.threadgroupMemory, .threadgroupMemory(let length, let offset)):
-                length >= max(memory?.threadgroupMemoryDataSize ?? 0, 1) && length <= device.maxThreadgroupMemoryLength
+                (stages == .dispatch || stages == .object || stages == .fragment || stages == .tile) && length >= max(memory?.threadgroupMemoryDataSize ?? 0, 1)
+                    && length <= device.maxThreadgroupMemoryLength
                     && (offset.map { start in (stages == .fragment || stages == .tile) && start >= 0 && start.isMultiple(of: alignment) && start <= device.maxThreadgroupMemoryLength - length } ?? true)
             default: false
             }
@@ -260,7 +269,8 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
         switch (argument?.textureElements.count ?? 1, count) {
         case (1, 2...):
             let slots = (0..<count).lazy.map { offset in offset == 0 ? argument : self[.texture(binding.index + offset)] }
-            return slots.contains { $0 != nil } ? .textures(slots.map { slot in slot?.textureElements.first.flatMap(\.self) }) : nil
+            let valid = slots.contains { $0 != nil } && slots.allSatisfy { slot in slot == nil || slot?.textureElements.count == 1 }
+            return valid ? .textures(slots.map { slot in slot?.textureElements.first.flatMap(\.self) }) : nil
         default: return argument
         }
     }
@@ -271,14 +281,15 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
         let invalid = arguments.keys.first { key in
             switch key {
             case .named(let name):
-                let matches = reflection.lazy.filter { $0.name == name }
-                return matches.isEmpty || matches.compactMap(Pass.Binding.init).contains { self[$0] != nil }
+                let matches = reflection.lazy.filter { $0.name == name }.compactMap(Pass.Binding.init)
+                return matches.isEmpty || matches.contains { self[$0] != nil }
             case .texture(let index) where !slots.contains(key) && self[key]?.textureElements.count == 1:
                 return !reflection.lazy.compactMap { $0 as? any MTLTextureBinding }.contains { array in
                     let head = self[.texture(array.index)] ?? self[.named(array.name)]
                     return index > array.index && index - array.index < array.arrayLength && (head?.textureElements.count ?? 1) == 1
                 }
-            default: return !slots.contains(key) && !(takesInputs && self[key]?.attributeStride != nil)
+            case .buffer where takesInputs && self[key]?.attributeStride != nil: return false
+            default: return !slots.contains(key)
             }
         }
         try invalid.map { key in RenderingError.unmet(.argument(key)) }?.raise()

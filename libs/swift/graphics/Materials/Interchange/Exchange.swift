@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import Encoding
 internal import Foundation
@@ -130,10 +131,11 @@ struct MeasuredPicture: Sendable {
 
     func varies(_ lane: Int) -> Bool { bounds.least[lane] < bounds.most[lane] }
     func needsTexture(_ lane: Int) -> Bool { bounds.count > 0 && (varies(lane) || picture.unfactored.map { stated in stated.lanes.contains(lane) && most[lane] != stated.usual[lane] } ?? false) }
-    func factor(_ lane: Int) -> Float { varies(lane) ? scale[lane] : most[lane] }
+    private func stored(_ lane: Int) -> Bool { lane < 3 && picture.isColor ? isColorful : needsTexture(lane) }
+    func factor(_ lane: Int) -> Float { stored(lane) ? scale[lane] : most[lane] }
 
     func file(of stem: String) -> PictureFile {
-        let isHeld = SIMD4<Float>((0..<4).map { lane -> Float in (lane < 3 && picture.isColor ? isColorful : needsTexture(lane)) ? 1 : 0 })
+        let isHeld = SIMD4<Float>((0..<SIMD4<Float>.scalarCount).lazy.map { lane -> Float in stored(lane) ? 1 : 0 })
         let gain: SIMD4<Float> = picture.isWhole ? .one : isHeld / scale
         let start: SIMD4<Float> = 1 - isHeld - offset / scale * isHeld
         return PictureFile(
@@ -171,8 +173,9 @@ struct ShapeVertices: Sendable {
     private init(_ corners: [Corner], isOriented: Bool) {
         var held = OrderedSet<Corner>()
         triangles = stride(from: 0, to: corners.count, by: 3).flatMap { first in
-            let sides = (1...2).map { corner in corners[first + corner].coordinate - corners[first].coordinate }
-            let isMirrored = isOriented && sides[0].x * sides[1].y < sides[1].x * sides[0].y
+            let origin = corners[first].coordinate
+            let (u, v) = (corners[first + 1].coordinate - origin, corners[first + 2].coordinate - origin)
+            let isMirrored = isOriented && u.x * v.y < v.x * u.y
             return corners[first..<(first + 3)].map { corner in held.append(Corner(position: corner.position, normal: corner.normal, coordinate: corner.coordinate, isMirrored: isMirrored)).index }
         }
         (positions, normals, coordinates, mirrored) = (held.map(\.position), held.map(\.normal), held.map(\.coordinate), held.map(\.isMirrored))
@@ -253,35 +256,38 @@ extension MaterialLibrary {
 
     func daylight(_ surface: shading_surface_properties) -> packed_float3 {
         var body = surface
+        defer { extendLifetime(self) }
         return unsafe surface.fluorescence.w > 0 ? runtime.daylight_read(&body) : packed_float3()
     }
 
     func exchanged(_ texel: material_texel) -> material_exchange { material_exchanged(texel, daylight(texel.surface)) }
 }
 
-extension MaterialBake {
-    func measured(
-        _ pictures: [ExchangePicture], within found: MaterialFindings, reporting report: BakeProgress?
-    ) async throws(RenderingError) -> (pictures: [String: MeasuredPicture], maps: [MeasuredPicture]) {
-        let bounds = try await bounds(of: pictures.map(\.pack), from: library.exchangedRows, within: found, reporting: report, library.exchanged)
-        let held = Dictionary(uniqueKeysWithValues: zip(pictures, bounds).map { picture, bounds in (picture.suffix, MeasuredPicture(picture: picture, bounds: bounds)) })
+extension Array where Element == ExchangePicture {
+    func measured(with bounds: [MeasuredPicture.Bounds]) -> (pictures: [String: MeasuredPicture], maps: [MeasuredPicture]) {
+        let held = Dictionary(uniqueKeysWithValues: zip(self, bounds).lazy.map { picture, bounds in (picture.suffix, MeasuredPicture(picture: picture, bounds: bounds)) })
         let shown = held.filter { _, own in own.picture.weight.map { weight in (held[weight.suffix]?.most[weight.lane] ?? 0) > 0 } ?? true }
         return (shown, shown.values.filter(\.isMap).sorted { one, other in one.picture.suffix < other.picture.suffix })
     }
+}
 
+extension MaterialBake {
     func bounds<Surface: Sendable>(
         of reads: [@Sendable (Surface) -> SIMD4<Float>], from rows: UInt64, within found: MaterialFindings, reporting report: BakeProgress?, _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) -> [MeasuredPicture.Bounds] {
-        var bounds = reads.map { _ in MeasuredPicture.Bounds() }
-        try await scan(reads.isEmpty ? 0 : rows, within: found, reporting: report) { texels in
-            texels.lazy.filter(\.isCovered).reduce(into: reads.map { _ in MeasuredPicture.Bounds() }) { held, texel in
-                let surface = lower(texel)
-                reads.indices.forEach { index in held[index].take(reads[index](surface)) }
-            }
-        } take: { parts in
-            parts.forEach { part in bounds.indices.forEach { index in bounds[index] = bounds[index].joined(part[index]) } }
-            return reads.isEmpty
-        }
+        let empty = Array(repeating: MeasuredPicture.Bounds(), count: reads.count)
+        let bounds = try await scan(
+            reads.isEmpty ? 0 : rows, within: found, reporting: report, starting: { empty },
+            { texels, _ in
+                texels.lazy.filter(\.isCovered).reduce(into: empty) { held, texel in
+                    let surface = lower(texel)
+                    reads.indices.forEach { index in held[index].take(reads[index](surface)) }
+                }
+            },
+            take: { bounds, parts in
+                bounds.indices.forEach { index in bounds[index] = parts.reduce(bounds[index]) { held, part in held.joined(part[index]) } }
+                return reads.isEmpty
+            })
         return bounds.map { bounds in
             let empty = bounds.least .> bounds.most
             var values = bounds
@@ -295,6 +301,13 @@ extension MaterialBake {
         _ pictures: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, from rows: UInt64, within found: MaterialFindings, reporting report: BakeProgress?,
         _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) {
+        try await write(pictures, to: folder, from: rows, within: found, reporting: report, scratch: 0) { texels, send in texels.indices.forEach { index in send(lower(texels[index])) } }
+    }
+
+    func write<Surface: Sendable>(
+        _ pictures: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, from rows: UInt64, within found: MaterialFindings, reporting report: BakeProgress?, scratch: Int,
+        _ project: @escaping @Sendable (Span<material_texel>, (Surface) -> Void) -> Void
+    ) async throws(RenderingError) {
         let single = pictures.compactMap { file, _ in file.texel.map { texel in (file: file, texel: texel) } }
         try await single.concurrentForEach { [domain] picture async throws(RenderingError) in
             var samples: [UInt16] = []
@@ -302,15 +315,25 @@ extension MaterialBake {
             try await picture.file.opened(in: folder, over: domain).append(samples)
         }
         let files = pictures.filter { file, _ in file.texel == nil }
-        let writers = try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) }
-        let bytes = files.reduce(0) { bytes, picture in bytes + 2 * picture.file.lanes * MemoryLayout<UInt16>.size }
-        try await scan(files.isEmpty ? 0 : rows, within: found, isWhole: !files.isEmpty, writing: bytes, reporting: report) { texels in
-            texels.reduce(into: files.map { _ in [UInt16]() }) { samples, texel in
-                let surface = lower(texel)
-                files.indices.forEach { index in files[index].file.append(files[index].read(surface), to: &samples[index]) }
+        let (bytes, filters) = files.reduce((0, 0)) { costs, picture in
+            let file = picture.file
+            let row = domain.width * file.lanes * (file.isDeep ? MemoryLayout<UInt16>.stride : MemoryLayout<UInt8>.stride)
+            return (costs.0 + file.lanes * MemoryLayout<UInt16>.stride, costs.1 + 2 * row + 1)
+        }
+        func open() throws(RenderingError) -> [PNGWriter] { try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) } }
+        _ = try await scan(files.isEmpty ? 0 : rows, within: found, writing: bytes, scratch: scratch, overhead: filters, reporting: report, starting: open) { texels, count in
+            var samples = files.map { file, _ -> [UInt16] in
+                var values: [UInt16] = []
+                values.reserveCapacity(texels.count * file.lanes)
+                return values
             }
-        } take: { parts async throws(RenderingError) in
-            try await writers.indices.concurrentForEach { index async throws(RenderingError) in try await writers[index].append(parts.flatMap { part in part[index] }) }
+            let copies = count / texels.count
+            project(texels.span) { surface in files.indices.forEach { index in files[index].file.append(files[index].read(surface), to: &samples[index]) } }
+            return copies == 1 ? samples : samples.map { pixel in Array(repeatElement(pixel, count: copies).joined()) }
+        } take: { writers, parts async throws(RenderingError) in
+            try await writers.indices.concurrentForEach { [writers] index async throws(RenderingError) in
+                try await parts.async.forEach { part async throws(RenderingError) in try await writers[index].append(part[index]) }
+            }
             return false
         }
     }
@@ -326,7 +349,7 @@ extension MaterialLibrary {
         defer { extendLifetime((self, mesh, arena)) }
         let body = try unsafe mesh.record(in: arena)
         let raster = try mesh_raster(slot: slot, corner: tile, width: UInt32(whole: texels.x, at: "width"), height: UInt32(whole: texels.y, at: "height"), reach: UInt32(whole: padding, at: "padding"))
-        let atlas = try unsafe runtime.made { atlas, error in unsafe runtime.atlas_create(handle, arena.value(body), arena.value(raster), atlas, error) }
+        let atlas = try unsafe made { atlas, error in unsafe runtime.atlas_create(handle, arena.value(body), arena.value(raster), atlas, error) }
         defer { unsafe runtime.atlas_destroy(atlas) }
         let laid = unsafe runtime.atlas_domain_read(atlas)
         return unsafe MaterialProgram.Domain(
