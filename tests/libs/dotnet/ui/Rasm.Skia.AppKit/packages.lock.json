@@ -1,7 +1,7 @@
 {
   "version": 2,
   "dependencies": {
-    "net11.0-macos27.3": {
+    "net12.0-macos27.3": {
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
@@ -20,11 +20,23 @@
         "resolved": "3.0.366",
         "contentHash": "PpIuZApgYT\u002BmGQAiRukt28OVAP2SYwUNmSezlBqPCXNBdwmdg8FiFVuZPSN0XQN1\u002BbACD\u002BlP6eGDO1gUDuyUjg=="
       },
+      "Microsoft.macOS": {
+        "type": "Direct",
+        "requested": "[27.3.12232-net12-p1, )",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "l7iluv0CNz\u002Bp72GsUZM3TyHkrrpZea8/3a2YmBvvIrcblIyjfXBCNjT7lBvIb2RJUnBFjmY2WhMlYe7\u002B3YRf5w==",
+        "dependencies": {
+          "Microsoft.macOS.net12.0": "[27.3.12232-net12-p1]",
+          "Microsoft.macOS.net12.0.Ref.27.3": "[27.3.12232-net12-p1]",
+          "Microsoft.macOS.net12.0.Runtime.osx-arm64.27.3": "[27.3.12232-net12-p1]",
+          "Microsoft.macOS.net12.0.Runtime.osx-x64.27.3": "[27.3.12232-net12-p1]"
+        }
+      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
-        "requested": "[11.0.0-rc.3.26522.148, )",
-        "resolved": "11.0.0-rc.3.26522.148",
-        "contentHash": "SWnTMx96mhBr9LCOySJg1ETlEFFHVsPGdVT02JnYhtqk1\u002BVke1J7RU3VkKwEiErBr4FJ42Uu4k7GdOtkRuvs/Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "lR8cK8xq3ClRROP4iKY\u002Bs4Wllzdvfc5v/Ewa6NZPKPMe3f1aNqvJxQtfEraHpE1ymPsNmn/NlysyxiUmiYXVJg=="
       },
       "Microsoft.Testing.Extensions.CrashDump": {
         "type": "Direct",
@@ -87,6 +99,26 @@
         "type": "Transitive",
         "resolved": "2.23.0",
         "contentHash": "nWArUZTdU7iqZLycLKWe0TDms48KKGE6pONH2terYNa8REXiqixrMOkf1sk5DHGMaUTqONU2YkS4SAXBhLStgw=="
+      },
+      "Microsoft.macOS.net12.0": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "QhhYTSdcPikEI4vaDRMgiH8/sEtLAiFPcwonAAq\u002BA4pYhyfr6/q4svV6iZuQsFIvVvTV/avIPlMMV79lFv4Jfg=="
+      },
+      "Microsoft.macOS.net12.0.Ref.27.3": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "UCkZ1QNCoqg1iCKHPvlrooKwfwuH1stx5U6sLIyqfT54jSyzMbpNogjwenX0S2wLPtemlCwb6zMHF9OyO9vm3g=="
+      },
+      "Microsoft.macOS.net12.0.Runtime.osx-arm64.27.3": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "kbu2lPcnPpyQsubsnjRM/Pah7/OF0U30N5vkMs0M3lVpSYFdBupuoPt9JUiVs6ftFJfzBSXUioRYhjEOEcA7XA=="
+      },
+      "Microsoft.macOS.net12.0.Runtime.osx-x64.27.3": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "qPtQmCe6q4XvAJufIv3B6SPe9jBEghE0TyNHghz4TM4jBdxxKDO21JZyW8XbdEoX4rC892uXh5MaUb8CcmhvWA=="
       },
       "Microsoft.Testing.Extensions.TrxReport.Abstractions": {
         "type": "Transitive",
@@ -205,7 +237,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -226,7 +258,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
@@ -260,7 +292,7 @@
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.Skia": "[6.0.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "System.Reactive": "[8.0.0-preview.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
@@ -427,9 +459,9 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Osa6UQkXbcAwUCKOUHQrIA\u002BBhHp3y49IccCEE2ZYLwYbvdpPkIbrafd71Ry1psNLBz4pc729bbX1Gkrz/XVjFw=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hvtIFJgLhdZJv19Js9PjSEhDGGC1HbKKxMsPSfKmM2vxx3LTSanzoHD1oQtjTLk3J6Y4I\u002B0/FLBdVQ7EAEG1AQ=="
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
@@ -448,9 +480,9 @@
       },
       "Microsoft.Extensions.ObjectPool": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "6ruj\u002BaEpMjIABqhZ4gBZswbEDIVy7pFzFiVekEt0X1nhujD1AL8BGjm9I2XIO\u002BBDn5ZX8/OzSAZu8Dh7s5JuCg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "H7Bny8PV2iyvUZxRhiJCD/sQgaM6vWRJpEckhjsbwyg3L3PUAdSm6Lw9aTrdySl42TzWqIFaBP3u\u002BkBTIoVTvQ=="
       },
       "Microsoft.Extensions.Telemetry.Abstractions": {
         "type": "CentralTransitive",
@@ -495,9 +527,9 @@
       },
       "Microsoft.Win32.SystemEvents": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "V0QFnRdBLVD0idD1Fq88jypOfAjkZEeoAlrAiszlexiUddE2yylYZqQaLjZt1J1/AaggKuTY1We6IaLxiK654Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "fRFFxUsBFfX9gEuinZn503iXsFk/NCV9YY2YVvL9A0Mkk9SnBJq9UowGhs7AJShBkAkWptbr5ZbiHmIlYhhONg=="
       },
       "NCalc.Core": {
         "type": "CentralTransitive",
@@ -668,15 +700,15 @@
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "FcXHrtHE02J1HIXFOKDhLfPLhAa7yf9KpgvbbTnJljrwAzyydGya8vxXkLuydDnPNvwR\u002BHQAWMEaQhTeWgDGYw=="
       },
       "System.Reactive": {
         "type": "CentralTransitive",
@@ -771,7 +803,17 @@
         }
       }
     },
-    "net11.0-macos27.3/osx-arm64": {
+    "net12.0-macos27.3/osx-arm64": {
+      "Microsoft.macOS.net12.0.Runtime.osx-arm64.27.3": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "kbu2lPcnPpyQsubsnjRM/Pah7/OF0U30N5vkMs0M3lVpSYFdBupuoPt9JUiVs6ftFJfzBSXUioRYhjEOEcA7XA=="
+      },
+      "Microsoft.macOS.net12.0.Runtime.osx-x64.27.3": {
+        "type": "Transitive",
+        "resolved": "27.3.12232-net12-p1",
+        "contentHash": "qPtQmCe6q4XvAJufIv3B6SPe9jBEghE0TyNHghz4TM4jBdxxKDO21JZyW8XbdEoX4rC892uXh5MaUb8CcmhvWA=="
+      },
       "Microsoft.Win32.Registry": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -808,9 +850,9 @@
       },
       "Microsoft.Win32.SystemEvents": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "V0QFnRdBLVD0idD1Fq88jypOfAjkZEeoAlrAiszlexiUddE2yylYZqQaLjZt1J1/AaggKuTY1We6IaLxiK654Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "fRFFxUsBFfX9gEuinZn503iXsFk/NCV9YY2YVvL9A0Mkk9SnBJq9UowGhs7AJShBkAkWptbr5ZbiHmIlYhhONg=="
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "CentralTransitive",

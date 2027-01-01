@@ -43,9 +43,9 @@
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "TqjPTtEYDg8y1MtKDZvCaKQCG5cj1t8QwHNPPqNxyQw/tS6waHPZ\u002Ban3nGAauQyMEWSmrn99\u002BQ5ueUdVTKorwQ==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "8F/ghrZ9R/mD45YySvBZj2EA8cSAQNzPVDXXaHXpZ5bxZBlQt3/qQUsmzp7AF9p5rTmVKtQ4wNltWpoB270qBQ==",
         "dependencies": {
           "SQLitePCLRaw.core": "3.0.5"
         }
@@ -147,8 +147,8 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Formats.Cbor": "[11.0.1, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.Formats.Cbor": "[12.0.0-alpha.1.26631.101, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
@@ -299,15 +299,15 @@
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hlosWTrM4KnaWFaURf7D6tvx/p7TvAdBmB0i0gW5v5KrEcnupILvMalTW7\u002BLe\u002By1wtGatkkzkNhd5RLg9X3syw=="
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "Thinktecture.Runtime.Extensions.Json": {
         "type": "CentralTransitive",

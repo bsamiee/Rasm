@@ -282,7 +282,7 @@ h2, h3 { break-after: avoid; }
 <tr>
 <td><code>TargetFramework</code></td>
 <td>Library members and compiler types a project sees</td>
-<td><code>net10.0</code> where Rhino loads it, else <code>net11.0</code></td>
+<td><code>net10.0</code> where Rhino loads it, else <code>net12.0</code></td>
 </tr>
 <tr>
 <td>Runtime the host starts</td>
@@ -384,9 +384,7 @@ h2, h3 { break-after: avoid; }
 <li><code>with</code> shares reference members between copies, and arrays inside a record compare by reference</li>
 <li><code>default</code> and array cells of a struct skip its constructor, so a struct with an invariant treats zero as a state</li>
 </ul>
-<div class="sources">
 <p><a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/closed-hierarchies.md">Closed hierarchies</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md">Unions</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/union-case-attributes.md">Case attributes</a></p>
-</div>
 </section>
 <section id="03-construction_and_binding" class="level2">
 <h2><span class="num">03</span> <a href="#03-construction_and_binding">Construction and binding</a></h2>
@@ -405,9 +403,7 @@ h2, h3 { break-after: avoid; }
 <li>Readonly receivers copy a struct before a member not marked <code>readonly</code></li>
 <li>Interpolated string handlers can skip holes, and <code>[Conditional]</code> skips arguments, so neither holds a call the program needs</li>
 </ul>
-<div class="sources">
 <p><a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md">Collection arguments</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md">Extension indexers</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md">Span conversions</a> · <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct">Ref safety</a></p>
-</div>
 </section>
 <section id="04-queries_and_trees" class="level2">
 <h2><span class="num">04</span> <a href="#04-queries_and_trees">Queries and trees</a></h2>
@@ -425,9 +421,7 @@ h2, h3 { break-after: avoid; }
 <li>Captured variables are member reads on a closure object, which a provider binds as a parameter or refuses</li>
 <li><code>AsEnumerable()</code> moves the operators after it from the provider into the process</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression">Expression factories</a> · <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/expression-tree-restrictions">Tree restrictions</a></p>
-</div>
 </section>
 <section id="05-source_generators" class="level2">
 <h2><span class="num">05</span> <a href="#05-source_generators">Source generators</a></h2>
@@ -451,9 +445,7 @@ h2, h3 { break-after: avoid; }
 <li><code>ITypeSymbol.UnionCaseTypes</code> lists the cases of a union</li>
 <li>Use <a href="../architecture/CSharp.md">architecture</a> for how a generator is packed</li>
 </ul>
-<div class="sources">
 <p><a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md">Incremental generators</a> · <a href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.cookbook.md">Cookbook</a></p>
-</div>
 </section>
 <section id="06-streams" class="level2">
 <h2><span class="num">06</span> <a href="#06-streams">Streams</a></h2>
@@ -496,9 +488,7 @@ h2, h3 { break-after: avoid; }
 <li>Pooled buffers can be longer than asked, so read the logical length, and drop each view before the release</li>
 <li><code>IBufferWriter&lt;T&gt;.GetSpan</code> ends its loan at <code>Advance</code>. Ask again for the next write</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines">Pipelines</a> · <a href="https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines">Memory ownership</a></p>
-</div>
 </section>
 <section id="07-async" class="level2">
 <h2><span class="num">07</span> <a href="#07-async">Async</a></h2>
@@ -514,9 +504,7 @@ h2, h3 { break-after: avoid; }
 <li><code>BoundedChannelFullMode.DropOldest</code> suits values a newer one replaces, never a sequence a consumer must see whole</li>
 <li><code>SingleReader</code> and <code>SingleWriter</code> are promises the channel trusts without a check</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/async-return-types">Task-like types</a> · <a href="https://learn.microsoft.com/en-us/dotnet/core/extensions/channels">Channels</a> · <a href="https://devblogs.microsoft.com/dotnet/configureawait-faq/"><code>ConfigureAwait</code></a></p>
-</div>
 </section>
 <section id="08-serialization" class="level2">
 <h2><span class="num">08</span> <a href="#08-serialization">Serialization</a></h2>
@@ -537,9 +525,7 @@ h2, h3 { break-after: avoid; }
 <li><code>System.Text.Json</code> reads and writes unions from <code>net11.0</code></li>
 <li><code>JsonSerializerContext</code> lists types at build, and an options instance starts empty and caches what it reads, so hold one</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/standard/serialization/system-text-json/polymorphism">Polymorphism</a> · <a href="https://eiriktsarpalis.github.io/PolyType/">PolyType</a></p>
-</div>
 </section>
 <section id="09-numbers" class="level2">
 <h2><span class="num">09</span> <a href="#09-numbers">Numbers</a></h2>
@@ -553,9 +539,7 @@ h2, h3 { break-after: avoid; }
 <li><code>Vector&lt;T&gt;</code> takes the machine&#39;s width, so a layout or test that assumes a count uses a fixed-width type</li>
 <li><code>Avx2.IsSupported</code> and <code>AdvSimd.IsSupported</code> guard their own calls, and the portable vector types need no guard</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/standard/generics/math">Generic math</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.tensors.tensorprimitives"><code>TensorPrimitives</code></a></p>
-</div>
 </section>
 <section id="10-runtime" class="level2">
 <h2><span class="num">10</span> <a href="#10-runtime">Runtime</a></h2>
@@ -568,9 +552,7 @@ h2, h3 { break-after: avoid; }
 <li>Pinned objects stop the collector from compacting around them. Take a buffer native code keeps from <code>GC.AllocateArray(pinned: true)</code></li>
 <li><code>SearchValues&lt;T&gt;</code> earns its construction over repeated searches, so hold it in a static field</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation">Tiered compilation</a> · <a href="https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/garbage-collection.md">Garbage collection</a></p>
-</div>
 </section>
 <section id="11-native_calls" class="level2">
 <h2><span class="num">11</span> <a href="#11-native_calls">Native calls</a></h2>
@@ -607,9 +589,7 @@ h2, h3 { break-after: avoid; }
 <li><code>SuppressGCTransition</code> suits calls under a microsecond that never block or call back</li>
 <li>Use the interop reference of <code>dotnet:coding</code> for bindings, statuses, handles, and callbacks</li>
 </ul>
-<div class="sources">
 <p><a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices">Interop practices</a> · <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation">Generated P/Invoke</a></p>
-</div>
 </section></main>
         </div>
         <dialog aria-labelledby="mode">

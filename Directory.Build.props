@@ -11,10 +11,10 @@
     <PropertyGroup Label="Target Frameworks and Runtimes">
         <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
         <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum>
-        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
+        <DotNetRuntimeVersion>$(BundledNETCoreAppPackageVersion)</DotNetRuntimeVersion>
         <RuntimeTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeLineMinimum.Split(`-`)[0])).ToString(2))</RuntimeTargetFramework>
         <TargetFramework>$(RuntimeTargetFramework)</TargetFramework>
-        <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
+        <ToolTargetFramework>$(BundledNETCoreAppTargetFramework)</ToolTargetFramework>
         <SharedTargetFrameworks>$(RuntimeTargetFramework);$(ToolTargetFramework)</SharedTargetFrameworks>
         <RhinoSdkLine>[9.4.26361.15291-daily, 10.0)</RhinoSdkLine>
         <LinuxRuntimeIdentifiers>linux-arm64;linux-x64</LinuxRuntimeIdentifiers>

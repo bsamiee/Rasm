@@ -64,6 +64,7 @@ static_assert(sizeof(shading_texture_volume) == 8U && alignof(shading_texture_vo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 MEANING("Unsigned order of the value, with one key for both zeros") METAL_INLINE uint32_t ordered_float(const float value) {
     const uint32_t sign = 1U << 31U;
     const uint32_t bits = SHADING_BITS(uint32_t, value);
@@ -75,6 +76,7 @@ METAL_INLINE float float_of(const uint32_t key) {
     const uint32_t bits = (key & sign) != 0U ? key ^ sign : 0U - key;
     return SHADING_BITS(float, bits);
 }
+#endif
 
 #undef SHADING_BITS
 

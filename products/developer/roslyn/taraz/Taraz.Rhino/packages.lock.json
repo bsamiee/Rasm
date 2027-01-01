@@ -207,7 +207,7 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "TFI6OKYE1XZz4SGuTSH70c6SBdPpFktXsoa1gCxTr3mKrhmXirnvaS0tKz\u002BJ3ZWICEAmMpEGn59nO4ICtUpQXA==",
         "dependencies": {
@@ -216,7 +216,7 @@
       },
       "System.Composition": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "YdUvDCl3\u002Bpurgfwn99oUwtS6/vrHJCiY2fPB3B/3SA3AhehjBZvSNXTzaDSJtOUVa0qHbO\u002B6Zud4h1DJiuqV9g==",
         "dependencies": {
@@ -229,13 +229,13 @@
       },
       "System.Composition.AttributedModel": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "alK\u002BEw7XBsxHgwmSmiZzg7x4sLpNIaQ3QVJUkJ/issHZY0L\u002BRHceqO27pDp0J0sDnSf8g6yJNpDnWSKL5sAa/g=="
       },
       "System.Composition.Convention": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "x\u002BqzplPjKxvS6yM9YXXHJB2DWtgjRB2fRdXHyC26gGiKUghXXzieembAJGZSK67o7hSlKu/uwVClukpbqkj4ww==",
         "dependencies": {
@@ -244,7 +244,7 @@
       },
       "System.Composition.Hosting": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "gTu5YG07Ayx56z7ZQAXwjB2q1kK4dw7QplEs94iV0Ll6urfe1Wgjvjm0B0QGEDz8pi8Z698qDUjI0lsK\u002BpF1mg==",
         "dependencies": {
@@ -253,13 +253,13 @@
       },
       "System.Composition.Runtime": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "iFjLY3cX9QSK/tg4cZEN00jU6OUSLWqsqSIryOGjSbhVR2PAiBHZn5h\u002BAOd80JDB\u002BBKVYxcGE7zBQrb2r3Kq0Q=="
       },
       "System.Composition.TypedParts": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
         "resolved": "10.0.10",
         "contentHash": "fbaPjPHBY8G4lwqvZNbW35nUu1zCGWxo7wJG\u002BC4A4qrA2QpXNYlnXBwFM0seCg7BEsVOVxyegfwYmxUc14lSYA==",
         "dependencies": {

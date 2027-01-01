@@ -60,6 +60,11 @@ public static class Expect {
 
     // --- [CLOSENESS]
 
+    public static void Coverage(float expected, ReadOnlySpan<Vector4> pixels, float tolerance) {
+        foreach (Vector4 pixel in pixels)
+            Assert.Equal(expected, pixel.W, tolerance);
+    }
+
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
         double error = distance(expected, actual);
         _ = error >= 0d && error <= tolerance && double.IsFinite(tolerance) ? unit : throw FailException.ForFailure(

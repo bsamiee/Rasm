@@ -3,6 +3,8 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
+        <PackageVersion Include="Microsoft.macOS" Version="$(MicrosoftmacOSPackageVersion)" />
+        <PackageReference Include="Microsoft.macOS" />
         <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
     </ItemGroup>
 

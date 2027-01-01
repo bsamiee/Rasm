@@ -116,7 +116,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         using PinnedMemory pins = new();
         (vector_drawing drawing, vector_view whole, UInt128 digest) = rows.Stated(pins, textures);
         Fin<Trace> result = _traced.Filter(held => !partly && held.Digest == digest).Map(held =>
-            (Place(held.Shown) == Place(held.Whole) ? Fin.Succ(unit) : Prepared(held.Picture, held.Whole, role))
+            (Place(held.Shown) == Place(held.Whole) ? unit : Prepared(held.Picture, held.Whole, role))
                 .Map(_ => Current(held.Picture, whole, None))).IfNone(() =>
             from allowed in Fault.Unless(waits, MetalReason.Unsupported, nameof(VectorDrawing))
             from exchanged in Exchanged(drawing)

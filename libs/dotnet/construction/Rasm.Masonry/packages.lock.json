@@ -58,9 +58,9 @@
       },
       "System.IO.Hashing": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
@@ -104,7 +104,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }

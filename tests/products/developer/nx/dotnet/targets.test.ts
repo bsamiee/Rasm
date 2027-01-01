@@ -21,9 +21,8 @@ const ACCESSIBILITY = 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility
 const BENCHMARK = '<PackageReference Include="BenchmarkDotNet" />';
 const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" />';
 const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
-const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
 
-const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
+const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>$(BundledNETCoreAppTargetFramework)</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 
 const formatProject = async (workspace: Workspace, files: Parameters<Workspace['write']>[0]) => {
     const graph = await workspace.write(files).graph(plugin);
@@ -100,16 +99,18 @@ describe.concurrent('format project', () => {
         });
     });
 
-    it('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace }) => {
+    it('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace, frameworks }) => {
         const { compile, format } = await formatProject(workspace, {
             '.editorconfig': ACCESSIBILITY,
-            'a/a.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${FRAMEWORKS.join(';')}</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n`,
-            'a/net10.0.cs': 'namespace A;\n\ninternal static class ForTen;\n',
-            'a/net11.0.cs': 'namespace A;\n\nstatic class ForEleven;\n',
+            'Directory.Build.props': frameworks,
+            'a/a.csproj': project('<TargetFramework /><TargetFrameworks>$(SharedTargetFrameworks)</TargetFrameworks>', `<Compile Remove="Tool.cs" Condition="'$(TargetFramework)' != '$(ToolTargetFramework)'" />`),
+            'a/Tool.cs': 'namespace A;\n\nstatic class Tool;\n',
         });
-        await compile();
 
-        await expect(format('check--dotnet')).resolves.toMatchObject({ success: false });
+        await expect(compile()).resolves.toMatchObject({ success: true });
+        const result = await format('check--dotnet');
+        expect(result.success).toBe(false);
+        expect(result.terminalOutput).toContain('Tool.cs');
     });
 
     it('runs each NxCheckTarget in the configuration the check runs in', async ({ workspace }) => {

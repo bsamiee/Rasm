@@ -1,12 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workspaceRoot } from '@nx/devkit';
 import { msbuildReport } from '@rasm/testing-nx/msbuild-report';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record, Struct } from 'effect';
+import { Array, Effect, Option, Record, Result, Stream, Struct } from 'effect';
+import { Xml } from 'effect/encoding';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it
+    .extend('frameworks', { scope: 'file' }, () => {
+        const root = Result.getOrThrow(Xml.parse(readFileSync(join(workspaceRoot, 'Directory.Build.props'))));
+        const group = Option.getOrThrow(Array.findFirst(Xml.children(root, 'PropertyGroup'), (entry) => Option.isSome(Xml.child(entry, 'SharedTargetFrameworks'))));
+        return Effect.runSync(Stream.fromIterable(Xml.toEvents({ ...root, children: [group] })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString));
+    })
     .extend('msbuildAnalyzer', { scope: 'file' }, () => fileURLToPath(new URL('msbuild/dist/MsbuildAnalyzer.dll', import.meta.resolve('@rasm/nx-dotnet/package.json'))))
     .extend(
         'projectFile',

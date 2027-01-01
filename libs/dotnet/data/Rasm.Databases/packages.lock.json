@@ -1,7 +1,7 @@
 {
   "version": 2,
   "dependencies": {
-    "net11.0": {
+    "net12.0": {
       "ClickHouse.Driver": {
         "type": "Direct",
         "requested": "[1.7.0, )",
@@ -99,9 +99,9 @@
       },
       "Microsoft.Extensions.Caching.StackExchangeRedis": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8lXcDmsCOj\u002BJ\u002Bp/AvB5OdAi69eHh3k4\u002BY\u002BV0mqkwZ5mV6YRNs1oQiRHIU6TlmF3fBG4IavYoaDBAeo9HGXAbxg==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "dAzkinEYymkgOqY5aa2I2AtpJyZ0u9sUoJdFGcy1FCCn448Js4M2PCCN1zCHJVoI/s0BmACTfvFRFeqlONQDjA==",
         "dependencies": {
           "StackExchange.Redis": "2.7.27"
         }
@@ -312,11 +312,11 @@
       },
       "Microsoft.Extensions.Configuration.FileExtensions": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "ek73qRRfVnYNfYPc0suYuVA1QgsrRfBeHREMuwauDPwmtqU7NMtd0UoA4UwTBAhuJpn9E\u002BvX/xVY3dOlMGpX3A==",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "UmhwFH3EqDBp8IhxISZZN3apBYoJQPzOu4xJCkjrS6b2XfjyncqyMD1ycdcQLkj6n7MVi6SY4HjZZqoUIDi77w==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1",
-          "Microsoft.Extensions.FileProviders.Physical": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.FileProviders.Physical": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions": {
@@ -326,41 +326,41 @@
       },
       "Microsoft.Extensions.FileProviders.Physical": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "MOzDh4okptxwQ7V9551qO7FCaAE0onapFxgmceS90Tv0vfTWrBsQGJhc2/1VI7JSR3RXNt5uwDypr4lEMmaj8A==",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "lE2n6nqysi4mWgQSDgBCBb6maAQSRnva9s9zZa4vrfRdCUEABA13rq2pyejYA1hwmSKl7y9GnxVOcQNRFthILA==",
         "dependencies": {
-          "Microsoft.Extensions.FileSystemGlobbing": "11.0.1"
+          "Microsoft.Extensions.FileSystemGlobbing": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.FileSystemGlobbing": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "7PcrseiFGDHt8LAGL1gq8CcGvHH/64/UByj8chrbg1UpI11nIg1vxG03UgbWtMZRA36OPbHd1tft/YaN5CXbWg=="
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "nfLJKotKdMr9e\u002BdUmULV65KXhglJ28BE1WtIpZEzW99ewaVuQWcOnE1KLa47HGQUrePVKmaxUUfEMWq5zjQQVg=="
       },
       "Microsoft.Extensions.Logging.Debug": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "0IshyxiWKjxbM0ceIE96k7zTnMCWBR60TvGiQITTJrPFjeE5jR/7HMP1xoAjlWamoFDtcedg1MC4uZSsDlo2RQ==",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "FVwoBjOyji/32QUI5lcVp/X/5VJED/Sp7Ip/ezkwQZgEUFDeVSpxX37Ci2rlp1POxu\u002B1A2RCUewqonQAaO8QUA==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.1"
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Logging.EventLog": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "GFHmRU6OM63Qroac7pUQmjAVBViH4utpByTNaonVdTaqD5J4SkuqojwkFAP3pAuv3F57kh7TN5/H/lftT82svg==",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "Cd4crtVC6ih9CfeQZwYV8GpkR1Pj\u002BK3pFFzBN\u002BUVDNtU0g//lX0\u002B4cOkNR9BR0c732n4\u002Br56PXYmZtUUfHCkHw==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.1",
-          "Microsoft.Extensions.Logging.Configuration": "11.0.1",
-          "System.Diagnostics.EventLog": "11.0.1"
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.Configuration": "12.0.0-alpha.1.26631.101",
+          "System.Diagnostics.EventLog": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Logging.EventSource": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "Rdf\u002BLHQOn55kkvT0pfpHNs03PqMLTtHwEJ7O5m48ME4GRtLCAbKws7qUaRDAVSH50SOplo\u002BHW1r/VbZoLHWQBQ==",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "GlkpiTfWgDO1QJI5J95Qg8nTwA/Jcahs7Mh5qvBi\u002BmTGnQiClKQVCU6BAtSVsg/eU1nnI2WfXOFXPs/m/w92Ug==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.1"
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101"
         }
       },
       "NetTopologySuite.IO.PostGis": {
@@ -430,8 +430,8 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Formats.Cbor": "[11.0.1, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.Formats.Cbor": "[12.0.0-alpha.1.26631.101, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
@@ -471,9 +471,9 @@
       },
       "Microsoft.Extensions.Caching.Memory": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "l0\u002BsfyZZaxfG4W\u002B2Sg7czwF0tui9FWGGh9/PtCfS3drwZS6AOWGaD2ryykclNgf81sAxrB6lWr3/lefPcV3Mgw=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "4W3nDa/uxLAkYR6CuCE9cye8dqutPhVQqjbP9SE4W/i0rIW\u002BlYsyTemqHlxxFEWYinTgXb7MurF1nYP8/sYRRA=="
       },
       "Microsoft.Extensions.Compliance.Abstractions": {
         "type": "CentralTransitive",
@@ -486,151 +486,151 @@
       },
       "Microsoft.Extensions.Configuration": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "/VjBdcu01co8cRUu3MUcuqMSSXQzE03eP1r4awWVvMnuF9e8JLcEz\u002B80NowgNtYXH4tkXM8Iqsa4onUueQq/DA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "cCEhpXMyqmT2OXD71PcAKPeXi1xbNSVUWi6xKRMfsjQNstYqtv68uUmTIVn5C9CmvfWksMHCqpBteo24H/WSrg=="
       },
       "Microsoft.Extensions.Configuration.Binder": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "H3EzAXLouOgHWykxMOhZso9g4\u002BVR1nn/Wut0xzNerVdNDtaypiIFw6lCV\u002BmChstHLv09LMvrtAV93VRRj2HPSw==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "8et8K03ZvHUS/1hPQaDwL5CJ3LDIyXq2q3MXMlYS6ANCtpeKq9XjFXRq0ICJFfBZ7rzKi4aDEGXaVKvxoi14Uw==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Configuration.CommandLine": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "y8mdtfZeyYbE7o7xSVsb/bIggDLDgT63Bobqq6PSQdOUHbbXimh89td1OdchwHyLbmE3\u002Bq84LbCSeBKkxzn5mw==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "mTZtZTh9hYNimGPqWZ5oUB310BRli5W\u002B2x4WUHEPpD4sVTgFcQhrHQkfxSn7pbxZNpu2JdGX6/cA2YNHzZtyUQ==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Configuration.EnvironmentVariables": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "kC6KLiUgExGzMOEX6iTLiPBuN4I7s/yk31Du2R7izMMIBa\u002BW7\u002BMcpet5JQf5qtPpQqBRpxf8cljRv0KNerH4iw==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "SEZY\u002B66xN3xFnLWShIjNwEB8bw9A/WVT7P7FV1RHsBIXg2MdrFhHKEg3DKsCp1JYqWYcSM8DBWRp3oZRTtpNvg==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Configuration.Json": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "H2sXdCb1BcdtX1Zj5IlgQ89m9UJQOBOBny/1tT2EULNkUSCqzO/ZUMpApvMmF\u002Bj5GLDkc4KNH0s15ryGrfg0TA==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "LPlsZXozkS63srnlj0bdAfbwspQtGNyknXNAy7s3CWe/o6WHExMxbN0FfNoGPc8ixEKyczjn3mUaNbAG/LUu\u002BA==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1",
-          "Microsoft.Extensions.Configuration.FileExtensions": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.FileExtensions": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Configuration.UserSecrets": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "HOKyZ1ndHCQZTuFhxf\u002BdWKkzA\u002BOs0sbLl25N70tKSXldJI3VOUx2gSAdwrXwwbdcH/nVr6pugvZhWgNmRyhrLQ==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "VmWfzfy5/rm2TEDrsOpgxKpOeYZx2cdyXISMqr\u002BubWOCG1Zkofudx17\u002BK7eB/hpPXtI54hd2Kotcy21Ah1bqlg==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration.Json": "11.0.1",
-          "Microsoft.Extensions.FileProviders.Physical": "11.0.1"
+          "Microsoft.Extensions.Configuration.Json": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.FileProviders.Physical": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo\u002BX1D0iH21/19Wv5BcUxhCILwjNS3qMAn\u002BIDLiAceN9wXCvBx1VWUaT6Z4YQ=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "bkjjOPQz5wCoRiAH7vuLy2y8lapZTVgOQ\u002Bnji\u002B5WReRbTNjAKAmflXPxLz/ywxTiyDcRCLAa1Y\u002BVg6VnPD2gMQ=="
       },
       "Microsoft.Extensions.Diagnostics": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Il0fR2QKoHk06YPID/TXaAeEl4G47tENOjYaDQjeqHnIn2msZlB\u002BG6rmskrCUCVgVy2ip75M7KhWfd36hUgDFg==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "W86zLltzpTmb1ijx/8MUmg1MBndMR0zBqbeGbC68T2L\u002BgFMrr7Rh1IY1Dq4owxaUi6CTYKwFSy6pwf42tnIb7A==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1",
-          "Microsoft.Extensions.Options.ConfigurationExtensions": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Hosting": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "AwYoi4WHTDQ\u002BoY6hQllukVmLXYnlPa3pJ3PEm7D8qOqL86xzYQUcraoZNzfD9JkVQCO0/cmtXusZa06saIlijg==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "JXtLcvR7jaFPiH\u002Bcw00ToEFgE/XZoh5eBF8woCQ/\u002B4MtadtEs2FcOBulRGm7A2dfHCW1uKiWjUpU14DC\u002BnmXuA==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1",
-          "Microsoft.Extensions.Configuration.Binder": "11.0.1",
-          "Microsoft.Extensions.Configuration.CommandLine": "11.0.1",
-          "Microsoft.Extensions.Configuration.EnvironmentVariables": "11.0.1",
-          "Microsoft.Extensions.Configuration.FileExtensions": "11.0.1",
-          "Microsoft.Extensions.Configuration.Json": "11.0.1",
-          "Microsoft.Extensions.Configuration.UserSecrets": "11.0.1",
-          "Microsoft.Extensions.DependencyInjection": "11.0.1",
-          "Microsoft.Extensions.Diagnostics": "11.0.1",
-          "Microsoft.Extensions.FileProviders.Physical": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1",
-          "Microsoft.Extensions.Logging.Configuration": "11.0.1",
-          "Microsoft.Extensions.Logging.Console": "11.0.1",
-          "Microsoft.Extensions.Logging.Debug": "11.0.1",
-          "Microsoft.Extensions.Logging.EventLog": "11.0.1",
-          "Microsoft.Extensions.Logging.EventSource": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.Binder": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.CommandLine": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.EnvironmentVariables": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.FileExtensions": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.Json": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.UserSecrets": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.DependencyInjection": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Diagnostics": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.FileProviders.Physical": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.Console": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.Debug": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.EventLog": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.EventSource": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Http": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "SMPPdEXL6vrJIsnK7ZJ2y86MFAWidiUKvEFv12s9YrcYoHtPg\u002Bnx9Ud12WUSfsOMPGY778D9hxjsGoX0KKbrig==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "XP8HWyzsGt3yfKDjEOJwyIMpTFv9XQz7uQrj9MvDOnDxp03IwqFsgs0RIXrCRCrHWYdtf7Rgz4jBjBPRAwhMJA==",
         "dependencies": {
-          "Microsoft.Extensions.Diagnostics": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1"
+          "Microsoft.Extensions.Diagnostics": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Logging": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "nhyQtnOfPUumnAzPRRHLUFh9IbKMdjpFnJNVxwTA3k8Z8jgMMb7eUGPNyQgwDwMop\u002BUQUPyuo1D7au4hZYqrPQ==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "41QuQjBuLeGObxWFyAzoM8WDzB9esztydgsYiNVkyL0IK7uj4CHNrmZqVhTRxqRJRJj//4BHG25b4UFWqguf4g==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection": "11.0.1"
+          "Microsoft.Extensions.DependencyInjection": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Logging.Configuration": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "j4vIvA1ijmZQuKqh\u002BiANYfc2aXIU\u002B4p9XObsDnY3Ooy0TejW5abfPGG\u002Ba5zP6jgYFi4gKsrc1vCOZgyC\u002BYEaAg==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "ng3xIXIH9Dk6z4xObiDLGxBptqo8L6vz35Va7Iun58/q1xlTJofKxV8jvBE6WmN/thgWlpUXk4njWf1FfTynOg==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration": "11.0.1",
-          "Microsoft.Extensions.Configuration.Binder": "11.0.1",
-          "Microsoft.Extensions.Logging": "11.0.1",
-          "Microsoft.Extensions.Options.ConfigurationExtensions": "11.0.1"
+          "Microsoft.Extensions.Configuration": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Configuration.Binder": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Logging.Console": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "1yGKDsiTifaBWpFWvqMu/4D69Q5B\u002BSIyTtVHNJLag2mxH0oHGGTq2iPfFGzEYJ5BD/x2IYVTIYhhPa2Nlo/gjw==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hbtj23h5rTwhIUdSR\u002BfVHwBa7uiagz1o7vLrwQFNj6n3W1NLq1t0uQg\u002BgeM84LkOhme9KXb/Dft5CpQtBdVZeQ==",
         "dependencies": {
-          "Microsoft.Extensions.Logging": "11.0.1",
-          "Microsoft.Extensions.Logging.Configuration": "11.0.1"
+          "Microsoft.Extensions.Logging": "12.0.0-alpha.1.26631.101",
+          "Microsoft.Extensions.Logging.Configuration": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.ObjectPool": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "6ruj\u002BaEpMjIABqhZ4gBZswbEDIVy7pFzFiVekEt0X1nhujD1AL8BGjm9I2XIO\u002BBDn5ZX8/OzSAZu8Dh7s5JuCg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "H7Bny8PV2iyvUZxRhiJCD/sQgaM6vWRJpEckhjsbwyg3L3PUAdSm6Lw9aTrdySl42TzWqIFaBP3u\u002BkBTIoVTvQ=="
       },
       "Microsoft.Extensions.Options.ConfigurationExtensions": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "lUDBVPCPaLANlCJ9HUk/NuifUgzLMF/OpJTnrrY3Dzp4xBZXRKjBDYgEIzdLeFzLtSLdnH/9GK886WdkuZ1HqA==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "SL2HDCXb8urypSyZhTZOuxNN9k8GjQwJ7/UdfgKoUD\u002BtIhVZLDyCoLOAPCScFkozis\u002BNZpOyfZJxZdH\u002B5XHBsg==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration.Binder": "11.0.1"
+          "Microsoft.Extensions.Configuration.Binder": "12.0.0-alpha.1.26631.101"
         }
       },
       "Microsoft.Extensions.Telemetry.Abstractions": {
@@ -695,21 +695,21 @@
       },
       "System.Diagnostics.EventLog": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Wv979ZuULHO6tPZKue5W5BHfDUQ5CraE5R5YlcFyzruqTssOT4ePSmo1Y6aTCHZu3WF6LukqeXQ\u002BOOKwsgvxXg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "lATLjO4RBFyyg8cuiI2Z\u002BJB1am4Jj9B0oTnSqG5zNwN3KmWq9Fk6fzk\u002BHs6s8ik5osm14t22KAcTqmL8BN23\u002BA=="
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hlosWTrM4KnaWFaURf7D6tvx/p7TvAdBmB0i0gW5v5KrEcnupILvMalTW7\u002BLe\u002By1wtGatkkzkNhd5RLg9X3syw=="
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

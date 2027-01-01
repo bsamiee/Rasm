@@ -44,11 +44,11 @@ Files of the .NET workspace and the change each owns:
 |  [34]   | `products/developer/rhino/Darbast/Sdk/`                    | Rhino MSBuild SDK: plug-in layout, icons, Yak manifest, `.rui` runner      |
 |  [35]   | `products/developer/roslyn/taraz/*/Tables/`                | Embedded Taraz banned-symbol, argument, null-result, and member-role rows  |
 |  [36]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
-|  [38]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
-|  [39]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
-|  [40]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
-|  [41]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
-|  [42]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
+|  [37]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
+|  [38]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
+|  [39]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
+|  [40]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
+|  [41]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -73,7 +73,7 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                              |
 | :-----: | :------------------------------- | :-------------------------------------------------------------------------------------- |
-|  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`   |
+|  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of the newest major and the ASP.NET Core runtime of Rhino's major             |
 |  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                           |
 |  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-{dump,counters,stack,trace}`, `ilspycmd` |
 |  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                        |
@@ -85,7 +85,7 @@ Sources of each tool and variable:
 |  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
-- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, LLVM, Node, pnpm, resvg, svg_to_ico and uv
+- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDK, runtimes of Rhino's major, ClangSharp, CMake, LLVM, Node, pnpm, resvg, svg_to_ico and uv
 - Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
 - Shell `default` requires every environment above, and shell `release` requires `dotnet`
@@ -93,7 +93,7 @@ Shells and workloads:
 - Shell `rhino` adds `dotnet-diagnostics` and `cpp` to `dotnet`
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - Restores install the workloads their projects state as `NxWorkload`, once per checkout, SDK and pin, and Forge maintenance removes older packs
-- Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
+- AppKit and Metal hosts take the platform and `Microsoft.macOS` package versions from the workload and the deployment target from `xcode.xcconfig`
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`)
@@ -101,17 +101,18 @@ Nix and NuGet ownership:
 - Forge's `modules/packages/pins.json` row `dotnet-sdk` pins the daily SDK build, and `flake.lock` pins the Forge revision
 - SDK moves are a Forge input update in `flake.lock`, and `global.json` names no SDK, as the shell's `DOTNET_ROOT` decides on every machine
 - `RuntimeTargetFramework` takes its major and minor from the lower bound of `DotNetRuntimeLine`, the runtime Rhino loads
-- `ToolTargetFramework` pins server libraries, `MsbuildAnalyzer`, their suites, and debugger fixtures to the newest released runtime
+- `ToolTargetFramework` pins server libraries, `MsbuildAnalyzer`, their suites, and debugger fixtures to the runtime of the daily SDK
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Test and benchmark tasks run without `DOTNET_CLI_HOME`, so the SDK reads user-local workloads from `.dotnet` in their temporary `HOME`
 - `@rasm/nx-dotnet` links installed packs and manifests into that folder and copies the install state selecting manifest versions
-- `MacOSHost.props` states `wasm-tools-net11` from Microsoft's daily feed for the preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import
-- Metal apps run on CoreCLR
+- `MacOSHost.props` installs `macos` from nuget.org, the daily SDK feed and the feed for its `net11.0` pack
+- macOS test and benchmark hosts run on CoreCLR and keep complete assemblies for discovery by reflection
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
 - `ClangSharp.Rewrites.sed` corrects what the generator writes: C bodies it translates wrong, constants of unnamed enums as `int`, functions of a set without `LibraryPath`, annotations of the header
 - Attributes meant for Swift expand to nothing for the generator, which refuses each it does not know. Add another beside `swift_name` in `ClangSharp.targets`
 - Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
 - Generators read `<Set>.inputs`, and a change to it regenerates the set
+- Editors generate native bindings and records under `$(IntermediateOutputPath)design-time/` so a build can replace its own outputs independently
 
 ## [03]-[MANIFESTS]
 
@@ -170,30 +171,30 @@ Keep each project focused on its own settings.
 
 Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 
-| [INDEX] | [ITEM_OR_PROPERTY]                                    | [EFFECT]                                                                    |
-| :-----: | :---------------------------------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | `RhinoHost`                                           | `RhinoCommon` and Rhino build files, compile-only Rhino SDK assets          |
-|  [02]   | `PlugInId`                                            | GUID of a Rhino plug-in, which selects the plug-in layout and Yak manifest  |
-|  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`                 |
-|  [04]   | `SupportedPlatforms`                                  | Systems a project runs on, with a `SupportedOSPlatform` attribute each      |
-|  [05]   | `InterfaceLibrary`                                    | C library a package ships for every system in `SupportedPlatforms`          |
-|  [06]   | `NativeLibrary` (`NxImplicitDependency`)              | Library a build copies and packs, with `RuntimeIdentifiers` of its own      |
-|  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier                               |
+| [INDEX] | [ITEM_OR_PROPERTY]                                    | [EFFECT]                                                                     |
+| :-----: | :---------------------------------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `RhinoHost`                                           | `RhinoCommon` and Rhino build files, compile-only Rhino SDK assets           |
+|  [02]   | `PlugInId`                                            | GUID of a Rhino plug-in, which selects the plug-in layout and Yak manifest   |
+|  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`                  |
+|  [04]   | `SupportedPlatforms`                                  | Systems a project runs on, with a `SupportedOSPlatform` attribute each       |
+|  [05]   | `InterfaceLibrary`                                    | C library a package ships for every system in `SupportedPlatforms`           |
+|  [06]   | `NativeLibrary` (`NxImplicitDependency`)              | Library a build copies and packs, with `RuntimeIdentifiers` of its own       |
+|  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier                                |
 |  [08]   | `BindingHeader`, `Binding{Remap,Access,Export}`       | Binding sets by `MethodClassName`, names in them, and functions beside plans |
-|  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
-|  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, on every system, in the configuration it names  |
-|  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
-|  [12]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
-|  [13]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                    |
-|  [14]   | `NxTestPackage`                                       | Project whose `pack` target feeds `test` or `test-host`                     |
-|  [15]   | `NxCheckTarget` (`Platforms`)                         | MSBuild target `check` runs (`AnalyzeMetal`), on the systems it names       |
-|  [16]   | `TestHost`, `BenchHost`                               | `TestHost` selects `test-host`. `BenchHost` sets the benchmark host         |
-|  [17]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration             |
-|  [18]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
-|  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
-|  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
-|  [21]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both |
-|  [22]   | `RecordEnumeration`, `RecordName` (`Declaration`)     | .NET enum every binding takes for a C one, and name of a listed record      |
+|  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                  |
+|  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, on every system, in the configuration it names   |
+|  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder  |
+|  [12]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)             |
+|  [13]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                     |
+|  [14]   | `NxTestPackage`                                       | Project whose `pack` target feeds `test` or `test-host`                      |
+|  [15]   | `NxCheckTarget` (`Platforms`)                         | MSBuild target `check` runs (`AnalyzeMetal`), on the systems it names        |
+|  [16]   | `TestHost`, `BenchHost`                               | `TestHost` selects `test-host`. `BenchHost` sets the benchmark host          |
+|  [17]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration              |
+|  [18]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them     |
+|  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)   |
+|  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names           |
+|  [21]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both  |
+|  [22]   | `RecordEnumeration`, `RecordName` (`Declaration`)     | .NET enum every binding takes for a C one, and name of a listed record       |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -202,7 +203,7 @@ Catalog rules (`Directory.Packages.props`):
 - `nx upgrade` moves each row on its own and realigns comments
 - `GlobalPackageReference` supplies shared analyzers. Projects outside central management receive the same analyzers as private package references
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
-- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the targeting pack of macOS apps
+- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime build on rows that build includes, as does the targeting pack of macOS apps
 - `Rhino SDK` rows hold compile references, `Rhino Host` rows hold Rhino.Inside, and `Platform References` rows hold reference packs
 - `assets/sdks/rhino/managed/` holds RhinoCommon, Eto and both Grasshopper APIs. The Mac switch writes XML and local DLLs. Git tracks the documentation and licenses
 - Forge fills the NuGet packages with the Windows daily assemblies for each target framework. The separate Mac reference uses the pinned app and takes the missing Eto XML from the Windows SDK
@@ -210,6 +211,7 @@ Catalog rules (`Directory.Packages.props`):
 - Below `ToolTargetFramework`, `Runtime Line` uses `DotNetRuntimeLineMinimum` and bounds OpenTelemetry
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org
+- Source `dotnet12` is Microsoft's daily feed. It and nuget.org both map `Microsoft.*` and `System.*`, as Rhino's runtime line restores releases
 - Source `local` maps RhinoCommon, Grasshopper, Grasshopper2, and LanguageExt.Core to `NUGET_LOCAL_SOURCE`
 - Flake output `nuget-local` joins both feeds
 - Shells link that tree at `.cache/nuget-local`, and `RestoreFallbackFolders` reads its expanded packages in place, inside a shell or out

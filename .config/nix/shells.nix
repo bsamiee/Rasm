@@ -102,6 +102,22 @@
 
         # --- [NATIVE]
 
+        native-generators.links.".cache/listing-tools" = "${pkgs.buildEnv {
+          name = "listing-tools";
+          pathsToLink = [ "/bin" ];
+          paths = map lib.getBin [
+            sysroot
+            pkgs.bash
+            pkgs.jq
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.gnused
+            pkgs.gawk
+            pkgs.local.clangsharp
+            pkgs.local.cmake
+          ];
+        }}";
+
         native-build = {
           requires = [ "base" ];
           cpp.vcpkg = false;
@@ -178,6 +194,7 @@
           requires = [
             "base"
             "fonts"
+            "native-generators"
           ];
           dotnet = { };
           packages = [
@@ -217,16 +234,11 @@
         # --- [APPLE]
 
         swift = {
-          requires = [ "base" ];
+          requires = [
+            "base"
+            "native-generators"
+          ];
           swift = { };
-          links = lib.optionalAttrs isDarwin {
-            ".cache/listing-tools" = "${pkgs.linkFarm "listing-tools" {
-              "bin/bash" = lib.getExe pkgs.bash;
-              "bin/jq" = lib.getExe pkgs.jq;
-              "bin/clang" = "${sysroot}/bin/clang";
-              "bin/clang.cfg" = "${sysroot}/bin/clang.cfg";
-            }}";
-          };
           variables = {
             SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
           }
@@ -622,7 +634,10 @@
             svg_to_ico
             uv
             ;
-        };
+        }
+        // lib.genAttrs [ "dotnet-aspnetcore" "dotnet-desktop" ] (
+          _: pkgs.local.dotnet-sdk.hostRuntime.version
+        );
         channels = [
           "cmake"
           "llvm"

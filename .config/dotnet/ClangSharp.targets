@@ -2,10 +2,16 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Bindings">
+    <PropertyGroup Label="Native Source Generation" Condition="'$(IntermediateOutputPath)' != ''">
+        <NativeGenerationDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))</NativeGenerationDirectory>
+        <NativeGenerationDirectory Condition="'$(DesignTimeBuild)' == 'true'">$(NativeGenerationDirectory)design-time/</NativeGenerationDirectory>
+        <_BindingOutputDir>$(NativeGenerationDirectory)bindings/</_BindingOutputDir>
         <InterfaceDigestScript>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))</InterfaceDigestScript>
-        <_BindingOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
-        <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Editor Tools" Condition="'$(DesignTimeBuild)' == 'true' and $([MSBuild]::IsOSUnixLike())">
+        <_GeneratorPath>$(RepositoryRoot).cache/listing-tools/bin:$(PATH)</_GeneratorPath>
+        <NativeGeneratorEnvironment>PATH=$(_GeneratorPath)</NativeGeneratorEnvironment>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -67,8 +73,8 @@
 
     <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <_BindingSource Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs'->Distinct());@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs'->Distinct())" />
-        <_InterfaceDigestSource Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs'->Distinct())" />
-        <_ExpectedBinding Include="@(_BindingSource);@(_InterfaceDigestSource)" />
+        <_ExpectedBinding Include="@(_BindingSource);@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs'->Distinct())" />
+        <Compile Include="@(_ExpectedBinding)" />
         <_LayoutHeader Include="@(BindingHeader->WithMetadataValue('Layout', 'true'))" />
         <_LayoutList Include="@(_LayoutHeader->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct())" />
         <_LayoutFile Include="$(IntermediateOutputPath)layout.digest" Condition="'@(_LayoutHeader)' != ''" />
@@ -136,7 +142,8 @@
 
         <PropertyGroup>
             <_BindingLibraries>@(_BindingLibrary)</_BindingLibraries>
-            <_BindingToolFolders>$(PATH.Split($([System.IO.Path]::PathSeparator)))</_BindingToolFolders>
+            <_GeneratorPath Condition="'$(_GeneratorPath)' == ''">$(PATH)</_GeneratorPath>
+            <_BindingToolFolders>$(_GeneratorPath.Split($([System.IO.Path]::PathSeparator)))</_BindingToolFolders>
         </PropertyGroup>
 
         <ItemGroup>
@@ -146,8 +153,8 @@
             <_BindingArgument Include="--generate=funcs-with-body=%(_BindingSet.Bodies)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingBody)" MethodClassName="%(_BindingSet.Identity)" Condition="'%(_BindingSet.Bodies)' == 'true'" />
             <_BindingArgument Include="@(BindingAccess->'--with-access-specifier=%(Identity)=%(Access)')" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=%(_BindingSet.Identity)/source" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=%(_BindingSet.Identity)/headers" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=source" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=headers" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate=helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
             <_BindingArgument Include="--generate=disable-runtime-marshalling" MethodClassName="$(_BindingLibraries.Split(';')[0])" Condition="'@(_BindingLibrary)' != ''" />
             <_BindingArgument Include="--library-path=$([MSBuild]::ValueOrDefault('%(_BindingSet.LibraryPath)', $([MSBuild]::ValueOrDefault('%(_BindingSet.ImportLibrary)', '$(InterfaceLibrary)'))))" MethodClassName="%(_BindingSet.Identity)" Condition="'@(_BindingLibrary)' != ''" />
@@ -180,7 +187,7 @@
     <!-- [GENERATED_SOURCES] -->
 
     <Target Name="ResolveBindingResources" DependsOnTargets="PrepareBindingSets" Inputs="@(_BindingInputs);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)clang.resources">
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
         </Exec>
         <WriteLinesToFile File="$(_BindingOutputDir)clang.resources" Lines="$(_BindingResources)" Overwrite="true" />
@@ -196,14 +203,14 @@
             <_BindingImports>-e &quot;/^ *\[DllImport\(\&quot;\&quot;,/,/;$/d&quot;</_BindingImports>
             <_BindingImports Condition="'@(BindingHeader->WithMetadataValue('Plans', 'include'))' != ''" />
             <_BindingFile>$(_BindingOutputDir)$(_BindingClass)</_BindingFile>
-            <_BindingScratchDir>$(_BindingFile)/</_BindingScratchDir>
+            <_BindingScratchDir>$(_BindingFile).$([System.IO.Path]::GetRandomFileName())/</_BindingScratchDir>
         </PropertyGroup>
         <WriteLinesToFile File="$(_BindingScratchDir)headers" Lines="@(BindingHeader->'%(FullPath)')" Overwrite="true" /> <!-- Clang appends each header it includes -->
         <ReadLinesFromFile File="$(_BindingOutputDir)clang.resources">
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
-        <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec Command="sed -E $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source &amp;&amp; rm rows" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="ClangSharpPInvokeGenerator @&quot;$(_BindingFile).inputs&quot; --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingScratchDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="sed -E $(_BindingImports) -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>
@@ -257,7 +264,7 @@
             Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(InterfaceDigestScript)"
             Outputs="$(_BindingOutputDir)%(MethodClassName).digest">
         <Error Condition="'@(_InterfaceJob->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_InterfaceJob) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
-        <Exec Command="%(_InterfaceJob.Command)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="%(_InterfaceJob.Command)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
         <PropertyGroup>
             <_InterfaceDigest>$([System.IO.File]::ReadAllText('$(_BindingOutputDir)%(_InterfaceJob.Identity).interface').Substring(0, 16))</_InterfaceDigest>
             <_DigestScope>@(_InterfaceJob->'%(LibraryScope)')</_DigestScope>
@@ -334,22 +341,17 @@
 
     <!-- [COMPILATION] -->
 
-    <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListBindingSets;$(_BindingGenerators)" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
+    <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="GenerateBindings;WriteInterfaceDigest" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <PropertyGroup>
             <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         </PropertyGroup>
         <ItemGroup>
-            <_CompiledBinding Include="@(_ExpectedBinding->Exists())" />
-            <_MissingBinding Include="@(_ExpectedBinding)" Condition="'$(DesignTimeBuild)' != 'true'" />
-            <_MissingBinding Remove="@(_CompiledBinding)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_MissingBinding)' != '' and '@(_CompiledBinding)' != ''" />
-            <Compile Include="@(_CompiledBinding)" />
             <FileWrites Include="@(_ExpectedBinding);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest');@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).interface');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
             <_StaleBinding Include="$(_BindingOutputDir)*.g.cs;$(_BindingOutputDir)*.inputs;$(_BindingOutputDir)*.headers;$(_BindingOutputDir)*.digest;$(_BindingOutputDir)*.interface" Condition="'$(DesignTimeBuild)' != 'true'" />
             <_StaleBinding Remove="@(FileWrites)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_StaleBinding)' != ''" />
         </ItemGroup>
-        <Error Condition="'@(_MissingBinding)' != ''" Text="$(MSBuildProjectName) lacks generated binding files: @(_MissingBinding, ', ')" />
         <Delete Files="@(_StaleBinding)" Condition="'@(_StaleBinding)' != ''" />
-        <GetFileHash Files="@(_CompiledBinding)" Condition="'$(DesignTimeBuild)' != 'true' and '@(_CompiledBinding)' != ''">
+        <GetFileHash Files="@(_ExpectedBinding)" Condition="'$(DesignTimeBuild)' != 'true'">
             <Output TaskParameter="Items" ItemName="_HashedBinding" />
         </GetFileHash>
         <ItemGroup>

@@ -11,6 +11,7 @@
         <TargetFramework>$(ToolTargetFramework)-macos</TargetFramework>
         <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
         <RunWithOpen>false</RunWithOpen>
+        <TrimMode>copy</TrimMode>
         <EnableDiagnostics>true</EnableDiagnostics>
         <DynamicRegistrationSupported Condition="'$(TestHost)' == 'appkit'">false</DynamicRegistrationSupported>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
@@ -33,8 +34,8 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Workloads" Condition="'$(MacOSHostTargets)' != ''">
-        <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json" />
-        <NxWorkload Include="wasm-tools-net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 1))" Sources="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet$(NETCoreSdkVersion.Split(`.`)[0])/nuget/v3/index.json" />
+        <_WorkloadFeed Include="dotnet$([MSBuild]::GetTargetFrameworkVersion('$(ToolTargetFramework)', 1));darc-pub-dotnet-macios-2147c129" />
+        <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json;@(_WorkloadFeed->'https://pkgs.dev.azure.com/dnceng/public/_packaging/%(Identity)/nuget/v3/index.json')" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">

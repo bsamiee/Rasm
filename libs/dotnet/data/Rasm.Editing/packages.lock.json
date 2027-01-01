@@ -95,9 +95,9 @@
       },
       "System.Numerics.Tensors": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "FcXHrtHE02J1HIXFOKDhLfPLhAa7yf9KpgvbbTnJljrwAzyydGya8vxXkLuydDnPNvwR\u002BHQAWMEaQhTeWgDGYw=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",

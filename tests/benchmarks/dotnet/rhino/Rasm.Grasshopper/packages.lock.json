@@ -316,7 +316,7 @@
           "Microsoft.Diagnostics.NETCore.Client": "[0.2.756701, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
           "Perfolizer": "[0.7.5, )",
-          "System.IO.Hashing": "[11.0.1, )"
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )"
         }
       },
       "rasm.diagnostics": {
@@ -356,7 +356,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -377,7 +377,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
@@ -409,7 +409,7 @@
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -442,8 +442,8 @@
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.SceneGraph": "[6.0.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
@@ -470,8 +470,8 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SharpGLTF.Core": "[1.0.7, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -495,8 +495,8 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Riok.Mapperly": "[5.0.0-next.15, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -551,7 +551,7 @@
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UUIDNext": "[4.2.4, )",
@@ -590,7 +590,7 @@
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.Skia": "[6.0.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "System.Reactive": "[8.0.0-preview.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
@@ -629,8 +629,8 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Formats.Cbor": "[11.0.1, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.Formats.Cbor": "[12.0.0-alpha.1.26631.101, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
@@ -894,9 +894,9 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Osa6UQkXbcAwUCKOUHQrIA\u002BBhHp3y49IccCEE2ZYLwYbvdpPkIbrafd71Ry1psNLBz4pc729bbX1Gkrz/XVjFw=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hvtIFJgLhdZJv19Js9PjSEhDGGC1HbKKxMsPSfKmM2vxx3LTSanzoHD1oQtjTLk3J6Y4I\u002B0/FLBdVQ7EAEG1AQ=="
       },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "CentralTransitive",
@@ -1531,21 +1531,21 @@
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hlosWTrM4KnaWFaURf7D6tvx/p7TvAdBmB0i0gW5v5KrEcnupILvMalTW7\u002BLe\u002By1wtGatkkzkNhd5RLg9X3syw=="
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "FcXHrtHE02J1HIXFOKDhLfPLhAa7yf9KpgvbbTnJljrwAzyydGya8vxXkLuydDnPNvwR\u002BHQAWMEaQhTeWgDGYw=="
       },
       "System.Reactive": {
         "type": "CentralTransitive",
@@ -1555,9 +1555,9 @@
       },
       "System.Security.Cryptography.ProtectedData": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "\u002BgV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP\u002BPP/\u002BxVdBi8uERH31u4nJk0lhKOh75yyA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "icLo0fZSGinnE3nhTPR63PPpk/KAP9P10p5u6LlxUKhubvTClhwUtxj8Jf9haMKMSYzKwvz8WyayutymLTsZcw=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",
@@ -2186,7 +2186,7 @@
           "Microsoft.Diagnostics.NETCore.Client": "[0.2.756701, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
           "Perfolizer": "[0.7.5, )",
-          "System.IO.Hashing": "[11.0.1, )"
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )"
         }
       },
       "rasm.diagnostics": {
@@ -2226,7 +2226,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -2247,7 +2247,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
@@ -2279,7 +2279,7 @@
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -2312,8 +2312,8 @@
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.SceneGraph": "[6.0.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
@@ -2340,8 +2340,8 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SharpGLTF.Core": "[1.0.7, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -2365,8 +2365,8 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Riok.Mapperly": "[5.0.0-next.15, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -2421,7 +2421,7 @@
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.6.0, )",
           "System.Drawing.Common": "[10.0.16, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UUIDNext": "[4.2.4, )",
@@ -2460,7 +2460,7 @@
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.Skia": "[6.0.0, )",
-          "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Numerics.Tensors": "[12.0.0-alpha.1.26631.101, )",
           "System.Reactive": "[8.0.0-preview.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
@@ -2499,8 +2499,8 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.Formats.Cbor": "[11.0.1, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.Formats.Cbor": "[12.0.0-alpha.1.26631.101, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
@@ -2764,9 +2764,9 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Osa6UQkXbcAwUCKOUHQrIA\u002BBhHp3y49IccCEE2ZYLwYbvdpPkIbrafd71Ry1psNLBz4pc729bbX1Gkrz/XVjFw=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hvtIFJgLhdZJv19Js9PjSEhDGGC1HbKKxMsPSfKmM2vxx3LTSanzoHD1oQtjTLk3J6Y4I\u002B0/FLBdVQ7EAEG1AQ=="
       },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "CentralTransitive",
@@ -3407,21 +3407,21 @@
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hlosWTrM4KnaWFaURf7D6tvx/p7TvAdBmB0i0gW5v5KrEcnupILvMalTW7\u002BLe\u002By1wtGatkkzkNhd5RLg9X3syw=="
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "FcXHrtHE02J1HIXFOKDhLfPLhAa7yf9KpgvbbTnJljrwAzyydGya8vxXkLuydDnPNvwR\u002BHQAWMEaQhTeWgDGYw=="
       },
       "System.Reactive": {
         "type": "CentralTransitive",
@@ -3431,9 +3431,9 @@
       },
       "System.Security.Cryptography.ProtectedData": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "\u002BgV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP\u002BPP/\u002BxVdBi8uERH31u4nJk0lhKOh75yyA=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "icLo0fZSGinnE3nhTPR63PPpk/KAP9P10p5u6LlxUKhubvTClhwUtxj8Jf9haMKMSYzKwvz8WyayutymLTsZcw=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

@@ -62,8 +62,7 @@ internal static partial class Catalog {
                    ? Some(new Manifest(entry.Name, written, parsed, band))
                    : None)
            from released in Released(root, (pins.Bind(static pin => pin.Ids) + manifests.Map(static manifest => manifest.Package)).Distinct())
-           let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
-           from settled in IO.lift(() => Settled(ranked, released))
+           from settled in IO.lift(() => Settled(root, pins, released))
            from moved in IO.lift(() => Written(pins.Choose(pin => settled.Find(pin.Element).Filter(version => version != pin.Range.MinVersion).Map(version => (pin, pin.Spelled(version)))), dry))
            let changes = manifests.Choose(manifest => Newest(manifest, released).Map(version => (Manifest: manifest, Spelled: manifest.Spelled(version))))
            from rolled in IO.lift(() => {
@@ -179,23 +178,24 @@ internal static partial class Catalog {
 
     // --- [VERSIONS]
 
-    private static Seq<NuGetVersion> Ranked(Pin pin, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        bool Usable(NuGetVersion current, NuGetVersion version)
-            => (from package in pin.Packages
-                let prior = Release(released, package.Id, current).Bind(static found => Optional(found.Published))
-                select Release(released, package.Id, version).Exists(found =>
-                    Admitted(found, prior) && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
-            .ForAll(identity);
-        return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
-            .Filter(version => (version > current || !pin.Ids.ForAll(id => Release(released, id, current).IsSome)) && version != current && pin.Admits(version) && Usable(current, version))
-            .Add(current));
+    private static Seq<NuGetVersion> Ranked(Pin pin, NuGetVersion current, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+        bool available = pin.Ids.ForAll(id => Release(released, id, current).IsSome);
+        return toSeq(pin.Ids.Head.Bind(released.Find).ToSeq().Bind(static versions => versions.Keys.ToSeq()).OrderDescending())
+            .Filter(version => (available ? version > current : version != current) && pin.Admits(version))
+            .Filter(version => pin.Packages.ForAll(package => Release(released, package.Id, version).Exists(found =>
+                Admitted(found, Release(released, package.Id, current).Bind(static prior => Optional(prior.Published)))
+                && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0)))))
+            .Add(current);
     }
 
-    private static HashMap<ProjectElement, NuGetVersion> Settled(Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
-        Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> movable = ranked.Filter(static row => !row.Candidates.IsEmpty);
-        ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> candidates = movable.AsEnumerable().ToImmutableDictionary(static row => row.Pin.Element, static row => row.Candidates);
+    private static HashMap<ProjectElement, NuGetVersion> Settled(string root, Seq<Pin> pins, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
+        Seq<(Pin Pin, Seq<NuGetVersion> Candidates)> ranked =
+            (from pin in pins
+             from current in Optional(pin.Range.MinVersion).ToSeq()
+             select (pin, Workspace.Under(pin.Element.ContainingProject.FullPath, root) ? Ranked(pin, current, released) : Seq(current))).Strict();
+        ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> candidates = ranked.AsEnumerable().ToImmutableDictionary(static row => row.Pin.Element, static row => row.Candidates);
         ImmutableDictionary<ProjectElement, Seq<NuGetVersion>> solved = LanguageExt.List.unfold(
-            Seq((Remaining: movable.Map(static row => row.Pin), Choices: candidates)),
+            Seq((Remaining: ranked.Map(static row => row.Pin), Choices: candidates)),
             pending => pending.Head.Map(plan => (plan, plan.Remaining.Head.ToSeq().Bind(pin =>
                 from version in plan.Choices[pin.Element]
                 let held = plan.Choices.SetItem(pin.Element, Seq(version))

@@ -510,7 +510,7 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
     private static Seq<string> Ancestors(string root, string folder)
         => Path.GetRelativePath(root, folder) is "." ? Seq(folder) : Seq(folder) + Optional(Path.GetDirectoryName(folder)).ToSeq().Bind(parent => Ancestors(root, parent));
 
-    private static bool Under(string path, string folder)
+    internal static bool Under(string path, string folder)
         => Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private static string Escaped(string path) => GlobCharacter.Replace(path, static character => $@"\{character.Value}");

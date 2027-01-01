@@ -267,10 +267,14 @@ static inline packed_float3 shading_light_daylight_color(
 MEANING("Light of a clear day by the elevation of its sun, its haze and altitude. Below the horizon the sky falls to dusk, within 0.3 stops of an almanac down to 6 "
         "degrees") static inline shading_light_day
 shading_light_daylight_read(const shading_light_daylight* days, const float elevation, const float haze, const float altitude) {
-    const float height = shading_light_daylight_place(days->elevations, shading_light_daylight_heights, elevation);
-    const float depth = shading_light_daylight_place(days->depths, shading_light_daylight_depths, days->clear + haze - days->thinning * altitude);
+    const float* const elevations = &days->elevations[0];
+    const float* const depths = &days->depths[0];
+    const packed_float3* const suns = &days->sun[0];
+    const packed_float3* const skies = &days->sky[0];
+    const float height = shading_light_daylight_place(elevations, shading_light_daylight_heights, elevation);
+    const float depth = shading_light_daylight_place(depths, shading_light_daylight_depths, days->clear + haze - days->thinning * altitude);
     const float dusk = elevation < 0.0F ? 0.6F * __builtin_powf(-57.29578F * elevation, 1.2F) : 0.0F;
-    const shading_light_day day = {shading_light_daylight_color(days->sun, height, depth, 0.0F), shading_light_daylight_color(days->sky, height, depth, dusk)};
+    const shading_light_day day = {shading_light_daylight_color(suns, height, depth, 0.0F), shading_light_daylight_color(skies, height, depth, dusk)};
     return day;
 }
 
