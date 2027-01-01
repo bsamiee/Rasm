@@ -23,5 +23,7 @@
 
     .part-CommandPalette-field { padding-block: var(--space-2xs); }
 
+    .part-CommandPalette-progress { background: var(--color-separator); animation: none; }
+
     .part-CommandPalette-footer { color: var(--color-secondary); }
 }
