@@ -48,8 +48,7 @@ const base = {
     parts: {
         'CommandPalette-progress': { tone: 'accent' },
         'CommandPalette-breadcrumb': { size: 'xs', variant: 'soft' },
-        'CommandPalette-selectButton': { size: 's', variant: 'ghost' },
-        'CommandPalette-actionsButton': { size: 's', variant: 'ghost' },
+        ...Struct.Record(['CommandPalette-selectButton', 'CommandPalette-quickButton', 'CommandPalette-actionsButton'], { size: 's', variant: 'ghost' } as const),
         affix: { variant: 'inset' },
         avatar: { shape: ['person', 'entity'] },
         avatars: { topmost: ['first', 'last'] },

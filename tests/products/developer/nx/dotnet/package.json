@@ -30,7 +30,7 @@
                 ],
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/{.editorconfig,Directory.Build.props,Directory.Packages.props,global.json}",
+                    "{workspaceRoot}/{.editorconfig,Directory.Build.props,Directory.Packages.props,NuGet.config,global.json}",
                     "{workspaceRoot}/tests/{Directory.Build.props,Directory.Build.targets,testconfig.json}",
                     {
                         "dependentTasksOutputFiles": "products/developer/nx/dotnet/msbuild/dist/**"

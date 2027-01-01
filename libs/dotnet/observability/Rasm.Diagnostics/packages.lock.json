@@ -125,7 +125,7 @@
         "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
       }
     },
-    "net11.0": {
+    "net12.0": {
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
@@ -146,9 +146,9 @@
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "j\u002BPCC0f\u002Bzoadnp5WKUi3nEXgKRzT9YngpHyxxcYeWyf9HnJIbnOYRKXfLnrUwtDhwuBvIiBcNMTNxs7tdeWo/A=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "\u002BY6NVZpXjNtGXGQu6uA7j3MucqKvOrILDHQbSfqexvuAnsrtI1\u002BdaVf\u002BvP4Z0YGT/iMxA57uC5bk4BYC95Ta5g=="
       },
       "Microsoft.Extensions.Telemetry.Abstractions": {
         "type": "Direct",
@@ -204,9 +204,9 @@
       },
       "Microsoft.Extensions.ObjectPool": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "6ruj\u002BaEpMjIABqhZ4gBZswbEDIVy7pFzFiVekEt0X1nhujD1AL8BGjm9I2XIO\u002BBDn5ZX8/OzSAZu8Dh7s5JuCg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "H7Bny8PV2iyvUZxRhiJCD/sQgaM6vWRJpEckhjsbwyg3L3PUAdSm6Lw9aTrdySl42TzWqIFaBP3u\u002BkBTIoVTvQ=="
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",

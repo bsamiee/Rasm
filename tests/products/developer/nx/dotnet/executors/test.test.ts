@@ -13,42 +13,31 @@ const RELEASE_TEST = { project: 'Application.Tests', target: 'test', configurati
 const PROJECT = join('tests', 'application', `${RELEASE_TEST.project}.csproj`);
 
 const FIXTURE = {
-    'Directory.Build.props': `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>${readFileSync(join(workspaceRoot, 'Directory.Build.props'), 'utf-8')
-        .split(/(?=<PropertyGroup\b)|(?<=<\/PropertyGroup>)/v)
-        .filter((group) => group.includes('<DotNetRuntimeVersion>'))
-        .join('')}</Project>`,
     'Directory.Build.targets': '<Project />',
-    ...Record.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets', 'tests/testconfig.json'].map((file) => [file, readFileSync(join(workspaceRoot, file), 'utf-8')])),
-    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><BeforeMicrosoftNETSdkTargets /><TargetFramework /><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
-    'tests/application/Tests.cs': `using Xunit;
-public sealed class Tests {
-    [Fact] public void AlwaysRuns() {}
-#if NET11_0
-    [Fact] public void OnlyInEleven() {}
-#endif
-}`,
+    ...Record.fromEntries(['global.json', 'NuGet.config', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets', 'tests/testconfig.json'].map((file) => [file, readFileSync(join(workspaceRoot, file), 'utf-8')])),
+    [PROJECT]: `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><BeforeMicrosoftNETSdkTargets /><TargetFramework /><TargetFrameworks>$(SharedTargetFrameworks)</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /><Compile Remove="Tool.cs" Condition="'$(TargetFramework)' != '$(ToolTargetFramework)'" /></ItemGroup></Project>`,
+    'tests/application/Tests.cs': 'public sealed class Tests { [Xunit.Fact] public void AlwaysRuns() {} }',
+    'tests/application/Tool.cs': 'public sealed class Tool { [Xunit.Fact] public void OnlyInTool() {} }',
 };
 
-const it = test.extend('releaseBuild', { scope: 'file' }, async ({ fileWorkspace }) => {
-    await fileWorkspace.write(FIXTURE).run('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release']);
-    return { workspace: fileWorkspace, graph: await fileWorkspace.graph(plugin) };
+const it = test.extend('releaseBuild', { scope: 'file' }, async ({ fileWorkspace, frameworks }) => {
+    const { stdout } = await fileWorkspace.write({ ...FIXTURE, 'Directory.Build.props': frameworks }).run('dotnet', ['msbuild', PROJECT, '-restore', '-target:Build', '-p:Configuration=Release', '-getProperty:ToolTargetFramework']);
+    const graph = await fileWorkspace.graph(plugin);
+    return { framework: stdout.trim(), run: (...options: readonly string[]) => fileWorkspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: [...options, '--', '--filter-method', '*OnlyInTool'] }) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('enforces the minimum in each MTP module when forwarding module arguments', async ({ releaseBuild: { workspace, graph } }) => {
-    const words = ['--', '--filter-method', '*OnlyInEleven'];
-
-    await expect(workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).rejects.toThrow(/exited 9/v);
+it('enforces the minimum in each MTP module when forwarding module arguments', async ({ releaseBuild: { run } }) => {
+    await expect(run()).rejects.toThrow(/exited 9/v);
 });
 
-it.for([
-    { syntax: 'framework option', options: ['-f', 'net11.0'] },
-    { syntax: 'MSBuild property', options: ['-p:TargetFramework=net11.0'] },
-])('runs only the selected $syntax', async ({ options }, { releaseBuild: { workspace, graph } }) => {
-    const words = [...options, '--', '--filter-method', '*OnlyInEleven'];
+it('runs only the framework selected by -f', async ({ releaseBuild: { run, framework } }) => {
+    await expect(run('-f', framework)).resolves.toStrictEqual({ success: true });
+});
 
-    await expect(workspace.execute(testExecutor, { graph, ...RELEASE_TEST }, { seed: 1, __unparsed__: words })).resolves.toStrictEqual({ success: true });
+it('runs only the framework selected by the MSBuild property', async ({ releaseBuild: { run, framework } }) => {
+    await expect(run(`-p:TargetFramework=${framework}`)).resolves.toStrictEqual({ success: true });
 });
 
 describe('build prerequisites', () => {

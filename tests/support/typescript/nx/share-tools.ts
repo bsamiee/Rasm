@@ -68,7 +68,7 @@ const [runs, compilers] = Effect.all([
             const folder = yield* lease();
             const turns = platform === 'win32' ? join(String.raw`\\.\pipe`, basename(folder)) : join(folder, 'turns');
             yield* serveTurns(workers, turns);
-            return { folder, turns, variables: { NUGET_PACKAGES: join(folder, 'nuget'), UV_CACHE_DIR: join(folder, 'uv') } };
+            return { folder, turns, variables: { NUGET_PACKAGES: join(folder, 'nuget'), NUGET_SCRATCH: join(folder, 'scratch'), NUGET_HTTP_CACHE_PATH: join(folder, 'http'), UV_CACHE_DIR: join(folder, 'uv') } };
         }),
     }),
     RcMap.make({

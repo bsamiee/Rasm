@@ -12,7 +12,7 @@ Compiler, framework, and runtime move apart, and each decides a different thing:
 | :-----: | :---------------------- | :------------------------------------------------ | :------------------------------------------------ |
 |  [01]   | SDK on the path         | Compiler, analyzers, and build logic              | Daily build of the next major, `dotnet --version` |
 |  [02]   | `LangVersion`           | Grammar, inference, and binding                   | `preview` in every project                        |
-|  [03]   | `TargetFramework`       | Library members and compiler types a project sees | `net10.0` where Rhino loads it, else `net11.0`    |
+|  [03]   | `TargetFramework`       | Library members and compiler types a project sees | `net10.0` where Rhino loads it, else `net12.0`    |
 |  [04]   | Runtime the host starts | JIT, garbage collector, and library behavior      | Rhino's bundled runtime for a plug-in             |
 
 - Members of a newer framework need a project targeting it, or `NET11_0_OR_GREATER` in one that targets both

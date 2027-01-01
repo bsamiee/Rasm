@@ -11,6 +11,7 @@
         <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
         <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
         <RunWithOpen>false</RunWithOpen>
+        <TrimMode>copy</TrimMode>
         <EnableDiagnostics>true</EnableDiagnostics>
         <DynamicRegistrationSupported Condition="'$(TestHost)' == 'appkit'">false</DynamicRegistrationSupported>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
@@ -32,8 +33,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Workloads" Condition="'$(MacOSHostTargets)' != ''">
-        <NxWorkload Include="macos" Sources="nuget.org;macios" />
-        <NxWorkload Include="wasm-tools-net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 1))" Sources="dotnet$(NETCoreSdkVersion.Split(`.`)[0])" />
+        <NxWorkload Include="macos" Sources="nuget.org;dotnet$([MSBuild]::GetTargetFrameworkVersion('$(ToolTargetFramework)', 1));macios" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">

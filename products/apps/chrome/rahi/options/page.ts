@@ -1,10 +1,13 @@
 import { ExtensionPage } from '@rasm/web-extension/page';
 import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
+import { ReservedKeys } from '@rasm/web-interaction/keyboard/reserved';
+import { CommandPalette } from '@rasm/web-ui/commands/palette';
 import { DisplayShortcut } from '@rasm/web-ui/display/shortcut';
 import { InputChoice } from '@rasm/web-ui/input/choice';
+import { InputShortcut } from '@rasm/web-ui/input/shortcut';
 import { Localized } from '@rasm/web-ui/localized';
 import { Part } from '@rasm/web-ui/part';
-import { Effect, Layer, Option, Schema, Stream } from 'effect';
+import { Array, Effect, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Subscription, UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlHead, HtmlSubscription } from 'effect/ui/html';
 import type messages from '#/_locales/en/messages.json';
@@ -14,13 +17,15 @@ import '@rasm/web-ui/styles/ui.css';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Placement = Navigation.options.schema.fields.placement;
+const Settings = Navigation.options.schema;
+const Change = Settings.mapFields(Struct.map(Schema.optionalKey));
+const Names = Schema.Array(Schema.Literals(Struct.keys(Settings.fields)));
 const Shortcuts = Schema.Array(Schema.instanceOf(ExtensionShortcut));
-const Msg = UiSchema.TaggedEnum({ Shown: {}, Listed: { shortcuts: Shortcuts }, Opened: {}, Stored: { placement: Placement }, Picked: { placement: Placement }, Refused: {} });
+const Msg = UiSchema.TaggedEnum({ Shown: {}, Listed: { shortcuts: Shortcuts }, Opened: {}, Stored: { settings: Settings }, Picked: { change: Change }, ...Struct.Record(['Saved', 'Refused'], { names: Names }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const getMessage = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
+const getMessage = (key: keyof typeof messages): string => browser.i18n.getMessage(key);
 
 const List = Command.make('Options.list', {}, () =>
     ExtensionShortcut.list.pipe(
@@ -32,35 +37,36 @@ const List = Command.make('Options.list', {}, () =>
 
 const OpenSettings = Command.make('Options.openSettings', {}, () => Effect.as(Effect.ignoreCause(ExtensionShortcut.openSettings, { log: 'Warn' }), Component.noop));
 
-const Save = Command.make('Options.save', { args: { placement: Placement } }, (options) =>
-    Navigation.options.set(options).pipe(
-        Effect.as(Component.noop),
+const Save = Command.make('Options.save', { args: Change, mode: 'queue' }, (change) => {
+    const names = Struct.keys(change);
+    return Navigation.options.set(change).pipe(
         Effect.tapCause((cause) => Effect.logWarning(cause)),
-        Effect.orElseSucceed(() => Msg.Refused()),
-    ),
-);
+        Effect.match({ onSuccess: () => Msg.Saved({ names }), onFailure: () => Msg.Refused({ names }) }),
+    );
+});
 
-const storedPlacement = Subscription.make(
-    'storedPlacement',
+const storedSettings = Subscription.make(
+    'storedSettings',
     Navigation.options.values.pipe(
-        Stream.map(({ placement }) => Msg.Stored({ placement })),
+        Stream.map((settings) => Msg.Stored({ settings })),
         Stream.catchCause((cause) => Stream.fromEffectDrain(Effect.logWarning(cause))),
     ),
 );
 
-const Options = Html.component({ name: 'Options', props: Navigation.options.schema, model: Schema.Struct({ shortcuts: Shortcuts, placement: Placement, isRefused: Schema.Boolean }), message: Msg, reads: Localized.reads }).make({
-    init: ($) => $.set({ shortcuts: [], placement: $.props.placement, isRefused: false }).run(List.make({})),
+const Options = Html.component({ name: 'Options', props: Settings, model: Schema.Struct({ shortcuts: Shortcuts, settings: Settings, refused: Names }), message: Msg, reads: Localized.reads }).make({
+    init: ($) => $.set({ shortcuts: [], settings: $.props, refused: [] }).run(List.make({})),
     head: () => (browser.extension.inIncognitoContext ? [HtmlHead.htmlData('data-scheme', 'dark')] : []),
-    subscriptions: () => [storedPlacement, HtmlSubscription.onVisibility((visible) => (visible ? Msg.Shown() : undefined)), HtmlSubscription.onWindow('focus', Msg.Shown())],
+    subscriptions: () => [storedSettings, HtmlSubscription.onVisibility((visible) => (visible ? Msg.Shown() : undefined)), HtmlSubscription.onWindow('focus', Msg.Shown())],
     update: {
         Shown: ($) => $.run(List.make({})),
         Listed: ($, { shortcuts }) => $.evolve({ shortcuts }),
         Opened: ($) => $.run(OpenSettings.make({})),
-        Stored: ($, { placement }) => $.evolve({ placement }),
-        Picked: ($, { placement }) => $.evolve({ isRefused: false }).run(Save.make({ placement })),
-        Refused: ($) => $.evolve({ isRefused: true }),
+        Stored: ($, { settings }) => $.evolve({ settings }),
+        Picked: ($, { change }) => $.run(Save.make(change)),
+        Saved: ($, { names }) => $.evolve({ refused: Array.difference(names) }),
+        Refused: ($, { names }) => $.evolve({ refused: Array.union(names) }),
     },
-    view: (h, { shortcuts, placement, isRefused }) =>
+    view: (h, { shortcuts, settings, refused }) =>
         Part(h.main, 'page')
             .style({ '--page-inline-size': '36rem' })
             .children(
@@ -79,8 +85,15 @@ const Options = Html.component({ name: 'Options', props: Navigation.options.sche
                                 ]),
                         ),
                         Part(h.button, 'button').attr('type', 'button').on('click', Msg.Opened()).children(getMessage('open_shortcuts')),
+                        InputShortcut(h, { label: getMessage('close_shortcut'), value: settings.closeTab, reserved: [...ReservedKeys.hotkeysOf(), ...CommandPalette.reserved], errors: refused.includes('closeTab') ? [getMessage('unsaved')] : [], onCommit: (closeTab) => Msg.Picked({ change: { closeTab } }) }),
                     ),
-                InputChoice(h, { label: getMessage('placement'), value: placement, options: Placement.to.literals.map((value) => ({ value, label: getMessage(`placement_${value}`) })), errors: isRefused ? [getMessage('unsaved')] : [], onCommit: (picked) => Msg.Picked({ placement: picked }) }),
+                InputChoice(h, {
+                    label: getMessage('placement'),
+                    value: settings.placement,
+                    options: Settings.fields.placement.to.literals.map((value) => ({ value, label: getMessage(`placement_${value}`) })),
+                    errors: refused.includes('placement') ? [getMessage('unsaved')] : [],
+                    onCommit: (placement) => Msg.Picked({ change: { placement } }),
+                }),
             ),
 });
 

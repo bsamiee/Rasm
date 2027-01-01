@@ -3773,12 +3773,18 @@ importers:
       '@rasm/web-extension':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/extension
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/interaction
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/motion
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/ui
+      '@tanstack/hotkeys':
+        specifier: 'catalog:'
+        version: 1.1.0
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)

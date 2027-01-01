@@ -54,6 +54,7 @@
     <ItemGroup Label="Typed Records">
         <RecordSpace Include="$(MetalResource)" Form="Followed" Usings="$(MetalTypeUsings)" />
         <RecordHeader Include="$(NativeSources)simulation/domain.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/fluids/flow.h;$(NativeSources)simulation/fluids/mixture.h;$(NativeSources)simulation/growth/crystals.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/particles/state.h;$(NativeSources)simulation/water/ocean.h;$(NativeSources)simulation/water/shallow_water.h;$(NativeSources)simulation/water/liquid.h;$(NativeSources)simulation/waves.h" Namespace="$(MetalResource)" />
+        <RecordPreset Include="$(NativeSources)simulation/fluids/matter.h" Namespace="$(MetalResource)" />
         <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_parameters" />
         <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_scene" />
         <RecordType Include="$(MetalResource).FluidSource" Declaration="simulation_fluid_source" />

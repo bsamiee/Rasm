@@ -1,7 +1,7 @@
 {
     "category": "Tools",
-    "description": "Press one shortcut and a command bar opens in the middle of your Chrome window. Type an address or search, then press Enter to open it in a new tab. Your current page stays where it is.\n\nLooking for a tab you already have open? Type a few letters of its title or address, then select it to switch tabs. Rahi also shows matching bookmarks and pages from your history.\n\n• Hold Ctrl or Command while pressing Enter to open a background tab.\n• Choose whether new tabs open beside your tab or at the end of the window.\n• Press Ctrl+K or Command+K to see actions for any result.\n• Press Escape to dismiss the bar.\n\nThe shortcut works on pages where Chrome lets extensions run.\n\nChrome reserves Ctrl+T (Command+T on a Mac) until you assign it. Rahi’s options take you to Keyboard shortcuts, where you can choose that shortcut or another one.\n\nRahi matches tabs, bookmarks and history on your device. Searches go to your chosen search engine in Chrome.",
-    "purpose": "Turn an address, search, bookmark or history entry into a new tab, or switch to an open tab, from one keyboard shortcut.",
+    "description": "Press one shortcut and a command bar opens in the middle of your Chrome window. Type an address or search, then press Enter to open it in a new tab. Your current page stays where it is.\n\nType a few letters of a tab’s title or address to find it. Highlight the tab and press Enter to switch to it. Rahi also shows matching bookmarks and pages from your history.\n\nTo close the highlighted tab, click Close tab in the footer or press Ctrl+Backspace (Command+Backspace on a Mac). The footer shows your current shortcut. Change it in Rahi’s options.\n\n• Hold Ctrl or Command while pressing Enter to open a background tab.\n• Choose whether new tabs open beside your tab or at the end of the window.\n• Press Ctrl+K or Command+K to see actions for any result.\n• Press Escape to dismiss the bar.\n\nThe shortcut works on pages where Chrome lets extensions run.\n\nChrome reserves Ctrl+T (Command+T on a Mac) until you assign it. Rahi’s options take you to Keyboard shortcuts, where you can choose that shortcut or another one.\n\nRahi matches tabs, bookmarks and history on your device. Searches go to your chosen search engine in Chrome.",
+    "purpose": "Use one command bar to open addresses, searches, bookmarks or history entries in new tabs and to switch between or close existing tabs.",
     "justifications": {
         "activeTab": "Places the command bar over the page when you press the shortcut.",
         "bookmarks": "Lists bookmarks matching what you type in the bar, so you can open one.",
@@ -9,8 +9,8 @@
         "history": "Lists pages you visited matching what you type in the bar, so you can open one.",
         "scripting": "Adds the command bar to the page you are on when you press the shortcut, through chrome.scripting.executeScript.",
         "search": "Sends what you type to the search engine you set in Chrome, in the tab the bar opens.",
-        "storage": "Keeps your choice of where new tabs open.",
-        "tabs": "Lists the title and address of your open tabs so you can switch to one, and opens new tabs beside the tab you are on.",
+        "storage": "Keeps your new tab placement and close-tab shortcut.",
+        "tabs": "Matches open tabs by title or address so you can switch to a tab or close it. Opens new tabs beside the current tab when you choose that placement.",
         "topSites": "Lists the sites you visit most while the bar is empty."
     },
     "dataUsage": ["Web history"]

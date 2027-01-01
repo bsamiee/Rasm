@@ -1,7 +1,7 @@
 {
   "version": 2,
   "dependencies": {
-    "net11.0": {
+    "net12.0": {
       "AWSSDK.S3": {
         "type": "Direct",
         "requested": "[4.1.100.2, )",
@@ -118,9 +118,9 @@
       },
       "System.IO.Hashing": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "q5OV3NQ/LEVIK5JV/Jj/aeTmarKyPFMH9X74APSNckoscUL\u002BBhEJM9xK5IBsQ9YQ6MqcKlHdtnRhKGtgRSOtkg=="
       },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
@@ -348,7 +348,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Marten": "[10.7.0, )",
-          "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.1, )",
+          "Microsoft.Extensions.Caching.StackExchangeRedis": "[12.0.0-alpha.1.26631.101, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Nerdbank.MessagePack": "[1.5.70-alpha, )",
           "NodaTime": "[3.3.9, )",
@@ -412,7 +412,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.6.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
+          "System.IO.Hashing": "[12.0.0-alpha.1.26631.101, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
@@ -558,9 +558,9 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "Osa6UQkXbcAwUCKOUHQrIA\u002BBhHp3y49IccCEE2ZYLwYbvdpPkIbrafd71Ry1psNLBz4pc729bbX1Gkrz/XVjFw=="
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "hvtIFJgLhdZJv19Js9PjSEhDGGC1HbKKxMsPSfKmM2vxx3LTSanzoHD1oQtjTLk3J6Y4I\u002B0/FLBdVQ7EAEG1AQ=="
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
@@ -570,9 +570,9 @@
       },
       "Microsoft.Extensions.Caching.StackExchangeRedis": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "8lXcDmsCOj\u002BJ\u002Bp/AvB5OdAi69eHh3k4\u002BY\u002BV0mqkwZ5mV6YRNs1oQiRHIU6TlmF3fBG4IavYoaDBAeo9HGXAbxg==",
+        "requested": "[12.0.0-alpha.1.26631.101, )",
+        "resolved": "12.0.0-alpha.1.26631.101",
+        "contentHash": "dAzkinEYymkgOqY5aa2I2AtpJyZ0u9sUoJdFGcy1FCCn448Js4M2PCCN1zCHJVoI/s0BmACTfvFRFeqlONQDjA==",
         "dependencies": {
           "StackExchange.Redis": "2.7.27"
         }
@@ -917,7 +917,7 @@
         }
       }
     },
-    "net11.0/linux-arm64": {
+    "net12.0/linux-arm64": {
       "linq2db": {
         "type": "Direct",
         "requested": "[6.6.0, )",
@@ -938,7 +938,7 @@
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9\u002BAwz\u002B\u002BTIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       }
     },
-    "net11.0/linux-x64": {
+    "net12.0/linux-x64": {
       "linq2db": {
         "type": "Direct",
         "requested": "[6.6.0, )",
@@ -959,7 +959,7 @@
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9\u002BAwz\u002B\u002BTIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       }
     },
-    "net11.0/osx-arm64": {
+    "net12.0/osx-arm64": {
       "linq2db": {
         "type": "Direct",
         "requested": "[6.6.0, )",
@@ -980,7 +980,7 @@
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9\u002BAwz\u002B\u002BTIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       }
     },
-    "net11.0/win-arm64": {
+    "net12.0/win-arm64": {
       "linq2db": {
         "type": "Direct",
         "requested": "[6.6.0, )",
@@ -1001,7 +1001,7 @@
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9\u002BAwz\u002B\u002BTIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       }
     },
-    "net11.0/win-x64": {
+    "net12.0/win-x64": {
       "linq2db": {
         "type": "Direct",
         "requested": "[6.6.0, )",

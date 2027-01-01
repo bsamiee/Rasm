@@ -659,6 +659,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
+        <PackageVersion Include="Microsoft.macOS"                                      Version="$(MicrosoftmacOSPackageVersion)" Condition="'$(MicrosoftmacOSPackageVersion)' != ''" />
         <PackageVersion Include="Microsoft.macOS.Ref.net10.0_26.0"                        Version="26.0.11017" />                        <!-- AppKit and Metal bindings at the assembly version Rhino for Mac loads, compile-time only -->
         <PackageVersion Include="Microsoft.Win32.SystemEvents"                            Version="$(DotNetRuntimeVersion)" />           <!-- Display, power, and session change notifications System.Drawing.Common subscribes to -->
         <PackageVersion Include="Microsoft.WindowsDesktop.App.Ref"                        Version="$(DotNetRuntimeLine)" />              <!-- WPF and Windows Forms reference assemblies for compiling Rhino for Windows code on any OS -->

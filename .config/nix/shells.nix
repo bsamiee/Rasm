@@ -634,7 +634,10 @@
             svg_to_ico
             uv
             ;
-        };
+        }
+        // lib.genAttrs [ "dotnet-aspnetcore" "dotnet-desktop" ] (
+          _: pkgs.local.dotnet-sdk.hostRuntime.version
+        );
         channels = [
           "cmake"
           "llvm"
