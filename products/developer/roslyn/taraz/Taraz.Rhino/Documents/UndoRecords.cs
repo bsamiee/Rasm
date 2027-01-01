@@ -9,10 +9,16 @@ namespace Taraz.Rhino.Documents;
 
 internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rhino) {
     private readonly record struct Edit(ISymbol Body, ImmutableArray<object> Document) {
-        public bool Equals(Edit other) => SymbolEqualityComparer.Default.Equals(Body, other.Body) && SameDocument(Document, other.Document);
+        public bool Equals(Edit other)
+            => SymbolEqualityComparer.Default.Equals(Body, other.Body) && (Document.IsEmpty ? other.Document.IsEmpty : DataFlow.SameIdentity(Document, other.Document));
 
         public override int GetHashCode() => SymbolEqualityComparer.Default.GetHashCode(Body);
     }
+
+    private static readonly ImmutableArray<(string Control, string Event)> s_inputs = [
+        ("Slider", "ValueChanged"), ("CheckBox", "CheckedChanged"), ("RadioButton", "CheckedChanged"), ("DropDown", "SelectedIndexChanged"),
+        ("TextBox", "TextChanged"), ("TextBox", "TextCommitted"),
+    ];
 
     private readonly ImmutableArray<ISymbol> _recordEnds = host.Members("M:Rhino.RhinoDoc.EndUndoRecord(System.UInt32)");
     private readonly ImmutableArray<ISymbol> _recordConstructors = host.Members("O:Rhino.RhinoDocUndoRecord.#ctor");
@@ -67,10 +73,17 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
         CallGraph graph, ImmutableArray<Observation.Document> documents, IEnumerable<Observation.Record> undo, ImmutableHashSet<Location> headless, CancellationToken token) {
         ILookup<Location, Observation.Document> uses = documents.ToLookup(static document => document.Site);
         ILookup<Location, Observation.Record> records = undo.ToLookup(static record => record.Site);
-        ILookup<ISymbol, string> roots = graph.Implementations(rhino.Inputs).Select(static input => (Body: CallGraph.Node(input.Method), Name: DisplayName(input.Method)))
-            .Concat(from raised in rhino.InputEvents from handler in graph.HandlersOf(taker => IsSame(taker, raised)) select (Body: CallGraph.Node(handler), Name: DisplayName(raised)))
+        ImmutableArray<ISymbol> inputs = host.Members([
+            "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDown", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseUp", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseMove",
+            "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag",
+            "O:Rhino.UI.GripUserInterfaceObject.OnDrag", .. s_inputs.Select(static row => $"O:Rhino.UI.UserInterface{row.Control}.On{row.Event}"),
+        ]);
+        ImmutableArray<ISymbol> events = host.Members(["E:Rhino.UI.UserInterfaceButton.Click", .. s_inputs.Select(static row => $"E:Rhino.UI.UserInterface{row.Control}.{row.Event}")]);
+        ImmutableArray<ISymbol> recorded = host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand");
+        ILookup<ISymbol, string> roots = graph.Implementations(inputs).Select(static input => (Body: CallGraph.Node(input.Method), Name: DisplayName(input.Method)))
+            .Concat(from raised in events from handler in graph.HandlersOf(taker => IsSame(taker, raised)) select (Body: CallGraph.Node(handler), Name: DisplayName(raised)))
             .ToLookup(static root => root.Body, static root => root.Name, SymbolEqualityComparer.Default);
-        bool RecordedInput(ISymbol body) => OverriddenMembersAndSelf(body).Any(member => IsOneOf(member, rhino.RecordedInputs));
+        bool RecordedInput(ISymbol body) => OverriddenMembersAndSelf(body).Any(member => IsOneOf(member, recorded));
         ImmutableHashSet<ISymbol> reachable = [with(SymbolEqualityComparer.Default), .. Reachability.Bodies(graph, roots.Select(static root => root.Key), RecordedInput)];
 
         bool Covered(Location site, ImmutableArray<object> document)
@@ -80,7 +93,6 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
             => document is [IParameterSymbol parameter, .. var path] && edge.Bodies.Any(body => IsSame(body, parameter.ContainingSymbol))
                 ? uses[edge.Site].Where(use => IsSame(use.Parameter, parameter))
                     .Select(use => use.Identity switch {
-                        [] => [],
                         [_] => use.Identity.AddRange(path),
                         var source when path.IsEmpty => source,
                         _ => [],
@@ -115,8 +127,6 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
             _ => [],
         };
 
-    private static bool SameDocument(ImmutableArray<object> left, ImmutableArray<object> right) => left.IsEmpty ? right.IsEmpty : DataFlow.SameIdentity(left, right);
-
     private bool IsRecorded(IOperation operation, ImmutableArray<object> document, DataFlow flow) {
         bool Matches(IOperation? value) => DataFlow.SameIdentity(Identity(value, flow), document);
         bool Constructs(IOperation step)
@@ -148,8 +158,8 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
                 && flow.ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(origin => Opens(origin)
                     || (origin is IPropertyReferenceOperation { Property: var serial, Instance: var owner } && IsOneOf(serial, _recordSerials) && Matches(owner))));
 
-        return document is { IsEmpty: false } && !flow.Before(operation, step => Scoped(step) || Closes(step)).Nearest.Any(Closes)
-            && (flow.Before(operation, Scoped) is ( { IsEmpty: false }, false) || flow.Guarded(operation, Active));
+        return !document.IsEmpty && flow.Before(operation, step => Scoped(step) || Closes(step)) is var (nearest, entered)
+            && !nearest.Any(Closes) && ((!entered && !nearest.IsEmpty) || flow.Guarded(operation, Active));
     }
 
     private static bool InUsingScope(IOperation record, IOperation operation)

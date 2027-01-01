@@ -29,7 +29,7 @@ public sealed record Halftone(
         new("form-lines", Default with { Mark = Some(ScreenMark.Line), Form = Some(new FormGuides()) }) { Caption = "Lines along form" },
     ];
 
-    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => FormGuides.Needs(Form);
 
     public Option<EffectReach> Reach(EffectContext context) => Printed(new Picture.Frame(), context).ToOption().Bind(sheet => sheet.Reach(context));
 

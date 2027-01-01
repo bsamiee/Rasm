@@ -173,8 +173,8 @@ public static class Layouts {
 
     public static IO<Unit> Draw(RhinoDoc doc, DrawingMarks marks, MarkStyle style, Option<RhinoPageView> page = default)
         => Commits.Write(doc,
-            from layer in style.Layer.Find(doc.Layers)
-            from lettering in style.Lettering.Find(doc.DimStyles)
+            from layer in Layers.Table.Find(doc, style.Layer)
+            from lettering in style.Lettering.Find(doc)
             let space = page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace
             let shown = Worded(marks, page.IsSome ? style.Fields : [])
             let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => Hashed(stream.Integer(layer.Index).Id(lettering.Id), shown)).Id:N}"

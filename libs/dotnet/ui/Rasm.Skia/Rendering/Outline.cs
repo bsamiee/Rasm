@@ -3,13 +3,16 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, bool Mirrored, int Weight) {
+internal closed record HitShape;
+
+internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, bool Mirrored, int Weight) : HitShape {
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
         => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[LengthProperty.Inset], layout.Style.Cascaded.Turn.IfNone(0f), layout.Mirrors && shape is Shape.Icon { Mirrors: true },
             shape.Weighted ? layout.Style.Type.TextStyle.Combine(layout.Style.TextStyle).Weight.IfNone((int)SKFontStyleWeight.Normal) : (int)SKFontStyleWeight.Normal);
@@ -24,11 +27,14 @@ internal sealed class Outline(SKPath path) : IDisposable {
     internal SKPath Inverted => _inverted.Value;
 
     internal static Outline Of(Action<SKPathBuilder> trace) => new(Built(trace));
-    internal static Option<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key)).ToOption();
+    internal static Fin<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key));
 
-    internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
-        OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
-        return outlines.Use(key, () => Built(key), outline => Figure.Placeable(at) && outline.Path.Contains(at.X, at.Y)).IfFail(alternative: false);
+    internal static bool Covers(HitShape key, SKPoint at, Option<ResourceCache<HitShape, Outline>> outlines = default) {
+        return Figure.Placeable(at) && outlines.Match(
+            Some: cache => cache.Use(key, () => Built(key), Contains),
+            None: () => Try.lift(() => Built(key)).Run().Map(outline => outline.Using(Contains))).IfFail(alternative: false);
+
+        bool Contains(Outline outline) => outline.Path.Contains(at.X, at.Y);
     }
 
     internal static SKPath Built(Action<SKPathBuilder> trace) {
@@ -37,17 +43,20 @@ internal sealed class Outline(SKPath path) : IDisposable {
         return builder.Detach();
     }
 
-    private static Fin<Outline> Built(OutlineKey key)
-        => Lowered(key).Map(path => new Outline(key is { Turn: 0f, Mirrored: false } ? path : path.Using(owned => Built(builder =>
-            builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
-                .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY)))))));
+    private static Fin<Outline> Built(HitShape shape)
+        => shape switch {
+            HitPath hit => hit.Built(),
+            OutlineKey key => Lowered(key).Map(path => new Outline(key is { Turn: 0f, Mirrored: false } ? path : path.Using(owned => Built(builder =>
+                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
+                    .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY))))))),
+        };
 
     // --- [LOWERING]
 
     private static Fin<SKPath> Lowered(OutlineKey key)
         => key.Shape switch {
             Shape.Rounded or Shape.Capsule => Curved(key),
-            Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Bounds, key.Frame))), key.Offset),
+            Shape.Outlined outlined => Offset(Placed(outlined, ImageFit.Mapping(outlined.Bounds, key.Frame)), key.Offset),
             Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Grid.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Grid.Box.Size))),
             Shape.Placed placed => Lowered(key with {
                 Shape = placed.Inner,
@@ -65,8 +74,11 @@ internal sealed class Outline(SKPath path) : IDisposable {
         return key.Curve.Traced(radii);
     }
 
+    private static SKPath Placed(Shape.Outlined shape, SKMatrix placed)
+        => shape.Geometry.Drawn().Using(source => Built(path => path.AddPath(source, in placed)));
+
     private static Fin<SKPath> Iconed(OutlineKey key, Shape.Icon icon, SKMatrix placed)
-        => Offset(Built(path => path.AddPath(icon.Outline.Path, in placed)),
+        => Offset(Placed(icon.Outline, placed),
             key.Offset + icon.Grid.Stem * placed.ScaleX * (key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
 
     private static Fin<SKPath> Offset(SKPath path, float by)

@@ -37,6 +37,7 @@ def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))"
 
 def channels($book): [$book.enumerations.material_property.cases[]? | .notes as $notes | (if $notes.exchanged != null then [.name] else $notes.exchange // [] | map(strings | select(. != "")) end) as $inputs | $notes.channel as $channel | {
     name, title: ($notes.title[0] // (.name | titled)), property: .value, derived: {measured: "TRUTH(\(.symbol) * sizeof(float) >= sizeof(material_texel))"}, lanes: $channel[1].value,
+    identity: {measured: "TRUTH(material_property_is_identity(\(.symbol)))"}, stated: {measured: "TRUTH(material_property_is_stated(\(.symbol)))"},
     color: ($notes.colored != null), transform: ($notes.transform[0].symbol // "none" | ltrimstr("material_transform_")), sources: [$notes.sources // [] | .[] | .symbol | ltrimstr("material_property_")], inputs: $inputs, exchange: ($inputs[0] // .name), meaning: ($notes | meaning)
 } + ($notes | limits($book.codes; "float32") | {unit, code, least, most} | present)
   + {unformed: [range($channel[1].value) | lane("float"; "unformed"; $channel[0].value + .)]}];

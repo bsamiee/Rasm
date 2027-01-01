@@ -143,11 +143,11 @@ internal static class Bokeh {
     // --- [WINDOWS]
 
     internal static Option<EffectReach> Reach(EffectContext context, Varying<ShortSideLength> radius, Func<Picture, EffectContext, Fin<Option<DefocusFilter>>> blurred)
-        => from places in radius.Follows.Traverse(place => place.Reach(context)).As()
+        => from places in radius.Follows.IfNone(Coverage.Whole).Reach(context)
            from reads in context.Reads
            from lens in blurred(new Picture.Frame(), context).ToOption()
            from reach in lens.Match(Some: blur => Spread(blur, context).Map(static held => held.Near) || reads(blur).ToOption(), None: static () => Some(new EffectReach(0)))
-           select reach + places.IfNone(new EffectReach(0));
+           select reach + places;
 
     internal static Fin<Option<EffectResult>> Drawn(Picture input, EffectContext context, Func<Picture, EffectContext, Fin<Option<DefocusFilter>>> blurred) {
         return blurred(input, context).Map(lens => lens.Map(blur => {

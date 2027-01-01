@@ -22,6 +22,7 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
@@ -76,13 +77,11 @@ public static class FrameImaging {
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                from part in IO.lift(PixelExtent.Validated(area.Width, area.Height))
                from read in frame switch {
-                   FrameSource source => IO.lift(source.Plane(channel.Channel).Map(plane => area == plane.Window ? plane.As(content)
-                       : new PixelFrame(area.Location, part, extent, content, pixels => plane.View.Span.Slice(area.Y, area.X, area.Height, area.Width)
-                           .CopyTo(MemoryMarshal.Cast<float, Vector4>(pixels))))),
+                   FrameSource source => IO.lift(source.Plane(channel.Channel).Bind(plane => plane.Rebased().Cut(area)).Map(plane => plane.As(content))),
                    FrameArchive archive => archive.Plane(channel, area).Map(plane => plane.As(content)),
                    RenderFrame live => live.Read(channel.Channel, area, fill => new PixelFrame(area.Location, part, extent, content, fill)),
                    _ => from pixels in frame.Read(channel.Channel, area)
-                        from aligned in guard<Error>(pixels.Height == area.Height && pixels.Width == 4 * area.Width,
+                        from aligned in guard<Error>(pixels.Height == area.Height && pixels.Width == 4L * area.Width,
                             () => Fault.Of(RhinoReason.Mismatched, (channel, area, pixels.Width, pixels.Height)))
                         select new PixelFrame(area.Location, part, extent, content, block => pixels.Span.CopyTo(block)),
                }
@@ -137,11 +136,8 @@ public static class FrameImaging {
     extension(ViewTile tile) {
         [SupportedOSPlatform("macos")]
         public IO<(PixelFrame Frame, Option<int> Samples)> Frame(Gamut gamut)
-            => from size in IO.lift(PixelExtent.Validated(tile.Area.Width, tile.Area.Height))
-               from extent in IO.lift(PixelExtent.Validated(tile.FrameSize.Width, tile.FrameSize.Height))
-               from read in tile.Light(static (light, samples) => (Light: light.ToArray(), Samples: samples))
-               select (new PixelFrame(tile.Area.Location, size, extent, Light(gamut),
-                   block => read.Light.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), read.Samples);
+            => IO.lift(PixelExtent.Validated(tile.FrameSize.Width, tile.FrameSize.Height))
+                .Bind(extent => tile.Light((light, samples) => (new PixelFrame(tile.Area.Location, extent, Light(gamut), light), samples)));
     }
 
     // --- [EFFECTS]
@@ -242,8 +238,8 @@ public static class SceneImaging {
 
     private static (LightGel Gel, float Brightness) Seen(RigLight light, float gamma) {
         Vector3 color = light.Color switch {
-            Color diffuse => Color4f.ApplyGamma(new Color4f(diffuse), gamma) switch { var linear => new Vector3(linear.R, linear.G, linear.B) },
-            UnitsNet.Temperature or ColorFilter => Gamut.StandardRgb.Linear(light.Color.Light) switch { var linear => new Vector3(linear.X, linear.Y, linear.Z) },
+            Color diffuse => MaterialSampling.Linear(new Color4f(diffuse), gamma),
+            UnitsNet.Temperature or ColorFilter => Gamut.StandardRgb.Linear(light.Color.Light).AsVector3(),
         };
         return (LightGel.Of(color), (float)double.Exp2(light.Stops) * (light.Color is Color ? Vector3.Dot(Gamut.StandardRgb.Luminance, color) : 1f));
     }

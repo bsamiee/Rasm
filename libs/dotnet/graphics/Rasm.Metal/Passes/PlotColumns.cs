@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
@@ -99,8 +101,7 @@ public sealed record PlotResponse(PlotColumn Column) {
     internal chart_channel Parameters(int first) => new() {
         column = Column.Measured(Scale.Origin), scale = Ranks.IsSome ? Scale.Parameters() with { transfer = shading_value_transfer.ranked } : Scale.Parameters(),
         ranks = new shading_texture_table { handle = Ranks.Map(static lease => lease.Texture.GpuResourceId.Impl).IfNone(0UL) },
-        first = (uint)first, knots = (uint)Response.Knots.Count,
-        blend = Response.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),
+        first = (uint)first, knots = (uint)Response.Knots.Count, blend = Response.Blend.Parameters(),
     };
 }
 
@@ -122,27 +123,32 @@ public sealed record PlotColumns(int Count, PlotColumn Across, PlotColumn Up) {
 }
 
 internal sealed class PlotTable {
-    private readonly PlotScale _across;
-    private readonly PlotScale _up;
-    private readonly Seq<PlotColumns> _rows;
-    private readonly int _first;
     private readonly Seq<PlotResponse> _channels;
-    private readonly Seq<chart_channel> _placed;
+    private readonly Dictionary<PlotResponse, chart_channel> _placed;
 
-    private PlotTable(PlotScale across, PlotScale up, Seq<PlotColumns> rows, Seq<PlotResponse> others) {
-        (_across, _up, _rows, _first) = (across, up, rows, others.Count);
-        _channels = (others + rows.Bind(static row => row.Channels)).Strict();
-        _placed = _channels.Offsets(0, static (at, channel) => at + channel.Response.Knots.Count, static (channel, at) => channel.Parameters(at)).Strict();
+    internal Seq<chart_rows> Rows { get; }
+    internal Seq<PlannedSource> Reached { get; }
+    internal chart_channel this[PlotResponse response] => _placed[response];
+
+    private PlotTable(PlotDrawing drawing, Seq<PlotColumns> rows, Seq<PlotResponse> others) {
+        _channels = toSeq((others + rows.Bind(static row => row.Channels)).Distinct<PlotResponse>(ReferenceEqualityComparer.Instance)).Strict();
+        _placed = _channels.Offsets(0, static (at, channel) => at + channel.Response.Knots.Count, static (channel, at) => (channel, channel.Parameters(at)))
+            .ToDictionary(ReferenceEqualityComparer.Instance);
+        Rows = rows.Map(row => new chart_rows {
+            across = row.Across.Measured(drawing.Across.Origin), up = row.Up.Measured(drawing.Up.Origin),
+            across_end = row.AcrossEnd.Measured(drawing.Across.Origin), up_end = row.UpEnd.Measured(drawing.Up.Origin),
+            shape = row.Shape.Measured(), radius = this[row.Radius], turn = this[row.Turn], color = this[row.Color], opacity = this[row.Opacity],
+            count = (uint)row.Count, anchored = row.Anchored.Flag,
+        }).Strict();
+        Reached = ((rows.Bind(static row => row.Places) + _channels.Map(static channel => channel.Column)).Bind(static column => column.Memory)
+            + _channels.Choose(static channel => channel.Ranks.Map<KernelResource>(static lease => new KernelVolume.Held(lease)))).Distinct().Map(static held => new PlannedSource(held)).Strict();
     }
 
-    internal Seq<PlannedSource> Reached => ((_rows.Bind(static row => row.Places) + _channels.Map(static channel => channel.Column)).Bind(static column => column.Memory)
-        + _channels.Choose(static channel => channel.Ranks.Map<KernelResource>(static lease => new KernelVolume.Held(lease)))).Distinct().Map(static held => new PlannedSource(held)).Strict();
-
     internal PlannedSource Knots => PlannedSource.Of(Some(_channels.Bind(static channel => channel.Response.Knots)).Filter(static knots => !knots.IsEmpty)
-        .Map(static knots => KernelRows.Of([.. knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })])));
+        .Map(static knots => KernelRows.Of([.. knots.Map(static knot => knot.Parameters())])));
 
     internal static Fin<PlotTable> Of(PlotDrawing drawing, Seq<PlotColumns> rows, Seq<PlotResponse> others = default)
-        => Fault.Unless(rows.ForAll(static row => row.Count >= 0), ImagingReason.Range, rows.Map(static row => row.Count)).Map(_ => new PlotTable(drawing.Across, drawing.Up, rows, others));
+        => Fault.Unless(rows.ForAll(static row => row.Count >= 0), ImagingReason.Range, rows.Map(static row => row.Count)).Map(_ => new PlotTable(drawing, rows, others));
 
     internal Fin<KernelRun> Run<T, TRole>(PixelExtent size, string planner, T settings, Seq<(TRole Role, int Stride)> written, Func<TRole, nuint> bytes,
         Seq<(TRole Role, PlannedSource Source)> read, Seq<PlannedSource> reached = default, Option<object> kept = default) where T : unmanaged where TRole : unmanaged, Enum
@@ -151,16 +157,4 @@ internal sealed class PlotTable {
                     .Map(count => (KernelOutput)new KernelOutput.Rows((int)count, row.Stride))).As()
             .Map(outputs => (PlannedOperation.Of(planner, _ => settings, written.Map(static row => row.Role), read) with { Reached = Reached + reached, Kept = kept })
                 .Run(size, version: None, outputs));
-
-    internal chart_channel Channel(int index) => _placed[index];
-
-    internal chart_rows Row(int index) {
-        PlotColumns row = _rows[index];
-        int start = _first + index * row.Channels.Count;
-        return new() {
-            across = row.Across.Measured(_across.Origin), up = row.Up.Measured(_up.Origin), across_end = row.AcrossEnd.Measured(_across.Origin), up_end = row.UpEnd.Measured(_up.Origin),
-            shape = row.Shape.Measured(), radius = Channel(start), turn = Channel(start + 1), color = Channel(start + 2), opacity = Channel(start + 3),
-            count = (uint)row.Count, anchored = row.Anchored.Flag,
-        };
-    }
 }

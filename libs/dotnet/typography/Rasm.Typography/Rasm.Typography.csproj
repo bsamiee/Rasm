@@ -14,7 +14,6 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="HarfBuzzSharp" />
         <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="Singulink.Collections.Weak" />
         <PackageReference Include="SkiaSharp" />

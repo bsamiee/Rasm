@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <memory>
@@ -15,6 +14,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "data/outcomes/traversal.hxx"
 
 #include "boundary.hxx"
 #include "errors.hxx"
@@ -60,15 +60,14 @@ struct Protected_region::Queue {
         contain([&retired] { retired.reset(); });
     }
 
-    auto drain(std::invocable<std::shared_ptr<Retire_node>> auto consume) noexcept -> void {
+    auto drain() noexcept -> void {
         const Protected_region region;
         const auto* const last = tail.load(std::memory_order::relaxed);
-        auto retired = last == nullptr ? nullptr : pop();
-        while (retired) {
-            const bool complete = retired.get() == last;
-            consume(std::move(retired));
-            retired = complete ? nullptr : pop();
-        }
+        data::outcomes::walk(last == nullptr ? nullptr : pop(), [this, last](std::shared_ptr<Retire_node> retired) noexcept {
+            const bool more = retired && retired.get() != last;
+            release(std::move(retired));
+            return more ? std::optional{pop()} : std::nullopt;
+        });
     }
 };
 
@@ -90,7 +89,7 @@ Protected_region::~Protected_region() noexcept {
 auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     const auto install = [] {
         CFRunLoopSourceContext context{};
-        context.perform = [](void* _Nullable) noexcept { pending.drain(Queue::release); };
+        context.perform = [](void* _Nullable) noexcept { pending.drain(); };
         auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
         return require(created != nullptr, Rhino_error::out_of_memory).transform([created] {
             CFRunLoopAddSource(CFRunLoopGetMain(), created, kCFRunLoopCommonModes);

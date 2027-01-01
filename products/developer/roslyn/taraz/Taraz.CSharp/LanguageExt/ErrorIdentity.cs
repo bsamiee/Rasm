@@ -76,7 +76,7 @@ public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.
                 } call
                 && !IsCapturedAsSyntax(call, host) && Argument(call, 0) is { } predicate
                 && !(Lambda(predicate) is { } function && SingleOperation(function.Body)?.ConstantValue is { HasValue: true, Value: true })
-                && CanFailImmediately(source, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), [])
+                && CanFailImmediately(source, host.Flow(analysis), [])
                 && call.Arguments.Join(catchFunction.Parameters, static argument => argument.Parameter?.Ordinal, static parameter => parameter.Ordinal,
                         static (argument, parameter) => (argument, parameter)) is var arguments
                     ? [
@@ -116,7 +116,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
         ImmutableArray<ISymbol> searches = host.Members("O:LanguageExt.Common.Error.IsType", "O:LanguageExt.Common.Error.HasCode", "O:LanguageExt.Common.Error.Is");
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
         INamedTypeSymbol? manyErrors = host.Type("T:LanguageExt.Common.ManyErrors");
-        object? manyErrorsCode = host.Members("F:LanguageExt.Common.ErrorCodes.ManyErrors").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
+        object? manyErrorsCode = (host.Member("F:LanguageExt.Common.ErrorCodes.ManyErrors") as IFieldSymbol)?.ConstantValue;
 
         // --- [ERRORS]
 
@@ -267,7 +267,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
         IEnumerable<Diagnostic> Report(IOperation operation, OperationAnalysisContext analysis)
             => from test in ErrorTests(operation)
                where !IsJoinedToSearch(test.Site)
-               let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+               let flow = host.Flow(analysis)
                let origins = flow.ReachingDefinitions(test.Error, WholeError)
                where !origins.All(origin => IsSingleError(origin, flow, analysis.CancellationToken)) && !IsGuardedSingle(test.Site, origins, flow)
                select Diagnostic.Create(
@@ -286,7 +286,7 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = LanguageExtSymbols.For(host);
         INamedTypeSymbol text = host.Compilation.GetSpecialType(SpecialType.System_String);
-        ISymbol? empty = host.Members("F:System.String.Empty").FirstOrDefault();
+        ISymbol? empty = host.Member("F:System.String.Empty");
         ImmutableArray<ISymbol> messages = package.Error is null
             ? host.Members("P:System.Exception.Message")
             : host.Members("P:System.Exception.Message", "P:LanguageExt.Common.Error.Message");
@@ -346,7 +346,7 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
                 _ => [],
             };
         IEnumerable<Diagnostic> Report(IOperation operation, ImmutableArray<IOperation> texts, OperationAnalysisContext analysis)
-            => !texts.IsEmpty && FailureOfMessage(texts, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } failure
+            => !texts.IsEmpty && FailureOfMessage(texts, host.Flow(analysis)) is { } failure
                 ? [
                     Diagnostic.Create(Descriptors.ErrorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax,
                         InheritsFrom(failure.Type, package.Error)

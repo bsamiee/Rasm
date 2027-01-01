@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EditTransaction {
-    private readonly record struct Restoration(Option<(Guid Id, Option<Prior> Prior)> Object, bool Recorded, bool Created, IO<Unit> Run);
+    private readonly record struct Restoration(Option<(Guid Id, Option<Prior> Prior)> Object, bool Recorded, bool Created, IO<Unit> Run, Seq<IO<Unit>> Commit = default);
 
     private sealed class Prior(RhinoObject found, Option<ObjectAttributes> attributes) {
         internal uint Serial { get; } = found.RuntimeSerialNumber;
@@ -55,7 +55,7 @@ public sealed class EditTransaction {
 
     internal static bool OwnsRecord => Optional(s_running.Value).Exists(static edit => edit._undoable);
 
-    private IO<Unit> Settled => Reselected >> IO.lift(() => Calls.Each(_unsettled)).Flatten().Map(unit);
+    private IO<Unit> Settled => Reselected.Ensuring(_ => _unsettled.RunEvery());
 
     private IO<Unit> Reselected
         => IO.lift(() => _writes.Bind(static writes => RhinoDoc.Live(writes.Document)))
@@ -80,33 +80,27 @@ public sealed class EditTransaction {
 
     private static IO<TResult> Opened<T, TResult>(RhinoDoc doc, bool undoable, IO<T> body, Func<EditTransaction, IO<T>, IO<TResult>> run)
         => IO.env.Bind(caller => IO.env.Bind(scope =>
-            from edit in IO.lift(() => new EditTransaction(scope, Some((doc.RuntimeSerialNumber, undoable))))
+            from edit in IO.lift(() => new EditTransaction(undoable ? caller : scope, Some((doc.RuntimeSerialNumber, undoable))))
             from watched in edit._writes.Filter(writes => !edit._outer.Exists(outer => outer._writes == Some(writes))).Traverse(writes => Watch(doc, writes)).As()
             from value in run(edit, body.Scoped(Some(caller)))
             select value).Bracket()).OnMainThread;
 
     private IO<T> Executed<T>(IO<T> body)
-        => Entered(this, body).Ensuring(outcome => IO.lift(() => Closed(outcome.IsFail)).Bind(rest => Entered(this, Calls.Each(rest).Map(unit))).OnMainThread);
-
-    private static IO<T> Entered<T>(EditTransaction running, IO<T> body)
-        => IO.liftVAsync(async environment => {
-            EditTransaction? previous = s_running.Value;
-            s_running.Value = running;
-            try {
-                return await body.RunAsync(environment).ConfigureAwait(true);
-            } finally {
-                s_running.Value = previous;
-            }
-        });
+        => body.Ensuring(outcome => outcome.IsSucc && (_undoable || !_outer.Exists(static outer => !outer._closed))
+                ? IO.lift(() => toSeq(_restorations).Bind(static row => row.Commit).Strict()).Bind(static jobs => jobs.IterM(identity)).OnMainThread
+                : unitIO)
+            .Ensuring(outcome => IO.lift(() => Closed(outcome.IsFail)).Bind(static rest => rest.RunEvery()).OnMainThread)
+            .Holding(s_running, this);
 
     private Seq<IO<Unit>> Closed(bool failed) {
         _closed = true;
         Seq<Restoration> held = toSeq(_restorations).Strict();
         _restorations.Clear();
-        _ = _outer.Filter(outer => !failed && !outer._closed).Iter(outer => outer.Adopt(held));
+        _ = _outer.Filter(outer => !failed && !outer._closed).Iter(outer => outer.Adopt(_undoable ? held.Filter(static row => row.Commit.IsEmpty) : held));
         bool undone = _undoable && !_writes.Exists(static writes => writes.Shared);
         return failed
-            ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created)).Map(row => undone ? Retried(row.Run) : row.Run).Strict() + (_undoable ? [] : Seq(Reselected))
+            ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created))
+                .Map(row => undone && row.Commit.IsEmpty ? Retried(row.Run) : row.Run).Strict() + (_undoable ? [] : Seq(Reselected))
             : [];
     }
 
@@ -114,7 +108,7 @@ public sealed class EditTransaction {
 
     private void Adopt(Seq<Restoration> later) {
         foreach (Restoration row in later.Rev())
-            if ((!row.Recorded || _writes.IsSome) && row.Object.ForAll(touched => Adopt(touched.Id, touched.Prior)))
+            if ((!row.Recorded || !row.Commit.IsEmpty || _writes.IsSome) && row.Object.ForAll(touched => Adopt(touched.Id, touched.Prior)))
                 _restorations.Push(row);
     }
 
@@ -126,39 +120,48 @@ public sealed class EditTransaction {
 
     // --- [WRITES]
 
-    public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore) => Applied(write, restore, recorded: false, created: false);
+    public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore) => Apply(unitIO, write, (_, written) => restore(written));
+    public IO<T> Apply<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore)
+        => Applied(prior, write, restore, recorded: false, created: false);
+
     public static IO<T> Recorded<T>(IO<T> write, Func<T, IO<Unit>> restore) => Registered(unitIO, write, (_, written) => restore(written), created: false);
     public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(unitIO, create, (_, made) => remove(made), created: true);
     public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore) => Registered(prior, write, restore, created: false);
 
-    public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false) {
-        IO<DocumentHold> acquired = Scopes.Acquired(hold, static held => held.Release);
-        return IO.lift(static () => Optional(s_running.Value).Filter(static edit => !edit._closed)).Bind(running => running.Match(
-            Some: edit => acquired.Scoped(Some(edit._scope)).Bind(held => edit.Applied(
-                coversObjects ? edit.Covered(Reverting(held)) : Reverting(held), _ => held.Revert, recorded: false, created: false)),
-            None: () => acquired.Bind(Reverting).Bracket()));
+    internal static IO<Unit> SetAside(IO<Unit> move, IO<Unit> restore, IO<Unit> delete)
+        => IO.lift(Restoring).Bind(running => running.Match(
+            Some: edit => edit.Applied(unitIO, move, (_, _) => restore, recorded: true, created: true, commit: [delete]),
+            None: () => Scopes.Restoring(move >> delete, restore)));
 
-        IO<T> Reverting(DocumentHold held) => write.Ensuring(outcome => outcome.IsFail ? held.Revert : unitIO);
-    }
+    public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false)
+        => IO.lift(static () => Optional(s_running.Value).Filter(static edit => !edit._closed)).Bind(running => running.Match(
+            Some: edit =>
+                from held in Scopes.Acquired(hold, static held => held.Disposal).Scoped(Some(edit._scope))
+                let guarded = write.Ensuring(outcome => outcome.IsFail ? held.Revert : unitIO)
+                from written in coversObjects ? edit.Covered(guarded) : guarded
+                from registered in IO.lift(() => edit._restorations.Push(new(None, Recorded: false, Created: false, held.Revert, held.Commit)))
+                select written,
+            None: () => hold.Using(_ => write, (held, outcome) => outcome.IsFail ? held.Reverted : held.Release).Bracket())).Uninterrupted.OnMainThread;
 
     private IO<T> Covered<T>(IO<T> write) => (IO.lift(() => { _covers++; }) >> write).Ensuring(IO.lift(() => { _covers--; }));
 
     private static IO<T> Registered<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore, bool created)
         => IO.lift(Restoring).Bind(running => running.Match(
-            Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created)),
+            Some: edit => edit.Applied(prior, write, restore, recorded: true, created),
             None: () => write));
 
-    private IO<T> Applied<T>(IO<T> write, Func<T, IO<Unit>> restore, bool recorded, bool created)
+    private IO<T> Applied<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore, bool recorded, bool created, Seq<IO<Unit>> commit = default)
         => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))
+            from held in prior.Scoped(Some(_scope))
             from written in write
-            from registered in IO.lift(() => _restorations.Push(new(None, recorded, created, IO.lift(() => restore(written)).Flatten())))
+            from registered in IO.lift(() => _restorations.Push(new(None, recorded, created, IO.lift(() => restore(held, written)).Flatten(), commit)))
             select written).Uninterrupted.OnMainThread;
 
     // --- [OBJECTS]
 
-    internal static IO<Unit> Keep(RhinoDoc doc, Seq<Guid> ids)
+    public static IO<Unit> Keep(RhinoDoc doc, Seq<Guid> ids)
         => IO.lift(() => Restoring().Iter(edit => ids.Choose(id => Optional(doc.Objects.FindId(id)))
-            .Iter(found => edit.Touch(doc, found.Id, Some(found), Optional(found.Attributes), leaving: false))));
+            .Iter(found => edit.Touch(doc, found.Id, Some(found), Optional(found.Attributes), leaving: false)))).OnMainThread;
 
     internal static IO<T> Rewriting<T>(RhinoDoc doc, Seq<Guid> ids, IO<T> write)
         => from kept in Keep(doc, ids)
@@ -172,7 +175,9 @@ public sealed class EditTransaction {
                     Some((args.ObjectId, Left: Some(args.Added.RuntimeSerialNumber), Prior: Optional(args.OldRhinoObject), Attributes: Option<ObjectAttributes>.None)))
                 + DocumentEvents.ObjectDeleted.In(doc).Choose(static args =>
                     Some((args.ObjectId, Left: Some(0u), Prior: Optional(args.TheObject), Attributes: Option<ObjectAttributes>.None)))
-                + DocumentEvents.ObjectAdded.In(doc).Choose(Appeared) + DocumentEvents.ObjectUndeleted.In(doc).Choose(Appeared)
+                + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Choose(static args =>
+                    Optional(args.TheObject).Filter(static made => !made.IsInstanceDefinitionGeometry)
+                        .Map(made => (args.ObjectId, Left: Some(made.RuntimeSerialNumber), Prior: Option<RhinoObject>.None, Attributes: Option<ObjectAttributes>.None)))
                 + DocumentEvents.AttributesChanged.In(doc).Choose(static args =>
                     Some((ObjectId: args.RhinoObject.Id, Left: Option<uint>.None, Prior: Optional(args.RhinoObject), Attributes: Optional(args.OldAttributes)))))
             .Subscribe(row => Running(writes).Match(
@@ -193,10 +198,6 @@ public sealed class EditTransaction {
 
     private static Option<EditTransaction> Running(DocumentWrites writes) => Optional(s_running.Value).Filter(edit => edit.Within(writes));
     private bool Within(DocumentWrites writes) => _writes == Some(writes) || _outer.Exists(outer => outer.Within(writes));
-
-    private static Option<(Guid ObjectId, Option<uint> Left, Option<RhinoObject> Prior, Option<ObjectAttributes> Attributes)> Appeared(ObjectTableChange args)
-        => Optional(args.TheObject).Filter(static made => !made.IsInstanceDefinitionGeometry)
-            .Map(made => (args.ObjectId, Left: Some(made.RuntimeSerialNumber), Prior: Option<RhinoObject>.None, Attributes: Option<ObjectAttributes>.None));
 
     private void Touch(RhinoDoc doc, Guid id, Option<RhinoObject> found, Option<ObjectAttributes> attributes, bool leaving)
         => _ = _writes.Filter(held => held.Document == doc.RuntimeSerialNumber && !found.Exists(static row => row.IsInstanceDefinitionGeometry)).Iter(writes => {

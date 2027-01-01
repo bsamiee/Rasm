@@ -7,7 +7,6 @@
         <IsTestApplication>$(MSBuildProjectName.EndsWith('.Tests'))</IsTestApplication>
         <IsTestProject>$(IsTestApplication)</IsTestProject>
         <_IsBenchmark>$(MSBuildProjectName.EndsWith('.Benchmarks'))</_IsBenchmark>
-        <OutputType Condition="'$(IsTestApplication)' == 'true' or '$(_IsBenchmark)' == 'true'">Exe</OutputType>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Folders" Condition="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('rhino'))">
@@ -16,13 +15,9 @@
         <RhinoRuntimeAssetsOnly Condition="$(MSBuildProjectName.EndsWith('.Pure.Tests'))">true</RhinoRuntimeAssetsOnly>
     </PropertyGroup>
 
-    <PropertyGroup Label="Harness">
-        <BeforeMicrosoftNETSdkTargets>$(MSBuildThisFileDirectory)support/dotnet/Harness.props</BeforeMicrosoftNETSdkTargets> <!-- The SDK imports this file between the project body and its own targets, so a project states its host and the harness still precedes every value the SDK derives -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Runtime Assets" Condition="'$(OutputType)' == 'Exe'">
-        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);$(LinuxRuntimeIdentifiers)</RuntimeIdentifiers>
-        <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+    <PropertyGroup Label="Harness" Condition="'$(IsTestApplication)' == 'true' or '$(_IsBenchmark)' == 'true'">
+        <OutputType>Exe</OutputType>
+        <BeforeMicrosoftNETSdkTargets>$(MSBuildThisFileDirectory)support/dotnet/Harness.props</BeforeMicrosoftNETSdkTargets>
     </PropertyGroup>
 
     <PropertyGroup Label="Verify">

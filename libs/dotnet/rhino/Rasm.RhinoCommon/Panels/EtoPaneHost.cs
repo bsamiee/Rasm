@@ -1,11 +1,14 @@
 using System.Numerics;
 using System.Runtime.Versioning;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.AppKit;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -22,41 +25,32 @@ namespace Rasm.RhinoCommon.Panels;
 public sealed class EtoPaneHost : OverlayHost {
     private sealed record NativeSlot(Panel Clip, PixelLayout Inner, Control Control);
 
-    private sealed record Seat(Option<Key> Pane, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<FloatingForm> Form) : IDisposable {
-        internal required EtoTextInput Text { get; init; }
-
+    private sealed record Seat(Option<Key> Pane, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<FloatingForm> Form, EtoTextInput Text) {
         internal IO<Unit> Released
             => (Seq(IO.lift(Text.Dispose))
                 + Form.ToSeq().Bind(static form => Seq(IO.lift(form.Close), IO.lift(() => ignore(form.Content = null))))
                 + Seq(IO.lift(() => ignore(Surface.Content = null)), IO.lift(Layout.Dispose), IO.lift(Surface.Dispose))
                 + Form.ToSeq().Map(static form => IO.lift(form.Dispose))
                 + Seq(IO.lift(Backing.Dispose))).RunEvery();
-
-        public void Dispose() => Released.Run();
     }
 
-    private sealed class PaneView : IPaneView {
-        private readonly EtoPaneHost _host;
-        private readonly PlacedControls<NativeSlot> _controls;
+    private sealed class PaneView(EtoPaneHost host, Seat seat, PresentedPane initial) : IPaneView {
         private Option<ResourceLease> _lease;
 
-        internal Seat Seat { get; }
-        public PresentedPane Pane { get; private set; }
-
-        internal PaneView(EtoPaneHost host, Seat seat, PresentedPane pane) {
-            (_host, Seat, Pane) = (host, seat, pane);
-            _controls = new((key, at, node) => host.Native(key, node).Bind(control => IO.lift(() => new NativeSlot(new Panel(), new PixelLayout(), control)).Transferring(slot => IO.lift(() => {
+        internal Seat Seat { get; } = seat;
+        public PresentedPane Pane { get; private set; } = initial;
+        private PlacedControls<NativeSlot> Slots => field ??= new((key, at, node) => host.Native(key, node).Bind(control =>
+            IO.lift(() => new NativeSlot(new Panel(), new PixelLayout(), control)).Transferring(slot => IO.lift(() => {
                 slot.Clip.Content = slot.Inner;
                 slot.Inner.Add(slot.Control, 0, 0);
-                seat.Layout.Add(slot.Clip, 0, 0);
+                Seat.Layout.Add(slot.Clip, 0, 0);
                 _ = Slotted(slot, at);
                 return slot;
             }), Detached)), (slot, at) => IO.lift(() => Slotted(slot, at)), Detached);
-        }
 
-        public Option<PaneRenderer> Renderer => _host._renderer;
-        internal SKPoint Local => Seat.Form.IsSome ? SKPoint.Empty : Pane.Frame.Location + _host._placed.Shift;
-        internal bool HoldsKeyboard => _controls.Controls.Values.Any(static slot => slot.Control.HasFocus || (EtoAppearance.Wpf(slot.Clip) && KeyboardWithin(slot.Clip)));
+        public Option<PaneRenderer> Renderer => host._renderer;
+        internal SKPoint Local => Seat.Form.IsSome ? SKPoint.Empty : Pane.Frame.Location + host._placed.Shift;
+        internal bool HoldsKeyboard => Slots.Controls.Values.Any(static slot => slot.Control.HasFocus || (EtoAppearance.Wpf(slot.Clip) && KeyboardWithin(slot.Clip)));
 
         // --- [PRESENTING]
 
@@ -70,7 +64,7 @@ public sealed class EtoPaneHost : OverlayHost {
             if (_lease.IsNone || painted.IsSome) _lease = pane.Painting.Retain();
             painted.Iter(static lease => lease.Dispose());
             if (moved) {
-                _host.Frame(this);
+                host.Frame(this);
                 Invalidate();
             } else if (painted.IsSome) {
                 Redraw(pane.Damage.Filter(damage => ReferenceEquals(damage.Since, prior.Painting)).Map(static damage => damage.Area).IfNone([pane.Painting.Bounds]));
@@ -80,13 +74,13 @@ public sealed class EtoPaneHost : OverlayHost {
         public void Invalidate() => Redraw([SKRect.Create(Pane.Frame.Size)]);
         public void Underlaid() => Invalidate();
 
-        internal Fin<ResourceLease> Draw(SKCanvas canvas, PaneRenderer renderer, PaintDevice device) {
+        internal Fin<ResourceLease> Draw(SKCanvas canvas) {
             using SKAutoCanvasRestore restored = new(canvas);
             bool floated = Seat.Form.IsSome;
             canvas.Translate(Local);
             canvas.ClipRect(floated ? SKRect.Create(Pane.Frame.Size) : Pane.LocalClip);
-            PaneBackdrop backdrop = new() { Behind = _host.Behind(Pane, device) };
-            return renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe();
+            PaneBackdrop backdrop = new() { Behind = host.Behind(Pane) };
+            return host._renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe();
         }
 
         private void Redraw(Seq<SKRect> areas) {
@@ -96,16 +90,15 @@ public sealed class EtoPaneHost : OverlayHost {
 
         // --- [CONTROLS]
 
-        public IO<Unit> Fill(Seq<AccessibilityNotice> notices) {
-            SKPoint origin = Local;
-            return _controls.Show(Pane, origin).Bind(_ => IO.lift(() => {
-                HashMap<Key, NativeSlot> placed = _controls.Controls;
-                int level = toSeq(_host.Shown.Panes.Index()).Find(row => row.Item.Key == Pane.Key).Map(static row => row.Index).IfNone(0);
-                return toSeq(placed.Values).Iter(slot => {
-                    if (EtoAppearance.Wpf(slot.Clip)) Layer(slot.Clip, float.Min(Pane.Opacity, 1f), level);
-                });
-            }));
-        }
+        public IO<Unit> Fill(Seq<AccessibilityNotice> notices)
+            => Slots.Show(Pane, Local) >> IO.lift(() => {
+                if (EtoAppearance.Wpf(Seat.Surface)) {
+                    int level = host.Shown.Panes.AsSpan().IndexOf(Pane);
+                    foreach (NativeSlot slot in Slots.Controls.Values) Layer(slot.Clip, float.Min(Pane.Opacity, 1f), level);
+                }
+                foreach (AccessibilityNotice.Announced notice in notices.OfType<AccessibilityNotice.Announced>())
+                    Announce(Seat.Surface, notice.Element, notice.Text, notice.Live);
+            });
 
         private Unit Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
             SKRectI clip = SKRectI.Ceiling(at.Clip, outwards: true);
@@ -120,7 +113,7 @@ public sealed class EtoPaneHost : OverlayHost {
 
         private IO<Unit> Detached(NativeSlot slot)
             => Seq(IO.lift(slot.Control.Detach), IO.lift(slot.Clip.Detach), IO.lift(() => ignore(slot.Clip.Content = null)), IO.lift(slot.Inner.Dispose), IO.lift(slot.Clip.Dispose)).RunEvery()
-                .Catch(error => IO.lift(() => _host.Observed(error, nameof(Detached)))).As();
+                .Catch(error => IO.lift(() => host.Observed(error, nameof(Detached)))).As();
 
         [SupportedOSPlatform("windows")]
         private static void Layer(Panel clip, float opacity, int level) {
@@ -136,11 +129,10 @@ public sealed class EtoPaneHost : OverlayHost {
 
         public IO<Unit> Closed
             => Seq(
-                IO.lift(() => _host._pressed.Filter(seat => seat.Pane.IsSome && ReferenceEquals(seat, Seat)).Iter(_host.Uncapture)),
-                _controls.Released,
+                Slots.Released,
                 IO.lift(() => _lease.Iter(static lease => lease.Dispose())),
                 Seat.Form.Match(
-                    Some: form => Seq(IO.lift(() => form.HasFocus && _host.Shown.KeyboardOwner.IsNone ? _host.Return(Pane.Region) : unit), Seat.Released).RunEvery(),
+                    Some: form => Seq(IO.lift(() => host.Forget(Seat)), IO.lift(() => form.HasFocus && host.Shown.KeyboardOwner.IsNone ? host.Return(Pane.Region) : unit), Seat.Released).RunEvery(),
                     None: () => IO.lift(Invalidate))).RunEvery();
     }
 
@@ -150,20 +142,17 @@ public sealed class EtoPaneHost : OverlayHost {
     });
 
     private readonly TimeProvider _clock;
-    private readonly SKSurfaceProperties _properties = new(SKPixelGeometry.Unknown);
-    private readonly PaintDevice.Raster _raster = new();
+    private readonly SKSurfaceProperties _properties;
     private readonly PaneRenderer _renderer;
     private readonly Seat _docked;
-    private readonly EventHandler _rendered;
     private readonly IDisposable _appearing;
 
     private CoveredWindows? _covered;
     private Option<Window> _window;
     private Option<(Seat Seat, DataTransfer Transfer)> _dropping;
     private Option<(Seat Seat, PointF At)> _pointed;
-    private Option<Seat> _pressed;
+    private Option<(Seat Seat, PointerButton Button)> _pressed;
     private (SKPoint Corner, SKPoint Shift) _placed;
-    private int _clicks = 1;
     private bool _carried;
     private bool _rendering;
     private bool _awaitingTick;
@@ -172,20 +161,22 @@ public sealed class EtoPaneHost : OverlayHost {
 
     public EtoPaneHost(TimeProvider clock) : base(Main) {
         _clock = clock;
-        using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
-        using (BitmapData data = probe.Lock())
-            _renderer = new PaneRenderer(_raster, RasterSurface.Format(data), _properties);
-        _rendered = (_, _) => Ticked();
-        _docked = Seated(None).Run();
+        using Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba);
+        using BitmapData data = probe.Lock();
+        (_properties, _renderer, _docked, _appearing) = (
+            from properties in use(static () => new SKSurfaceProperties(SKPixelGeometry.Unknown))
+            from renderer in use(() => new PaneRenderer(new PaintDevice.Raster(), RasterSurface.Format(data), properties))
+            from seat in use(Seated(None), static held => held.Released)
+            from appearing in use(EtoAppearance.Watch(seat.Surface, IO.lift(() => {
+                Views.Iter(static held => held.Invalidate());
+                _ = Restyled();
+            })))
+            select (properties, renderer, seat, appearing)).BracketFail().Run();
         Docked.LoadComplete += (_, _) => Attached(Optional(Docked.ParentWindow));
         Docked.UnLoad += (_, _) => Attached(None);
         Docked.Shown += (_, _) => Attached(_window);
         Application.Instance.IsActiveChanged += Moved;
         Keyboard.ModifiersChanged += ModifiersChanged;
-        _appearing = EtoAppearance.Watch(Docked, IO.lift(() => {
-            Views.Iter(static held => held.Invalidate());
-            _ = Restyled();
-        })).Run();
     }
 
     public Drawable Docked => _docked.Surface;
@@ -282,6 +273,7 @@ public sealed class EtoPaneHost : OverlayHost {
     }
 
     private void Attached(Option<Window> window) {
+        if (window.IsNone) Forget(_docked);
         _window.Iter(prior => {
             prior.LogicalPixelSizeChanged -= Moved;
             prior.LocationChanged -= Moved;
@@ -295,7 +287,10 @@ public sealed class EtoPaneHost : OverlayHost {
         _ = Restaged();
     }
 
-    private void Moved(object? sender, EventArgs args) => ignore(Restaged());
+    private void Moved(object? sender, EventArgs args) {
+        if (!Application.Instance.IsActive) _ = Released(KeyModifiers.None);
+        _ = Restaged();
+    }
 
     // --- [SEATS]
 
@@ -324,7 +319,7 @@ public sealed class EtoPaneHost : OverlayHost {
             from form in pane.IsSome
                 ? use(static () => new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }).Map(Some)
                 : IO.pure(Option<FloatingForm>.None)
-            let seat = new Seat(pane, surface, layout, backing, form) { Text = text }
+            let seat = new Seat(pane, surface, layout, backing, form, text)
             from observed in IO.lift(() => Observe(seat))
             select seat).BracketFail();
 
@@ -398,6 +393,17 @@ public sealed class EtoPaneHost : OverlayHost {
         return Passed(native, args.Modifiers.KeyModifiers & KeyModifiers.Shift);
     }
 
+    internal bool Keyed(ConsoleKey key, KeyEventType phase, bool repeated) {
+        int code = -(int)key;
+        bool held = HeldKeys.ContainsKey(code);
+        return phase is KeyEventType.KeyUp ? held && Released(Keyboard.Modifiers.KeyModifiers, code)
+            : (!repeated || held) && !Disposed && Shown.Entering.IsNone && !Docked.HasFocus && !FloatHasFocus && !Views.Exists(static view => view.HoldsKeyboard)
+                && (Pressed(code, (key, Keyboard.Modifiers.KeyModifiers), None) || held);
+    }
+
+    private bool Pressed(Option<int> code, (KeyEquivalent Key, KeyModifiers Modifiers) stroke, Option<Key> pane)
+        => Struck(code, code.Bind(Holder) || pane || Shown.KeyboardOwner, stroke, code.Exists(HeldKeys.ContainsKey));
+
     private void Left(Seat seat) {
         Option<Key> owner = Shown.KeyboardOwner.Filter(key => Viewed(key).Exists(held => ReferenceEquals(held.Seat, seat)));
         seat.Text.Cancel();
@@ -420,16 +426,18 @@ public sealed class EtoPaneHost : OverlayHost {
     private void Rendering(bool active) {
         if (active == _rendering) return;
         _rendering = active;
-        if (active) System.Windows.Media.CompositionTarget.Rendering += _rendered;
-        else System.Windows.Media.CompositionTarget.Rendering -= _rendered;
+        if (active) System.Windows.Media.CompositionTarget.Rendering += Rendered;
+        else System.Windows.Media.CompositionTarget.Rendering -= Rendered;
     }
 
     private void Kick() => Docked.Invalidate(new Rectangle(0, 0, 1, 1), invalidateChildren: false);
 
-    private void Ticked() {
-        if (Frames) ignore(Sent(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L))));
+    private void Rendered(object? sender, EventArgs args) {
+        if (Frames) Tick();
         else Paced();
     }
+
+    private void Tick() => ignore(Sent(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L))));
 
     private void TickAfterPaint() {
         if (_awaitingTick || !Frames) return;
@@ -437,7 +445,7 @@ public sealed class EtoPaneHost : OverlayHost {
         Main.Post(() => {
             _awaitingTick = false;
             if (!Frames) return;
-            Ticked();
+            Tick();
             if (Frames) Kick();
         });
     }
@@ -451,7 +459,7 @@ public sealed class EtoPaneHost : OverlayHost {
         Fin<Unit> Drawn(float scale) {
             RectangleF bounds = new(PointF.Empty, seat.Surface.Size);
             return seat.Backing.Drawn(args.Graphics, bounds, scale,
-                canvas => panes.Iter(held => HostFaults.Observed(held.Draw(canvas, _renderer, _raster), nameof(Paint), Faulted).ToOption().Iter(static lease => lease.Dispose())), args.ClipRectangle);
+                canvas => panes.Iter(held => HostFaults.Observed(held.Draw(canvas), nameof(Paint), Faulted).ToOption().Iter(static lease => lease.Dispose())), args.ClipRectangle);
         }
     }
 
@@ -466,10 +474,28 @@ public sealed class EtoPaneHost : OverlayHost {
                 if (!Disposed) _ = Observed(Try.lift(() => Seating(browse.Pane).Surface.Browse(browse.Rules, browse.Current)).Run()
                     .Bind(path => path.Map(browse.Answer).IfNone(unitIO).RunSafe()), nameof(HostRequest.Browse));
             }))(),
-            HostRequest.Announce announce => (Views.Find(held => held.Pane.Accessibility.Find(announce.Element).IsSome) || Views.Head)
-                .Map(held => held.Fill([new AccessibilityNotice.Announced(announce.Element, announce.Text, announce.Live)])).IfNone(unitIO).RunSafe(),
+            HostRequest.Announce announce => fun(() => Announce(Views.Find(held => held.Pane.Accessibility.Find(announce.Element).IsSome)
+                .Map(static held => held.Seat.Surface).IfNone(Docked), announce.Element, announce.Text, announce.Live))(),
             HostRequest.Haptic => unit,
         };
+
+    private static void Announce(Drawable surface, Key element, string text, LiveRegion live) {
+        if (OperatingSystem.IsMacOS()) AnnounceAppKit(surface, text, live);
+        else if (EtoAppearance.Wpf(surface)) AnnounceWpf(surface, element, text, live);
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static void AnnounceAppKit(Drawable surface, string text, LiveRegion live) {
+        if (surface.ControlObject is AppKit.NSView pane) _ = pane.Announced(text, live);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AnnounceWpf(Drawable surface, Key element, string text, LiveRegion live) {
+        if (surface.ControlObject is not System.Windows.UIElement native) return;
+        AutomationPeer peer = Optional(UIElementAutomationPeer.CreatePeerForElement(native)).IfNone(() => new UIElementAutomationPeer(native));
+        peer.RaiseNotificationEvent(AutomationNotificationKind.Other,
+            live == LiveRegion.Assertive ? AutomationNotificationProcessing.ImportantMostRecent : AutomationNotificationProcessing.All, text, element.ToString());
+    }
 
     private Seat Seating(Key pane) => Viewed(pane).Map(static held => held.Seat).IfNone(_docked);
 
@@ -520,14 +546,15 @@ public sealed class EtoPaneHost : OverlayHost {
             Left(seat);
             _ = Restaged();
         };
-        if (EtoAppearance.Wpf(surface)) ObserveNative(seat);
-        surface.MouseDown += (_, args) => args.Handled = Pressed(seat, _clicks, args);
-        surface.MouseDoubleClick += (_, args) => args.Handled = Pressed(seat, 2, args);
-        surface.MouseMove += (_, args) => args.Handled = Pointed(seat, EditPhase.Step, 0, args);
-        surface.MouseUp += (_, args) => {
-            args.Handled = Pointed(seat, EditPhase.Commit, 0, args);
-            if (args.Buttons.HasFlag(MouseButtons.Primary)) Uncapture(seat);
+        int clicks = 1;
+        if (EtoAppearance.Wpf(surface)) ObserveNative(seat, count => clicks = count);
+        else surface.MouseDoubleClick += (_, _) => clicks = 2;
+        surface.MouseDown += (_, args) => {
+            args.Handled = Pointed(seat, EditPhase.Begin, clicks, args);
+            clicks = 1;
         };
+        surface.MouseMove += (_, args) => args.Handled = Pointed(seat, EditPhase.Step, 0, args);
+        surface.MouseUp += (_, args) => args.Handled = Pointed(seat, EditPhase.Commit, 0, args);
         surface.MouseLeave += (_, args) => {
             _pointed = _pointed.Filter(held => !ReferenceEquals(held.Seat, seat) || _pressed.IsSome);
             args.Handled = Sent(seat.Pane, new InputEvent.Hover(None) { Modifiers = args.Modifiers.KeyModifiers });
@@ -541,48 +568,52 @@ public sealed class EtoPaneHost : OverlayHost {
         magnified.Activated += (_, _) => Gestured(at => new InputEvent.Magnify(EditPhase.Step, at, magnified.Magnification));
         rotated.Activated += (_, _) => Gestured(at => new InputEvent.Rotate(EditPhase.Step, at, float.DegreesToRadians(rotated.Rotation)));
         surface.TextInput += (_, args) => args.Cancel = seat.Text.Insert(args.Text);
-        surface.KeyDown += (_, args) => args.Handled = args.Stroke.Exists(stroke => Struck(Some((int)args.Key).Filter(_ => !args.Application),
-            Holder((int)args.Key) || seat.Pane || Shown.KeyboardOwner, stroke, HeldKeys.ContainsKey((int)args.Key))) || (EtoAppearance.Wpf(surface) && LeftByTab(seat, args));
-        surface.KeyUp += (_, args) => args.Handled = Released(args.Modifiers.KeyModifiers, (int)args.Key);
+        surface.KeyDown += (_, args) => {
+            if (args.Handled || seat.Text.Composing || Views.Exists(held => ReferenceEquals(held.Seat, seat) && held.HoldsKeyboard)) return;
+            Option<int> code = Some((int)args.Key).Filter(_ => !args.Modifiers.HasFlag(Keys.Application));
+            args.Handled = args.Stroke.Exists(stroke => Pressed(code, stroke, seat.Pane)) || (EtoAppearance.Wpf(surface) && LeftByTab(seat, args));
+        };
+        surface.KeyUp += (_, args) => args.Handled |= Released(args.Modifiers.KeyModifiers, (int)args.Key);
         surface.DragEnter += (_, args) => args.Effects = Dropped(seat, EditPhase.Step, args);
         surface.DragOver += (_, args) => args.Effects = Dropped(seat, EditPhase.Step, args);
         surface.DragLeave += (_, args) => args.Effects = Dropped(seat, EditPhase.Cancel, args);
         surface.DragDrop += (_, args) => args.Effects = Dropped(seat, EditPhase.Commit, args);
 
         void Gestured(Func<SKPoint, InputEvent> made)
-            => _pointed.Filter(held => ReferenceEquals(held.Seat, seat))
-                .Iter(held => ignore(Sent(seat.Pane, made(At(seat, held.At)) with { Modifiers = Keyboard.Modifiers.KeyModifiers })));
+            => ignore(Sent(seat.Pane, made(At(seat, surface.PointFromScreen(Mouse.Position))) with { Modifiers = Keyboard.Modifiers.KeyModifiers }));
     }
 
     // --- [POINTER]
 
     private bool Pointed(Seat seat, EditPhase phase, int clicks, MouseEventArgs args) {
+        if (_pressed.Exists(held => !ReferenceEquals(held.Seat, seat))) return false;
+        Option<PointerButton> captured = _pressed.Map(static held => held.Button);
+        Option<PointerButton> button = args.Buttons.Button;
+        if (captured.IsSome && (phase == EditPhase.Begin || phase == EditPhase.Commit && button.IsSome && captured != button)) return false;
         _pointed = (seat, args.Location);
         SKPoint at = At(seat, args.Location);
-        return Sent(seat.Pane, args.Buttons.Button.Match<InputEvent>(
-            Some: button => new InputEvent.Pointer(phase, at, button, clicks) { Stylus = EtoAppearance.Wpf(Docked) ? Pen(args) : None },
+        bool taken = Sent(seat.Pane, (captured || button).Match<InputEvent>(
+            Some: pressed => new InputEvent.Pointer(phase, at, pressed, clicks) { Stylus = EtoAppearance.Wpf(Docked) ? Pen(args) : None },
             None: () => new InputEvent.Hover(at)) with { Modifiers = args.Modifiers.KeyModifiers });
-    }
-
-    private bool Pressed(Seat seat, int clicks, MouseEventArgs args) {
-        bool taken = Pointed(seat, EditPhase.Begin, clicks, args);
-        if (taken && args.Buttons.HasFlag(MouseButtons.Primary) && seat.Pane.ForAll(Panes.ContainsKey)) {
-            _pressed = seat;
-            if (!seat.Surface.CaptureMouse()) Cancelled(seat);
+        if (phase == EditPhase.Commit) Uncapture(seat);
+        else if (phase == EditPhase.Begin && button.IsSome && taken && !Disposed && !seat.Surface.IsDisposed && seat.Pane.ForAll(Panes.ContainsKey)) {
+            _pressed = button.Map(pressed => (seat, pressed));
+            if (!seat.Surface.IsMouseCaptured && !seat.Surface.CaptureMouse()) Cancelled(seat);
         }
 
         return taken;
     }
 
     private void Uncapture(Seat seat) {
+        if (!_pressed.Exists(held => ReferenceEquals(held.Seat, seat))) return;
         _pressed = None;
         if (seat.Surface.IsMouseCaptured) seat.Surface.ReleaseMouseCapture();
     }
 
     private void Cancelled(Seat seat)
-        => _pressed.Filter(held => ReferenceEquals(held, seat)).Iter(_ => {
+        => _pressed.Filter(held => ReferenceEquals(held.Seat, seat)).Iter(held => {
             Uncapture(seat);
-            ignore(Sent(seat.Pane, new InputEvent.Pointer(EditPhase.Cancel, _pointed.Map(held => At(seat, held.At)).IfNone(SKPoint.Empty), PointerButton.Primary, 0)));
+            ignore(Sent(seat.Pane, new InputEvent.Pointer(EditPhase.Cancel, _pointed.Map(point => At(seat, point.At)).IfNone(SKPoint.Empty), held.Button, 0)));
         });
 
     [SupportedOSPlatform("windows")]
@@ -590,10 +621,12 @@ public sealed class EtoPaneHost : OverlayHost {
         => System.Windows.Input.Stylus.CurrentStylusDevice is { } stylus ? Some(new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, stylus.Inverted)) : None;
 
     [SupportedOSPlatform("windows")]
-    private void ObserveNative(Seat seat) {
+    private void ObserveNative(Seat seat, Action<int> count) {
         if (seat.Surface.ControlObject is not System.Windows.UIElement native) return;
-        native.LostMouseCapture += (_, _) => Cancelled(seat);
-        native.PreviewMouseDown += (_, args) => _clicks = args.ClickCount;
+        native.LostMouseCapture += (_, _) => {
+            if (!native.IsMouseCaptured) Cancelled(seat);
+        };
+        native.PreviewMouseDown += (_, args) => count(args.ClickCount);
     }
 
     [SupportedOSPlatform("windows")]
@@ -607,15 +640,20 @@ public sealed class EtoPaneHost : OverlayHost {
         Option<DataTransfer> transfer = _dropping.Filter(held => ReferenceEquals(held.Seat, seat)).Map(static held => held.Transfer) || (phase == EditPhase.Cancel ? None : EtoTransfer.Read(args.Data));
         _dropping = transfer.Filter(_ => phase == EditPhase.Step).Map(held => (seat, held));
         return transfer.Exists(held => Sent(seat.Pane, new InputEvent.Drop(phase, At(seat, args.Location), held) { Modifiers = args.Modifiers.KeyModifiers }))
-            ? args.AllowedEffects : DragEffects.None;
+            ? args.AllowedEffects.Preferred : DragEffects.None;
     }
 
     // --- [CLEANUP]
 
+    private void Forget(Seat seat) {
+        _pointed = _pointed.Filter(held => !ReferenceEquals(held.Seat, seat));
+        _dropping = _dropping.Filter(held => !ReferenceEquals(held.Seat, seat));
+        Uncapture(seat);
+    }
+
     protected override Seq<IO<Unit>> Ended
         => Seq(
             IO.lift(() => Attached(None)),
-            IO.lift(() => Uncapture(_docked)),
             IO.lift(() => Application.Instance.IsActiveChanged -= Moved),
             IO.lift(() => Keyboard.ModifiersChanged -= ModifiersChanged),
             IO.lift(Uncover),

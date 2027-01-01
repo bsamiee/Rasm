@@ -54,8 +54,8 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
             { ReadsSolve: true } when Keeps(ports) => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), nameof(KeepsIterations))),
             { Variable: true } when !ports.CaseInputs.IsEmpty || ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
-            { Variable: true } => Factory<VariableHost<TMarker>>(),
-            _ => Factory<ModularHost<TMarker>>(),
+            { Variable: true } => Factory<IDeclaredHost<TMarker>.Variable>(),
+            _ => Factory<IDeclaredHost<TMarker>.Modular>(),
         });
 }
 
@@ -68,17 +68,13 @@ public sealed record SolvePhases {
 }
 
 public readonly union MetaMixing(MixingBehaviour, Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe>) {
-    internal Unit Applied(Component owner, Func<GrasshopperIO.Name, Guid> located)
-        => this switch {
-            MixingBehaviour behaviour => behaviour is MixingBehaviour.User
-                ? Custom(owner.Parameters, MixingRecipe.CreateDefaultRecipe(owner.Parameters)) : ignore(owner.Parameters.MetaMixingBehaviour = behaviour),
-            Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe> change
-                => Custom(owner.Parameters, change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
+    internal Unit Applied(ComponentParameters parameters) {
+        Guid Located(GrasshopperIO.Name key) => parameters.FirstOrDefault(parameter => PortCodec.Keyed(parameter) == key)?.InstanceId ?? Guid.Empty;
+        (parameters.MetaMixingRecipe, parameters.MetaMixingBehaviour) = this switch {
+            MixingBehaviour behaviour when behaviour is not MixingBehaviour.User => (parameters.MetaMixingRecipe, behaviour),
+            MixingBehaviour => (MixingRecipe.CreateDefaultRecipe(parameters), MixingBehaviour.User),
+            Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe> change => (change(MixingRecipe.CreateDefaultRecipe(parameters), Located), MixingBehaviour.User),
         };
-
-    private static Unit Custom(ComponentParameters parameters, MixingRecipe recipe) {
-        parameters.MetaMixingRecipe = recipe;
-        parameters.MetaMixingBehaviour = MixingBehaviour.User;
         return unit;
     }
 }

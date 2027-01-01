@@ -6,6 +6,7 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
@@ -24,24 +25,34 @@ namespace Rasm.Skia.AppKit;
 public sealed partial class AppKitPaneHost : OverlayHost {
     private sealed record Overlay(NSWindow Window, AppKitHostView Seat, Seq<(CoveredView Covered, NSView View)> Regions, IDisposable Watched);
 
+    private static readonly PaintDevice.Raster s_raster = new();
+    private static readonly SKSurfaceProperties s_properties = new(SKPixelGeometry.Unknown);
+
     internal static HostThread Main { get; } = new(static () => NSThread.IsMain, static work => DispatchQueue.MainQueue.DispatchAsync(work));
 
     private readonly TimeProvider _clock;
     private readonly AppKitHostView _docked;
     private readonly IDisposable _observing;
-    private HashMap<(PaintDevice Device, bool Extended), PaneRenderer> _renderers;
+    private HashMap<(Option<GraphiteDevice> Device, bool Extended), (PaneRenderer Painter, IDisposable Owner)> _renderers;
     private Seq<NSPanel> _ordered;
     private Seq<(CoveredView Covered, NSView View)> _covered;
     private Seq<Overlay> _overlays;
-    private HashMap<NSWindow, Option<NSResponder>> _rested;
+    private HashMap<Key, (NSView View, Overlay Overlay)> _regions;
+    private Option<(NSWindow Window, Option<NSResponder> Prior)> _rested;
     private Option<NSWindow> _carried;
     private Option<NSEvent> _passed;
+    private HashSet<NSSavePanel> _sheets;
     private Option<AppKitHostView> _pacing;
     private double _lastTick = double.NegativeInfinity;
     private bool _awaitingStage;
 
     public Func<NSEvent, Option<NSResponder>, bool> InterceptsKey { get; init; } = OutsideText;
-    public Func<Key, Option<AccessibilityNode>, IO<(NSView View, IO<Unit> Removed)>> Native { get; init; } = static (_, _) => IO.lift(static () => (new NSView(), unitIO));
+    public Func<Key, Option<AccessibilityNode>, IO<(NSView View, IO<Unit> Removed)>> Native { get; init; }
+        = static (_, _) => IO.lift(static () => new NSView()).Map(static view => (view, IO.lift(view.Dispose)));
+    public Func<BackdropShape, (NSVisualEffectMaterial Material, NSVisualEffectState State)> Blur { get; init; }
+        = static _ => (NSVisualEffectMaterial.Popover, NSVisualEffectState.Active);
+    public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
+    public InputAction DeepClick { get; init; } = InputAction.ShowMenu;
     public Func<NSView, bool> FillsWindow { get; init; } = static docked => docked.Window is { } window && docked.Equals(window.ContentView);
     public Func<(BackdropShape Shape, Option<(SKImage Picture, SKRect Frame)> Behind, float Scale, GraphiteDevice Device), Option<(SKImage Picture, SKRect Frame)>> Glass { get; init; } = static _ => None;
     internal AppKitDragging Dragging { get; } = new();
@@ -51,7 +62,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         _docked = new AppKitHostView(this);
         _observing = (from styled in use(AppKitAppearance.Watch(IO.lift(Appeared)))
                       from updated in AppKitAppearance.Observing(NSWindow.DidUpdateNotification, notification => Optional(notification.Object as NSWindow)
-                          .Filter(window => _covered.Exists(held => window.Equals(held.View.Window) && !Covering(held.Covered.Key).Exists(overlay => overlay.Window.Equals(window))))
+                          .Filter(window => _covered.Exists(held => window.Equals(held.View.Window) && !_regions.Find(held.Covered.Key).Exists(region => window.Equals(region.Overlay.Window))))
                           .Iter(_ => ignore(Restaged())))
                       from resigned in AppKitAppearance.Observing(NSApplication.DidResignActiveNotification, _ => Deactivated())
                       from activated in AppKitAppearance.Observing(NSApplication.DidBecomeActiveNotification, _ => ignore(Restaged()))
@@ -84,20 +95,18 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     public static bool OutsideText(NSEvent _, Option<NSResponder> responder) => responder.ForAll(static held => held is not NSText);
 
     private Option<AppKitPaneView> Viewed(Key pane) => Panes.Find(pane).Map(static held => (AppKitPaneView)held);
-    private Option<Overlay> Covering(Key region) => _overlays.Find(overlay => overlay.Regions.Exists(held => held.Covered.Key == region));
     private bool OwnsPlacedResponder(NSResponder responder) => Views.Exists(view => view.OwnsPlacedResponder(responder));
 
     private AppKitHostView Seated(AppKitPaneView view)
-        => view.Pane.Plane == PanePlane.Above ? view.Pane.Region.Bind(Covering).Map(static overlay => overlay.Seat).IfNone(() => Staging)
+        => view.Pane.Plane == PanePlane.Above ? view.Pane.Region.Bind(_regions.Find).Map(static region => region.Overlay.Seat).IfNone(() => Staging)
             : view.Floated.Map(static floated => floated.Seat).IfNone(_docked);
 
     private void Rest() {
         Option<NSWindow> owner = KeyboardTarget.Map(static held => held.Window);
-        HashMap<NSWindow, Option<NSResponder>> released = _rested.Filter((window, _) => !owner.Exists(window.Equals));
-        _rested = _rested.RemoveRange(released.Keys);
-        released.Iter(static (window, prior) => {
-            if (window.FirstResponder is AppKitPaneView)
-                _ = window.MakeFirstResponder(prior.Filter(responder => responder is not NSView view || window.Equals(view.Window)).ValueUnsafe());
+        _rested.Filter(held => !owner.Exists(held.Window.Equals)).Iter(held => {
+            _rested = None;
+            if (held.Window.FirstResponder is AppKitPaneView)
+                _ = held.Window.MakeFirstResponder(held.Prior.Filter(responder => responder is not NSView view || held.Window.Equals(view.Window)).ValueUnsafe());
         });
         if (owner.IsSome) return;
         Option<NSWindow> carried = _carried;
@@ -141,23 +150,27 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                     Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => floats)),
             },
             PanelFloats = floats,
-            Regions = _overlays.Bind(overlay => overlay.Regions.Choose(region => Across(region.View, Part(region), staging).Map(frame => new StageRegion(region.Covered.Key, frame.Skia) {
-                Occupied = Shared(region, region.Covered.Occupied),
-                Subjects = Shared(region, region.Covered.Subjects),
-                Beneath = Tones(region.Covered.Key),
-                Window = Some(overlay.Seat).Filter(seat => !ReferenceEquals(seat, staging)).Bind(seat => Across(seat, seat.Bounds, staging)).Map(static held => held.Skia),
-            }))).Strict(),
+            Regions = _overlays.Bind(Regions).Strict(),
             Window = FillsWindow(_docked),
             Phase = Seats.Map(static seat => seat.Phase).Fold(StagePhase.Hidden, static (activity, next) =>
                 next == StagePhase.Active || activity == StagePhase.Hidden ? next : activity),
         };
 
-        Seq<SKRect> Shared((CoveredView Covered, NSView View) region, Seq<SKRect> areas)
-            => areas.Choose(held => Across(region.View, Inner(region.View, held), staging)).Map(static held => held.Skia).Strict();
+        Seq<StageRegion> Regions(Overlay overlay) {
+            Option<SKRect> window = ReferenceEquals(overlay.Seat, staging) ? None : Across(overlay.Seat, overlay.Seat.Bounds, staging).Map(static held => held.Skia);
+            return overlay.Regions.Choose(region => Across(region.View, Part(region), staging).Map(frame => new StageRegion(region.Covered.Key, frame.Skia) {
+                Occupied = Shared(region.View, region.Covered.Occupied),
+                Subjects = Shared(region.View, region.Covered.Subjects),
+                Beneath = Tones(region.Covered.Key),
+                Window = window,
+            }));
+        }
+
+        Seq<SKRect> Shared(NSView view, Seq<SKRect> areas) => areas.Choose(held => Across(view, Inner(view, held), staging)).Map(static held => held.Skia).Strict();
     }
 
     protected override Option<SKPoint> Origin(Key region)
-        => _covered.Find(held => held.Covered.Key == region).Bind(held => Across(held.View, held.View.Bounds, Staging)).Map(static frame => frame.Skia.Location);
+        => _regions.Find(region).Bind(held => Across(held.View, held.View.Bounds, Staging)).Map(static frame => frame.Skia.Location);
 
     internal Unit Appeared(AppKitHostView seat) => ReferenceEquals(seat, _docked) || _overlays.Exists(held => ReferenceEquals(held.Seat, seat)) ? Appeared() : unit;
     private Unit Appeared() => Deferred(Restyle);
@@ -168,7 +181,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
         Main.Post(() => {
             _awaitingStage = false;
             if (!Disposed)
-                _ = Changing(() => _covered.Exists(held => Optional(held.View.Window) != Covering(held.Covered.Key).Map(static overlay => overlay.Window)) ? Regrouped() : Placed());
+                _ = Changing(() => _covered.Exists(held => Optional(held.View.Window) != _regions.Find(held.Covered.Key).Map(static region => region.Overlay.Window)) ? Regrouped() : Placed());
         });
     }
 
@@ -180,6 +193,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             return previous.Filter(held => held.Regions == regions).IfNone(() => new Overlay(
                 group.Key, previous.Map(static held => held.Seat).IfNone(() => new AppKitHostView(this)), regions, Watched(group.Key, regions)));
         }).Strict();
+        _regions = toHashMap(_overlays.Bind(overlay => overlay.Regions.Map(region => (region.Covered.Key, (region.View, overlay)))));
         prior.Filter(held => !_overlays.Exists(next => ReferenceEquals(next, held))).Iter(static held => held.Watched.Dispose());
         _overlays.Iter(static held => Optional(held.Window.ContentView).Filter(content => !toSeq(content.Subviews).Last.Exists(top => ReferenceEquals(top, held.Seat)))
             .Iter(content => content.AddSubview(held.Seat)));
@@ -233,19 +247,14 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     // --- [PANES]
 
     protected override IO<IPaneView> Opened(PresentedPane pane)
-        => IO.lift(IPaneView () => new AppKitPaneView(this, pane) {
-            Floated = Some(pane).Filter(static held => held.Plane == PanePlane.Window).Map(_ => {
-                AppKitHostView seat = new(this);
-                NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
-                    IsOpaque = false,
-                    BackgroundColor = NSColor.Clear,
-                    HasShadow = false,
-                    ContentView = seat,
-                };
+        => Some(pane).Filter(static held => held.Plane == PanePlane.Window).Traverse(_ =>
+            from seat in use(() => new AppKitHostView(this))
+            from panel in use(static () => new NSPanel(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true))
+            from attached in IO.lift(() => {
                 panel.ReleaseWhenClosed(value: false);
-                return (panel, seat);
-            }),
-        });
+                (panel.IsOpaque, panel.BackgroundColor, panel.HasShadow, panel.ContentView) = (false, NSColor.Clear, false, seat);
+            })
+            select (panel, seat)).As().Map<IPaneView>(floated => new AppKitPaneView(this, pane) { Floated = floated }).BracketFail();
 
     internal bool Pictured(AppKitPaneView view) => Pictured(view.Pane);
 
@@ -289,10 +298,10 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             if (asked) Carry(target.Window);
             NSResponder? responder = target.Window.FirstResponder;
             if (Equals(responder, target.View) || (Shown.Entering.IsNone && responder is { } active && target.View.OwnsPlacedResponder(active))) return;
-            bool installed = _rested.ContainsKey(target.Window);
+            bool installed = _rested.Exists(held => target.Window.Equals(held.Window));
             if (!asked && installed) return;
             Option<NSResponder> prior = Optional(responder).Filter(current => current is not (AppKitPaneView or AppKitHostView or NSWindow) && !OwnsPlacedResponder(current));
-            if (target.Window.MakeFirstResponder(target.View) && (!installed || prior.IsSome)) _rested = _rested.AddOrUpdate(target.Window, prior);
+            if (target.Window.MakeFirstResponder(target.View) && (!installed || prior.IsSome)) _rested = (target.Window, prior);
         });
     }
 
@@ -340,7 +349,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
             HostRequest.Copy copy => AppKitPasteboard.Copy(copy.Transfer),
             HostRequest.Paste paste => AppKitPasteboard.Read(NSPasteboard.GeneralPasteboard).Map(paste.Answer).IfNone(unitIO).RunSafe(),
             HostRequest.Browse browse => Browsed(Viewed(browse.Pane).Bind(static view => Optional(view.Window)) || Optional(Staging.Window), browse),
-            HostRequest.Announce announce => AppKitAccessibilityTree.Announced(announce.Text, announce.Live, Staging),
+            HostRequest.Announce announce => Staging.Announced(announce.Text, announce.Live),
             HostRequest.Haptic haptic => Optional(NSHapticFeedbackManager.DefaultPerformer).Iter(performer => performer.PerformFeedback(
                 haptic.AtLimit ? NSHapticFeedbackPattern.LevelChange : NSHapticFeedbackPattern.Alignment, NSHapticFeedbackPerformanceTime.Now)),
         };
@@ -354,29 +363,27 @@ public sealed partial class AppKitPaneHost : OverlayHost {
            from begun in Dragging.Begun(seat, dragged, asked with { At = at.Skia.Location }, picture)
            select begun;
 
-    private Unit Browsed(Option<NSWindow> over, HostRequest.Browse asked) {
-        NSSavePanel panel = asked.Rules.Choice.Switch(
-            open: static () => Open(folders: false),
-            save: static () => NSSavePanel.SavePanel,
-            folder: static () => Open(folders: true));
-        Seq<UTType> types = asked.Rules.Kinds.Bind(static kind => kind.Extensions).Choose(static extension => Optional(UTType.CreateFromExtension(extension))).Strict();
-        types.Head.Iter(_ => panel.AllowedContentTypes = [.. types]);
-        asked.Current.Iter(current => {
-            panel.DirectoryUrl = NSUrl.FromFilename(Path.GetDirectoryName(current) ?? current);
-            panel.NameFieldStringValue = Path.GetFileName(current);
-        });
-        return over.Match(
-            Some: window => panel.BeginSheet(window, result => {
-                using (panel)
-                    Optional(panel.Url?.Path).Filter(_ => (long)result is (long)NSModalResponse.OK).Iter(path => ignore(Observed(asked.Answer(path).RunSafe(), nameof(HostRequest.Browse))));
-            }),
-            None: panel.Dispose);
+    private Fin<Unit> Browsed(Option<NSWindow> over, HostRequest.Browse asked) {
+        return over.Map(window => use(() => asked.Rules.Choice == FileChoice.Save ? NSSavePanel.SavePanel : NSOpenPanel.OpenPanel, Closed).Map(panel => {
+            if (panel is NSOpenPanel chooser)
+                (chooser.CanChooseFiles, chooser.CanChooseDirectories) = (asked.Rules.Choice == FileChoice.Open, asked.Rules.Choice == FileChoice.Folder);
+            Seq<UTType> types = asked.Rules.Kinds.Bind(static kind => kind.Extensions).Choose(static extension => Optional(UTType.CreateFromExtension(extension))).Strict();
+            types.Head.Iter(_ => panel.AllowedContentTypes = [.. types]);
+            asked.Current.Iter(current => {
+                using NSUrl directory = NSUrl.FromFilename(Path.GetDirectoryName(current) ?? current);
+                panel.DirectoryUrl = directory;
+                panel.NameFieldStringValue = Path.GetFileName(current);
+            });
+            _sheets = _sheets.Add(panel);
+            panel.BeginSheet(window, result => ignore(Observed(IO.lift(() =>
+                    !Disposed && (long)result is (long)NSModalResponse.OK ? Optional(panel.Url?.Path) : None)
+                .Ensuring(IO.lift(() => Closed(panel))).Bind(path => path.Map(asked.Answer).IfNone(unitIO)).RunSafe(), nameof(HostRequest.Browse))));
+            return unit;
+        }).BracketFail()).IfNone(unitIO).RunSafe();
 
-        static NSSavePanel Open(bool folders) {
-            NSOpenPanel chooser = NSOpenPanel.OpenPanel;
-            chooser.CanChooseFiles = !folders;
-            chooser.CanChooseDirectories = folders;
-            return chooser;
+        void Closed(NSSavePanel panel) {
+            _sheets = _sheets.Remove(panel);
+            panel.Dispose();
         }
     }
 
@@ -386,19 +393,22 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     internal bool Released(NSEvent theEvent) => Released(theEvent.ModifierFlags.KeyModifiers, theEvent.KeyCode);
 
     internal bool Struck(NSEvent theEvent, Option<AppKitHostView> seat = default) {
-        if (Disposed) return false;
+        if (Disposed || _passed.Exists(prior => prior.Handle == theEvent.Handle)) return false;
         Option<NSWindow> window = Optional(theEvent.Window) || seat.Bind(static view => Optional(view.Window)).Filter(held => held.WindowNumber == theEvent.WindowNumber);
-        Option<NSResponder> responder = window.Bind(static held => Optional(held.FirstResponder));
-        Seq<AppKitPaneView> seated = Ranked.Rev().Filter(view => window.Exists(windowed => windowed.Equals(view.Window))).Strict();
-        return !responder.Exists(OwnsPlacedResponder)
-            && (from target in (Holder(theEvent.KeyCode) || Shown.KeyboardOwner.Filter(key => !Panes.ContainsKey(key)))
-                        .Bind(key => (Viewed(key).Map(Seated) || seat || Seats.Find(view => window.Exists(windowed => windowed.Equals(view.Window)))).Map(owner => (Pane: key, Seat: owner)))
-                    || (seated.Find(view => Shown.KeyboardOwner == Some(view.Pane.Key)) || seated.Find(static view => view.CanDisplay) || seated.Head)
-                        .Map(view => (Pane: view.Pane.Key, Seat: Seated(view)))
-                where seat.ForAll(view => ReferenceEquals(view, target.Seat)) && window.Exists(windowed => windowed.Equals(target.Seat.Window))
-                    && _passed.ForAll(prior => prior.Handle != theEvent.Handle) && InterceptsKey(theEvent, responder)
+        return (from current in window
+                let responder = Optional(current.FirstResponder)
+                where !responder.Exists(OwnsPlacedResponder)
+                from target in (Holder(theEvent.KeyCode) || Shown.KeyboardOwner.Filter(key => !Panes.ContainsKey(key)))
+                    .Bind(key => (Viewed(key).Map(Seated) || seat || Seats.Find(view => current.Equals(view.Window))).Map(owner => (Pane: key, Seat: owner))) || Target(current)
+                where seat.ForAll(view => ReferenceEquals(view, target.Seat)) && current.Equals(target.Seat.Window) && InterceptsKey(theEvent, responder)
                 from stroke in theEvent.Stroke
                 select Struck(theEvent.KeyCode, target.Pane, stroke, theEvent.IsARepeat)).IfNone(noneValue: false);
+
+        Option<(Key Pane, AppKitHostView Seat)> Target(NSWindow current) {
+            Seq<AppKitPaneView> seated = Ranked.Rev().Filter(view => current.Equals(view.Window)).Strict();
+            return (seated.Find(view => Shown.KeyboardOwner == Some(view.Pane.Key)) || seated.Find(static view => view.CanDisplay) || seated.Head)
+                .Map(view => (view.Pane.Key, Seated(view)));
+        }
     }
 
     internal Option<NSResponder> Below(AppKitPaneView pane, NSEvent theEvent) {
@@ -456,16 +466,23 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     internal Unit Pace() => Deferred(Synchronize);
 
     internal void Ticked(AppKitPaneView view, CAMetalDisplayLinkUpdate update) {
-        Tick(update.TargetTimestamp);
-        if (view.Drawn is { Stale: true, RasterFallback: false }) Draw([(view, Some(update.Drawable))]);
-        else update.Drawable.Dispose();
+        ICAMetalDrawable drawable = update.Drawable;
+        Fin<bool> needed = Try.lift(() => {
+            Tick(update.TargetTimestamp);
+            return view.Drawn is { Stale: true, RasterFallback: false };
+        }).Run();
+        if (HostFaults.Observed(needed, nameof(Ticked), Faulted).IfFail(alternative: false)) Draw([(view, Some(drawable))]);
+        else drawable.Dispose();
         _ = Pace();
     }
 
     internal void Ticked(AppKitHostView seat, double target) {
         if (Disposed || _pacing != Some(seat)) return;
         Tick(target);
-        Draw(Views.Filter(static view => view.Drawn is { Stale: true, HasLink: false }).Map(static view => (view, Option<ICAMetalDrawable>.None)).Strict());
+        (Seq<AppKitPaneView> raster, Seq<AppKitPaneView> gpu) = Views.Filter(static view => view.Drawn is { Stale: true, HasLink: false })
+            .Strict().Partition(static view => view.Drawn.RasterFallback);
+        raster.Iter(Rastered);
+        Draw(gpu.Map(static view => (view, Option<ICAMetalDrawable>.None)));
         _ = Pace();
     }
 
@@ -488,64 +505,60 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     // --- [DRAWING]
 
     internal Option<PaneRenderer> Renderer(AppKitPaneView view)
-        => view.Drawn.RasterFallback ? Renderer(new PaintDevice.Raster(), view.Pane.Painting.Extended)
-            : GraphiteDevice.Shared.ToOption().Map(device => Renderer(new PaintDevice.Graphite(device.Recorder), view.Pane.Painting.Extended));
+        => view.Drawn.RasterFallback ? Renderer(None, view.Drawn.Extended)
+            : GraphiteDevice.Shared.ToOption().Map(device => Renderer(device, view.Drawn.Extended));
 
-    private PaneRenderer Renderer(PaintDevice device, bool extended)
+    private PaneRenderer Renderer(Option<GraphiteDevice> device, bool extended)
         => _renderers.Find((device, extended)).IfNone(() => {
-            PaneRenderer made = new(device, AppKitPixels.Format(extended).Image, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-            HashMap<(PaintDevice Device, bool Extended), PaneRenderer> lost = _renderers.Filter((key, _) =>
-                (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
-            lost.Iter(static (_, renderer) => renderer.Dispose());
+            PaintDevice backend = device.Map<PaintDevice>(static held => held.Paint).IfNone(s_raster);
+            PaneRenderer painter = new(backend, AppKitPixels.Format(extended).Image, s_properties, Cache);
+            (PaneRenderer Painter, IDisposable Owner) made = (painter, GraphiteDevice.Owned(device, painter));
+            HashMap<(Option<GraphiteDevice> Device, bool Extended), (PaneRenderer Painter, IDisposable Owner)> lost =
+                _renderers.Filter((key, _) => device.IsSome && key.Device.IsSome && key.Device != device);
             _renderers = _renderers.RemoveRange(lost.Keys).Add((device, extended), made);
+            _ = Observed(toSeq(lost.Values).Map(static renderer => IO.lift(renderer.Owner.Dispose)).RunEvery().RunSafe());
             return made;
-        });
+        }).Painter;
 
-    private void Draw(Seq<(AppKitPaneView View, Option<ICAMetalDrawable> Drawable)> stale) {
-        (Seq<(AppKitPaneView View, Option<ICAMetalDrawable> Drawable)> raster, Seq<(AppKitPaneView View, Option<ICAMetalDrawable> Drawable)> gpu) =
-            stale.Partition(static candidate => candidate.View.Drawn.RasterFallback);
-        raster.Iter(candidate => {
-            candidate.Drawable.Iter(static drawable => drawable.Dispose());
-            Rastered(candidate.View);
-        });
+    private void Draw(Seq<(AppKitPaneView View, Option<ICAMetalDrawable> Drawable)> gpu) {
         if (gpu.IsEmpty) return;
         _ = GraphiteDevice.Shared.Match(
-            Succ: device => device.Present(gpu.Choose(candidate => candidate.View.Drawn.Prepared(
-                device,
-                candidate.Drawable,
-                extended => Renderer(new PaintDevice.Graphite(device.Recorder), extended),
-                () => Backdrop(candidate.View, device),
-                () => ignore(Pace())).IfFail(error => {
+            Succ: device => device.Present(gpu.Choose(candidate => candidate.View.Drawn.Prepared(device, candidate.Drawable,
+                extended => Renderer(device, extended), () => Backdrop(candidate.View, device)).IfFail(error => {
                     Fallback(candidate.View, error);
                     return None;
-                })).Strict()),
+                })).Strict(), result => {
+                    _ = Observed(result);
+                    _ = Pace();
+                }),
             Fail: error => gpu.Iter(static candidate => candidate.Drawable.Iter(static drawable => drawable.Dispose())).Return(error))
             .IfFail(error => gpu.Iter(candidate => Fallback(candidate.View, error)));
     }
 
-    private PaneBackdrop Backdrop(AppKitPaneView view, GraphiteDevice device) {
-        Option<(SKImage Picture, SKRect Frame)> behind = view.Glass.IsEmpty ? Behind(view.Pane, new PaintDevice.Graphite(device.Recorder)) : None;
-        return new() { Native = !view.Glass.IsEmpty, Behind = behind, Drawn = shape => Glass((shape, behind, Scale, device)) };
+    private PaneBackdrop Backdrop(AppKitPaneView view, Option<GraphiteDevice> device = default) {
+        bool native = !view.Glass.IsEmpty;
+        return new() { Native = native, Behind = native ? None : Behind(view.Pane), Drawn = (shape, behind) => device.Bind(held => Glass((shape, behind, Scale, held))) };
     }
 
     private void Fallback(AppKitPaneView view, Error error) {
-        if (!view.Drawn.EnterRasterFallback()) return;
+        if (!HostFaults.Observed(Try.lift(view.Drawn.EnterRasterFallback).Run(), nameof(Fallback), Faulted).IfFail(alternative: false)) return;
         _ = Observed(error);
         Rastered(view);
     }
 
     private void Rastered(AppKitPaneView view)
-        => ignore(Observed(view.Drawn.PresentRaster(extended => Renderer(new PaintDevice.Raster(), extended), new PaneBackdrop { Native = !view.Glass.IsEmpty })));
+        => ignore(Observed(Try.lift(() => view.Drawn.PresentRaster(extended => Renderer(None, extended), Backdrop(view))).Run()));
 
     private Fin<NSImage> Previewed(Painting preview) {
         float scale = float.Max(1f, Scale);
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(float.Max(1f, preview.Bounds.Width * scale), float.Max(1f, preview.Bounds.Height * scale))).Size;
         using ResourceLease held = preview.Retain();
-        using SKSurface? surface = SKSurface.Create(AppKitPixels.Format(preview.Extended, pixels).Image);
+        bool extended = preview.Extended;
+        using SKSurface? surface = SKSurface.Create(AppKitPixels.Format(extended, pixels).Image);
         return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, pixels)).Bind(drawn => {
             drawn.Canvas.Scale(scale);
             drawn.Canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
-            return Renderer(new PaintDevice.Raster(), preview.Extended).Render(drawn.Canvas, preview, PaneBackdrop.Empty).RunSafe().Bind(lease => {
+            return Renderer(None, extended).Render(drawn.Canvas, preview, PaneBackdrop.Empty).RunSafe().Bind(lease => {
                 using (lease)
                     return AppKitPixels.Read(drawn, image => new NSImage(image, new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height))));
             });
@@ -556,7 +569,8 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     protected override Seq<IO<Unit>> Ended
         => Seq(IO.lift(Synchronize), IO.lift(_observing.Dispose))
+            + toSeq(_sheets).Map(panel => IO.lift(() => panel.Cancel(_docked)))
             + _overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.Seat.RemoveFromSuperview), IO.lift(held.Seat.Dispose)))
-            + toSeq(_renderers.Values).Map(static renderer => IO.lift(renderer.Dispose))
+            + toSeq(_renderers.Values).Map(static renderer => IO.lift(renderer.Owner.Dispose))
             + Seq(IO.lift(Dragging.Dispose), IO.lift(_docked.RemoveFromSuperview), IO.lift(_docked.Dispose));
 }

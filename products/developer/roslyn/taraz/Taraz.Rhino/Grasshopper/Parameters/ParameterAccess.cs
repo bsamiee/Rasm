@@ -148,7 +148,7 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
             AnalyzerAction Rule(ISymbol contract, ILookup<int, IFieldSymbol> slots) => new AnalyzerAction.MemberReference([contract], (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } receiver } call && analysis.ContainingSymbol is IMethodSymbol { Parameters: [var data, ..] } method
                     && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, sdk.Processes) || IsSame(member, sdk.BatchProcess))
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && flow.ReachingDefinitions(receiver) is { IsEmpty: false } origins
+                    && host.Flow(analysis) is var flow && flow.ReachingDefinitions(receiver) is { IsEmpty: false } origins
                     && (IsSame(data.Type, sdk.DataAccess) ? origins.All(origin => IsSame(Variable(origin), data))
                         : data.Type is IArrayTypeSymbol array && IsSame(array.ElementType, sdk.DataAccess) && origins.All(origin => FromBatch(origin, data, flow)))
                     ? slots.SelectMany(slot => Argument(call, slot.Key)?.ConstantValue.Value is int and >= 0 and var index

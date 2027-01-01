@@ -1,4 +1,3 @@
-using Amazon.S3;
 using Amazon.S3.Model;
 using NodaTime;
 using Rasm.Storage.Digests;
@@ -13,8 +12,6 @@ namespace Rasm.S3.Tests;
 
 [Collection<RustFsFixture>]
 public sealed class ConditionTests(RustFs server) {
-    private static readonly IO<Instant> s_now = IO.lift(TimeProvider.System.GetCurrentInstant);
-
     public static TheoryData<S3Conditions> Policies => [
         S3Conditions.PutAbsent,
         S3Conditions.PutAbsent | S3Conditions.PutMatching,
@@ -25,12 +22,10 @@ public sealed class ConditionTests(RustFs server) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         BlobTarget.Named target = new("draft");
-        PutObjectResponse original = await server.Client.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = target.Key, ContentBody = "original", UseChunkEncoding = false,
-        }, token);
+        PutObjectResponse original = await server.PutAsync(address, target.Key, "original", token);
         Precondition match = new Precondition.Matching(Revision.From(original.ETag).ThrowIfFail());
-        await using Store left = await address.Open(s_now).RunAsync(token);
-        await using Store right = await address.Open(s_now).RunAsync(token);
+        await using Store left = await address.Open(Buckets.Now).RunAsync(token);
+        await using Store right = await address.Open(Buckets.Now).RunAsync(token);
         async Task<(byte[] Body, Fin<WriteOutcome<FileReceipt>> Result)> ReplaceAsync(Store store, byte[] body)
             => (body, await Expect.RunSafeAsync(store.Run(Blob.Write(target, new BlobSource.Bytes(body), when: match))));
 
@@ -50,22 +45,19 @@ public sealed class ConditionTests(RustFs server) {
     public async Task MatchingAnAbsentObjectReportsMissingInsteadOfAStaleRevision() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        await using Store store = await address.Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         Precondition match = new Precondition.Matching(Revision.From("\"old\"").ThrowIfFail());
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named("missing"), new BlobSource.Bytes("new"u8.ToArray()),
             when: match)), StorageReason.NotFound);
-        Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, TestContext.Current.CancellationToken)).S3Objects ?? []);
+        Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token)).S3Objects ?? []);
     }
 
     [Theory]
     [MemberData(nameof(Policies))]
     public async Task OpeningUsesDeclaredConditionsWithoutWritingObjects(S3Conditions policy) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
-        _ = await server.Client.PutBucketVersioningAsync(new PutBucketVersioningRequest {
-            BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
-        }, token);
-        await using Store store = await (address with { Conditions = Some(policy) }).Open(s_now).RunAsync(token);
+        S3Address address = await server.VersionedBucketAsync(token);
+        await using Store store = await (address with { Conditions = Some(policy) }).Open(Buckets.Now).RunAsync(token);
         Assert.Empty((await server.Client.ListVersionsAsync(address.Bucket, token)).Versions ?? []);
         Operation<WriteOutcome<FileReceipt>> create = Blob.Write(new BlobTarget.Named("item"), new BlobSource.Bytes("value"u8.ToArray()),
             when: Some<Precondition>(new Precondition.Absent()));
@@ -95,16 +87,15 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
     [MemberData(nameof(Conflicts), DisableDiscoveryEnumeration = true)]
     public async Task OnlyConditionalConflictsUseTheWriteConditionAndNeedNoHeadRequest(string code, Precondition condition, StorageReason expected) {
         S3Address address = server.Address("conflicts");
-        await using Store store = await address.Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await address.Open(s_now).RunTestAsync();
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named(code), s_body, when: condition)), expected);
     }
 
     [Fact]
     public async Task EnforcingCreateAloneDoesNotAuthorizeAReplacementOrDeletion() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await server.Address("partial").Open(s_now).RunAsync(token);
+        await using Store store = await server.Address("partial").Open(s_now).RunTestAsync();
         BlobTarget.Named target = new("protected");
-        _ = await store.Run(Blob.Write(target, s_body, when: Some<Precondition>(new Precondition.Absent()))).RunAsync(token);
+        _ = await store.Run(Blob.Write(target, s_body, when: Some<Precondition>(new Precondition.Absent()))).RunTestAsync();
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(target, s_body, when: s_match)), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Delete(target.Key, s_match)), StorageReason.Unsupported);
         _ = Assert.Single(server.Replacements, key => string.Equals(key, target.Key, StringComparison.Ordinal));
@@ -112,7 +103,7 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
 
     [Fact]
     public async Task IgnoredCreateConditionsStayRefusedForNamedAndContentAddressedWritesAndStageMarkers() {
-        await using Store store = await server.Address("ignored").Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await server.Address("ignored").Open(s_now).RunTestAsync();
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named("report"), s_body,
             when: Some<Precondition>(new Precondition.Absent()))), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.ContentAddressed("archive", DigestKind.Sha256), s_body)), StorageReason.Unsupported);
@@ -122,8 +113,7 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
 
     [Fact]
     public async Task APartialDeleteFailureReportsEveryRefusalExceptAnAlreadyMissingKey() {
-        await using Store store = await server.Address("bulk").Open(s_now)
-            .RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await server.Address("bulk").Open(s_now).RunTestAsync();
         Seq<string> keys = ["gone", "locked", "busy"];
         Error failure = await store.Run(keys.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RequireFailureAsync();
         Seq<Fault<StorageReason>> faults = failure.Failures<Fault<StorageReason>>();

@@ -48,7 +48,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     // --- [LIFECYCLE]
 
     internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now)
-        => SqliteDatabase.OffUi(
+        => (
             from baseBuilder in IO.lift(() => address.Path.Match(
                 Some: static path => new SqliteConnectionStringBuilder { DataSource = path.To(), ForeignKeys = true },
                 None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb", ForeignKeys = true }))
@@ -63,7 +63,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 .MapFail(s_dialect.MapFault)
                 .Transferring(writer => OpenDatabase(address, writer, reader, busyMs))
                 .Transferring(database => new SqliteInterpreter(now, database, json, None).Ready())
-            select opened);
+            select opened).OffUi;
 
     private static IO<SqliteDatabase> OpenDatabase(SqliteAddress address, SqliteConnection writer, string reader, int busyMs)
         => from handle in IO.lift(SqliteDatabase.Handle(writer))

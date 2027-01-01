@@ -47,8 +47,8 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
 [SmartEnum<string>]
 public sealed partial class DenoisePasses {
     public static readonly DenoisePasses Beauty = new("none", []);
-    public static readonly DenoisePasses Albedo = new("albedo", [PlaneRole.Albedo]);
-    public static readonly DenoisePasses AlbedoNormal = new("albedo-normal", [PlaneRole.Albedo, PlaneRole.Normal]);
+    public static readonly DenoisePasses Albedo = new(Preset.Key(), [PlaneRole.Albedo]);
+    public static readonly DenoisePasses AlbedoNormal = new(Preset.Key(), [PlaneRole.Albedo, PlaneRole.Normal]);
 
     public Seq<PlaneRole> Roles { get; }
 }

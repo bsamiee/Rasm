@@ -29,7 +29,6 @@ constexpr double pickbox_radius = 12.0;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& target = ON_3dPoint::Origin, test::Display_list data = {}) -> std::optional<Hit> {
-    ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
     const auto list = test::evaluated_list(viewport, pickbox_radius, grips, std::move(data));

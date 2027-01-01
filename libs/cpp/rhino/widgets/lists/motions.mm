@@ -107,12 +107,6 @@ auto parameter_at(const Track& track, double position) -> double {
 
 namespace {
 
-auto parameter_of(const Track& track, double value) -> double {
-    return track.fraction_of(value).transform([&](double fraction) { return parameter_at(track, position_of(track, fraction)); }).value_or(ON_UNSET_VALUE);
-}
-
-auto point_at(const ON_Curve& curve, double parameter) -> ON_3dPoint { return ON_IsValid(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }
-
 auto station_maps(const Reader& reader, const rhino_track& track) -> std::vector<Track_map> {
     return slice(reader.rows().track_maps, track.mappings) | std::views::transform([&](const rhino_track_map& map) {
         return Track_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
@@ -138,20 +132,6 @@ auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index
     const Keyed_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, track)}, built);
     return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
 }
-
-auto sample(const Reader& reader, std::uint32_t row, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
-    const std::optional<const Track&> track = track_of(reader, row);
-    const auto batch = track && values.size() > 1U ? parameters_of(*track, values) : std::vector<double>{};
-    std::ranges::for_each(std::views::zip(std::views::indices(values.size()), points, tangents), [&](const auto& entry) {
-        auto [index, point, tangent] = entry;
-        const double parameter = !track ? ON_UNSET_VALUE : batch.empty() ? parameter_of(*track, values[index]) : batch[index];
-        const bool evaluated = ON_IsValid(parameter) && track->curve->EvTangent(parameter, point, tangent);
-        point = evaluated ? point : ON_3dPoint::UnsetPoint;
-        tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
-    });
-}
-
-auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { return valid(point_at(*track.curve, parameter_of(track, value))); }
 
 // --- [FRAMES]
 
@@ -249,17 +229,21 @@ auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size
 }
 
 auto along_track(const Reader& reader, const rhino_motion& motion, const ON_Plane& plane, double value, bool follows) -> std::optional<ON_Xform> {
-    std::array<ON_3dPoint, 1> points{};
-    std::array<ON_3dVector, 1> tangents{};
-    sample(reader, motion.track, std::array{motion_value_of(reader, motion, 0U, value)}, points, tangents);
-    return valid(points.front()).transform([&](const ON_3dPoint& point) {
-        const ON_Xform shift = ON_Xform::TranslationTransformation(point - plane.origin);
-        const auto turned = [&] {
-            ON_Xform rotation;
-            rotation.Rotation(plane.xaxis, tangents.front(), plane.origin);
-            return shift * rotation;
+    const double station = motion_value_of(reader, motion, 0U, value);
+    return track_of(reader, motion.track).and_then([&](const Track& track) {
+        const double parameter = track.fraction_of(station).transform([&](double fraction) { return parameter_at(track, position_of(track, fraction)); }).value_or(ON_UNSET_VALUE);
+        ON_3dPoint point;
+        ON_3dVector tangent;
+        const auto placed = [&] {
+            const ON_Xform shift = ON_Xform::TranslationTransformation(point - plane.origin);
+            const auto turned = [&] {
+                ON_Xform rotation;
+                rotation.Rotation(plane.xaxis, tangent, plane.origin);
+                return shift * rotation;
+            };
+            return follows && tangent.IsNotZero() ? turned() : shift;
         };
-        return follows && tangents.front().IsNotZero() ? turned() : shift;
+        return ON_IsValid(parameter) && track.curve->EvTangent(parameter, point, tangent) && point.IsValid() ? std::optional{placed()} : std::nullopt;
     });
 }
 

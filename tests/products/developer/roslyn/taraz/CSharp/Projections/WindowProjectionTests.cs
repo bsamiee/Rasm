@@ -8,53 +8,31 @@ namespace Taraz.Tests.CSharp.Projections;
 public sealed class WindowProjectionTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task AWindowConsumedImmediatelyCanBeProjectedWithoutAnIntermediateArray()
-        => VerifyCodeFixAsync(
-            """
-        using System.Collections.Generic;
-        using System.Collections.Immutable;
-        using System.Linq;
-        using SuperLinq;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using System.Linq;
+            using SuperLinq;
 
-        internal static class Charts {
-            internal static (float, float)[] Bins(float[] edges) =>
-                edges.{|TNET0209:Window(2)|}.Select(static pair => (pair[0], pair[1])).ToArray();
+            internal static class Charts {
+                internal static (float, float)[] Bins(float[] edges) =>
+                    edges.{{edit("{|TNET0209:Window(2)|}.Select(static pair => (pair[0], pair[1]))", "Window(2, static pair => (pair[0], pair[1]))")}}.ToArray();
 
-            internal static int[] Leading(int[] values) =>
-                values.{|TNET0209:WindowLeft(3)|}.Select(static window => window[0]).ToArray();
+                internal static int[] Leading(int[] values) =>
+                    values.{{edit("{|TNET0209:WindowLeft(3)|}.Select(static window => window[0])", "WindowLeft(3, static window => window[0])")}}.ToArray();
 
-            internal static int[] Trailing(int[] values) =>
-                values.{|TNET0209:WindowRight(3)|}.Select(static window => window[0]).ToArray();
+                internal static int[] Trailing(int[] values) =>
+                    values.{{edit("{|TNET0209:WindowRight(3)|}.Select(static window => window[0])", "WindowRight(3, static window => window[0])")}}.ToArray();
 
-            internal static List<int> Spread(ImmutableArray<int> values) =>
-                values.{|TNET0209:Window(3)|}.Select(static window => window[2] - window[0]).ToList();
+                internal static List<int> Spread(ImmutableArray<int> values) =>
+                    values.{{edit("{|TNET0209:Window(3)|}.Select(static window => window[2] - window[0])", "Window(3, static window => window[2] - window[0])")}}.ToList();
 
-            internal static int[] Differences(int[] values) =>
-                [.. values.{|TNET0209:Window(2)|}.Select(static pair => pair[1] - pair[0])];
-        }
-        """,
-            """
-        using System.Collections.Generic;
-        using System.Collections.Immutable;
-        using System.Linq;
-        using SuperLinq;
-
-        internal static class Charts {
-            internal static (float, float)[] Bins(float[] edges) =>
-                edges.Window(2, static pair => (pair[0], pair[1])).ToArray();
-
-            internal static int[] Leading(int[] values) =>
-                values.WindowLeft(3, static window => window[0]).ToArray();
-
-            internal static int[] Trailing(int[] values) =>
-                values.WindowRight(3, static window => window[0]).ToArray();
-
-            internal static List<int> Spread(ImmutableArray<int> values) =>
-                values.Window(3, static window => window[2] - window[0]).ToList();
-
-            internal static int[] Differences(int[] values) =>
-                [.. values.Window(2, static pair => pair[1] - pair[0])];
-        }
-        """);
+                internal static int[] Differences(int[] values) =>
+                    [.. values.{{edit("{|TNET0209:Window(2)|}.Select(static pair => pair[1] - pair[0])", "Window(2, static pair => pair[1] - pair[0])")}}];
+            }
+            """,
+        });
 
     [Fact]
     public Task ReportsWindowsOverStrictSequencesAndNamedArguments()

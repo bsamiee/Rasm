@@ -88,7 +88,7 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
         return [
             new AnalyzerAction.MemberReference(consumers, (operation, analysis)
                 => TargetSymbol(operation) is { } member && CallGraph.Instance(operation) is { } table
-                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && TableDocument(table, flow) is { IsEmpty: false } target
+                    && host.Flow(analysis) is var flow && TableDocument(table, flow) is { IsEmpty: false } target
                     ? UsedIndexes(operation).SelectMany(value => Positions(value, flow)).Select(item => flow.ReachingDefinitions(item) is [var origin] && TargetSymbol(origin) is { } source && IsIndex(source)
                         && TableDocument(origin, flow) is { IsEmpty: false } document && !DataFlow.SameIdentity(document, target)
                         && !flow.Guarded(operation, (condition, outcome) => ProvesSameDocument(condition, outcome, document, target, flow))

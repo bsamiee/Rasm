@@ -96,12 +96,12 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
            from window in FrustumWindow.Of(camera)
            let target = Conversions.Present(camera.TargetPoint).IfNone(() => camera.FrustumCenterPoint(camera.TargetDistance(useFrustumCenterFallback: true)))
            from aimed in Fault.Unless(target.IsValid, RhinoReason.Invalid, target)
-           select new CameraView(frame, target, CameraLens.Of(camera, window), window, pixels, unit) { Blur = blur };
+           from lens in CameraLens.Of(camera, window)
+           select new CameraView(frame, target, lens, window, pixels, unit) { Blur = blur };
 
-    public static Fin<CameraView> Of(ViewInfo view, RhinoDoc doc) {
-        ViewportInfo camera = view.Viewport;
-        Size pixels = camera.ScreenPort.Size;
-        return Of(camera, pixels is { Width: > 0, Height: > 0 } ? pixels : view.RenderingSize,
+    public static Fin<CameraView> Of(ViewInfo view, RhinoDoc doc, Option<ViewportInfo> viewport = default, Option<Size> pixels = default) {
+        ViewportInfo camera = viewport.IfNone(() => view.Viewport);
+        return Of(camera, pixels.IfNone(() => camera.ScreenPort.Size is { Width: > 0, Height: > 0 } size ? size : view.RenderingSize),
             view.ViewType is ViewType.PageView ? doc.PageUnits : doc.ModelUnits, Some(FocalBlur.Of(view)));
     }
 
@@ -463,7 +463,10 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
            from applied in Try.lift(() => Fault.Unless(viewport.SetViewProjection(camera, updateTargetLocation: false), RhinoReason.Declined, viewport.Name).Map(_ => {
                viewport.SetCameraTarget(camera.TargetPoint, updateCameraLocation: false);
                return unit;
-           })).Run().MapFail(error => !record || viewport.PopViewProjection() ? error : Error.Many(error, Fault.Of(RhinoReason.Declined, viewport.Name)))
+           })).Run().MapFail(error => record
+               ? Try.lift(() => Fault.Unless(viewport.PopViewProjection(), RhinoReason.Declined, viewport.Name)).Run()
+                   .Match(Succ: _ => error, Fail: restore => Error.Many(error, restore))
+               : error)
            select applied;
 
     internal static unsafe Fin<Unit> Edited(ViewportRef row, rhino_viewport_edit edit, object held)

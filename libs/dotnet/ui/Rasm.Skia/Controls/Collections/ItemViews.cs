@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -19,42 +18,47 @@ namespace Rasm.Skia.Controls.Collections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows<T> Rows, OutlineRow<CollectionItem<T>> Row, CultureInfo Culture) where T : notnull {
-    internal Snapshot<T> Held { get; } = Collection.SnapshotOf([(Row.Item.Item, Row.Path)]);
-    internal Key Label { get; } = Row.Key.Caption();
+internal sealed class ItemViews<T>(CollectionView<T> collection, CollectionRows<T> rows, OutlineRow<CollectionItem<T>> row) where T : notnull {
+    private static readonly Key s_caption = new Key.Named(nameof(StyleRole.OverlayCaption));
 
-    internal Item<T> Face => Row.Item.Face;
-    internal Option<View> Picture => Face.Picture.Map(static picture => LivePicture.Pictured(picture));
+    private Snapshot<T> Held => field ??= collection.Targets(row);
+    private Key Label => field ??= row.Key.Caption();
+
+    internal Item<T> Face => row.Item.Face;
+    internal Option<View> Pictured(Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default) => Face.Picture.Map(picture => LivePicture.Pictured(picture, footprint, policy));
     internal Option<View> Toggle => Face.On.Map(on => Form.Control(on, Held).LabelledBy(Label));
     internal Option<View> Value => Face.Value.Map(value => Form.Control(value, Held).LabelledBy(Label));
-    internal Option<View> Reading => Caption(Face.Reading, TypeRole.Value);
+    private Option<View> Reading => Caption(Face.Reading, TypeRole.Value);
 
     internal Option<View> Note
-        => Row.Item.Match.Bind(match => match.Explained(Collection.Asked, Culture, fact => Collection.Followed.Filter(_ => fact.Place.IsSome).Map(follow => follow(Row.Item.Item, fact))))
+        => row.Item.Match.Bind(match => match.Explained(collection.Asked, collection.Format.Culture, fact => collection.Followed.Filter(_ => fact.Place.IsSome).Map(follow => follow(row.Item.Value, fact))))
             || Caption(Face.Note, TypeRole.Note);
 
-    internal Option<string> Help => Row.Item.Match.Map(match => match.Said(Culture)) || Face.Note;
+    internal Option<string> Help => row.Item.Match.Map(match => match.Said(collection.Format.Culture)) || Face.Note;
     internal Option<View> Work => Face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Track = ValueTrack.Ring });
-    internal Seq<Command<Unit>> Menu => Face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(Face.Actions, Collection.Targets(Rows, Row));
+    internal Seq<Command<Unit>> Menu => Face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(Face.Actions, collection.Targets(row, rows));
 
     internal Option<View> Body
         => Face.Body.IsEmpty ? None : Some<View>(new Form<T>(Held, Face.Body));
 
     internal Option<View> Removal
-        => Collection.Removing(Row).Map<View>(remove => Buttons.Dismiss(new Key.Named(nameof(Removal)).Under(Row.Key), Readout.Words.Write(Culture, "Item.Remove", ("item", Face.Name)), remove));
+        => collection.Removing(row).Map<View>(remove => Buttons.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(collection.Format.Culture, "Item.Remove", ("item", Face.Name)), remove));
 
-    internal HashSet<StyleState> Marks => [
-        .. Face.Omitted ? Seq(StyleState.Muted) : [],
-        .. Face.Progress.Exists(static progress => progress is Progress.Failed) ? Seq(StyleState.Refused) : [],
-    ];
+    internal View Name(int lines = 1)
+        => Written(row.Key, Face.Name, Face.Name, collection.Renamed, new View.Text(collection.Asked.Marked(Face.Name, collection.Format.Culture)) { Key = Label, Role = TypeRole.Label, MaxLines = lines });
 
-    internal View Name(int lines = 1) {
-        View written = new View.Text(Collection.Asked.Marked(Face.Name, Culture)) { Key = Label, Role = TypeRole.Label, MaxLines = lines };
-        return Collection.Renamed.Map(rename => TextField.Inline(written, new Bound<string>(Row.Key, Face.Name, Some(Face.Name), edit => rename(Row.Item.Item, edit)) {
+    internal View Cell(Column<T> column)
+        => (column.Cell.Map(cell => cell(row.Item.Value))
+            || column.Field.Map(field => Form.Control(field, Held))
+            || column.Text.Map(text => text(row.Item.Value)).Map(value => Written(column.Key, column.Name, value, column.Renamed,
+                new View.Text(collection.Asked.Marked(value, collection.Format.Culture)) { MaxLines = 1 })))
+            .IfNone(View.Empty);
+
+    private View Written(Key key, string name, string value, Option<Func<T, Edit<string>, IO<Unit>>> renamed, View written)
+        => renamed.Map(rename => TextField.Inline(written, new Bound<string>(key, name, Some(value), edit => rename(row.Item.Value, edit)) {
             Settable = true,
-            Format = Collection.Format,
+            Format = collection.Format,
         })).IfNone(written);
-    }
 
     internal Option<View> Actions(bool primary = false)
         => Face.Actions.Filter(action => !primary || action.Emphasis == Emphasis.Primary).Strict() switch {
@@ -63,13 +67,13 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
         };
 
     internal View Faced(Option<BoxSizing> thumbnail = default)
-        => Face.Presentation.Map(draw => draw((Name(), Picture, Toggle, Value)))
+        => Face.Presentation.Map(draw => draw((Name(), Pictured(), Toggle, Value)))
             .IfNone(() => (from size in thumbnail
-                           from picture in Picture
+                           from picture in Pictured()
                            select Proof(size, picture))
                 .IfNone(() => new View.Flex(PhysicalAxis.Horizontal, [
                     .. Face.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-                    .. Picture.ToSeq(),
+                    .. Pictured().ToSeq(),
                     Name(),
                     .. Note.ToSeq(),
                     .. Reading.ToSeq(),
@@ -78,7 +82,7 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
 
     private View.Flex Proof(BoxSizing size, View picture)
         => new(PhysicalAxis.Horizontal,
-            new View.Layers(picture.Grown().Cons((Row.Item.Match.Map(static match => match.Meter) || Face.Progress.Bind(Edge)).ToSeq())) {
+            new View.Layers(picture.Grown().Cons((row.Item.Match.Map(static match => match.Meter) || Face.Progress.Bind(Edge)).ToSeq())) {
                 Align = UnitPoint.BottomLeading,
                 BoxSizing = size,
                 Style = StyleRole.Well,
@@ -102,57 +106,41 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
 
     private static Option<View> Caption(Option<string> text, TypeRole role)
         => text.Map<View>(value => new View.Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption });
-}
 
-internal sealed record Card<T>(CollectionView<T> Collection, CollectionRows<T> Rows, OutlineRow<CollectionItem<T>> Row) where T : notnull {
-    private static readonly Key s_caption = new Key.Named(nameof(StyleRole.OverlayCaption));
+    internal View Tile(Option<View> picture, UnitPoint align, bool captioned = true, Option<ElementStyle> overlay = default)
+        => captioned ? Card(picture, Name(), Toggle, Note.ToSeq() + Value.ToSeq() + Body.ToSeq() + (overlay.IsNone ? Actions().ToSeq() : []), overlay, align)
+            : Card(picture, None, None, Body.ToSeq(), align: align);
 
-    internal BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
-    internal ElementStyle Style { get; init; } = StyleRole.Card;
-    internal Option<View> Picture { get; init; }
-    internal Option<SKSize> Footprint { get; init; }
-    internal Option<FootprintPolicy> Policy { get; init; }
-    internal Option<ElementStyle> Caption { get; init; }
-    internal UnitPoint Align { get; init; } = UnitPoint.Bottom;
-    internal bool Named { get; init; } = true;
-    internal bool Valued { get; init; } = true;
-    internal bool Offers { get; init; } = true;
-    internal bool Opens { get; init; } = true;
-
-    internal View Drawn(CultureInfo culture) {
-        ItemViews<T> item = new(Collection, Rows, Row, culture);
-        Option<Shortcut> shortcut = Rows.ByKey.Find(Row.Key).Filter(entry => Collection is { Disabled: false, Numbered: true } && entry.Index < 9)
-            .Map<Shortcut>(static entry => new Shortcut.Pressed(ConsoleKey.D1 + entry.Index) { Modifiers = KeyModifiers.None });
+    internal View Card(Option<View> picture, Option<View> name, Option<View> toggle, Seq<View> details, Option<ElementStyle> caption = default, Option<UnitPoint> align = default) {
+        Option<Shortcut> shortcut = collection is { Disabled: false, Numbered: true }
+            ? rows.ByKey.Find(row.Key).Filter(static entry => entry.Index <= ConsoleKey.D9 - ConsoleKey.D1)
+                .Map<Shortcut>(static entry => new Shortcut.Pressed(ConsoleKey.D1 + entry.Index) { Modifiers = KeyModifiers.None })
+            : None;
         return new View.Layers([
-            (Picture || item.Face.Picture.Map(picture => LivePicture.Pictured(picture, Footprint, Policy)))
-                .IfNone(static () => new View.Layers { Style = StyleRole.Well }).Grown(),
+            picture.IfNone(static () => new View.Layers { Style = StyleRole.Well }).Grown(),
             new View.Flex(PhysicalAxis.Vertical, [
                 new View.Flex(PhysicalAxis.Horizontal, [
-                    .. shortcut.Map(static key => CommandAppearance.Badge(key.Spelled)).ToSeq(),
-                    .. item.Face.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-                    .. Named ? Seq(item.Name()) : [],
-                    .. item.Reading.ToSeq(),
-                    .. item.Work.ToSeq(),
-                    .. item.Toggle.Filter(_ => Valued).ToSeq(),
+                    .. shortcut.Map(key => CommandAppearance.Badge(key.Spell(culture: collection.Format.Culture))).ToSeq(),
+                    .. Face.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
+                    .. name.ToSeq(),
+                    .. Reading.ToSeq(),
+                    .. Work.ToSeq(),
+                    .. toggle.ToSeq(),
                 ]) { Align = UnitPoint.Leading },
-                .. item.Note.Filter(_ => Named).ToSeq(),
-                .. item.Value.Filter(_ => Valued).ToSeq(),
-                .. item.Body.Filter(_ => Opens).ToSeq(),
-                .. Offers ? item.Actions().ToSeq() : [],
+                .. details,
             ]) {
-                Key = Caption.Map(static _ => s_caption),
-                Style = Caption.IfNone(static () => new ElementStyle(StyleRole.OverlayCaption)),
-                Align = Align,
+                Key = caption.Map(static _ => s_caption),
+                Style = caption.IfNone(static () => new ElementStyle(StyleRole.OverlayCaption)),
+                Align = align.IfNone(UnitPoint.Bottom),
             }.Grown(),
-            .. Row.Item.Match.Map(static match => match.Meter).ToSeq(),
+            .. row.Item.Match.Map(static match => match.Meter).ToSeq(),
         ]) {
-            BoxSizing = BoxSizing,
-            Style = Style,
-            Behavior = Behavior.None with { Menu = item.Menu },
-            Accessibility = Row.Placed(hierarchical: false, Collection.Selected.Contains(Row.Key)) with {
+            Style = new(StyleRole.Card) { States = Face.Marks },
+            Behavior = Behavior.None with { Menu = Menu },
+            Accessibility = row.Placed(hierarchical: false, collection.Selected.Contains(row.Key)) with {
                 Role = AccessibilityRole.ListItem,
-                Label = item.Face.Name,
-                Help = item.Help,
+                Label = Face.Name,
+                Help = Help,
                 Shortcut = shortcut,
             },
         };
@@ -163,6 +151,11 @@ internal sealed record Card<T>(CollectionView<T> Collection, CollectionRows<T> R
 
 internal static class ItemFaces {
     extension<T>(Item<T> item) where T : notnull {
+        internal HashSet<StyleState> Marks => [
+            .. item.Omitted ? Seq(StyleState.Muted) : [],
+            .. item.Progress.Exists(static progress => progress is Progress.Failed) ? Seq(StyleState.Refused) : [],
+        ];
+
         internal View.Flex Lined(TypeRole role, bool compact = false, bool sectioned = false)
             => new(PhysicalAxis.Horizontal, [
                 .. item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq(),

@@ -23,6 +23,8 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Option<string> UpName { get; init; }
     public Option<EmpiricalDistribution> Distribution { get; init; }
     public int Bins { get; init => field = int.Max(1, value); } = 64;
+    public int Probes { get => field > 0 ? field : int.CreateSaturating(4L * Bins); init; }
+    public Func<Fraction, bool> Active { get; init; } = static share => share > 1e-3f;
     public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<Response<double>, Func<double, double>> Fit { get; init; } = static response => at => response.At(at).IfNone(double.NaN);
@@ -38,17 +40,18 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         Seq<Knot<double>> knots = Value.Value.Map(static held => held.Knots).IfNone([]);
         Scale along = Spanned(Along, knots.Map(static knot => knot.At) + Distribution.ToSeq().Bind(static held => Seq(held.Least, held.Most)));
         Scale up = Spanned(Up, knots.Map(static knot => knot.Value));
-        Option<Mark> graph = Value.Value.Map(held => Graphed(Fit(held), along, up, new(StyleRole.Series) { Series = Style.Series }));
+        Option<(Response<double> Held, Func<double, double> Level, Mark Mark)> graph =
+            from held in Value.Value let level = Fit(held) select (held, level, Graphed(level, along, up, new(StyleRole.Series) { Series = Style.Series }));
         View drawn = Kind == ControlKind.Pad
             ? Editor()
-            : new Opening(graph.Map<View>(mark => new Plotted(Plane, mark) {
+            : new Opening(graph.Map<View>(curve => new Plotted(Plane, curve.Mark) {
                 Style = new(StyleRole.Field) { States = Value.States },
-            }).IfNone(Bound.Blank), new Lazy<View>(Editor));
+            }).IfNone(Bound.Blank), Editor);
         return (drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }).Showing(Value);
 
-        View Editor() => Value.Value.Bind(held => graph.Map(mark => Edited(held, mark))).IfNone(Bound.Blank);
+        View Editor() => graph.Map(curve => Edited(curve.Held, curve.Mark, curve.Level)).IfNone(Bound.Blank);
 
-        View Edited(Response<double> held, Mark mark) {
+        View Edited(Response<double> held, Mark mark, Func<double, double> read) {
             View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
@@ -63,7 +66,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Accessibility = new() { Role = AccessibilityRole.Group },
             };
             return Value.Settable
-                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, Width = Sizing.Fill }
+                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, value => up.Share(read(value))), Listed(held, format, along, up)) { Gap = Gap.Row, Width = Sizing.Fill }
                 : canvas;
         }
     }
@@ -84,13 +87,14 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     // --- [DISTRIBUTION]
 
     private Option<View> Spread(EmpiricalDistribution spread, Scale along) {
-        Seq<double> below = toSeq(Range(0, Bins + 1)).Map(edge => spread.ShareBelow(along.AtShare((double)edge / Bins))).Strict();
+        Seq<double> below = spread.ShareBelow(double.BitDecrement(along.Ends.Low))
+            .Cons(toSeq(Range(1, Bins)).Map(edge => spread.ShareBelow(along.AtShare((double)edge / Bins)))).Strict();
         Seq<double> shares = below.Zip(below.Tail, static (low, high) => double.Abs(high - low)).Strict();
         double most = shares.Max(0d);
-        return from centers in most > 0d ? AxisRange.Validated(Plane.X.Value(0.5f / Bins), Plane.X.Value(1f - 0.5f / Bins)).ToOption() : None
-               select (View)new Mark(new Figure.Bars(centers, Samples.Of(shares.Map(share => Plane.Y.Value((float)(share / most))))) { Floor = Plane.Y.Domain.From }) {
-                   Style = StyleRole.Trace,
-               };
+        return (most > 0d ? Bins is 1 ? Some<Figure>(new Figure.Region())
+            : AxisRange.Validated(Plane.X.Value(0.5f / Bins), Plane.X.Value(1f - 0.5f / Bins)).ToOption()
+                .Map<Figure>(centers => new Figure.Bars(centers, Samples.Of(shares.Map(share => Plane.Y.Value((float)(share / most))))) { Floor = Plane.Y.Domain.From })
+            : None).Map<View>(figure => new Mark(figure) { Style = StyleRole.Trace });
     }
 
     private Positioned Affecting(Knot<double> knot, EmpiricalDistribution spread, QuantityFormat format, Scale along, Scale up) {
@@ -102,7 +106,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     // --- [TOOLS]
 
-    private Flex Tooled(Response<double> held, QuantityFormat format, Scale up)
+    private Flex Tooled(Response<double> held, QuantityFormat format, Func<double, Fraction> level)
         => new(PhysicalAxis.Horizontal, Seq<View>(Value.Blending(Blends, format.Culture)) + Tools
             + (from spread in Distribution
                where held.Measure == ResponseMeasure.Value && spread.Least < spread.Most
@@ -111,15 +115,12 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
                    Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
                    new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<>.Fitted)).Under(Value.Key) })).ToSeq()
-            + Distribution.Map(spread => (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, Acting(held, spread, up))))) {
-                Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,
-            }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, Width = Sizing.Fill };
-
-    private double Acting(Response<double> held, EmpiricalDistribution spread, Scale up) {
-        Func<double, double> level = Fit(held);
-        int probes = Bins * 4;
-        return (double)toSeq(Range(0, probes)).Filter(probe => up.Share(level(spread.ValueAt((probe + 0.5d) / probes))) > 1e-3f).Count / probes;
-    }
+            + (from spread in Distribution
+               let probes = Probes
+               let share = (double)Enumerable.Range(0, probes).Count(probe => Active(level(spread.ValueAt((probe + 0.5d) / probes)))) / probes
+               select (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, share)))) {
+                   Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,
+               }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, Width = Sizing.Fill };
 
     private Grid Listed(Response<double> held, QuantityFormat format, Scale along, Scale up) {
         string placed = AlongName.IfNone(() => Readout.Words.Write(format.Culture, "Curve.Input"));
@@ -135,7 +136,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     }
 
     private Slider<double> Typed(int index, string member, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)
-        => new(Value.Focused(response => response.Knots.At(Grips.Keyed(index)).Map(read),
+        => new(Value.Focused(response => response.Knots.At(index).Map(read),
             (response, number) => response with { Knots = response.Knots.Map((knot, at) => at == index ? write(knot, number) : knot) },
             new Domain<double>.Measured(scale)) with { Key = new Key.Named(member).Under(Grips.Keyed(index)).Under(Value.Key), Name = name }) { Kind = ControlKind.Scrub };
 }

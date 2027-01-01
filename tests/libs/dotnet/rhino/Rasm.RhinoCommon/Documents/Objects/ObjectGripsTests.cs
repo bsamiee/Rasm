@@ -22,7 +22,7 @@ public sealed class ObjectGripsTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PointsOfASurfaceAndASubDPublishTogetherAndOneUndoReturnsBoth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunOnMainThreadAsync(
             from sheet in use(static () => NurbsSurface.CreateFromCorners(Point3d.Origin, new Point3d(4, 0, 0), new Point3d(4, 4, 0), new Point3d(0, 4, 0)))
             from box in use(static () => Mesh.CreateFromBox(new BoundingBox(6, 0, 0, 8, 2, 2), xCount: 1, yCount: 1, zCount: 1))
             from cloth in use(() => SubD.CreateFromMesh(box))
@@ -45,7 +45,7 @@ public sealed class ObjectGripsTests(Fixtures fixtures) {
             })
             from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => Assert.Equal(before, moved.Map(Bounds).Strict()))
-            select unit).Bracket().OnMainThread);
+            select unit);
 
         BoundingBox Bounds(Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry.GetBoundingBox(accurate: true);
     }

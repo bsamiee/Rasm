@@ -10,12 +10,12 @@
         <MetalLibrary>rasm-simulation</MetalLibrary>
         <MetalResource>$(RootNamespace).Simulation</MetalResource>
         <DenoisingLibrary>rasm-denoising</DenoisingLibrary>
-        <SupportedPlatforms>macOS</SupportedPlatforms>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
         <RecordForm>Parameters</RecordForm>
         <RecordFixed>simulation_mixture;simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain;simulation_reaction_parameters;simulation_crystal_parameters</RecordFixed>
         <RecordUpright>simulation_particle_air.wind;simulation_particle_gravity.acceleration</RecordUpright>
         <RecordNamespace>$(RootNamespace).Pipelines</RecordNamespace>
+        <MetalTypeUsings>Rasm.Imaging.Shading;$(RecordNamespace)</MetalTypeUsings>
         <RecordUsings>Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Imaging.Volumes;$(RootNamespace).Commands</RecordUsings>
     </PropertyGroup>
 
@@ -24,11 +24,11 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="Riok.Mapperly" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -52,7 +52,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordSpace Include="$(MetalResource)" Form="Followed" Usings="Rasm.Imaging.Shading;$(RootNamespace).Pipelines" />
+        <RecordSpace Include="$(MetalResource)" Form="Followed" Usings="$(MetalTypeUsings)" />
         <RecordHeader Include="$(NativeSources)simulation/domain.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/fluids/flow.h;$(NativeSources)simulation/fluids/mixture.h;$(NativeSources)simulation/growth/crystals.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/particles/state.h;$(NativeSources)simulation/water/ocean.h;$(NativeSources)simulation/water/shallow_water.h;$(NativeSources)simulation/water/liquid.h;$(NativeSources)simulation/waves.h" Namespace="$(MetalResource)" />
         <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_parameters" />
         <RecordType Include="$(MetalResource).FluidScene" Declaration="simulation_fluid_scene" />
@@ -108,11 +108,13 @@
 
     <ItemGroup Label="Simulation">
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" MethodClassName="SimulationNative" />
+        <ListingInput Include="@(InterfaceHeader->WithMetadataValue('MethodClassName', 'SimulationNative'));$(NativeSources)simulation/**/*.json;$(NativeSources)simulation/**/*.jq" />
         <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" Namespace="$(MetalResource)" MethodClassName="ParticleTypes" ImportLibrary="$(MetalLibrary)" Access="Public" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" Namespace="$(MetalResource)" MethodClassName="SimulationPlans" ImportLibrary="$(MetalLibrary)" Plans="include" Using="$(RootNamespace).Commands" />
         <BindingHeader Include="@(InterfaceHeader->WithMetadataValue('MethodClassName', 'SimulationNative'))" Exclude="@(BindingHeader->WithMetadataValue('MethodClassName', 'ParticleTypes'))" Namespace="$(MetalResource)" MethodClassName="SimulationNative" LibraryPath="$(MetalLibrary)"
             Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;$(RootNamespace).Commands;$(RootNamespace).Pipelines" Presets="false" />
         <BindingHeader Update="$(NativeSources)simulation/growth/branching.h" Presets="true" />
+        <InterfaceHeader Include="$(NativeSources)scheduling/placement.h" MethodClassName="SimulationNative" />
     </ItemGroup>
 
     <ItemGroup Label="Denoising">

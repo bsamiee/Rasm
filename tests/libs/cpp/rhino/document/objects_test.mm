@@ -10,6 +10,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "rhino/buffers.h"
 #include "rhino/document/components.h"
@@ -22,6 +23,42 @@
 #include "testing/string_makers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Replacing viewport overrides transfers every detail, drops stale settings and keeps the destination layer color", "[rhino][document]") {
+    const auto plan = ON_CreateId();
+    const auto section = ON_CreateId();
+    const auto stale = ON_CreateId();
+    ON_Layer source;
+    source.SetPerViewportColor(plan, ON_Color::SaturatedRed);
+    source.SetPerViewportPlotWeight(plan, -1.0);
+    source.SetPerViewportPlotColor(section, ON_Color::SaturatedBlue);
+    source.SetPerViewportVisible(section, false);
+    ON_Layer target;
+    target.SetColor(ON_Color::SaturatedGreen);
+    target.SetPerViewportColor(stale, ON_Color::SaturatedBlue);
+    target.SetPerViewportColor(section, ON_Color::SaturatedRed);
+    const auto fingerprint = source.PerViewportSettingsCRC();
+    const auto transfer = [](const ON_Layer& from, ON_Layer* to) static {
+        std::uint32_t crc{};
+        REQUIRE(rhino_layer_viewports_set(&from, to, &crc) == rhino_status_done);
+        return crc;
+    };
+    CHECK(transfer(source, nullptr) == fingerprint);
+    CHECK(transfer(source, &source) == fingerprint);
+    REQUIRE(transfer(source, &target) == fingerprint);
+    CHECK(target.PerViewportSettingsCRC() == fingerprint);
+    CHECK_FALSE(target.HasPerViewportSettings(stale));
+    CHECK(target.PerViewportColor(plan) == ON_Color::SaturatedRed);
+    CHECK_THAT(target.PerViewportPlotWeight(plan), Catch::Matchers::WithinAbs(-1.0, 0.0));
+    CHECK(target.PerViewportColor(section) == ON_Color::SaturatedGreen);
+    CHECK(target.PerViewportPlotColor(section) == ON_Color::SaturatedBlue);
+    CHECK_FALSE(target.PerViewportIsVisible(section));
+    const ON_Layer empty;
+    CHECK(transfer(empty, &target) == empty.PerViewportSettingsCRC());
+    CHECK_FALSE(target.HasPerViewportSettings(ON_nil_uuid));
+    CHECK(target.Color() == ON_Color::SaturatedGreen);
+    CHECK(source.PerViewportSettingsCRC() == fingerprint);
+}
 
 TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the original control id even when the receiver purges it", test::Headless_document::tags) {
     REQUIRE(ready());
@@ -49,7 +86,6 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
 }
 
 TEST_CASE("Clearing the default display mode keeps every viewport mode in its order, and what hides an object in a detail", "[rhino][document]") {
-    ON::Begin();
     const auto reference = [](const ON_UUID& viewport, const ON_UUID& mode) static {
         ON_DisplayMaterialRef held;
         held.m_viewport_id = viewport;
@@ -73,7 +109,6 @@ TEST_CASE("Clearing the default display mode keeps every viewport mode in its or
 }
 
 TEST_CASE("An unreadable archive and a different object type have distinct refusals", "[rhino][document]") {
-    ON::Begin();
     const auto version = ON_BinaryArchive::CurrentArchiveVersion();
     ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
     REQUIRE(archive.WriteObject(ON_Point{ON_3dPoint::Origin}));

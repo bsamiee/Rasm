@@ -9,43 +9,31 @@ namespace Rasm.Grasshopper.Parameters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MetaField<T>(MetaName Name) where T : notnull {
-    public Option<T> Read(MetaData? meta)
-        => DecodeEntry(meta, typeof(T)).ToOption().Bind(static value => value.Bind(static held => Conversions.Cast<T>(held).ToOption()));
+    public Option<T> Read(MetaData? meta) => Required(meta).ToOption();
 
     public Fin<T> Required(MetaData? meta)
-        => DecodeEntry(meta, typeof(T)).Bind(value => value.ToFin(Fault.Of(RhinoReason.Missing, Name))).Bind(static held => Conversions.Cast<T>(held));
+        => DecodeEntry(meta, typeof(T)).Bind(value => Conversions.Required(value, subject: Name)).Bind(static held => Conversions.Cast<T>(held));
 
-    internal Fin<Option<object>> DecodeEntry(MetaData? meta, Type type)
-        => meta?[Name]?.IntendedData switch {
+    internal Fin<Option<object>> DecodeEntry(MetaData? meta, Type type) {
+        object? data = meta?[Name]?.IntendedData;
+        return (data is IPear pear && (type == typeof(object) || !type.IsInstanceOfType(pear)) ? pear.Item : data) switch {
             null => Fin.Succ<Option<object>>(None),
-            IPear pear when type != typeof(object) && type.IsInstanceOfType(pear) => Some<object>(pear),
-            IPear { Item: var value } => Decoded(value, type),
-            var held => Decoded(held, type),
-        };
-
-    private Fin<Option<object>> Decoded(object value, Type type)
-        => value switch {
             byte[] bytes when type.IsInstanceOfType(bytes) => Some<object>(bytes.ToArray()),
-            _ when type.IsInstanceOfType(value) => Some(value),
+            var value when type.IsInstanceOfType(value) => Some(value),
             double number when type == typeof(float) && number.Equals((double)(float)number) => Some<object>((float)number),
-            _ => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match(
+            var value => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match(
                 Some: pair => pair.Decoded(value).Map(static held => Some(held)),
                 None: () => Fault.Of(RhinoReason.Mismatched, (Name, Actual: value.GetType(), Expected: type))),
         };
+    }
 
     public Fin<MetaData> Write(MetaData meta, T value, MergeBehaviour merge = MergeBehaviour.Overwrite)
         => Encoded(value).Map(entry => meta.Merge(new MetaData((Name, entry)), merge));
 
     internal Fin<MetaValue> Encoded(T value)
-        => (value switch {
-            byte[] bytes => bytes.ToArray(),
-            _ => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => value),
-        }).Bind(Entry);
-
-    private Fin<MetaValue> Entry(object held)
-        => MetaValue.TryCreate(held, out MetaValue entry, out string failure)
-            ? entry
-            : Fault.Of(RhinoReason.Declined, Name.ToString(), inner: Error.New(failure));
+        => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => Fin.Succ<object>(value))
+            .Bind<MetaValue>(held => MetaValue.TryCreate(held, out MetaValue entry, out string failure)
+                ? entry : Fault.Of(RhinoReason.Declined, Name.ToString(), inner: Error.New(failure)));
 
     public Fin<Pear<TItem>> On<TItem>(Pear<TItem> pear, T value) => Write(pear.Meta ?? MetaData.Empty, value).Map(pear.WithMeta);
 

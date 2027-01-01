@@ -25,8 +25,8 @@ public sealed class LinksTests(Fixtures fixtures) {
 
     [Fact]
     public async Task WhatAnInstanceKeepsForAPieceInALinkedFileFollowsThePieceThroughAnUpdateFromAMovedFileAndAnUndo() {
-        string drawn = await fixtures.PathAsync("wall.3dm");
-        string moved = await fixtures.PathAsync("moved.3dm");
+        FilePath drawn = await fixtures.FileAsync("wall.3dm");
+        FilePath moved = await fixtures.FileAsync("moved.3dm");
         Vector3d raise = new(0, 0, 3);
         Seq<Point3d> painted = [new Point3d(2, 3, 5), new Point3d(7, 11, 13)];
         PlacedRecord<Point3d> marks = PlacedRecord.Of(DictionaryCodec.Json<Point3d>("Mark", 1) with {
@@ -48,11 +48,11 @@ public sealed class LinksTests(Fixtures fixtures) {
                 => Instances.Placed(walls.Map(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)).Strict())
                     .Map(static pieces => pieces.Filter(static piece => piece.Object.Geometry is Point).Strict());
 
-            return from wall in Links.CreateFromFile(doc, new PlannedDefinition.FromFile(new DefinitionMetadata("Wall"), FilePath.From(drawn).ThrowIfFail()))
+            return from wall in Links.CreateFromFile(doc, new PlannedDefinition.FromFile(new DefinitionMetadata("Wall"), drawn))
                    from walls in Instances.Place(doc, wall, [Transform.Identity, Transform.Translation(20, 0, 0)])
                    from handles in Handles(walls)
                    from kept in marks.Edit(doc, handles, row => Some(painted[row.Placed.Owner.Id == walls[0] ? 0 : 1]))
-                   from loaded in Links.Update(doc, wall, FilePath.From(moved).ThrowIfFail())
+                   from loaded in Links.Update(doc, wall, moved)
                    from after in Handles(walls).Bind(found => marks.Read(found))
                    from back in IO.lift(() => Assert.True(doc.Undo()))
                    from before in Handles(walls).Bind(found => marks.Read(found))
@@ -68,16 +68,14 @@ public sealed class LinksTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task ResettingOneLinkedLayerRestoresItsSourceColorAndLeavesOtherOverridesAlone() {
-        string path = await fixtures.PathAsync("elevation.3dm");
-        using File3dm file = new();
-        using ObjectAttributes steel = new() { LayerIndex = file.AllLayers.AddLayer("Steel", System.Drawing.Color.Red) };
-        using ObjectAttributes glass = new() { LayerIndex = file.AllLayers.AddLayer("Glass", System.Drawing.Color.Green) };
-        file.Objects.AddPoint(Point3d.Origin, steel);
-        file.Objects.AddPoint(new Point3d(1, 2, 3), glass);
-        Assert.True(file.Write(path, new File3dmWriteOptions()));
+        FilePath path = await fixtures.ModelAsync("elevation.3dm", static file => {
+            using ObjectAttributes steel = new() { LayerIndex = file.AllLayers.AddLayer("Steel", System.Drawing.Color.Red) };
+            using ObjectAttributes glass = new() { LayerIndex = file.AllLayers.AddLayer("Glass", System.Drawing.Color.Green) };
+            file.Objects.AddPoint(Point3d.Origin, steel);
+            file.Objects.AddPoint(new Point3d(1, 2, 3), glass);
+        });
 
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (int reset, int retained) = await RhinoHost.RunAsync(RhinoHost.Bound(
+        (int reset, int retained) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from marker in use(static () => new Point(Point3d.Origin))
             let index = doc.InstanceDefinitions.Add("Facade", "", Point3d.Origin, [marker])
             from reference in use(() => FileReference.CreateFromFullPath(path))
@@ -92,7 +90,7 @@ public sealed class LinksTests(Fixtures fixtures) {
             from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, quiet: true))
             from second in Calls.Accepted(() => doc.Layers.Modify(other, other.Index, quiet: true))
             from restored in Links.Reset(doc, definition, layers: Some(Seq(first.Id)))
-            select (Assert.IsType<Layer>(doc.Layers.FindId(first.Id)).Color.ToArgb(), Assert.IsType<Layer>(doc.Layers.FindId(other.Id)).Color.ToArgb())));
+            select (Assert.IsType<Layer>(doc.Layers.FindId(first.Id)).Color.ToArgb(), Assert.IsType<Layer>(doc.Layers.FindId(other.Id)).Color.ToArgb()), RhinoProcess.Bound());
 
         Assert.Equal((System.Drawing.Color.Red.ToArgb(), System.Drawing.Color.Blue.ToArgb()), (reset, retained));
     }

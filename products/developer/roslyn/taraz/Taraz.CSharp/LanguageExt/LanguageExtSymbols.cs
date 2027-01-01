@@ -98,7 +98,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> ErrorThrows { get; } = Resolve(host, prelude, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
     internal ImmutableArray<ISymbol> Acquisitions { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.use", "O:LanguageExt.Prelude.useAsync");
-    internal ISymbol? Bracket { get; } = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket").FirstOrDefault();
+    internal ISymbol? Bracket { get; } = prelude is null ? null : host.Member("M:LanguageExt.IO`1.Bracket");
     internal ImmutableArray<ISymbol> TryRuns { get; } = Resolve(host, prelude, "O:LanguageExt.TryExtensions.Run");
 
     internal static LanguageExtSymbols For(CompilationStart host) => host.Table(static start => new LanguageExtSymbols(start, start.Type("T:LanguageExt.Prelude")));
@@ -111,6 +111,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
     internal bool IsKind(ITypeSymbol? type) => Kind is not null && type is not null && (IsSame(type, Kind) || type.AllInterfaces.Any(contract => IsSame(contract, Kind)));
     internal bool IsResult(ITypeSymbol? type) => HasCarrier(type, _results);
     internal bool IsEffect(ITypeSymbol? type) => HasCarrier(type, _effects);
+    internal ITypeSymbol? EffectValue(ITypeSymbol? type) => type is INamedTypeSymbol { TypeArguments: [.., var value] } && IsEffect(type) ? value : null;
     internal bool IsFailure(ITypeSymbol? type) => _failures.Any(root => InheritsFrom(type, root));
 
     private bool HasCarrier(ITypeSymbol? type, ImmutableHashSet<ISymbol> carriers)

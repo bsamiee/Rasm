@@ -26,7 +26,7 @@ internal static class EncodedStreams {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Files", BenchHost.ProcessCounters)]
 public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImage : PictureFile where TResult : class {
     private RecyclableMemoryStream? _stream;
     private TemporaryFolder? _folder;

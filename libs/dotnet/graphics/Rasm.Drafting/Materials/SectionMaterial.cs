@@ -9,7 +9,7 @@ namespace Rasm.Drafting.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SectionMaterial {
-    public string Name { get; init; }
+    public string Name { get; private init; }
     public Option<string> Code { get; }
     public Option<Clause> Source { get; }
     public Seq<(Option<DrawingScale> Above, HatchFill Fill)> Fills { get; }
@@ -21,32 +21,42 @@ public sealed record SectionMaterial {
 
     [MethodShape]
     public static Fin<SectionMaterial> Validated(string name, Seq<(Option<DrawingScale> Above, HatchFill Fill)> fills)
-        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
-            Fault.Unless(fills.Tail.ForAll(static row => row.Above.IsSome) && fills.Zip(fills.Tail).ForAll(static pair => pair.First.Above.CompareTo(pair.Second.Above) < 0),
-                DraftingReason.Order, name))
-            .Apply((_, _) => new SectionMaterial(name.Trim(), fills.Strict())).As();
+        => (Label(name),
+            Fault.Unless(fills.Zip(fills.Tail).ForAll(static pair => pair.First.Above < pair.Second.Above), DraftingReason.Order, name))
+            .Apply((label, _) => new SectionMaterial(label, fills.Strict())).As();
+
+    public Fin<SectionMaterial> Renamed(string name) => Label(name).Map(label => this with { Name = label });
+
+    private static Fin<string> Label(string name) => Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)).Map(_ => name.Trim());
 
     public Option<HatchFill> At(DrawingScale scale, LineWidth pen)
-        => Fills.Rev().Find(row => row.Above.ForAll(limit => scale > limit) && row.Fill.Legible(scale, pen)).Map(row => row.Fill.At(scale, pen));
+        => Fills.FindBack(row => row.Above < Some(scale) && row.Fill.Legible(scale, pen)).Map(row => row.Fill.At(scale, pen));
 
     public (Option<HatchFill> Fill, StrokeStyle Outline, UnitsNet.Length Clearance) Poche(StyleMetrics style, Option<UnitsNet.Length> thickness = default) {
-        LineWidth pen = style.Lines.Stroke(LineRole.Hatching).Width;
-        Option<HatchFill> fill = At(style.Scale, pen);
-        return thickness.Exists(layer => style.Scale.ToPaper(layer) < pen.MinimumGap * 2)
-            ? (Some<HatchFill>(HatchFill.Tinted.Solid), style.Lines.Stroke(LineRole.Hatching), UnitsNet.Length.FromMillimeters(0.7m))
-            : (fill, style.Lines.Stroke(fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), UnitsNet.Length.Zero);
+        StrokeStyle hatch = style.Lines.Stroke(LineRole.Hatching);
+        return thickness.Exists(layer => style.Scale.ToPaper(layer) < hatch.Width.MinimumGap * 2)
+            ? (Some<HatchFill>(HatchFill.Tinted.Solid), hatch, LineWidth.Width070.Width)
+            : At(style.Scale, hatch.Width) switch {
+                { IsSome: true } fill => (fill, style.Lines.Stroke(LineRole.HatchedCut), UnitsNet.Length.Zero),
+                _ => (None, style.Lines.Stroke(LineRole.Cut), UnitsNet.Length.Zero),
+            };
     }
 
     public DrawingMarks Cut(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline, StyleMetrics style, params Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> holes) {
-        Seq<(double Around, double Within)> lines = outline.Cons(holes).Map(HatchFill.Sides).Map(static sides => (
-            sides.Sum(static side => Complex.Abs(side.To - side.From)),
-            double.Abs(sides.Sum(side => (Complex.Conjugate(side.From - sides[0].From) * (side.To - sides[0].From)).Imaginary)) / 2d)).Strict();
-        double half = lines.Sum(static line => line.Around) / 2d;
-        double area = lines[0].Within - lines.Tail.Sum(static line => line.Within);
-        double discriminant = half * half - 4d * area;
-        UnitsNet.Length thickness = UnitsNet.Length.FromMillimeters(discriminant > 0d ? 2d * area / (half + double.Sqrt(discriminant)) : half / 2d);
-        (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style, thickness);
-        return Filled(fill, edge, outline.Cons(holes).Map(line => line.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()).Strict(), style) with { Key = [Key(style)] };
+        return Measured(outline).Map(outer => {
+            Seq<(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Line, double Around, double Within)> rings = outer.Cons(holes.Choose(Measured)).Strict();
+            double half = rings.Sum(static ring => ring.Around) / 2d;
+            double area = outer.Within - rings.Tail.Sum(static ring => ring.Within);
+            double discriminant = half * half - 4d * area;
+            UnitsNet.Length thickness = UnitsNet.Length.FromMillimeters(discriminant > 0d ? 2d * area / (half + double.Sqrt(discriminant)) : half / 2d);
+            (Option<HatchFill> fill, StrokeStyle edge, _) = Poche(style, thickness);
+            return Filled(fill, edge, rings.Map(ring => ring.Line.Map(at => (style.Scale.ToPaper(at.X), style.Scale.ToPaper(at.Y))).Strict()).Strict(), style) with { Key = [Key(style)] };
+        }).IfNone(DrawingMarks.Empty);
+
+        static Option<(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Line, double Around, double Within)> Measured(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> line)
+            => line.Head.Map(origin => SheetBounds.Sides(line.Map(at => (at.X - origin.X, at.Y - origin.Y)))
+                .Fold((Around: 0d, Twice: 0d), static (sum, side) => (sum.Around + Complex.Abs(side.To - side.From), sum.Twice + (Complex.Conjugate(side.From) * side.To).Imaginary)))
+                .Filter(static sum => double.Abs(sum.Twice) is > 0d and < double.PositiveInfinity).Map(sum => (line, sum.Around, double.Abs(sum.Twice) / 2d));
     }
 
     public (string Name, DrawingMarks Sample) Key(StyleMetrics style) {

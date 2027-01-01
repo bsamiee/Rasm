@@ -44,26 +44,24 @@ internal static class Models {
             select new Made(planes.Map(static plane => new RunOutput(plane)).Strict()), CacheOutput: false);
 
     private static PlannedOperation Modeled(Model model, Camera camera, ModelRows rows)
-        => PlannedOperation.Of(nameof(Planners.viewport_model_plan), pins => Stated(model, camera, rows, pins), toSeq(Range(0, model.Tinted ? 4 : 3))
-            .Map(static plane => (SurfaceRole)plane is SurfaceRole.Colors ? viewport_model_role.colors : (viewport_model_role)plane).Strict(), Placed(rows)) with { Reached = rows.Reached };
-
-    private static Seq<(viewport_model_role Role, PlannedSource Source)> Placed(ModelRows rows) => [(viewport_model_role.bodies, new PlannedSource(KernelRows.Of(rows.Bodies)))];
+        => PlannedOperation.Of(nameof(Planners.viewport_model_plan), pins => Stated(model, camera, rows, pins), [
+            (viewport_model_role)viewport_surface_role.positions, (viewport_model_role)viewport_surface_role.normals, (viewport_model_role)viewport_surface_role.identities,
+            .. model.Tinted ? Seq(viewport_model_role.colors) : [],
+        ], [(viewport_model_role.bodies, rows.Source)]) with { Reached = rows.Reached };
 
     private static unsafe viewport_model Stated(Model model, Camera camera, ModelRows rows, PinnedMemory pins) {
-        Seq<(int Size, Seq<uint> Bodies)> sizes = toSeq(rows.Bodies.Index().Where(static row => row.Item.count > 0u).GroupBy(static row => (int)uint.Log2(row.Item.count), static row => (uint)row.Index)
-            .OrderByDescending(static size => size.Key)).Map(static size => (size.Key, toSeq(size).Strict())).Strict();
-        viewport_batch[] batches = [.. sizes.Zip(sizes.Scan(0u, static (first, size) => first + (uint)size.Bodies.Count)).Map(row => {
-            Seq<viewport_body> bodies = row.First.Bodies.Map(at => rows.Bodies[at]).Strict();
-            return new viewport_batch {
-                first = row.Second, count = (uint)bodies.Count, triangles = bodies.Map(static body => body.count).Max(0u),
-                work = bodies.Fold(viewport_batch_flags.faces, static (work, body) => work | body.fill switch {
+        Seq<Seq<uint>> sizes = toSeq(rows.Bodies.Index().Where(static row => row.Item.count > 0u).GroupBy(static row => uint.Log2(row.Item.count), static row => (uint)row.Index)
+            .OrderByDescending(static size => size.Key)).Map(static size => toSeq(size).Strict()).Strict();
+        viewport_batch[] batches = [.. sizes.Offsets(0u, static (first, group) => first + (uint)group.Count, (group, first) =>
+            group.Fold(new viewport_batch { first = first, count = (uint)group.Count, work = viewport_batch_flags.faces }, (batch, index) => batch with {
+                triangles = uint.Max(batch.triangles, rows.Bodies[index].count),
+                work = batch.work | rows.Bodies[index].fill switch {
                     viewport_fill.solid => viewport_batch_flags.solids,
                     viewport_fill.enclosed or viewport_fill.below => viewport_batch_flags.curves,
                     _ => viewport_batch_flags.none,
-                }),
-            };
-        })];
-        uint[] shown = [.. sizes.Bind(static size => size.Bodies)];
+                },
+            }))];
+        uint[] shown = [.. sizes.Flatten()];
         return new() {
             section = Cut(model, camera), bodies = (uint)rows.Bodies.Length, shown = pins.Of<uint>(shown), shown_count = (uint)shown.Length,
             batches = pins.Of<viewport_batch>(batches), batch_count = (uint)batches.Length,
@@ -78,9 +76,7 @@ internal static class Models {
 
     internal static viewport_cut Cut(Option<ModelSection> section, (double X, double Y, double Z) origin) {
         Seq<ScenePlane> planes = section.Map(static held => held.Planes).IfNone([]);
-        viewport_cut cut = new() { count = (uint)planes.Count, notched = section.Exists(static held => held.Notched).Flag };
-        planes.Map(plane => Surfaces.Placed(plane, origin)).ToArray().CopyTo(cut.planes);
-        return cut;
+        return new() { planes = planes.Map(plane => Surfaces.Placed(plane, origin)).ToArray(), count = (uint)planes.Count, notched = section.Exists(static held => held.Notched).Flag };
     }
 
     // --- [LAYERS]
@@ -99,7 +95,7 @@ internal static class Models {
         return ModelRows.Of(scope.Renderer, model).Map(scope.Stream.Resources.Hold).Map(rows => PlannedOperation.Of(nameof(Planners.viewport_model_plan), pins => Stated(model, view.Camera, rows, pins) with {
             layers = pins.Of<viewport_layers>(Stated(layers, view)),
             colors = pins.Of<Vector4>(model.Colors.Map(view.Working.Linear).ToArray()),
-        }, viewport_model_role.picture, Placed(rows).Add((viewport_model_role.nearest, layers.Nearest))) with { Reached = rows.Reached });
+        }, viewport_model_role.picture, [(viewport_model_role.bodies, rows.Source), (viewport_model_role.nearest, layers.Nearest)]) with { Reached = rows.Reached });
     }
 
     private static viewport_layers Stated(ModelLayers layers, ViewSurface view)
@@ -133,6 +129,6 @@ internal static class Models {
                 camera = camera.Metric(), plane = Surfaces.Placed(terrain.Plane, origin), cell = new Vector2((float)terrain.Width.Meters / cells.Width, (float)terrain.Length.Meters / cells.Height),
                 rise = (float)terrain.Rise.Meters, steps = (uint)terrain.Steps, identity = new viewport_identity { @object = terrain.Object, material = terrain.Material },
             },
-            columns = (uint)cells.Width, rows = (uint)cells.Height, mapped = terrain.Mapped ? 1u : 0u,
+            columns = (uint)cells.Width, rows = (uint)cells.Height, mapped = terrain.Mapped.Flag,
         };
 }

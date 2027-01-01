@@ -40,6 +40,15 @@ public static class Coordinates {
         public Seq<double> HostKnots => axis.Knots.Skip(1).Take(axis.Knots.Count - 2).Strict();
     }
 
+    extension(ControlNet net) {
+        internal IO<T> Filled<T>(Func<T?> create, Action<T> knots, Func<T, int, Point4d, bool> set) where T : GeometryBase
+            => Scopes.Transfer(create, shape =>
+                from assigned in IO.lift(() => knots(shape))
+                from written in Calls.Accepted(() => net.Controls.Index().All(row => set(shape, row.Index, row.Item.ToPoint4d())))
+                from valid in IO.lift(() => Calls.Validated<T>(shape, nameof(ControlNet)))
+                select valid);
+    }
+
     extension(Transform xform) {
         public Fin<AffineMap> ToAffine()
             => xform.IsAffine

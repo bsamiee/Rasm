@@ -95,7 +95,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public Option<EffectReach> Reach(EffectContext context) => Raster.Map(static _ => new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        return from room in Fault.Unless(Drives.Count <= 4, ImagingReason.Range, Drives.Count)
+        return from room in Fault.Unless(Drives.Count <= VideoDrive.Shown - VideoDrive.First, ImagingReason.Range, Drives.Count)
                from whole in context.Entire(input)
                from frame in context.Time.Filter(_ => Clock.Pace is not 0f).Bind(_ => context.Shot.Filter(static shot => !shot.Unstated).Match(
                    Some: shot => context.Number >= 0 ? Some(Streamed(Rate(shot), whole.Input, whole.Context)) : None,
@@ -106,23 +106,17 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
         Fin<StreamFrame> Streamed(double rate, Picture picture, EffectContext known) {
             int last = context.Time.Map(now => int.Max(PictureSequence.At(now, rate), 0)).IfNone(0);
-            return StreamFrame.Keys(context, Drives, last + 1, Moment).Bind(keys => {
-                return Built(last).Map(Filmed);
-
-                Fin<PlayedFrame> Built(int number)
-                    => from held in context.Ahead(context.Numbered(Moment(number)), context.Window.Map(_ => known.Extent)).BindFail(error => number == last ? (State: this, Input: picture, Context: known) : error)
-                       let state = (PlayedVideo)held.State
-                       from frame in state.Frame(held.Input, held.Context with { Time = Some(Moment(number)) }, context)
-                       select frame with {
-                           Number = number,
-                           Key = keys[number],
-                           Earlier = earlier => Built(earlier).Map(StreamFrame (before) => before),
-                           Interval = Some(NodaTime.Duration.FromSeconds(double.Abs(state.Clock.Pace) / rate)),
-                           Runs = true,
-                       };
-            });
-
-            NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
+            return StreamFrame.Keyed<PlayedFrame>(context, Drives, last, rate, (at, earlier) =>
+                from held in context.Ahead(context.Numbered(at.Time), context.Window.Map(_ => known.Extent)).BindFail(error => at.Number == last ? (State: this, Input: picture, Context: known) : error)
+                let state = (PlayedVideo)held.State
+                from frame in state.Frame(held.Input, held.Context with { Time = Some(at.Time) }, context)
+                select frame with {
+                    Number = at.Number,
+                    Key = at.Key,
+                    Earlier = index => earlier(index).Map(StreamFrame (before) => before),
+                    Interval = Some(NodaTime.Duration.FromSeconds(double.Abs(state.Clock.Pace) / rate)),
+                    Runs = true,
+                }).Map(Filmed);
         }
 
         Fin<StreamFrame> Live(NodaTime.Duration period, Picture picture, EffectContext known) {
@@ -155,9 +149,11 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         Fin<Picture> Opened(string path) => context.Image(path).Map(file => Picture.Of(file, light));
 
         Fin<Picture> Playing(Clip clip)
-            => context.Clip(clip).Map(held => clip.At(context, held).Map(static shown => shown.Index).Match(
-                Some: index => held.Covering(index, context.Extent).Converted(ColorEncoding.Linear(context.Working), light),
-                None: () => new Picture.Transformed(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
+            => context.Clip(clip).Map(held => {
+                Option<int> index = clip.At(context, held).Map(static shown => shown.Index);
+                Picture picture = held.Picture(index.IfNone(0)).Covering(held.Extent, context.Extent);
+                return index.IsSome ? picture.Converted(ColorEncoding.Linear(context.Working), light) : new Picture.Transformed(picture, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)));
+            });
     }
 
     private Fin<Option<Picture>> Following(EffectContext context, ColorEncoding light)

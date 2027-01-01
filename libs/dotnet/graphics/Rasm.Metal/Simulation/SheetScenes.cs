@@ -1,10 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Metal;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
-using Rasm.Traversals;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;
@@ -20,12 +17,11 @@ public sealed record WaveScene(
     public Option<KernelResource> Speeds { get; init; }
     public Option<KernelResource> Raised { get; init; }
 
-    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_wave_scene row) => ref row.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new simulation_wave_scene {
-            speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = sheet.Passing,
-            bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-            forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
-        })));
+    internal unsafe IO<BoundScene<simulation_wave_scene>> Bound(MetalRenderer renderer)
+        => BoundFields.Sheet(renderer, Bodies, static (ref row) => ref row.bodies, (fields, bodies, pins) => new simulation_wave_scene {
+            speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = fields.Passing, bodies = bodies, follows = fields.Stated(pins),
+            forcing = fields.Volume(Forcing), speeds = fields.Volume(Speeds), raised = fields.Volume(Raised),
+        }, [Forcing, Speeds, Raised]);
 }
 
 public sealed record ShallowWater(UnitsNet.Length Depth) {
@@ -50,16 +46,15 @@ public sealed record ShallowWater(UnitsNet.Length Depth) {
     public Option<KernelResource> Pressure { get; init; }
     public Option<KernelResource> Sea { get; init; }
 
-    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_shallow_scene row) => ref row.bodies), Bodies, Bed, Raised, Inflow, Pressure, Sea).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_shallow_scene>(new simulation_shallow_scene {
+    internal unsafe IO<BoundScene<simulation_shallow_scene>> Bound(MetalRenderer renderer)
+        => BoundFields.Sheet(renderer, Bodies, static (ref row) => ref row.bodies, (fields, bodies, pins) => new simulation_shallow_scene {
             water = new() {
                 depth = (float)Depth.Meters, friction = Friction, tension = Tension, viscosity = Viscosity, dispersion = Dispersion, seepage = (float)Seepage.MetersPerSecond,
                 evaporation = (float)Evaporation.MetersPerSecond, wind = Wind, cycles = Cycles,
             },
-            passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-            bed = SimulationLibrary.Pointer(sheet.Textures[0]), raised = SimulationLibrary.Pointer(sheet.Textures[1]), inflow = SimulationLibrary.Pointer(sheet.Textures[2]),
-            pressure = SimulationLibrary.Pointer(sheet.Textures[3]), sea = SimulationLibrary.Pointer(sheet.Textures[4]),
-        })));
+            passing = fields.Passing, bodies = bodies, follows = fields.Stated(pins),
+            bed = fields.Volume(Bed), raised = fields.Volume(Raised), inflow = fields.Volume(Inflow), pressure = fields.Volume(Pressure), sea = fields.Volume(Sea),
+        }, [Bed, Raised, Inflow, Pressure, Sea]);
 }
 
 public sealed record OceanFoam {
@@ -95,11 +90,11 @@ public sealed record ReactionScene(Reaction Pattern) {
     public Option<KernelResource> Pace { get; init; }
     public Option<KernelResource> Grain { get; init; }
 
-    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_reaction_scene row) => ref row.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new simulation_reaction_scene {
-            parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-            raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
-        })));
+    internal unsafe IO<BoundScene<simulation_reaction_scene>> Bound(MetalRenderer renderer)
+        => BoundFields.Sheet(renderer, Bodies, static (ref row) => ref row.bodies, (fields, bodies, pins) => new simulation_reaction_scene {
+            parameters = Pattern.Parameters(), passing = fields.Passing, bodies = bodies, follows = fields.Stated(pins),
+            raised = fields.Volume(Raised), rates = fields.Volume(Rates), pace = fields.Volume(Pace), grain = fields.Volume(Grain),
+        }, [Raised, Rates, Pace, Grain]);
 }
 
 public sealed record CrystalScene(Crystal Pattern) {
@@ -107,16 +102,8 @@ public sealed record CrystalScene(Crystal Pattern) {
     public Option<KernelResource> Raised { get; init; }
     public Option<KernelResource> Vapor { get; init; }
 
-    internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
-        => BoundSheet.Of(renderer, Field.Offset(static (ref simulation_crystal_scene row) => ref row.bodies), Bodies, Raised, Vapor).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_crystal_scene>(new simulation_crystal_scene {
-            parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
-            raised = SimulationLibrary.Pointer(sheet.Textures[0]), vapor = SimulationLibrary.Pointer(sheet.Textures[1]),
-        })));
-}
-
-internal sealed record BoundSheet(simulation_body[] Bodies, BoundFields Fields, Seq<Option<IMTLTexture>> Textures, uint Passing) {
-    internal static IO<BoundSheet> Of(MetalRenderer renderer, int list, Seq<SimulationBody> bodies, params Seq<Option<KernelResource>> covering)
-        => from fields in BoundFields.Of(renderer, bodies.Map(static body => body.Shape), FollowedRow.Of(list, bodies, static body => body.Follows))
-           from textures in covering.MapM(shown => shown.Traverse(held => BoundFields.Textured(renderer, held, MTLTextureType.k3D)).As())
-           select new BoundSheet([.. bodies.Map(body => body.Record(fields))], fields, textures.Strict(), BoundFields.Passing(covering.Somes() + fields.Shown));
+    internal unsafe IO<BoundScene<simulation_crystal_scene>> Bound(MetalRenderer renderer)
+        => BoundFields.Sheet(renderer, Bodies, static (ref row) => ref row.bodies, (fields, bodies, pins) => new simulation_crystal_scene {
+            parameters = Pattern.Parameters(), passing = fields.Passing, bodies = bodies, follows = fields.Stated(pins), raised = fields.Volume(Raised), vapor = fields.Volume(Vapor),
+        }, [Raised, Vapor]);
 }

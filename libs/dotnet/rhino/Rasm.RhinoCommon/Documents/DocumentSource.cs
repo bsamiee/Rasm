@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
 using Microsoft.VisualStudio.Threading;
+using ObjCRuntime;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -19,7 +21,7 @@ namespace Rasm.RhinoCommon.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record DocumentSource {
+public closed partial record DocumentSource {
     public sealed record Live(RhinoDoc Document) : DocumentSource;
 
     public sealed record Active : DocumentSource {
@@ -102,6 +104,40 @@ public closed record DocumentSource {
 
     // --- [WINDOWS]
 
+    [SupportedOSPlatform("macos")]
+    public static Option<uint> SerialOf(NSDocument document) {
+        NativeHandle type = Class.GetHandle("MRDocument");
+        Selector selector = new("runtimeSerialNumber");
+        try {
+            return type != NativeHandle.Zero && document.IsKindOfClass(new Class(type)) && document.RespondsToSelector(selector)
+                ? Conversions.Present(ReadDocumentSerial(document.Handle, selector.Handle))
+                : None;
+        } finally {
+            GC.KeepAlive(document);
+        }
+    }
+
+    [SupportedOSPlatform("macos")]
+    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    private static partial uint ReadDocumentSerial(nint document, nint selector);
+
+    [SupportedOSPlatform("macos")]
+    public static Option<NSDocument> AppKitDocument(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        return Optional(NSDocumentController.SharedDocumentController.Documents.SingleOrDefault(window => SerialOf(window) == Some(serial)));
+    }
+
+    internal static IO<Unit> SetModified(RhinoDoc doc, bool modified)
+        => when(IO.lift(() => doc.Modified != modified && (!OperatingSystem.IsMacOS() || !doc.IsHeadless)),
+            modified && OperatingSystem.IsMacOS() ? Changed(doc) : IO.lift(() => ignore(doc.Modified = modified))).As().OnMainThread;
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Changed(RhinoDoc current)
+        => IO.lift(() => Conversions.Required(AppKitDocument(current), subject: current.RuntimeSerialNumber).Bind(window => {
+            window.UpdateChangeCount(NSDocumentChangeType.Done);
+            return Fault.Unless(current.Modified, RhinoReason.Declined, current.RuntimeSerialNumber);
+        }));
+
     private static IO<RhinoDoc> Shown(Window window) {
         bool session = FileTypeRow.Accepts([s_worksession], window.Path);
         return window.Path.Readable(allowDamage: true).Bind(_ => (
@@ -168,7 +204,9 @@ public closed record DocumentSource {
                             .Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
                     .OnMainThread.Uninterrupted >> IO.fail<Fin<(NSDocument Window, bool Reused)>>(error))
             from opened in IO.lift(outcome)
-            from document in IO.lift(() => Conversions.Required(RhinoDoc.FromFilePath(opened.Window.FileUrl?.Path ?? path.To()), subject: path))
+            from document in IO.lift(() => SerialOf(opened.Window).Match(
+                Some: static serial => RhinoDoc.Live(serial).ToFin(Fault.Of(RhinoReason.Missing, serial)),
+                None: () => Conversions.Required(RhinoDoc.FromFilePath(opened.Window.FileUrl?.Path ?? path.To()), subject: path)))
                 .OnMainThread
                 | @catch(error => IO.lift(() => Abandoned(opened.Window, opened.Reused)).OnMainThread.Uninterrupted >> IO.fail<RhinoDoc>(error))
             select (document, opened.Reused)).Bracket();

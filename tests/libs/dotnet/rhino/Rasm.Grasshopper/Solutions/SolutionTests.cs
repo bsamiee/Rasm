@@ -57,7 +57,10 @@ public sealed class SolutionTests {
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain()
         => RhinoHost.RunAsync((
-            from placed in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
+            from placed in Definition.With<Subtraction>(Garden.TreeFromList([13d, 7.5]), Garden.TreeFromList([2d, 0.25]))
+            from initial in placed.Document.Solve(SolutionMode.Headless)
+            from valid in IO.lift(initial.Valid())
+            from edited in placed.Document.Edit(("Change", "Minuend"), DocumentEdit.SetData(placed.Component.Parameters.Input(0), Garden.TreeFromList([5d, 9.5])))
             let server = placed.Document.Solution
             let finished = Atom(Seq<SolutionReport>())
             from watching in placed.Document.Finished().Subscribe(report => ignore(finished.Swap(rows => rows.Add(report))))
@@ -71,6 +74,10 @@ public sealed class SolutionTests {
                     .Subscribe(args => interrupted.Swap(_ => Some(args.Solution)).Iter(solution => solution.StateChanged += cancel))
                 from result in IO.liftVAsync(() => placed.Document.Solve(SolutionMode.Headless).RunAsync(source.Token)).Try().Run().As()
                 select (Result: result, Host: Assert.Single(interrupted.Value.ToSeq()))).Bracket()
+            from retained in IO.lift(() => {
+                Assert.Equal(initial.Id, placed.Component.Parameters.Output(0).State.CurrentId);
+                Assert.Equal([11d, 7.25], Definition.Output<double>(placed.Component).AllItems);
+            }).OnMainThread
             from recovered in placed.Document.Solve(SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.True(stopped.Result.RequireFailure().Is(Errors.Cancelled));
@@ -87,24 +94,21 @@ public sealed class SolutionTests {
     public Task UndoAndRedoRecomputeTheDownstreamStageAfterGrasshopperReopensTheArchive()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            let downstream = Definition.Create<Subtraction, Component>()
+            from downstream in IO.lift(Definition.Create<Subtraction, Component>).OnMainThread
             from wired in graph.Document.Edit(("Add", "Stage"),
                 DocumentEdit.Place(downstream, new PointF(300, 0)),
                 DocumentEdit.SetData(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
                 DocumentEdit.Connect(graph.Component.Parameters.Output(0), downstream.Parameters.Input(0)))
             from stream in use(static () => new MemoryStream())
             from stored in graph.Document.Write(stream, FileContents.Objects)
-            from read in use(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null)), static held => IO.lift(held.Close))
-            let upstream = Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false)
-            let results = Definition.Solved<double>((read, Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false)))
-            from before in results
-            from edited in read.Edit(("Change", "Minuend"), DocumentEdit.SetData(upstream.Parameters.Input(0), Garden.TreeFromList([7d, 13.5])))
-            from after in results
-            from undone in read.Undo()
-            from restored in results
-            from redone in read.Redo()
-            from replayed in results
-            from observed in IO.lift(() => Assert.Equal((Seq(2d, 1d), Seq(4d, 5d), Seq(2d, 1d), Seq(4d, 5d)), (before, after, restored, replayed)))
+            from read in Scopes.Acquired(IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null))).OnMainThread, DefinitionFiles.Close)
+            from stages in IO.lift(() => (
+                Upstream: Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false),
+                Downstream: Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false))).OnMainThread
+            from before in Definition.Solved<double>((read, stages.Downstream))
+            from edited in read.Edit(("Change", "Minuend"), DocumentEdit.SetData(stages.Upstream.Parameters.Input(0), Garden.TreeFromList([7d, 13.5])))
+            from results in Definition.Replayed<double>((read, stages.Downstream))
+            from observed in IO.lift(() => Assert.Equal((Seq(2d, 1d), (Seq(4d, 5d), Seq(2d, 1d), Seq(4d, 5d))), (before, results)))
             select unit).Bracket());
 
     // --- [REPORTS]
@@ -188,6 +192,69 @@ public sealed class SolutionTests {
             select unit).Bracket());
 
     // --- [EVALUATION]
+
+    [Fact]
+    public Task ComparingSparseOutputsDistinguishesAnEmptyBranchFromANullSiteAndARevisedMark()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Paths paths = Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(4, 7), 1);
+            Tree<int> panels = Garden.TreeFromArrays(paths, [[11, 0, 23], []], nulls: [[false, true, false], []]);
+            Tree<int> trimmed = Garden.TreeFromArrays(new Paths([paths[0]]), [[11, 0, 23]], nulls: [[false, true, false]]);
+            OutputDifference shape = OutputDifference.Between(panels, trimmed);
+            Assert.True(shape.Changed);
+            Assert.Empty(shape.Sites);
+            Tree<int> revised = Garden.TreeFromArrays(paths, [[11, 0, 23], []], [[MetaData.Empty, MetaData.Empty, new(("Mark", "B"))], []]);
+            Assert.Equal([new Site(paths[0], 1), new Site(paths[0], 2)], OutputDifference.Between(panels, revised).Sites);
+            Assert.False(OutputDifference.Between(revised, revised).Changed);
+        }));
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ComparingARevisionWithANewInletReportsOnlyTheChangedOutputSite()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeEmpty<double>(), Garden.TreeFromList([3d, 5d]))
+            let gross = new Listen { UserName = "total", ClusterInput = true }
+            let net = new Shout { UserName = "net", ClusterOutput = true }
+            let cost = new Listen { UserName = "cost", ClusterInput = true }
+            from published in graph.Document.Edit(("Publish", "Balance"),
+                DocumentEdit.Place(gross, PointF.Empty),
+                DocumentEdit.Place(net, new PointF(400, 70)),
+                DocumentEdit.Connect(gross, graph.Component.Parameters.Input(0)),
+                DocumentEdit.Connect(graph.Component.Parameters.Output(0), net))
+            let values = Map<string, ITree>((gross.UserName, Garden.TreeFromList([53d, 71d])), (cost.UserName, Garden.TreeFromList([3d, 11d])))
+            from changes in graph.Document.WithEvaluation(before =>
+                from revised in graph.Document.Edit(("Expose", "Costs"),
+                    DocumentEdit.Place(cost, new PointF(0, 140)),
+                    DocumentEdit.Connect(cost, graph.Component.Parameters.Input(1)))
+                from compared in graph.Document.WithEvaluation(after =>
+                    from missing in before.Compare(after, values.Remove(cost.UserName)).Try().Run().As()
+                    from unknown in before.Compare(after, values.Add(net.UserName, Garden.TreeFromList([1d]))).Try().Run().As()
+                    from checkedNames in IO.lift(() => {
+                        Assert.Equal(cost.UserName, Expect.FailedReason(missing, RhinoReason.Missing).Subject);
+                        Assert.Equal(net.UserName, Expect.FailedReason(unknown, RhinoReason.Missing).Subject);
+                    })
+                    from changed in before.Compare(after, values)
+                    from reversed in after.Compare(before, values.SetItem(cost.UserName, Garden.TreeFromList([13d, 5d])))
+                    from equal in before.Compare(after, values.SetItem(cost.UserName, Garden.TreeFromList([3d, 5d])))
+                    select (Forward: changed, Reverse: reversed, Equal: equal))
+                select compared)
+            from observed in IO.lift(() => {
+                Assert.Empty(changes.Equal.Keys);
+                Assert.Equal(net.UserName, Assert.Single(changes.Forward.Keys));
+                OutputDifference change = changes.Forward[net.UserName];
+                ITree original = Assert.Single(change.Before.ToSeq());
+                ITree revised = Assert.Single(change.After.ToSeq());
+                Assert.Equal([50d, 66d], original.AllItems.Cast<double>());
+                Assert.Equal([50d, 60d], revised.AllItems.Cast<double>());
+                Assert.Equal(original.Paths, revised.Paths);
+                Grasshopper2.Data.Path path = Assert.Single(original.Paths.Forwards);
+                Assert.Equal(new Site(path, 1), Assert.Single(change.Sites));
+                Assert.Equal(net.UserName, Assert.Single(changes.Reverse.Keys));
+                OutputDifference reverse = changes.Reverse[net.UserName];
+                Assert.Equal([40d, 66d], Assert.Single(reverse.Before.ToSeq()).AllItems.Cast<double>());
+                Assert.Equal([50d, 66d], Assert.Single(reverse.After.ToSeq()).AllItems.Cast<double>());
+                Assert.Equal(new Site(path, 0), Assert.Single(reverse.Sites));
+            })
+            select unit).Bracket());
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

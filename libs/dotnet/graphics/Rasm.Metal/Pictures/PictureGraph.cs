@@ -31,8 +31,6 @@ namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum TargetKind { Written, Drawn }
-
 internal readonly union WorkSize(PixelExtent, Picture);
 
 internal closed record Work {
@@ -49,8 +47,6 @@ internal closed record Work {
         Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
-
-    internal TargetKind Target => this is FusedChain or Layers ? TargetKind.Drawn : TargetKind.Written;
 
     internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true, bool numbers = false)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands), numbers), stable);
@@ -86,6 +82,7 @@ internal sealed class PictureGraph {
     private readonly Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> _stitched;
     private readonly GpuSupport _support;
     private readonly Option<FramePixels> _supplied;
+    private readonly Seq<KernelResource> _readings;
     private LanguageExt.HashSet<UInt128> _outputs;
 
     private readonly Dictionary<object, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
@@ -96,22 +93,23 @@ internal sealed class PictureGraph {
     internal Seq<(Picture.Generated Picture, StreamFrame Frame, UInt128 Digest)> Replays { get; private set; }
     internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
 
-    private PictureGraph(Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support, Option<FramePixels> supplied)
-        => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
+    private PictureGraph(Seq<KernelResource> readings, Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support, Option<FramePixels> supplied)
+        => (_readings, _content, _stitched, _support, _supplied) = (readings, content, stitched, support, supplied);
 
     // --- [DIGESTS]
 
     internal static Fin<PictureGraph> Lowered(
         GraphItem root, Seq<KernelResource> readings, Func<PixelSource, Fin<UInt128>> content, Func<KernelRecord, Fin<Option<Seq<scheduling_constant>>>> stitched, GpuSupport support,
         Option<FramePixels> supplied = default) {
-        PictureGraph graph = new(content, stitched, support, supplied);
+        PictureGraph graph = new(readings, content, stitched, support, supplied);
         return root.Cons(readings.Map(static reading => new GraphItem(reading))).Traverse(graph.Walked).As().Map(outputs => {
             graph._outputs = toHashSet(outputs);
             return graph;
         });
     }
 
-    internal bool Current(Func<PixelSource, Fin<UInt128>> content) => _sources.ForAll(read => content(read.Source).Exists(digest => digest == read.Digest));
+    internal bool Current(Seq<KernelResource> readings)
+        => _readings == readings && _sources.ForAll(read => _content(read.Source).Exists(digest => digest == read.Digest));
 
     private Fin<UInt128> Content(PixelSource source)
         => _content(source).Map(digest => {
@@ -170,13 +168,15 @@ internal sealed class PictureGraph {
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
-            Picture pass => Made(PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)))),
+            Picture pass => Made(Read(pass)),
             KernelResource => [],
         };
 
         static Seq<GraphItem> Made(Seq<KernelResource> reads)
             => reads.Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read));
     }
+
+    private static Seq<KernelResource> Read(Picture pass) => PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)));
 
     private static Seq<KernelResource> Read(KernelRun run)
         => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
@@ -191,9 +191,9 @@ internal sealed class PictureGraph {
             Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
                 Work.Render { Stable: false } or Work.Data { Source: PixelSource.Held { Resource.Version.IsNone: true } } => None,
-                Work.Render when item is Picture pass && PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read))).Exists(static read => Held(read).Exists(static held => held.Version.IsNone)) => None,
-                Work.Run { Stated: var run } when Held(run).Exists(static held => held.Version.IsNone) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
-                Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Held(run).Exists(static held => held.Version.IsNone) => None,
+                Work.Render when item is Picture pass && Unversioned(Read(pass)) => None,
+                Work.Run { Stated: var run } when Unversioned(Read(run)) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
+                Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Unversioned(Read(run)) => None,
                 Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Run or Work.Planned or Work.Output or Work.Render =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
             };
@@ -201,8 +201,7 @@ internal sealed class PictureGraph {
             return work is Work.Render { Retain: true } ? Retain(key) : key;
         });
 
-    private static Seq<IGpuResource> Held(KernelRun run)
-        => Read(run).Choose(static read => Held(read));
+    private static bool Unversioned(Seq<KernelResource> reads) => reads.Choose(Held).Exists(static held => held.Version.IsNone);
 
     private static Option<IGpuResource> Held(KernelResource read)
         => read switch {
@@ -276,9 +275,9 @@ internal sealed class PictureGraph {
 
     // --- [CONTENT]
 
-    internal Seq<(Node Node, bool Required)> Identified() {
+    internal Seq<(UInt128 Digest, Work.Supplied Supplied, bool Required)> Identified() {
         LanguageExt.HashSet<UInt128> required = toHashSet(_retained.SelectMany(digest => _lowered[digest].Bound.ToSeq().Flatten()));
-        return toSeq(_lowered.Values).Filter(static node => node.Work is Work.Supplied).Map(node => (node, required.Contains(node.Digest))).Strict();
+        return toSeq(_lowered.Values).Choose(node => node.Work is Work.Supplied supplied ? Some((node.Digest, supplied, required.Contains(node.Digest))) : None).Strict();
     }
 
     private static Option<TextureKey> Key(Node node, Option<Seq<(UInt128 Digest, UInt128 Value)>> stamps)
@@ -390,9 +389,9 @@ internal sealed class PictureGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new PixelSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             Picture.Image image => Lower(image, new Work.Data(image.Source)),
-            Picture.Transformed { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || !ColorKernels.Encode(sequence, point.Input).Joins()
-                => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Transformed(pass, step))),
             Picture.Transformed point => ColorKernels.Encode(point.Transform, point.Input) switch {
+                var steps when point.Transform is ColorTransform.Sequence sequence && (!sequence.Statistics.IsEmpty || !steps.Joins())
+                    => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Transformed(pass, step))),
                 [] => Walked(point.Input),
                 var steps => Lower(point, Chained(point.Input, steps, point.Content)),
             },

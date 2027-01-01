@@ -83,60 +83,53 @@ internal sealed class EffectSteps(EffectSdk effects, ClosingPairs pairs, DataFlo
     private sealed record Acquisition(int Stage, IOperation Call, ISymbol Open, ISymbol Close);
 
     internal IEnumerable<Diagnostic> UnprotectedPairs(IOperation first, IOperation second, bool isUninterruptible) {
-        ImmutableArray<IOperation> earlier = [.. Stages(first, [])];
-        ImmutableArray<IOperation> later = [.. Stages(second, [])];
-        (ImmutableArray<Acquisition> Pending, ImmutableArray<(IOperation Site, ISymbol Open, ISymbol Close)> Findings) seed = ([], []);
-        IEnumerable<(int Index, IOperation Site, IOperation Call, ISymbol Member, bool Attached)> operations =
-            from stage in earlier.Concat(later).Select(static (step, index) => (Step: step, Index: index))
-            from work in Operations(stage.Step, [])
+        ImmutableArray<(IOperation Step, ImmutableArray<IOperation> Origins)> earlier = [.. Stages(first, [])];
+        ImmutableArray<(IOperation Step, ImmutableArray<IOperation> Origins)> later = [.. Stages(second, [])];
+        IEnumerable<(int Index, SyntaxNode Site, IOperation Call, ISymbol Member, bool Attached)> operations =
+            from stage in earlier.Concat(later).Select(static (item, index) => (item.Step, item.Origins, Index: index))
+            from work in Operations(stage.Step, stage.Origins, [])
             let member = TargetSymbol(work.Call)
             where member is not null
-            select (stage.Index, Site: StageSite(stage.Step, work.Site), work.Call, Member: member, work.Attached);
-        return operations.Aggregate(seed, (held, work) => {
-            ISymbol? close = work.Attached ? null : pairs.Close(work.Member);
-            Acquisition? pending = held.Pending.LastOrDefault(open => (work.Attached || open.Stage != work.Index) && Closes(open.Call, open.Close, work.Call));
-            return (close, pending) switch {
-                (IMethodSymbol end, _) => (held.Pending.Add(new(work.Index, work.Call, work.Member, end)), held.Findings),
-                (_, Acquisition open) => (held.Pending.Remove(open), work.Index >= earlier.Length && open.Stage != work.Index
-                    && (!isUninterruptible || (work.Index - open.Stage > 1 && !work.Attached))
-                    ? held.Findings.Add((work.Site, open.Open, open.Close)) : held.Findings),
+            select (stage.Index, stage.Step.Syntax.Contains(work.Site.Syntax) ? work.Site.Syntax : stage.Step.Syntax, work.Call, member, work.Attached);
+        return operations.Aggregate((Pending: ImmutableList<Acquisition>.Empty, Findings: ImmutableList<(SyntaxNode Site, ISymbol Open, ISymbol Close)>.Empty),
+            (held, work) => (work.Attached ? null : pairs.Close(work.Member)) switch {
+                IMethodSymbol end => (held.Pending.Add(new(work.Index, work.Call, work.Member, end)), held.Findings),
+                _ when held.Pending.FindLastIndex(open => (work.Attached || open.Stage != work.Index)
+                    && pairs.Closes(flow, open.Call, open.Close, work.Call)) is >= 0 and var index && held.Pending[index] is var pending
+                    => (held.Pending.RemoveAt(index), work.Index >= earlier.Length && pending.Stage != work.Index
+                        && (!isUninterruptible || (work.Index - pending.Stage > 1 && !work.Attached))
+                        ? held.Findings.Add((work.Site, pending.Open, pending.Close)) : held.Findings),
                 _ => held,
-            };
-        }).Findings.Concat(
-                from use in earlier.Any(stage => UnitAcquisition(stage) is not null)
-                    ? later.Select(UnitAcquisition).OfType<IInvocationOperation>().Take(1) : []
+            }).Findings.Concat(
+                from use in earlier.Any(stage => UnitAcquisition(stage.Origins) is not null)
+                    ? later.Select(stage => UnitAcquisition(stage.Origins)).OfType<IInvocationOperation>().Take(1) : []
                 from open in HostCalls(Argument(use, 0))
                 from close in HostCalls(Argument(use, 1))
                 let member = TargetSymbol(open)
                 let end = TargetSymbol(close)
-                where member is not null && end is not null && pairs.Close(member) is { } expected && Closes(open, expected, close)
-                select (Site: (IOperation)use, Open: member, Close: end))
-            .GroupBy(static finding => (finding.Site.Syntax, finding.Open, finding.Close))
-            .Select(static group => group.First())
+                where member is not null && end is not null && pairs.Close(member) is { } expected && pairs.Closes(flow, open, expected, close)
+                select (Site: use.Syntax, Open: member, Close: end))
+            .Distinct()
             .Select(static finding => ClosingPairs.Finding(finding.Site, finding.Open, finding.Close));
     }
 
-    private IEnumerable<IOperation> Stages(IOperation operation, ImmutableHashSet<IOperation> seen)
-        => !seen.Contains(operation) && (effects.Sequence(operation)
-                ?? (flow.ReachingDefinitions(operation) is [var source] ? effects.Sequence(source) : null)) is (var earlier, var later)
-            ? Stages(earlier, seen.Add(operation)).Concat(Stages(later, seen.Add(operation))) : [operation];
+    private IEnumerable<(IOperation Step, ImmutableArray<IOperation> Origins)> Stages(IOperation operation, ImmutableHashSet<IOperation> seen) {
+        bool visited = seen.Contains(operation);
+        (IOperation Earlier, IOperation Later)? sequence = visited ? null : effects.Sequence(operation);
+        ImmutableArray<IOperation> origins = sequence is null ? flow.ReachingDefinitions(operation) : [];
+        return !visited && (sequence ?? (origins is [var source] ? effects.Sequence(source) : null)) is (var earlier, var later) && seen.Add(operation) is var path
+            ? Stages(earlier, path).Concat(Stages(later, path)) : [(operation, origins)];
+    }
 
-    private IEnumerable<(IOperation Site, IOperation Call, bool Attached)> Operations(IOperation effect, ImmutableHashSet<IOperation> seen)
-        => seen.Contains(effect) ? [] : flow.ReachingDefinitions(effect).SelectMany(site => effects.Cleanup(site) is (var body, var release)
-            ? Operations(body, seen.Add(effect)).Concat(HostCalls(release).Select(call => (site, call, true)))
+    private IEnumerable<(IOperation Site, IOperation Call, bool Attached)> Operations(IOperation effect, ImmutableArray<IOperation> origins, ImmutableHashSet<IOperation> seen)
+        => seen.Contains(effect) ? [] : origins.SelectMany(site => effects.Cleanup(site) is (var body, var release)
+            ? Operations(body, flow.ReachingDefinitions(body), seen.Add(effect)).Concat(HostCalls(release).Select(call => (site, call, true)))
             : HostCalls(site).Select(call => (site, call, false)));
 
-    private IInvocationOperation? UnitAcquisition(IOperation step)
-        => flow.ReachingDefinitions(step) is [IInvocationOperation { TargetMethod: { TypeArguments: [.., var resource] } use } acquisition]
+    private IInvocationOperation? UnitAcquisition(ImmutableArray<IOperation> origins)
+        => origins is [IInvocationOperation { TargetMethod: { TypeArguments: [.., var resource] } use } acquisition]
             && IsOneOf(use, effects.Uses) && IsSame(resource, effects.Unit) ? acquisition : null;
 
     private IEnumerable<IOperation> HostCalls(IOperation? effect)
         => effect is null ? [] : flow.ReachingDefinitions(effect, effects.Prepared).Where(static origin => origin is IInvocationOperation or IMethodReferenceOperation);
-
-    private bool Closes(IOperation open, ISymbol expected, IOperation close)
-        => OverriddenMembersAndSelf(TargetSymbol(close)).Any(member => IsSame(member, expected))
-        && ClosingPairs.IsSameReceiver(flow, CallGraph.Instance(open), CallGraph.Instance(close));
-
-    private static IOperation StageSite(IOperation stage, IOperation definition)
-        => stage.Syntax.Span.Contains(definition.Syntax.Span) && stage.Syntax.SyntaxTree == definition.Syntax.SyntaxTree ? definition : stage;
 }

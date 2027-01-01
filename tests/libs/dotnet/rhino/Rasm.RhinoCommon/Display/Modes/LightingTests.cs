@@ -3,7 +3,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Views;
-using Rhino;
 using Rhino.Display;
 using Xunit;
 
@@ -14,10 +13,9 @@ namespace Rasm.RhinoCommon.Tests.Display.Modes;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class LightingTests(Fixtures fixtures) {
     [Fact]
-    public async Task DisablingLightingAffectsOnlyTheMeshInsideTheDrawingScope() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, nameof(LightingTests), DefinedViewportProjection.Top, new Size(480, 240))
+    public Task DisablingLightingAffectsOnlyTheMeshInsideTheDrawingScope()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
+            from view in RhinoProcess.Floating(doc, nameof(LightingTests), DefinedViewportProjection.Top, new Size(480, 240))
             from first in use(static () => Mesh.CreateFromSphere(new Sphere(new Point3d(-6, 0, 0), 2.5), 48, 32))
             from middle in use(static () => Mesh.CreateFromSphere(new Sphere(Point3d.Origin, 2.5), 48, 32))
             from last in use(static () => Mesh.CreateFromSphere(new Sphere(new Point3d(6, 0, 0), 2.5), 48, 32))
@@ -47,7 +45,6 @@ public sealed class LightingTests(Fixtures fixtures) {
                 })];
                 Assert.True(contrast[0] > contrast[1] && contrast[2] > contrast[1], string.Join(", ", contrast));
             })
-            select unit));
-    }
+            select unit, RhinoProcess.Native);
 }
 #endif

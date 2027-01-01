@@ -31,8 +31,7 @@ namespace MaterialStudio.Editing;
 
 internal sealed record PictureSheet(FilePath File) {
     internal static Group<PictureSheet> Rows { get; } = new(
-        Row.Of<PictureSheet, Preset<PrintProof>>("Press", static sheet => Some(sheet.Press), static (sheet, press) => sheet with { Press = press },
-            static _ => new Domain<Preset<PrintProof>>.Offered(PrintProof.Presets)) with {
+        Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Press) with { Domain = static _ => new Domain<Preset<PrintProof>>.Offered(PrintProof.Presets) }) with {
             Face = static (_, press) => new Item<Preset<PrintProof>>(press.Title) { Section = press.Family, Terms = press.Synonyms, Note = press.Source },
         },
         Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Width) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon)) }) with { Name = "Width of the picture" },
@@ -67,8 +66,6 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
 
     private Option<PictureSheet> Sheet { get; init; }
 
-    private bool Prints => Sheet.Exists(static sheet => sheet.Prints);
-
     internal static string Title(TextureType role)
         => role switch {
             TextureType.None => "Skip",
@@ -79,8 +76,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         };
 
     internal static IO<Unit> Browse(StudioState state, bool add = false)
-        => StockDialog.Files("Choose Texture Maps", new FileRules(FileChoice.Open), state.Document)
-            .Bind(files => Choose(state, files, add));
+        => StockDialog.Files("Choose Texture Maps", new FileRules(FileChoice.Open), state.Document).Bind(files => Choose(state, files, add));
 
     internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false) {
         return files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
@@ -146,7 +142,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                 static _ => s_roles, Item.KeyOf(file.To())) with {
                 Help = file.To(),
                 Face = static (_, role) => new Item<TextureType>(Title(role)),
-            })]) { Shown = static plan => !plan.Prints }) {
+            })]) { Shown = static plan => plan.Sheet.ForAll(static held => !held.Prints) }) {
             Accept = add ? "Set Maps" : "Make Material",
         };
     }
@@ -159,13 +155,8 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
     private IO<Unit> Create(StudioState state, bool add)
         => Sheet.Filter(static sheet => sheet.Prints).Match(
             Some: sheet => sheet.Create(state),
-            None: () => Slots.IsEmpty switch {
-                true => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(MaterialTexture))),
-                false => MaterialTexture.Images(state.Document, Slots.AsIterable().ToSeq())
-                    .Bind(maps => add switch {
-                        true => state.Mapped(current => current.WithTextures(maps)),
-                        false => IO.lift(static () => new PhysicalMaterial())
-                            .Bind(material => StudioState.Draft(state.Document, material with { Textures = maps })),
-                    }).OnMainThread,
-            });
+            None: () => Slots.IsEmpty ? IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(MaterialTexture)))
+                : MaterialTexture.Images(state.Document, Slots.AsIterable().ToSeq()).Bind(maps => add
+                    ? state.Mapped(current => current.WithTextures(maps))
+                    : StudioState.Draft(state.Document, new PhysicalMaterial { Textures = maps })).OnMainThread);
 }

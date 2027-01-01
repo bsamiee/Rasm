@@ -8,10 +8,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling.Drawings;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Drawings")]
-public class SectionBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
-    private IO<SectionShapes>? _section;
-    private SectionShapes? _slices;
+public class SectionBenchmarks : GeometryBenchmark<SectionShapes> {
     private BoundingBox _box;
     private ulong _expected;
 
@@ -21,24 +18,20 @@ public class SectionBenchmarks {
     [Params(32, 128)]
     public int Subdivisions { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(SceneSpec.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d).Map(static boxes => boxes[0]), (shell, cancellation) => {
+        => PrepareWork(SceneSpec.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d).Map(boxes => {
+            Mesh shell = boxes[0];
             _box = shell.GetBoundingBox(accurate: true);
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
             FrameArray.Grid floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), [(step, Planes)]);
-            _section = new Section(floors).Run(ModelGrid.Model, [new DrawingSubject(shell)]);
-            using SectionShapes probe = RhinoBenchHost.Run(_section, cancellation);
-            _expected = Validate(probe);
-        }, Cancellation).Scope;
+            return new Section(floors).Run(ModelGrid.Model, [new DrawingSubject(shell)]);
+        }), probe => _expected = Digest(probe));
 
     [Benchmark]
-    public SectionShapes Cut() => _slices = DigestValidator.Required(_scope).Run(DigestValidator.Required(_section));
+    public SectionShapes Cut() => Measure();
 
-    private ulong Validate(SectionShapes slices) {
+    private ulong Digest(SectionShapes slices) {
         double tolerance = ModelGrid.Model.Absolute;
         double perimeter = 2d * (_box.Diagonal.X + _box.Diagonal.Y);
         DigestValidator.Require(nameof(Cut), slices.Cuts.Count == Planes && slices.Cuts.ForAll(row =>
@@ -53,15 +46,6 @@ public class SectionBenchmarks {
         return DigestValidator.HashSpan(bounds.AsSpan());
     }
 
-    [IterationCleanup]
-    public void Verify() {
-        using SectionShapes slices = DigestValidator.Required(Interlocked.Exchange(ref _slices, value: null));
-        DigestValidator.RequireEqual(nameof(Cut), _expected, Validate(slices));
-    }
-
-    [GlobalCleanup]
-    public void Release() {
-        using SectionShapes? remaining = Interlocked.Exchange(ref _slices, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
+    private protected override void Validate(SectionShapes result)
+        => DigestValidator.RequireEqual(nameof(Cut), _expected, Digest(result));
 }

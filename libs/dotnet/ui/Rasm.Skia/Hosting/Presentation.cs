@@ -15,8 +15,11 @@ namespace Rasm.Skia.Hosting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Presentation(Seq<PresentedPane> Panes) {
+    private readonly (Seq<PresentedPane> Order, HashMap<Key, PresentedPane> Index) _panes = Indexed(Panes);
+
     public static Presentation Empty { get; } = new(Seq<PresentedPane>());
 
+    public Seq<PresentedPane> Panes { get => _panes.Order; init => _panes = Indexed(value); }
     public CursorShape Cursor { get; init; } = CursorShape.Default;
     public Option<Key> Focused { get; init; }
     public Option<Key> FocusedElement { get; init; }
@@ -25,7 +28,10 @@ public sealed record Presentation(Seq<PresentedPane> Panes) {
 
     public Option<Key> KeyboardOwner => Entering.Map(static session => session.Pane) || Focused;
 
-    public Option<PresentedPane> Find(Key pane) => Panes.Find(held => held.Key == pane);
+    private static (Seq<PresentedPane>, HashMap<Key, PresentedPane>) Indexed(Seq<PresentedPane> panes)
+        => (panes, panes.Fold(HashMap<Key, PresentedPane>(), static (index, pane) => index.TryAdd(pane.Key, pane)));
+
+    public Option<PresentedPane> Find(Key pane) => _panes.Index.Find(pane);
     public Option<PresentedPane> Hit(SKPoint stage, Touches needed) => Panes.Rev().Find(pane => pane.Accepts(stage, needed));
 
     public Seq<AccessibilityNotice> Notices(Presentation prior, Key pane)
@@ -43,15 +49,16 @@ public sealed record Presentation(Seq<PresentedPane> Panes) {
             (from prior in was.Tree.FindByPath(field)
              from node in now.Tree.FindByPath(field)
              where !prior.Properties.Secret && !node.Properties.Secret
-             let details = (prior.Text(was.Entering).Content == node.Text(now.Entering).Content ? AccessibilityChangeKind.None : AccessibilityChangeKind.Text)
-                 | (Cursor(prior, was.Entering) == Cursor(node, now.Entering) ? AccessibilityChangeKind.None : AccessibilityChangeKind.Selection)
+             let before = prior.Text(was.Entering)
+             let after = node.Text(now.Entering)
+             let details = (before.Content == after.Content ? AccessibilityChangeKind.None : AccessibilityChangeKind.Text)
+                 | (Cursor(before) == Cursor(after) ? AccessibilityChangeKind.None : AccessibilityChangeKind.Selection)
              where details is not AccessibilityChangeKind.None
              select notices.Exists(notice => notice is AccessibilityNotice.Changed held && held.Element == Some(field))
                  ? notices.Map(notice => notice is AccessibilityNotice.Changed held && held.Element == Some(field) ? held with { Details = held.Details | details } : notice)
                  : notices.Add(new AccessibilityNotice.Changed(field, details))).IfNone(notices));
 
-        static Option<TextSelection> Cursor(AccessibilityNode node, Option<TextSession> entering)
-            => node.Text(entering).Selection.Map(static selection => selection with { Text = "" });
+        static Option<TextSelection> Cursor(NavigableText text) => text.Selection.Map(static selection => selection with { Text = "" });
     }
 }
 

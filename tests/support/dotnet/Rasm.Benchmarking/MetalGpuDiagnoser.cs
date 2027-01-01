@@ -4,6 +4,7 @@ using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Threading.Channels;
 using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
 
 namespace Rasm.Benchmarking;
 
@@ -47,7 +48,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     private (long Expected, long Failures) _start;
 
     private protected override async ValueTask OpenAsync(CancellationToken cancellationToken) {
-        MetalGpuMeter meter = MetalGpuDiagnoser.Meter;
+        MetalGpuDiagnoser meter = MetalGpuDiagnoser.Meter;
         _ = await meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
         _start = (meter.Expected, meter.Failures);
     }
@@ -55,7 +56,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     private protected override long Mark() => MetalGpuDiagnoser.Meter.Expected;
 
     private protected override async ValueTask<CaseReading> ReadAsync(ImmutableArray<(long Start, long Stop, long Operations)> iterations, CancellationToken cancellationToken) {
-        MetalGpuMeter meter = MetalGpuDiagnoser.Meter;
+        MetalGpuDiagnoser meter = MetalGpuDiagnoser.Meter;
         (ArraySegment<double> gpu, ArraySegment<double> schedule) = await meter.CompletedAsync(cancellationToken).ConfigureAwait(false);
         return (gpu.Count, meter.Failures - _start.Failures) switch {
             (_, > 0L and var failed) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the measured iterations.")),
@@ -72,24 +73,38 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     }
 }
 
-internal sealed class MetalGpuMeter(BenchHost.Metal host) {
+public sealed class MetalGpuDiagnoser {
     private const string GpuDuration = "metal.gpu.duration";
     private const string ScheduleDuration = "metal.schedule.duration";
 
+    private static readonly Atom<Seq<MetalGpuDiagnoser>> s_meters = Atom(Seq<MetalGpuDiagnoser>());
     private readonly Channel<double> _gpu = Channel.CreateUnbounded<double>();
     private readonly Channel<double> _schedule = Channel.CreateUnbounded<double>();
     private long _expected;
     private long _failures;
     private long _taken;
 
-    internal BenchHost.Metal Host { get; } = host;
+    private MetalGpuDiagnoser(BenchHost.Metal host) => Host = host;
 
+    internal static MetalGpuDiagnoser Meter => s_meters.Value.Last.IfNone(static () => throw new InvalidOperationException("No Metal benchmark is running."));
+    internal BenchHost.Metal Host { get; }
     internal long Expected => Interlocked.Read(ref _expected);
     internal long Failures => Interlocked.Read(ref _failures);
 
-    internal void Expect(int count) => _ = Interlocked.Add(ref _expected, count);
+    public static void ExpectCommandBuffers(int count = 1) => _ = Interlocked.Add(ref Meter._expected, count);
 
-    internal MeterListener Listen() {
+    internal static TResult Measured<TResult>(BenchHost.Metal host, IConfig config, Func<TResult> run) {
+        MetalGpuDiagnoser meter = new(host);
+        using MeterListener? listener = config.GetDiagnosers().Any(static diagnoser => diagnoser is CaseDiagnoser<MetalGpuHandler>) ? meter.Listen() : null;
+        _ = s_meters.Swap(active => active.Add(meter));
+        try {
+            return run();
+        } finally {
+            _ = s_meters.Swap(active => active.Filter(held => held != meter).Strict());
+        }
+    }
+
+    private MeterListener Listen() {
         MeterListener listener = new() {
             InstrumentPublished = static (instrument, owner) => {
                 if (instrument.Name is GpuDuration or ScheduleDuration or "metal.gpu.failures")
@@ -112,32 +127,11 @@ internal sealed class MetalGpuMeter(BenchHost.Metal host) {
             _taken = expected;
             return _schedule.Reader.Count is 0 && _gpu.Reader.Count is 0
                 ? (seconds[0], seconds[1])
-                : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(MetalGpuDiagnoser.ExpectCommandBuffers)}.");
+                : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(ExpectCommandBuffers)}.");
         } catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) {
             throw new TimeoutException(nameof(CompletedAsync), error);
         }
 
         Task<double[]> TakenAsync(Channel<double> completed) => completed.Reader.ReadAllAsync(pending.Token).Take(count).ToArrayAsync(pending.Token).AsTask();
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class MetalGpuDiagnoser {
-    private static readonly Atom<Seq<MetalGpuMeter>> s_meters = Atom(Seq<MetalGpuMeter>());
-
-    internal static MetalGpuMeter Meter => s_meters.Value.Last.IfNone(static () => throw new InvalidOperationException("No Metal benchmark is running."));
-
-    public static void ExpectCommandBuffers(int count = 1) => Meter.Expect(count);
-
-    internal static TResult Measured<TResult>(BenchHost.Metal host, Func<TResult> run) {
-        MetalGpuMeter meter = new(host);
-        using MeterListener listener = meter.Listen();
-        _ = s_meters.Swap(active => active.Add(meter));
-        try {
-            return run();
-        } finally {
-            _ = s_meters.Swap(active => active.Filter(held => held != meter).Strict());
-        }
     }
 }

@@ -72,10 +72,7 @@ struct Called_morph final : ON_SpaceMorph {
 
 struct Control_morph {
     ON_MorphControl control;
-    ON_CageMorph morph;
-
-    explicit Control_morph(const ON_MorphControl& source)
-        : control{source}, morph{} {}
+    ON_CageMorph morph{};
 };
 
 struct Configured_morph final : ON_SpaceMorph {
@@ -302,13 +299,15 @@ auto answer_cage(rhino_control_definition definition, const ON_NurbsCage& cage, 
 
 // --- [LOCALIZERS]
 
-auto archived_localizers(std::span<const std::reference_wrapper<const ON_Localizer>> rows) -> std::expected<ON_SimpleArray<std::uint8_t>, values::Rhino_error> {
+auto with_localizers(std::span<const std::reference_wrapper<const ON_Localizer>> rows, auto use) -> std::expected<void, values::Rhino_error> {
     const auto write = [rows](ON_BinaryArchive& archive) {
         return values::bounded_count<int>(rows.size()).and_then([&](int count) { return require(archive.WriteInt(count), values::Rhino_error::failed); }).and_then([&] {
             return each(rows, [&](const ON_Localizer& row) { return require(row.Write(archive), values::Rhino_error::failed); });
         });
     };
-    return rows.empty() ? ON_SimpleArray<std::uint8_t>{} : values::with_archive(write, [](std::span<const std::uint8_t> bytes) static { return values::simple_array_of(bytes); });
+    return rows.empty() ? use(std::span<const std::uint8_t>{}) : values::with_archive(write, [&](std::span<const std::uint8_t> bytes) {
+        return require(std::in_range<int>(bytes.size()), values::Rhino_error::out_of_range).and_then([&] { return use(bytes); });
+    });
 }
 
 auto restore_localizers(ON_MorphControl& control, std::span<const std::uint8_t> bytes) -> std::expected<void, values::Rhino_error> {
@@ -359,38 +358,44 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
 
 auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -> std::expected<void, values::Rhino_error> {
     const auto& [kind, _, support, falloff, shape] = localizer;
-    const auto add = [&] {
-        return values::visit_enumerator(kind,
-            Overloaded{
-                [&](magic_enum::enum_constant<rhino_localizer_kind_control>) -> std::expected<bool, values::Rhino_error> { return control.AddControlLocalizer(support, falloff); },
-                [&](magic_enum::enum_constant<rhino_localizer_kind_sphere>) -> std::expected<bool, values::Rhino_error> {
-                    return values::point_of(shape.center).transform([&](ON_3dPoint point) { return control.AddSphereLocalizer(point, support, falloff); });
-                },
-                [&](magic_enum::enum_constant<rhino_localizer_kind_cylinder>) -> std::expected<bool, values::Rhino_error> {
-                    return values::line_of(shape.axis).transform([&](ON_Line axis) { return control.AddCylinderLocalizer(axis, support, falloff); });
-                },
-                [&](magic_enum::enum_constant<rhino_localizer_kind_box>) -> std::expected<bool, values::Rhino_error> {
-                    return values::bounding_box_of(shape.box).transform([&](const ON_BoundingBox& box) { return control.AddBoxLocalizer(box, support, falloff); });
-                },
-                [&](magic_enum::enum_constant<rhino_localizer_kind_plane>) -> std::expected<bool, values::Rhino_error> {
-                    return values::plane_of(shape.plane).transform([&](const ON_Plane& plane) { return control.AddPlaneLocalizer(plane, support, falloff); });
-                },
-                [&](magic_enum::enum_constant<rhino_localizer_kind_convex>) -> std::expected<bool, values::Rhino_error> {
-                    return values::elements_of(shape.convex.planes, shape.convex.count)
-                        .and_then([](std::span<const rhino_plane> planes) static { return values::simple_array_of(planes, values::plane_of); })
-                        .transform([&](const ON_SimpleArray<ON_Plane>& planes) { return planes.Count() > 0 && control.AddConvexPolygonLocalizer(planes, support, falloff); });
-                }
-            });
-    };
+    const auto add = [&](auto method, auto decoded) { return std::move(decoded).transform([&](const auto& value) { return std::invoke(method, control, value, support, falloff); }); };
     return require(ON_IsValid(support) && support >= 0.0 && ON_IsValidPositiveNumber(falloff) && ON_IsValid(support + falloff), values::Rhino_error::invalid)
-        .and_then(add)
+        .and_then([&] {
+            return values::visit_enumerator(kind,
+                Overloaded{
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_control>) -> std::expected<bool, values::Rhino_error> { return control.AddControlLocalizer(support, falloff); },
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_sphere>) { return add(&ON_MorphControl::AddSphereLocalizer, values::point_of(shape.center)); },
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_cylinder>) { return add(&ON_MorphControl::AddCylinderLocalizer, values::line_of(shape.axis)); },
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_box>) { return add(&ON_MorphControl::AddBoxLocalizer, values::bounding_box_of(shape.box)); },
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_plane>) { return add(&ON_MorphControl::AddPlaneLocalizer, values::plane_of(shape.plane)); },
+                    [&](magic_enum::enum_constant<rhino_localizer_kind_convex>) {
+                        return values::elements_of(shape.convex.planes, shape.convex.count)
+                            .and_then([](std::span<const rhino_plane> planes) static { return values::simple_array_of(planes, values::plane_of); })
+                            .transform([&](const ON_SimpleArray<ON_Plane>& planes) { return planes.Count() > 0 && control.AddConvexPolygonLocalizer(planes, support, falloff); });
+                    }
+                });
+        })
         .and_then([](bool accepted) static { return require(accepted, values::Rhino_error::invalid); });
 }
 
 // --- [CONTROLS]
 
-template <std::derived_from<ON_Geometry> Geometry>
-auto pair_guides(const rhino_control_pair& pair, auto& origin, auto& target, std::span<ON_Interval> domains, auto whole) -> std::expected<void, values::Rhino_error> {
+auto visit_control(auto& control, auto pair, auto cage) {
+    return values::visit_enumerator(static_cast<rhino_control_kind>(control.m_varient),
+        Overloaded{
+            [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
+                return pair(control.m_nurbs_curve0, control.m_nurbs_curve, std::span{&control.m_nurbs_curve_domain, 1UZ}.template first<1>());
+            },
+            [&](magic_enum::enum_constant<rhino_control_kind_surfaces>) { return pair(control.m_nurbs_surface0, control.m_nurbs_surface, std::span{control.m_nurbs_surface_domain}); },
+            [&](magic_enum::enum_constant<rhino_control_kind_cage>) { return cage(control.m_nurbs_cage, control.m_nurbs_cage0); }
+        });
+}
+
+template <typename Nurbs, typename Geometry = std::conditional_t<std::derived_from<Nurbs, ON_Curve>, ON_Curve, ON_Surface>>
+auto pair_guides(const rhino_control_pair& pair, Nurbs& origin, Nurbs& target, std::span<ON_Interval> domains) -> std::expected<void, values::Rhino_error> {
+    constexpr Overloaded whole{
+        [](const ON_NurbsCurve& curve) static { return std::array{curve.Domain()}; }, [](const ON_NurbsSurface& surface) static { return std::array{surface.Domain(0), surface.Domain(1)}; }
+    };
     return build_from(
         [&](const Geometry& from, const Geometry& to, std::span<const rhino_interval> given) {
             const auto stated = given | std::views::transform([](const rhino_interval& domain) static { return std::bit_cast<ON_Interval>(domain); });
@@ -410,39 +415,23 @@ auto pair_guides(const rhino_control_pair& pair, auto& origin, auto& target, std
         values::elements_of(pair.domains, pair.domain_count));
 }
 
-auto shape_control(ON_MorphControl& control, const rhino_control_definition& definition) -> std::expected<void, values::Rhino_error> {
-    control.m_varient = static_cast<int>(definition.kind);
-    control.m_sporh_bQuickPreview = definition.settings.quick_preview;
-    control.m_sporh_bPreserveStructure = definition.settings.preserve_structure;
-    return values::visit_enumerator(definition.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
-                return pair_guides<ON_Curve>(
-                    definition.shape.pair, control.m_nurbs_curve0, control.m_nurbs_curve, std::views::counted(&control.m_nurbs_curve_domain, 1), [](const ON_NurbsCurve& origin) static {
-                        return std::array{origin.Domain()};
-                    });
-            },
-            [&](magic_enum::enum_constant<rhino_control_kind_surfaces>) {
-                return pair_guides<ON_Surface>(definition.shape.pair, control.m_nurbs_surface0, control.m_nurbs_surface, control.m_nurbs_surface_domain, [](const ON_NurbsSurface& origin) static {
-                    return std::array{origin.Domain(0), origin.Domain(1)};
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_control_kind_cage>) {
-                const auto& cage = definition.shape.cage;
-                return values::check(std::bit_cast<ON_Xform>(cage.cage.world_to_parameter)).and_then([&](const ON_Xform& world_to_parameter) {
-                    control.m_nurbs_cage0 = world_to_parameter;
-                    return write_cage(control.m_nurbs_cage, cage);
-                });
-            }
-        });
-}
-
 auto create_control(const rhino_control_definition& definition) -> std::expected<std::unique_ptr<ON_MorphControl>, values::Rhino_error> {
-    auto made = std::make_unique<ON_MorphControl>();
     return build_from(
         [&](double tolerance, std::span<const rhino_localizer> localizers, std::span<const std::uint8_t> opaque) {
+            auto made = std::make_unique<ON_MorphControl>();
+            made->m_varient = static_cast<int>(definition.kind);
             made->m_sporh_tolerance = tolerance;
-            return shape_control(*made, definition)
+            made->m_sporh_bQuickPreview = definition.settings.quick_preview;
+            made->m_sporh_bPreserveStructure = definition.settings.preserve_structure;
+            const auto pair = [&](auto& from, auto& to, auto domains) { return pair_guides(definition.shape.pair, from, to, domains); };
+            const auto cage = [&](ON_NurbsCage& target, ON_Xform& frame) {
+                const auto& stated = definition.shape.cage;
+                return values::check(std::bit_cast<ON_Xform>(stated.cage.world_to_parameter)).and_then([&](const ON_Xform& world_to_parameter) {
+                    frame = world_to_parameter;
+                    return write_cage(target, stated);
+                });
+            };
+            return visit_control(*made, pair, cage)
                 .and_then([&] { return require(made->IsValid(), values::Rhino_error::invalid); })
                 .and_then([&] { return restore_localizers(*made, opaque); })
                 .and_then([&] { return each(localizers, [&](const rhino_localizer& row) { return add_localizer(*made, row); }); })
@@ -475,7 +464,7 @@ auto read_control(const ON_MorphControl& control, const rhino_rows& receiver, co
         decoded.append_range(known);
         undecoded.append_range(known ? std::nullopt : std::optional{std::cref(row)});
     });
-    return archived_localizers(undecoded).and_then([&](const ON_SimpleArray<std::uint8_t>& opaque) {
+    return with_localizers(undecoded, [&](std::span<const std::uint8_t> opaque) {
         const rhino_control_definition definition{
             .kind = static_cast<rhino_control_kind>(control.m_varient),
             .reserved = 0U,
@@ -483,19 +472,13 @@ auto read_control(const ON_MorphControl& control, const rhino_rows& receiver, co
             .shape = {},
             .localizers = decoded.data(),
             .localizer_count = decoded.size(),
-            .opaque = opaque.Array(),
-            .opaque_size = opaque.UnsignedCount()
+            .opaque = opaque.data(),
+            .opaque_size = opaque.size()
         };
-        return values::visit_enumerator(definition.kind,
-            Overloaded{
-                [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
-                    return answer_pair(definition, control.m_nurbs_curve0, control.m_nurbs_curve, std::span<const ON_Interval, 1>{&control.m_nurbs_curve_domain, 1U}, receiver, guides);
-                },
-                [&](magic_enum::enum_constant<rhino_control_kind_surfaces>) {
-                    return answer_pair(definition, control.m_nurbs_surface0, control.m_nurbs_surface, std::span{control.m_nurbs_surface_domain}, receiver, guides);
-                },
-                [&](magic_enum::enum_constant<rhino_control_kind_cage>) { return answer_cage(definition, control.m_nurbs_cage, control.m_nurbs_cage0, receiver, guides); }
-            });
+        return visit_control(
+            control,
+            [&](const auto& from, const auto& to, auto domains) { return answer_pair(definition, from, to, domains, receiver, guides); },
+            [&](const ON_NurbsCage& cage, const ON_Xform& frame) { return answer_cage(definition, cage, frame, receiver, guides); });
     });
 }
 

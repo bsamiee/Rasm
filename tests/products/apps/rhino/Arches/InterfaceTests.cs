@@ -23,7 +23,6 @@ namespace Arches.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class InterfaceTests(Fixtures fixtures) {
-    private static ArchState InMetres(Arch arch) => new(arch, [], 1d);
 
     // --- [MENU]
 
@@ -33,9 +32,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [InlineData(nameof(ArchType.Flat), 3000d, 300d)]
     [InlineData(nameof(ArchType.CamberedJack), 1200d, 220d)]
     public async Task PressingAddStonesSizesTheCrownInMillimetresAndClosesTheMenu(string type, double span, double crown) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Arch arch = new(ArchShape.First(ArchType.Get(type)), Springings.Span.Reaching(span).ThrowIfFail());
-        ArchState changed = await RhinoHost.RunAsync(RhinoHost.Native(
+        ArchState changed = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from units in Scopes.Changed(() => doc.ModelUnitSystem, value => doc.ModelUnitSystem = value, UnitSystem.Millimeters)
             from view in Calls.Of(() => doc.Views.ActiveView)
             from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
@@ -51,7 +49,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             let owner = Assert.Single(menu.Value.Parts, static part => part.FocusKey == Some(ArchParameters.Ring.Key) && part.Input is PartInput.Press)
             from pressed in Assert.IsType<PartInput.Press>(owner.Input).Run.Ran([], arch.Top)
             from targets in source.Read
-            select Assert.Single(targets)));
+            select Assert.Single(targets), RhinoProcess.Native);
         Assert.Equal(crown, changed.Arch.Ring.ToFin().ThrowIfFail().Crown, 1e-9);
         Assert.True(changed.Menu.IsNone);
     }
@@ -88,7 +86,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Theory]
     [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
     public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, MasonryReason reason) {
-        ArchState state = InMetres(new Arch(ArchShape.First(ArchType.Get(type)), Springings.Span));
+        ArchState state = Springings.InMetres(ArchType.Get(type));
         Expect.FailedReason(ArchParameters.Rise.Written(state, past), reason);
         (double stop, Option<Error> refused) = ArchParameters.Rise.Domain(state).Nearest(past);
         Assert.Equal(limit, stop, 1e-9);
@@ -99,7 +97,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void TheFiveCenteredProfileStopsBeforeItsMiddleCentersCanNoLongerMeet() {
-        ArchState state = InMetres(new Arch(ArchShape.First(ArchType.PseudoElliptical), Springings.Span));
+        ArchState state = Springings.InMetres(ArchType.PseudoElliptical);
         Arch last = ArchParameters.Rise.Written(state, 1.4).ThrowIfFail().Arch;
         Assert.Equal(3, last.Shape.Profile.Line.Arcs.Count);
         RhinoHost.PointsClose(new(0d, 1.4, 0d), last.At(last.Shape.Profile.Line.At(1d)), 1e-8);
@@ -128,7 +126,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Fact]
     public void AFixedBasketHandleChangesSpanAboutItsMiddleWhenTheCrownCrossesTheFloor()
         => Gen.Int[1, 100].Sample(static rise => {
-            Arch moved = ArchParameters.Rise.Written(InMetres(new Arch(ArchShape.First(ArchType.BasketHandle), Springings.Span)), -rise).ThrowIfFail().Arch;
+            Arch moved = ArchParameters.Rise.Written(Springings.InMetres(ArchType.BasketHandle), -rise).ThrowIfFail().Arch;
             Assert.Equal(4d * rise / (3d - double.Sqrt(3d)), moved.Length, 1e-9);
             RhinoHost.PointsClose(new(0d, -rise, 0d), moved.Top, 1e-9);
         }, iter: 32);
@@ -137,7 +135,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void MatchingANeighborsCrownAccountsForBothFloorLevelsAndBothStilts() {
         Arch neighbor = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new(1d, 2d, 3d), new(5d, 2d, 3d), -Vector3d.YAxis)) { Stilt = 0.75 };
         Arch arch = new(ArchShape.First(ArchType.Parabolic), ArchSpan.Create(new(0d, 0d, 1d), new(7d, 0d, 1d), -Vector3d.YAxis)) { Stilt = 1.5 };
-        ArchState state = InMetres(arch) with { Beside = ArchState.Nearest(arch, [(Guid.Empty, neighbor)]) };
+        ArchState state = Springings.InMetres(arch) with { Beside = ArchState.Nearest(arch, [(Guid.Empty, neighbor)]) };
         Detent place = Assert.Single(Assert.IsType<Domain<double>.Measured>(ArchParameters.Rise.Domain(state)).Scale.Detents, static mark => mark.Of.IsSome);
         RhinoHost.PointsClose(new(3.5, 0d, 5.75), ArchParameters.Rise.Written(state, place.At).ThrowIfFail().Arch.Top, 1e-9);
     }
@@ -146,7 +144,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void ChangingRelativesKeepsOnlyTheProportionsTheNextTypeCanTake() {
-        ArchState lobed = ArchParameters.Type.Written(InMetres(new Arch(ArchShape.First(ArchType.Horseshoe).Risen(-1.2), Springings.Span)), ArchType.LobedHorseshoe).ThrowIfFail();
+        ArchState lobed = ArchParameters.Type.Written(Springings.InMetres(new Arch(ArchShape.First(ArchType.Horseshoe).Risen(-1.2), Springings.Span)), ArchType.LobedHorseshoe).ThrowIfFail();
         Assert.Equal(9, lobed.Lobes);
         RhinoHost.PointsClose(new(0d, -12d, 0d), lobed.Arch.At(lobed.Arch.Shape.Profile.Line.At(1d)), 1e-8);
         ArchState trefoil = ArchParameters.Type.Written(lobed with { Menu = new ProfileMenu(ArchFamily.Multifoil) }, ArchType.Trefoil).ThrowIfFail();
@@ -158,7 +156,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Fact]
     public void RepeatedEditsKeepTheGothicTypeDeterminedByItsCompassRadius()
         => Gen.Bool.Select(Gen.Int[2, 16], Gen.OneOf(-1d, 1d)).Array[2, 14].Sample(static edits => {
-            ArchState start = InMetres(new Arch(ArchShape.First(ArchType.Equilateral), Springings.Span));
+            ArchState start = Springings.InMetres(ArchType.Equilateral);
             Seq<(ArchState Held, double Span, double Ratio)> states = toSeq(edits).Scan(
                 (Held: start, Span: 10d, Ratio: double.Sqrt(3d) / 2d), static (previous, edit) => {
                     (bool resize, int size, double side) = edit;
@@ -181,7 +179,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void RemovingTheKeyRestoresEqualVoussoirsAndAllowsAnEvenCount() {
-        ArchState plain = InMetres(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 4 } });
+        ArchState plain = Springings.InMetres(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 4 } });
         ArchState keyed = ArchParameters.Keystone.Written(plain, value: true).ThrowIfFail();
         RingSection section = keyed.Arch.Section.ToFin().ThrowIfFail();
         Assert.Equal(5, section.Stones.Count);
@@ -194,9 +192,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void AKeyKeepsCountDragRailsAlignedAndEnforcesJointLimits() {
-        ArchState state = InMetres(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) {
-            Ring = new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d },
-        });
+        ArchState state = Springings.InMetres(ArchType.Flat, new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d });
         Expect.FailedReason(ArchParameters.StoneCount.Written(state, 8), MasonryReason.StonesThin);
         Expect.FailedReason(ArchParameters.StoneCount.Written(state, 1), MasonryReason.KeystoneAlone);
         Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.StoneCount.Domain(state)).Scale;
@@ -207,23 +203,23 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void AKeelRefusesAnOffsetThatWouldEraseItsHollowQuarterCircle() {
-        ArchState state = InMetres(new Arch(ArchShape.First(ArchType.Keel), Springings.Span) { Ring = new ArchRing(1d, 2d) });
+        ArchState state = Springings.InMetres(ArchType.Keel, new ArchRing(1d, 2d));
         Expect.FailedReason(ArchParameters.Ring.Written(state, 2.5), MasonryReason.HollowPassed);
         Expect.FailedReason(ArchParameters.Foot.Written(state, 2.5), MasonryReason.HollowPassed);
     }
 
     [Fact]
     public void AnOgeeRefusesAKeystoneProjectionPastItsHollowCrownCenter() {
-        ArchState state = InMetres(new Arch(ArchShape.First(ArchType.ThreeCenteredOgee), Springings.Span) { Ring = new ArchRing(4d, 2d) { Count = 13, Keystone = true } });
+        ArchState state = Springings.InMetres(ArchType.ThreeCenteredOgee, new ArchRing(4d, 2d) { Count = 13, Keystone = true });
         Expect.FailedReason(ArchParameters.KeyProjection.Written(state, 1.5), MasonryReason.HollowPassed);
     }
 
     [Fact]
     public void ThickeningTheFeetWidensAnAutomaticPierAndEndsTheRingsOverAFixedOne() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new Arcade(2) };
-        Arch wider = ArchParameters.Foot.Written(InMetres(arch), 1.5).ThrowIfFail().Arch;
+        Arch wider = ArchParameters.Foot.Written(Springings.InMetres(arch), 1.5).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
-        Arch ended = ArchParameters.Foot.Written(InMetres(arch with { Row = new Arcade(2) { Piers = [2d] } }), 1.5).ThrowIfFail().Arch;
+        Arch ended = ArchParameters.Foot.Written(Springings.InMetres(arch with { Row = new Arcade(2) { Piers = [2d] } }), 1.5).ThrowIfFail().Arch;
         Assert.All([ended.Stood[0].Ends.Right, ended.Stood[1].Ends.Left], static line => Assert.Equal(1d, line.IfNone(0d), 1e-9));
         Assert.All(ended.Stood, static bay => {
             ArcPolygon opening = bay.Stonework.ThrowIfFail().Opening(0d, ArchStone.Drawn, bay.Floor);
@@ -240,7 +236,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             Arch arch = new(ArchShape.First(ArchType.Parabolic).Risen(0.4), ArchSpan.Create(new(1d, 2d, 3d), new(1d, 12d, 3d), Vector3d.XAxis)) {
                 Ring = new ArchRing(0.3, 0.5) { Taper = 1.5, Joint = 0.014 }, Stilt = 1.2,
             };
-            ArchState pulled = ArchParameters.Span.Written(InMetres(arch), length).ThrowIfFail();
+            ArchState pulled = ArchParameters.Span.Written(Springings.InMetres(arch), length).ThrowIfFail();
             Assert.Equal(arch.Span.Start, pulled.Arch.Span.Start);
             RhinoHost.PointsClose(new(1d, 2d + length / 2d, 4.2 + length * 0.4), pulled.Arch.Top, ModelGrid.Model.Absolute);
             Assert.Equal(arch.Ring, pulled.Arch.Ring);
@@ -267,7 +263,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Theory]
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void AHandleStopsAtThePhysicalLimitThatTypingPastItNames(Key key, double limit, double beyond, IFaultReason reason) {
-        ArchState state = InMetres(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new Arcade(2) });
+        ArchState state = Springings.InMetres(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new Arcade(2) });
         Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<PropertyHandle<ArchState, double>>(),
             handle => handle.Offered(state) && handle.Value.Key == key).Member;
         Assert.Equal(reason, Assert.Single(part.Written(state, beyond).RequireFailure().Reasons<IFaultReason>()));
@@ -283,7 +279,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [MemberData(nameof(Profiles))]
     public void AReachableDetentHasTheSameGeometryInBothUnitSystems(string type) {
         ArchShape shape = ArchShape.First(ArchType.Get(type));
-        ArchState metres = InMetres(new Arch(shape, Springings.Span) {
+        ArchState metres = Springings.InMetres(new Arch(shape, Springings.Span) {
             Ring = new ArchRing(0.75, 1d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
         });
         ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10_000d).ThrowIfFail()) {
@@ -318,7 +314,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Fact]
     public void APointedRingOffersEachExtradosCornerAsAnEditableChoice() {
         Arch arch = new(ArchShape.First(ArchType.Lancet), Springings.Span) { Ring = new ArchRing(1d, 2d) };
-        ArchState pointed = InMetres(arch);
+        ArchState pointed = Springings.InMetres(arch);
         PropertyHandle<ArchState, ArcCorner> handle = Assert.Single(ArchParts.All.OfType<PropertyHandle<ArchState, ArcCorner>>());
         Assert.True(handle.Offered(pointed));
         Assert.False(handle.Offered(pointed with { Arch = arch with { Ring = None } }));
@@ -333,7 +329,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void AJackOffersItsSkewbackInsteadOfAFootAndCannotSlidePastEitherEnd() {
-        ArchState jack = InMetres(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) { Ring = new ArchRing(1d, 2d) });
+        ArchState jack = Springings.InMetres(ArchType.Flat, new ArchRing(1d, 2d));
         Seq<PropertyHandle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
         Assert.DoesNotContain(offered, static handle => handle.Value.Key == ArchParameters.Foot.Key);
         Assert.Contains(offered, static handle => handle.Value.Key == ArchParameters.Slope.Key);
@@ -345,7 +341,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void AnEchoNamesTheFirstChangeInTheOrderTheDesignReadsThem() {
-        ArchState plain = InMetres(new Arch(ArchShape.First(ArchType.Semicircular), Springings.Span));
+        ArchState plain = Springings.InMetres(Springings.Semicircle);
         ArchState before = plain.With(plain.Arch with { Ring = plain.Stone with { Joint = 0.01d } });
         ArchState jointed = before.With(before.Arch with { Ring = before.Stone with { Joint = 0.02d } });
         ArchState both = jointed.With(jointed.Arch with { Span = jointed.Arch.Span.Reaching(1.5d * jointed.Span).ThrowIfFail() });

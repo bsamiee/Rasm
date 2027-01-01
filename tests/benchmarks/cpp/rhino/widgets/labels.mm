@@ -92,8 +92,7 @@ auto covers_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, std::m
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto resolve_candidates(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    std::mt19937 engine{widget_seed ^ count};
+    auto [count, engine] = Workload{state};
     const std::size_t cluster_count = std::max<std::size_t>(count / 4U, 1UZ);
     const auto clusters = generate_rows(
         cluster_count, [&](std::size_t) { return ON_2dPoint{std::floor(std::uniform_real_distribution<>{120.0, 1800.0}(engine)), std::floor(std::uniform_real_distribution<>{90.0, 970.0}(engine))}; });

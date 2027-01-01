@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Grasshopper;
 
@@ -16,28 +15,18 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         ("Tree", ["GetITree", "GetSingularTreeValue"], []),
     ];
 
-    private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
     private readonly INamedTypeSymbol? _storable = host.Type("T:GrasshopperIO.IStorable");
 
     internal INamedTypeSymbol? Component { get; } = host.Type("T:Grasshopper2.Components.Component");
     internal INamedTypeSymbol? DataAccess { get; } = host.Type("T:Grasshopper2.Components.IDataAccess");
     internal INamedTypeSymbol? DocumentObject { get; } = host.Type("T:Grasshopper2.Doc.IDocumentObject");
-    internal INamedTypeSymbol? Reader { get; } = host.Type("T:GrasshopperIO.IReader");
-
-    internal ImmutableArray<ISymbol> Stores { get; } = host.Members("M:Grasshopper2.Doc.DocumentObject.Store(GrasshopperIO.IWriter)");
-    internal ImmutableArray<ISymbol> TypeRegistrations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
-    internal ImmutableArray<ISymbol> GenericConstructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
-
-    internal bool IsOpenType(IOperation value)
-        => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
-            || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, _genericDefinitions));
 
     // --- [THREADS]
 
     internal ImmutableArray<ISymbol> Processes { get; } = host.Members("M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess)");
 
-    internal IMethodSymbol? BatchProcess { get; } = host.Members(
-        "M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess[],System.Threading.CancellationToken)").OfType<IMethodSymbol>().FirstOrDefault();
+    internal IMethodSymbol? BatchProcess { get; } = host.Member(
+        "M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess[],System.Threading.CancellationToken)") as IMethodSymbol;
 
     internal ImmutableArray<ISymbol> Compute { get; } = host.Members(
         "M:Grasshopper2.Components.Component.ComputeInternal(Grasshopper2.Doc.Solution,Grasshopper2.Doc.CallStack)");
@@ -52,7 +41,7 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         "M:Grasshopper2.Components.Component.PostProcessTree(Grasshopper2.Data.ITree,System.Int32,Grasshopper2.Doc.Solution)");
 
     internal ImmutableArray<ISymbol> Threading { get; } = host.Members("P:Grasshopper2.Components.Component.Threading");
-    internal IFieldSymbol? InterfaceThread { get; } = host.Members("F:Grasshopper2.Components.ThreadingState.UiSingleThreaded").OfType<IFieldSymbol>().FirstOrDefault();
+    internal IFieldSymbol? InterfaceThread { get; } = host.Member("F:Grasshopper2.Components.ThreadingState.UiSingleThreaded") as IFieldSymbol;
     internal ImmutableArray<ISymbol> AnimationProgress { get; } = host.Members("E:Grasshopper2.Animation.AnimationServer.Progress");
     internal ImmutableArray<ISymbol> Waits { get; } = host.Members("O:Grasshopper2.Doc.SolutionServer.StartWait");
     internal ImmutableArray<ISymbol> Starts { get; } = host.Members("O:Grasshopper2.Doc.SolutionServer.Start");
@@ -61,28 +50,7 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
     // --- [DECLARATIONS]
 
     internal INamedTypeSymbol? Merit { get; } = host.Type("T:Grasshopper2.Types.Conversion.MeritAttribute");
-    internal IFieldSymbol? Zilch { get; } = host.Members("F:Grasshopper2.Types.Conversion.Merit.Zilch").OfType<IFieldSymbol>().FirstOrDefault();
-
-    internal ImmutableArray<ISymbol> Registrations { get; } = host.Members(
-        "M:Grasshopper2.Types.Conversion.ConversionServer.TryAddConversion(System.Reflection.MethodInfo)", "O:Grasshopper2.Types.Assistant.TypeAssistantServer.Register");
-
-    internal ImmutableArray<ISymbol> CustomErrors { get; } = host.Members("O:Grasshopper2.Types.Conversion.ConversionRepository.CustomError");
-
     internal INamedTypeSymbol? Setting { get; } = host.Type("T:Grasshopper2.Settings.Setting`1");
-
-    internal ImmutableArray<ISymbol> SettingTypes { get; } = host.Members(
-        $"T:{typeof(string).FullName}", $"T:{typeof(bool).FullName}", $"T:{typeof(int).FullName}", $"T:{typeof(float).FullName}", $"T:{typeof(double).FullName}",
-        $"T:{typeof(DateTime).FullName}", $"T:{typeof(Guid).FullName}", $"T:{typeof(TimeSpan).FullName}",
-        "T:Eto.Drawing.Color", "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF");
-
-    internal ImmutableArray<ISymbol> SandBoxEvents { get; } = host.Members("F:Grasshopper2.Settings.SandBoxChanged");
-
-    internal ImmutableArray<ISymbol> ParameterAdders { get; } = host.Members([
-        .. from direction in new[] { "Input", "Output" }
-           from id in new[] { $"{direction}Adder.Add", $"Modular{direction}Adder.Add", $"Modular{direction}Adder.AddHidden", $"ComponentParameters.Add{direction}" }
-           select $"O:Grasshopper2.Components.{id}",
-    ]);
-
     internal INamedTypeSymbol? Parameter { get; } = host.Type("T:Grasshopper2.Parameters.IParameter");
 
     internal bool IsStorable(ITypeSymbol type) => _storable is not null && type.AllInterfaces.Prepend(type).Any(contract => IsSame(contract, _storable));

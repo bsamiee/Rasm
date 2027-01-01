@@ -46,10 +46,7 @@ internal static class GradeCommands {
         }
     }
 
-    public static Seq<CommandDefinition> All { get; }
-
-    static GradeCommands() {
-        All = [
+    public static Seq<CommandDefinition> All { get; } = [
         new("DarkroomEffect", static run => Worked(run, "Command.Effect",
             ("Add", from kind in Chosen(run.Document, "Command.Which", EffectCatalog.Standard.Kinds, static kind => kind.Name)
                     from stack in DocumentGrade.WorkedStack(run.Document)
@@ -58,8 +55,10 @@ internal static class GradeCommands {
             ("Remove", Editing(run, static (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Remove(effect.Id)))),
             ("On", Switched(run, on: true)),
             ("Off", Switched(run, on: false)),
-            ("Set", Set(run)),
-            ("Preset", Preset(run)),
+            ("Set", Target(run.Document).Bind(target => target.Effect.Read(new Settings(run.Document))
+                .Bind(changed => Written(run, target.Stack, new EffectEdit.Replace(changed.Effect), Some(changed.Said))))),
+            ("Preset", Target(run.Document).Bind(target => Looking(run, library => library.Fitting(target.Effect.Kind),
+                (_, look) => LookLibrary.Apply(run.Document, look, target.Effect.Id)))),
             ("Where", Editing(run, static (doc, _, effect) => Where(doc).Map<EffectEdit>(where => new EffectEdit.Replace(effect with { Where = where })))),
             ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Position"),
                 new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, stack.Effects.Count))) {
@@ -67,8 +66,12 @@ internal static class GradeCommands {
                 }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered - 1)))))) { Refusal = Refused },
         new("DarkroomLook", static run => Worked(run, "Command.Look",
             ("Restore", Looking(run, static library => library.Stacks, (_, look) => LookLibrary.Apply(run.Document, look))),
-            ("Save", Saved(run)),
-            ("Import", Imported(run)),
+            ("Save", from held in DocumentGrade.Worked(run.Document)
+                     from name in Named(run.Document)
+                     from place in Chosen(run.Document, "Command.Place", held.Looks.Places, static place => Wording.Place(place, LocalText.Culture))
+                     from saved in LookLibrary.Save(run.Document, new Look.Stack(Guid.CreateVersion7(), name, place, held.Grade.Stack))
+                     select saved),
+            ("Import", LookFile(run.Document, FileChoice.Open).Bind(file => LookLibrary.Import(run.Document, file))),
             ("Export", Looking(run, static library => library.Looks, (_, look) => Export(run.Document, look))),
             ("Update", Looking(run, static library => library.Stacks.Filter(static look => look.Location.IsSome),
                 (_, look) => DocumentGrade.WorkedStack(run.Document).Bind(stack => LookLibrary.Edit(run.Document, look, held => held with { Effects = stack })))),
@@ -79,38 +82,18 @@ internal static class GradeCommands {
                 Named(run.Document, Some(look.Name)).Bind(name => when(!string.Equals(name, look.Name, StringComparison.Ordinal),
                     LookLibrary.Edit(run.Document, look, held => held with { Name = name })).As()))),
             ("Delete", Looking(run, Writable, (_, look) => LookLibrary.Delete(run.Document, look))))) { Refusal = Refused },
-        ];
-
-        static IO<Unit> Set(CommandRun run)
-            => Target(run.Document).Bind(target => target.Effect.Read(new Settings(run.Document))
-                .Bind(changed => Written(run, target.Stack, new EffectEdit.Replace(changed.Effect), Some(changed.Said))));
-
-        static IO<Unit> Preset(CommandRun run)
-            => from target in Target(run.Document)
-               from looks in LookLibrary.Read(run.Document)
-               from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(target.Effect.Kind), LookChoice)
-               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id)
-               select applied;
-
-        static IO<Unit> Switched(CommandRun run, bool on) => Editing(run, (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = on })));
-
-        static IO<Unit> Saved(CommandRun run)
-            => from looks in LookLibrary.Read(run.Document)
-               from stack in DocumentGrade.WorkedStack(run.Document)
-               from name in Named(run.Document)
-               from place in Chosen(run.Document, "Command.Place", looks.Places, static place => Wording.Place(place, LocalText.Culture))
-               from saved in LookLibrary.Save(run.Document, new Look.Stack(Guid.CreateVersion7(), name, place, stack))
-               select saved;
-
-        static IO<Unit> Imported(CommandRun run)
-            => LookFile(run.Document, FileChoice.Open).Bind(file => LookLibrary.Import(run.Document, file));
-    }
+    ];
 
     // --- [EFFECTS]
 
+    private static IO<Unit> Switched(CommandRun run, bool on) => Editing(run, (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = on })));
+
     private static IO<(EffectChain Stack, Effect Effect)> Target(RhinoDoc doc)
         => from stack in DocumentGrade.WorkedStack(doc)
-           from chosen in Chosen(doc, "Command.Which", stack.Effects.Map((effect, at) => (Effect: effect, Number: stack.Effects.Take(at).Count(prior => prior.Kind == effect.Kind) + 1)).Strict(),
+           let rows = stack.Effects.Offsets(HashMap<EffectKind, int>(),
+               static (counts, effect) => counts.AddOrUpdate(effect.Kind, static count => count + 1, 1),
+               static (effect, counts) => (Effect: effect, Number: counts.Find(effect.Kind).IfNone(0) + 1)).Strict()
+           from chosen in Chosen(doc, "Command.Which", rows,
                static row => row.Number is 1 ? row.Effect.Kind.Name : string.Create(CultureInfo.InvariantCulture, $"{row.Effect.Kind.Name} {row.Number}"))
            select (stack, chosen.Effect);
 
@@ -137,8 +120,8 @@ internal static class GradeCommands {
         => from next in IO.lift(() => Applied(before, edit))
            from name in text.Map(static value => IO.pure(value)).IfNone(() => IO.lift(() => Wording.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document))).OnMainThread)
            from committed in when(next != before,
-               run.Commit(name, DocumentGrade.Worked(run.Document).Write(new Commit<DocumentGrade>(name,
-                   current => Fault.Unless(current.Stack == before, RhinoReason.Mismatched, name).Map(_ => current with { Stack = next }))))
+               run.Commit(name, DocumentGrade.Edit(run.Document, name,
+                   current => Fault.Unless(current.Stack == before, RhinoReason.Mismatched, name).Map(_ => current with { Stack = next })))
                >> Notice.Tell(name)).As()
            select unit;
 

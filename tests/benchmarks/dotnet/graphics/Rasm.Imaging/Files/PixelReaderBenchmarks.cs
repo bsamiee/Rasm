@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Files", BenchHost.ProcessCounters)]
 public class PixelReaderBenchmarks {
     private const int LongSide = 480;
 

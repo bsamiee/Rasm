@@ -1,6 +1,4 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.Loader;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -12,12 +10,7 @@ namespace Rasm.RhinoCommon.Host;
 internal static partial class RhinoPlatform {
     internal static partial void Prepare(string application) {
         Resolver.Initialize(application);
-        AssemblyLoadContext.Default.Resolving += Resolve;
-
-        Assembly? Resolve(AssemblyLoadContext context, AssemblyName name)
-            => Directory.EnumerateFiles(Path.Join(application, "Plug-ins"), $"{name.Name}.dll", SearchOption.AllDirectories).FirstOrDefault() is { } found
-                ? context.LoadFromAssemblyPath(found)
-                : null;
+        ResolveVia(name => Directory.EnumerateFiles(Path.Join(application, "Plug-ins"), $"{name.Name}.dll", SearchOption.AllDirectories).FirstOrDefault());
     }
 
     internal static partial string[] Enter(DirectoryInfo home) {

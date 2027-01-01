@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -73,6 +74,8 @@ struct Clipping {
 
     static auto of(const CRhinoDisplayPipeline& pipeline) -> Clipping;
 
+    static auto depth_of(const ON_ClippingPlaneInfo& plane) -> double { return plane.DepthEnabled() ? plane.Depth() : std::numeric_limits<double>::infinity(); }
+
     auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
 
     auto reaching(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box) const -> Clipping;
@@ -122,6 +125,7 @@ struct Offscreen_shot {
     bool conduits{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> before_frame{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};
+    std::optional<CRhinoDib&> destination{};
 };
 
 class Offscreen {
@@ -193,7 +197,7 @@ struct Drawing : std::variant<Bitmap, Path> {
 
 // --- [PICKS]
 
-class Registered_pick_filter;
+struct Registered_pick_filter;
 
 struct Pick_filters {
     Pick_filters(std::uint32_t serial, std::stop_token closing);
@@ -242,6 +246,10 @@ inline auto viewport_of(unsigned int serial, unsigned int document) -> std::opti
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return data::outcomes::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
+
+inline auto hosts_renderer(const CDisplayPipelineAttributes& style) -> bool { return !ON_UuidIsNil(style.RealtimeDisplayId()) || style.Id() == CRhinoDisplayAttrsMgr::RaytracedModeId(); }
+
+auto detail_in(const CRhinoDoc& document [[clang::lifetimebound]], const ON_UUID& id) -> std::optional<const CRhinoDetailViewObject&>;
 
 auto viewport_in(const CRhinoDoc& document [[clang::lifetimebound]], const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
 

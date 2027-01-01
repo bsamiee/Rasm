@@ -26,7 +26,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private readonly ThinktectureSymbols _generated = host.Table(static start => new ThinktectureSymbols(start));
         private readonly ImmutableArray<IMethodSymbol> _identityTests = GetMethods(host.Type(typeof(object)), nameof(ReferenceEquals));
         private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
-        private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
+        private readonly ISymbol? _degree = host.Member($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
         private readonly INamedTypeSymbol? _random = host.Type("T:System.Random");
         private readonly ImmutableArray<ISymbol> _tasks = host.Members($"T:{typeof(Task).FullName}", "T:System.Threading.Tasks.ValueTask");
         private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
@@ -119,7 +119,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         internal IEnumerable<Diagnostic> ParallelWrites(IOperation operation, OperationAnalysisContext analysis)
             => operation is IInvocationOperation call
                 && !call.Arguments.Any(argument => IsSame(argument.Parameter?.Type, _parallelOptions)
-                    && IsSingleDegree(call, argument.Value, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)))
+                    && IsSingleDegree(call, argument.Value, host.Flow(analysis)))
                     ? FirstWrites(
                         from callback in Bodies(call, analysis)
                         where !callback.Descendants().OfType<IInvocationOperation>()
@@ -135,15 +135,12 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [PARALLEL]
 
-        private bool IsSingleDegree(IInvocationOperation call, IOperation options, DataFlow flow) {
-            bool SetsDegree(ISimpleAssignmentOperation write)
-                => write.Target is IPropertyReferenceOperation { Property: var degree } && IsOneOf(degree, _degrees);
-            return flow.ReachingDefinitions(options) is { IsEmpty: false } origins && origins.All(origin => origin is IObjectCreationOperation creation
-                && flow.Before(call, step => step is ISimpleAssignmentOperation write && SetsDegree(write) && flow.Sets(write, creation)) is (var writes, var fromEntry)
+        private bool IsSingleDegree(IInvocationOperation call, IOperation options, DataFlow flow)
+            => _degree is not null && flow.ReachingDefinitions(options) is { IsEmpty: false } origins && origins.All(origin => origin is IObjectCreationOperation creation
+                && flow.MemberWrites(call, creation, _degree) is (var writes, var fromEntry)
                 && writes.All(static write => write is ISimpleAssignmentOperation { Value.ConstantValue.Value: 1 })
-                && (fromEntry ? creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(SetsDegree) is { Value.ConstantValue.Value: 1 }
+                && (fromEntry ? creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().LastOrDefault(write => IsSame(TargetSymbol(write.Target), _degree)) is { Value.ConstantValue.Value: 1 }
                     : !writes.IsEmpty));
-        }
 
         private ISymbol? UnsynchronizedWrite(IOperation operation, OperationAnalysisContext analysis)
             => operation switch {
@@ -156,7 +153,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 IInvocationOperation { Instance: { } generator } when IsSame(SkipConversions(generator).Type, _random)
                     && ((SkipConversions(generator) is IFieldReferenceOperation { Field: { IsReadOnly: true } field }
                             && host.InitialValue(field, analysis.CancellationToken) is IObjectCreationOperation)
-                        || (host.Flow(generator, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(generator) is { IsEmpty: false } origins
+                        || (host.Flow(analysis, generator).ReachingDefinitions(generator) is { IsEmpty: false } origins
                             && origins.All(static origin => origin is IObjectCreationOperation))) => SharedVariable(generator),
                 IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } receiver }
                     when IsWrite(operation) && _mutations.IsUnsynchronized(receiver, keyed: true) => SharedVariable(receiver),
@@ -179,7 +176,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
                from origin in SkipConversions(argument.Value) is IDelegateCreationOperation { Target: var target }
                    ? [target]
-                   : host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(argument.Value)
+                   : host.Flow(analysis, argument).ReachingDefinitions(argument.Value)
                let body = host.Callback(origin, analysis.CancellationToken)
                where body is not null
                select body;
@@ -234,12 +231,12 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                     ? IsSame(Storage(read), write.Variable)
                     : Variable(read) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
                 && IsValueRead(read, write.Variable, analysis.CancellationToken) && RunsAfter(read, call, analysis)
-                && (write.Receiver is not { } receiver || host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).SameOrigin(receiver, read, static _ => false)));
+                && (write.Receiver is not { } receiver || host.Flow(analysis).SameOrigin(receiver, read, static _ => false)));
 
         private bool RunsAfter(IOperation read, IOperation call, OperationAnalysisContext analysis)
             => EnclosingFunctions(call).FirstOrDefault(function => EnclosingFunctions(read).Contains(function)) is var scope
             && OutermostFunction(call, scope) is var start && OutermostFunction(read, scope) is var end
-            && host.Flow(end, analysis.GetControlFlowGraph(), analysis.CancellationToken).Before(end, operation => start is ILocalFunctionOperation { Symbol: var local }
+            && host.Flow(analysis, end).Before(end, operation => start is ILocalFunctionOperation { Symbol: var local }
                 ? operation is IInvocationOperation invoked && IsSame(invoked.TargetMethod, local) && package.EvaluatesHere(invoked)
                 : operation.Syntax == start.Syntax).Nearest is { IsEmpty: false };
 
@@ -274,7 +271,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private ImmutableArray<SyntaxNode> Sources(IOperation part, OperationAnalysisContext analysis)
             => [
                 .. TraverseBreadthFirst([part], value => value.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
-                    .SelectMany(local => host.Flow(local, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(local)))
+                    .SelectMany(local => host.Flow(analysis, local).ReachingDefinitions(local)))
                     .Select(static value => value.Syntax),
             ];
 

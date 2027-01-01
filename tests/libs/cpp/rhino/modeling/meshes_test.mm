@@ -19,8 +19,6 @@
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
 
-#include "geometry.hxx"
-
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -36,7 +34,7 @@ struct Boolean_answer {
     rhino_mesh_boolean_outcome outcome{};
     rhino_status status{};
 
-    auto take(const rhino_mesh_boolean_result& row, const std::unique_ptr<ON_Geometry>& piece) -> void {
+    auto operator()(const rhino_mesh_boolean_result& row, const std::unique_ptr<ON_Geometry>& piece) -> void {
         const auto* const mesh = ON_Mesh::Cast(piece.get());
         ON_MassProperties properties;
         volume += mesh != nullptr && mesh->IsClosed() && mesh->VolumeMassProperties(properties) ? std::abs(properties.m_mass) : ON_DBL_QNAN;

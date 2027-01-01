@@ -14,9 +14,10 @@ namespace Rasm.Skia.Controls.Navigation;
 public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO<Unit> Finished) : View.Component {
     public Func<Key, Fin<Unit>> Valid { get; init; } = static _ => unit;
     public Option<IO<Unit>> Cancelled { get; init; }
+    public Messages Messages { get; init => field = value | Readout.Words; } = Readout.Words;
 
     public override View Build(BuildContext context) {
-        Seq<Destination> sequence = toSeq(Destinations.DistinctBy(static step => step.Key)).Strict();
+        Seq<Destination> sequence = Destinations.Distinct(static step => step.Key).Strict();
         Seq<Fin<Unit>> valid = sequence.Map(step => Valid(step.Key)).Strict();
         int reach = valid.TakeWhile(static outcome => outcome.IsSucc).Count;
         return Current.Value.Bind(key => sequence.Map(static step => step.Key).Position(key)).Match<View>(
@@ -37,11 +38,13 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
 
         Flex Footer(int at) {
             Option<Destination> next = sequence.At(at + 1);
+            Fin<IO<Unit>> Move(Destination step) => Current.Settable && Current.Refused.IsNone && step.Enabled
+                ? Current.Write(EditPhase.Commit, step.Key) : Current.Refused.IfNone(() => Fault.Of(EditingReason.ReadOnly, step.Key));
             Fin<Seq<Unit>> passed = valid.Take(at + 1).Traverse(identity).As();
             return new(PhysicalAxis.Horizontal, [
                 .. Cancelled.Map(cancel => Offered("Cancel", cancel, Emphasis.Standard)).ToSeq(),
-                .. at > 0 ? sequence.At(at - 1).Map(prior => Offered("Back", Current.Write(EditPhase.Commit, prior.Key), Emphasis.Standard)).ToSeq() : [],
-                Offered(next.IsSome ? "Next" : "Done", passed.Map(_ => next.Map(step => Current.Write(EditPhase.Commit, step.Key)).IfNone(Finished)), Emphasis.Primary),
+                .. at > 0 ? sequence.At(at - 1).Map(prior => Offered("Back", Move(prior), Emphasis.Standard)).ToSeq() : [],
+                Offered(next.IsSome ? "Next" : "Done", passed.Bind(_ => next.Map(Move).IfNone(Finished)), Emphasis.Primary),
             ]) {
                 Align = UnitPoint.Trailing,
                 Width = Sizing.Fill,
@@ -49,6 +52,6 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
         }
 
         View Offered(string word, Fin<IO<Unit>> run, Emphasis emphasis)
-            => (Row.Run<Unit>(Readout.Words.Write(context.Format.Culture, word), _ => run) with { Key = new Key.Named(word).Under(Current.Key), Emphasis = emphasis }).Button();
+            => (Row.Run<Unit>(Messages.Write(context.Format.Culture, word), _ => run) with { Key = new Key.Named(word).Under(Current.Key), Emphasis = emphasis }).Button();
     }
 }

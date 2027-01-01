@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using static Rasm.Materials.Interchange.MaterialExpression;
 using static Rasm.Materials.MaterialTypes;
 
@@ -76,10 +77,25 @@ public sealed record MaterialX : MaterialFormat {
         private readonly FrozenDictionary<int, Signal> _signals;
         private readonly Seq<Picture> _pictures;
 
-        private Composition(MaterialMaps maps, TextureSet textures, string stem, Folding folding, FrozenDictionary<MaterialProperty, LaneRange> ranges) {
-            (_maps, _stem, _folding, _reads, _uniform, _ranges) = (maps, stem, folding, folding.Joined ? s_joined : s_apart, folding.Folded(maps.Values.Texel), ranges);
+        internal Composition(MaterialMaps maps, TextureSet textures, string stem) {
+            (_maps, _stem) = (maps, stem);
+            bool merged = textures.SharesColor;
+            bool parts = !merged && (!maps.Varies(MaterialProperty.Conductor) || textures.Has(MaterialProperty.Conductor));
+            bool tinted = !textures.Joins && maps.Matters(MaterialProperty.Haze) && maps.Meets(FidelityCondition.Tinted, MaterialProperty.Haze);
+            bool strength = textures.States(MaterialProperty.Emission, 3);
+            LaneRange light = maps.Range(MaterialProperty.Emission);
+            _folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(MaterialProperty.Conductor, 3))),
+                merged, textures.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
+            _reads = _folding.Joined ? s_joined : s_apart;
+            _uniform = _folding.Folded(maps.Values.Texel);
+            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(_reads).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (Property: fold.Key, Reads: fold.Value))
+                + _folding.White.Map(static _ => (Property: MaterialProperty.Emission, Reads: Seq<MaterialProperty>())).ToSeq();
+            _ranges = measured.ToFrozenDictionary(static fold => fold.Property,
+                fold => maps.Range(fold.Property, fold.Reads, (texel, _) => _folding.Folded(texel).Values(fold.Property)));
             Option<MaterialExpression> chart = maps.Placement is MapPlacement.Unwrapped { UvMap: var map }
                 ? map.Map(static name => Apply("ND_geompropvalue_vector2", "surface_uv", Value(name))) : None;
+            Option<MaterialExpression> repeat = maps.Placement is MapPlacement.Tile { Edges: (WrapMode.Periodic, WrapMode.Periodic), Width: var width }
+                ? width.Map(across => Value((float)across.Meters, (float)(across.Meters * maps.Extent.Height / maps.Extent.Width)).Distance()) : None;
             _pictures = textures.Textures.Filter(file => file.Channels.Exists(Varies)).Map((file, index) => {
                 string name = string.Create(CultureInfo.InvariantCulture, $"image_{index}");
                 string type = (file.Channels.Count, file.Color) switch {
@@ -89,25 +105,11 @@ public sealed record MaterialX : MaterialFormat {
                     (var size, false) => string.Create(CultureInfo.InvariantCulture, $"vector{size}"),
                 };
                 Seq<LevelRange> ranges = Ranges(file);
-                PackedPicture packed = file.Packed(maps, file.Channels.Bind(lane => Sources(lane.Stored.Property)).Distinct().Strict(), folding.Folded, ranges, static _ => true);
-                return new Picture(file, ranges, packed, name, type, Opened(name, type, file, chart));
+                PackedPicture packed = file.Packed(maps, file.Channels.Bind(lane => Sources(lane.Stored.Property)).Distinct().Strict(), _folding.Folded, ranges, static _ => true);
+                return new Picture(file, ranges, packed, name, type, ImageNode(name, type, PackedPicture.FileName(stem, file.Suffix), file.Color, maps.Placement.Edges, chart, repeat));
             }).Strict();
             _signals = TextureFile.Winners(_pictures.Map(static picture => (picture, picture.File, true))).OrderBy(static row => row.Lane.Channel.Derived)
                 .DistinctBy(static row => row.Lane.Address).ToFrozenDictionary(static row => row.Lane.Address, static row => new Signal(row.Source, row.Index));
-        }
-
-        internal static Composition Of(MaterialMaps maps, TextureSet textures, string stem) {
-            bool merged = textures.SharesColor;
-            bool parts = !merged && (!maps.Varies(MaterialProperty.Conductor) || textures.Has(MaterialProperty.Conductor));
-            bool tinted = !textures.Joins && maps.Matters(MaterialProperty.Haze) && maps.Meets(FidelityCondition.Tinted, MaterialProperty.Haze);
-            bool strength = textures.States(MaterialProperty.Emission, 3);
-            LaneRange light = maps.Range(MaterialProperty.Emission);
-            Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(MaterialProperty.Conductor, 3))),
-                merged, textures.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
-            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(folding.Joined ? s_joined : s_apart).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (Property: fold.Key, Reads: fold.Value))
-                + folding.White.Map(static _ => (Property: MaterialProperty.Emission, Reads: Seq<MaterialProperty>())).ToSeq();
-            return new Composition(maps, textures, stem, folding, measured.ToFrozenDictionary(static fold => fold.Property,
-                fold => maps.Range(fold.Property, fold.Reads, (texel, _) => folding.Folded(texel).Values(fold.Property))));
         }
 
         // --- [CHANNELS]
@@ -146,19 +148,6 @@ public sealed record MaterialX : MaterialFormat {
             return lane.Channel.Color && lane.Index < 3 ? new LevelRange(0f, float.Max(1f, most))
                 : lane.Limits.IfNone(() => new LevelRange(peers.Count > 1 && least >= 0f ? 0f : least, most));
         });
-
-        private MaterialExpression Opened(string name, string type, TextureFile file, Option<MaterialExpression> chart) {
-            MaterialExpression location = file.Color ? Value(PackedPicture.FileName(_stem, file.Suffix)).Encoded("srgb_texture") : Value(PackedPicture.FileName(_stem, file.Suffix));
-            Option<MaterialExpression> repeat = _maps.Placement is MapPlacement.Tile { Edges: var edges, Width: var width } && edges == (WrapMode.Periodic, WrapMode.Periodic)
-                ? width.Map(across => Value((float)across.Meters, (float)(across.Meters * _maps.Extent.Height / _maps.Extent.Width)).Distance()) : None;
-            return repeat.Match(
-                Some: size => Named($"ND_tiledimage_{type}", name, ("file", location), ("realworldimagesize", size), ("realworldtilesize", size)),
-                None: () => Named($"ND_image_{type}", name, [
-                    ("file", location), ("uaddressmode", Wrapped(_maps.Placement.Edges.Across)), ("vaddressmode", Wrapped(_maps.Placement.Edges.Down)), .. Given("texcoord", chart),
-                ]));
-
-            static MaterialExpression Wrapped(WrapMode wrap) => Value(wrap is WrapMode.TransparentBlack ? "constant" : MaterialExr.AddressMode(wrap));
-        }
 
         // --- [SIGNALS]
 
@@ -277,10 +266,8 @@ public sealed record MaterialX : MaterialFormat {
                 });
             });
             string identifier = string.Concat(_stem.Select(static value => char.IsAsciiLetterOrDigit(value) ? value : '_'));
-            XDocument graph = Named("ND_surfacematerial", $"material_{identifier}", [
-                ("surfaceshader", surface),
-                .. Given("displacementshader", Scalar(Displaced).Map(static height => Apply("ND_displacement_float", "relief", height.Distance()))),
-            ]).Document(includeOcclusion ? Scalar(MaterialProperty.Visibility) : None, FidelityTable.OpenPbr.Statement(_maps, finish: false));
+            XDocument graph = surface.Document($"material_{identifier}", Scalar(Displaced), includeOcclusion ? Scalar(MaterialProperty.Visibility) : None,
+                FidelityTable.OpenPbr.Statement(_maps, finish: false).ToJsonString());
             FrozenSet<string> images = graph.Root!.Elements().Where(static node => node.Name.LocalName is "image" or "tiledimage").Select(MaterialExpression.Name).ToFrozenSet(StringComparer.Ordinal);
             return (graph, _pictures.Filter(picture => images.Contains(picture.Name))
                 .Map(picture => (PackedPicture.FileName(_stem, picture.File.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))).Strict());
@@ -299,14 +286,14 @@ public sealed record MaterialX : MaterialFormat {
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
         => from stored in maps.Stored
-           from composition in Composed(stored, "")
+           from valid in Textures.Validated
+           let composition = new Composition(stored, Textures, "")
            select FidelityTable.OpenPbr.Rows(stored).Map(row => (row.Fidelity, composition.Carries(row.Property), Textures.Shares(row.Property)) switch {
                (Interchange.Fidelity.Dropped, _, _) or (_, true, false) => row,
                (_, false, _) => FidelityTable.Textures.Otherwise with { Reader = row.Reader, Property = row.Property },
                _ => FidelityTable.Textures.Row(stored, row.Property) with { Reader = row.Reader, Property = row.Property, As = row.As },
            }).Strict();
 
-    internal static Vector3 Each(Vector3 value, Func<float, float> change) => new(change(value.X), change(value.Y), change(value.Z));
     internal static Vector4 Dimmed(Vector4 light, float white) => new(light.AsVector3() * (white > 0f ? light.W / white : 0f), white);
 
     // --- [WRITING]
@@ -316,20 +303,17 @@ public sealed record MaterialX : MaterialFormat {
             IO.liftAsync(env => document.Graph.SaveAsync(stream, SaveOptions.None, env.Token).ToUnit()))))));
 
     public Fin<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> Document(MaterialMaps maps, string stem)
-        => Composed(maps, stem).Map(composition => composition.Document(IncludeOcclusion));
-
-    private Fin<Composition> Composed(MaterialMaps maps, string stem)
         => from valid in Textures.Validated
            from stored in maps.Stored
-           select Composition.Of(stored, Textures, stem);
+           select new Composition(stored, Textures, stem).Document(IncludeOcclusion);
 
     // --- [READING]
 
     public override IO<Seq<MaterialImport>> Read(string path)
-        => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
-           from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
-           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
-           select read;
+        => IO.lift(() => File.OpenRead(path)).Using(stream => IO.liftAsync(env => XDocument.LoadAsync(stream, LoadOptions.None, env.Token))
+               .MapFail(error => Fault.Contextualize(error, ImagingReason.Unreadable, path)))
+           .Bind(graph => Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true)));
 
-    public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open) => MaterialGraph.Opened(graph, open).Bind(static held => IO.lift(() => held.Materials));
+    public static IO<Seq<MaterialImport>> Read(XDocument graph, Func<string, IO<PixelFrame>> open)
+        => MaterialGraph.Read(graph, open).Bind(static materials => IO.lift(Fault.Unless(!materials.IsEmpty, ImagingReason.NoSamples, "surfacematerial").Map(_ => materials)));
 }

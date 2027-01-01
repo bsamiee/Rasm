@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
@@ -13,11 +12,10 @@ namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 public sealed class ClippingPlanesTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task DetachingAHiddenPlaneFromOneViewportLeavesItsOtherViewportAndDepthIntact() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+    public Task DetachingAHiddenPlaneFromOneViewportLeavesItsOtherViewportAndDepthIntact()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from first in IO.lift(() => Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false).MainViewport.Id)
-            from extra in RhinoHost.View(doc, nameof(ClippingPlanesTests), DefinedViewportProjection.Top, new(320, 240))
+            from extra in RhinoProcess.Floating(doc, nameof(ClippingPlanesTests), DefinedViewportProjection.Top, new(320, 240))
             let second = extra.MainViewport.Id
             from id in ClippingPlanes.Add(doc, Plane.WorldXY, [ClippingPlanes.Viewports([first, second]), ClippingPlanes.SetDepth(Some(3d))])
             from hidden in Calls.Accepted(() => doc.Objects.Hide(id, ignoreLayerMode: true))
@@ -30,8 +28,7 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
                 Assert.True(live.ClippingPlaneGeometry.PlaneDepthEnabled);
                 Assert.Equal(3d, live.ClippingPlaneGeometry.PlaneDepth);
             })
-            select unit).Bracket().OnMainThread);
-    }
+            select unit);
 
     [Fact]
     public async Task AnExclusionListReversesParticipationEvenWhenItsMembersAreUnchanged() {

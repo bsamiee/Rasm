@@ -1,9 +1,8 @@
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -12,37 +11,38 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 public sealed class PageViewGroups : Table<PageViewGroup> {
     public static PageViewGroups Table { get; } = new();
 
-    private PageViewGroups() { }
+    private PageViewGroups() : base(new(
+        static doc => doc.PageViewGroups, Copying(static (row, source) => row.CopyAttributesFrom(source)), static doc => doc.PageViewGroups.GetUnusedName(),
+        static (doc, row) => doc.PageViewGroups.Add(row), static (doc, row, index) => doc.PageViewGroups.Modify(row, index, quiet: true),
+        Restore: Some(static (RhinoDoc doc, int index) => doc.PageViewGroups.Undelete(index)))) { }
 
     // --- [ROWS]
 
-    protected override Seq<(Func<PageViewGroup, object?> Read, Func<PageViewGroup, Step<PageViewGroup>> Take)> Contents
-        => [Texts(static row => row.GetUserStrings(), static row => row)];
-
-    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
-
     protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
-        => Conversions.Present(Native.Available, Reordered);
-
-    protected override RhinoDocCommonTable<PageViewGroup> Host(RhinoDoc doc) => doc.PageViewGroups;
-    protected override string FreeName(RhinoDoc doc) => doc.PageViewGroups.GetUnusedName();
-    protected override int Insert(RhinoDoc doc, PageViewGroup row) => doc.PageViewGroups.Add(row);
-    protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
+        => Conversions.Present(OperatingSystem.IsMacOS() || OperatingSystem.IsWindows(), Reordered);
 
     protected internal override Seq<PageViewGroup> Live(RhinoDoc doc)
-        => toSeq(doc.PageViewGroups.GetSorted()).Map(index => doc.PageViewGroups[index]).Filter(static row => !row.IsDeleted).Strict();
+        => toSeq(doc.PageViewGroups.GetSorted()).Choose(index => Optional(doc.PageViewGroups.FindIndex(index)))
+            .Filter(static row => !row.IsDeleted && !row.IsSystemComponent).Strict();
 
     protected internal override bool Stays(RhinoDoc doc, PageViewGroup row) => row.MemberCount is not 0;
 
-    protected override PageViewGroup Copy(PageViewGroup live) {
-        PageViewGroup staged = new();
-        staged.CopyAttributesFrom(live);
-        return staged;
-    }
+    private static Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices) {
+        Seq<int> current = Order();
+        HashSet<int> live = toHashSet(current);
+        Seq<int> wanted = indices + toSeq(current.Except(indices)).Strict();
+        return Calls.Each(indices, (index, at) => Fault.Unless(live.Contains(index), RhinoReason.Missing, index, at))
+            .Bind(_ => wanted == current ? unit : Update(wanted).BindFail(error => Update(current).Match<Fin<Unit>>(
+                Succ: _ => error, Fail: failed => Error.Many(error, failed))));
 
-    private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
-        => Native.Refusing(refused => Native.Pinned(indices, order => Native.Value<byte>(
-            nameof(Reorder), _ => NativeMethods.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, order, (nuint)indices.Count, refused)))).Map(static _ => unit);
+        Seq<int> Order() => Table.Live(doc).Map(static row => row.Index).Strict();
+
+        Fin<Unit> Update(Seq<int> requested) {
+            using SimpleArrayInt order = new(requested);
+            UnsafeNativeMethods.CRhinoPageViewGroupTable_UpdateSortIndices(doc.RuntimeSerialNumber, order.ConstPointer(), doc.UndoRecordingIsActive);
+            return Fault.Unless(Order() == requested, RhinoReason.Declined, requested);
+        }
+    }
 
     // --- [PAGES]
 

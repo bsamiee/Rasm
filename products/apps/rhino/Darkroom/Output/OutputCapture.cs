@@ -10,7 +10,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -38,7 +37,7 @@ internal sealed partial class NameField {
 }
 
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
-    public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+    public static OutputCapture Default { get; } = new([OutputTarget.Png], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in ViewList.Read(run.Document)
@@ -87,7 +86,8 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution, Seq<string> caption, SequenceNumber moment)
         => from parts in Parts
-           from pictures in parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, resolution)).As()
+           from pictures in parts.Traverse(part => part.Target.Encoder(print, stack, resolution)
+               .Map(encode => StagedFile.Encoded(part.Extension, encode, part.Parts))).As()
            select pictures + Beside.Filter(export => export.Fits(print.Camera, stack, moment)).Choose(export => export.Extension.Map(extension =>
                StagedFile.Encoded(extension, stream => export.Encoded(print, stack, stream, resolution, caption), [export.Part])));
 

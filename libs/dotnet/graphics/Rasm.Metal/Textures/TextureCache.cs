@@ -26,11 +26,11 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
         internal TextureKey Key => key;
         internal CachedTexture Made => made;
 
-        internal Unit Touched(long turn) => ignore(Use = turn);
+        internal void Used(long turn) => Use = turn;
 
-        internal ResourceHold<IMTLTexture> Borrowed(TextureCache cache) {
+        internal TextureLease Borrowed(TextureCache cache) {
             Holds++;
-            return new(made.Texture.Texture, (_, _) => cache.Returned(this));
+            return new(new ResourceHold<IMTLTexture>(made.Texture.Texture, (_, _) => cache.Returned(this)), made.Texture.Shape, made.Texture.Digest);
         }
 
         internal Unit Returned(TexturePool pool, bool current)
@@ -52,13 +52,8 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
             return _entries.GetValueOrDefault(key) switch {
                 null => None,
                 { Holds: 0 } purged when !pool.Restored(purged.Made.Texture.Texture) => Removed(purged).Return(Option<TextureLease>.None),
-                var entry => Held(entry),
+                var entry => entry.Borrowed(this),
             };
-    }
-
-    private TextureLease Held(Entry entry) {
-        TextureLease texture = entry.Made.Texture;
-        return new TextureLease(entry.Borrowed(this), texture.Shape, texture.Digest);
     }
 
     internal Unit Settled(Seq<TextureKey> read, Seq<(TextureKey Key, CachedTexture Made)> made, HashMap<UInt128, UInt128> observed) {
@@ -68,7 +63,7 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
             fresh[false].AsIterable().Iter(static repeat => repeat.Made.Texture.Dispose());
             (read + read.Choose(key => Optional(_entries.GetValueOrDefault(key))).Bind(static entry => entry.Made.Ancestors)
                     + toSeq(fresh[true]).Bind(static entry => entry.Made.Ancestors)).Distinct()
-                .Choose(key => Optional(_entries.GetValueOrDefault(key))).Iter(entry => entry.Touched(use));
+                .Choose(key => Optional(_entries.GetValueOrDefault(key))).Iter(entry => entry.Used(use));
             LanguageExt.HashSet<(Type Kind, UInt128 Digest)> replaced = toHashSet(fresh[true].Select(static entry => (entry.Key.Kind, entry.Key.Digest)));
             LanguageExt.HashSet<TextureKey> stale = replaced.IsEmpty && observed.IsEmpty ? default : toHashSet(_entries.Values
                 .Where(entry => replaced.Contains((entry.Key.Kind, entry.Key.Digest))
@@ -111,24 +106,21 @@ internal sealed class StreamCache : IDisposable {
     private const int Kept = 4;
 
     private readonly Lock _gate = new();
-    private Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> _resting = [];
-    private bool _disposed;
+    private ImmutableList<(UInt128 Digest, int Number, GraphicsStream Stream)>? _resting = [];
 
-    internal Fin<(int Number, GraphicsStream Stream)> Taken(int number, Func<int, Option<UInt128>> named, Func<int, (uint Earlier, ulong Carried)> counted) {
-        Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> resting;
-        lock (_gate)
-            resting = _resting;
-        return toSeq(resting.Filter(row => row.Number < number).OrderByDescending(static row => row.Number))
-            .Find(row => named(row.Number) == Some(row.Digest) && First(number, row.Number, counted) == row.Number && Removed(row.Stream)).Match(
-                Some: static row => (row.Number, row.Stream),
-                None: () => GraphicsStream.Create().Map(stream => (Number: First(number, held: 0, counted) - 1, Stream: stream)));
-    }
+    internal unsafe Fin<(int Number, GraphicsStream Stream)> Taken(int number, Func<int, Option<UInt128>> named, Func<int, (uint Earlier, ulong Carried)> counted)
+        => GraphicsSession.Export(nameof(Planners.scheduling_first_frame)).Bind(address => {
+            using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
+            nint state = GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context);
+            return toSeq((Volatile.Read(ref _resting) ?? []).Where(row => row.Number < number).OrderByDescending(static row => row.Number))
+                .Find(row => named(row.Number) == Some(row.Digest) && First(row.Number) == row.Number && Removed(row)).Match(
+                    Some: static row => (row.Number, row.Stream),
+                    None: () => GraphicsStream.Create().Map(stream => (Number: First(0) - 1, Stream: stream)));
 
-    private static unsafe int First(int number, int held, Func<int, (uint Earlier, ulong Carried)> counted) {
-        using GCHandle<Func<int, (uint Earlier, ulong Carried)>> context = new(counted);
-        return (int)((delegate* unmanaged[Cdecl]<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)NativeMethods.Export(nameof(Planners.scheduling_first_frame)))(
-            (ulong)number, (ulong)held, &Counted, (void*)GCHandle<Func<int, (uint Earlier, ulong Carried)>>.ToIntPtr(context));
-    }
+            int First(int held)
+                => (int)((delegate* unmanaged[Cdecl]<ulong, ulong, delegate* unmanaged[Cdecl]<void*, ulong, ulong*, uint>, void*, ulong>)address)(
+                    (ulong)number, (ulong)held, &Counted, (void*)state);
+        });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe uint Counted(void* context, ulong frame, ulong* carried) {
@@ -136,28 +128,29 @@ internal sealed class StreamCache : IDisposable {
         return earlier;
     }
 
-    private bool Removed(GraphicsStream stream) {
+    private bool Removed((UInt128 Digest, int Number, GraphicsStream Stream) row) {
         lock (_gate) {
-            int held = _resting.Count;
-            _resting = _resting.Filter(row => !ReferenceEquals(row.Stream, stream)).Strict();
-            return _resting.Count < held;
+            ImmutableList<(UInt128 Digest, int Number, GraphicsStream Stream)>? prior = _resting;
+            _resting = prior?.Remove(row);
+            return !ReferenceEquals(prior, _resting);
         }
     }
 
     internal Unit Rested(UInt128 digest, int number, GraphicsStream stream) {
-        Seq<GraphicsStream> dropped;
-        lock (_gate) {
-            Seq<(UInt128 Digest, int Number, GraphicsStream Stream)> rows = (digest, number, stream).Cons(_resting);
-            (_resting, dropped) = (rows.Take(_disposed ? 0 : Kept).Strict(), rows.Skip(_disposed ? 0 : Kept).Map(static row => row.Stream).Strict());
-        }
+        GraphicsStream? dropped;
+        lock (_gate)
+            (_resting, dropped) = _resting?.Insert(0, (digest, number, stream)) switch {
+                { Count: > Kept } rows => (rows.RemoveAt(Kept), rows[Kept].Stream),
+                var rows => (rows, rows is null ? stream : null),
+            };
 
-        return dropped.Iter(static held => held.Dispose());
+        return Optional(dropped).Iter(static held => held.Dispose());
     }
 
     public void Dispose() {
-        Seq<GraphicsStream> held;
+        ImmutableList<(UInt128 Digest, int Number, GraphicsStream Stream)>? held;
         lock (_gate)
-            (held, _resting, _disposed) = (_resting.Map(static row => row.Stream).Strict(), [], true);
-        held.Iter(static stream => stream.Dispose());
+            (held, _resting) = (_resting, null);
+        held?.ForEach(static row => row.Stream.Dispose());
     }
 }

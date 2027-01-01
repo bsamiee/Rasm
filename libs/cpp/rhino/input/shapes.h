@@ -5,6 +5,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/guides.h"
 #include "rhino/sdk.h"
 
 #ifdef __cplusplus
@@ -21,33 +22,6 @@ typedef enum rhino_shape_getter_kind : uint32_t {
     rhino_shape_getter_kind_frame,
     rhino_shape_getter_kind_direction
 } rhino_shape_getter_kind;
-
-typedef enum rhino_arc_mode : uint32_t {
-    rhino_arc_mode_default,
-    rhino_arc_mode_center_start_end,
-    rhino_arc_mode_center_start_angle,
-    rhino_arc_mode_start_mid_end,
-    rhino_arc_mode_start_end_mid,
-    rhino_arc_mode_start_end_dir,
-    rhino_arc_mode_start_dir_end,
-    rhino_arc_mode_start_end_radius,
-    rhino_arc_mode_tan_tan_tan,
-    rhino_arc_mode_curve_end,
-    rhino_arc_mode_center_mid_end,
-    rhino_arc_mode_center_mid_angle,
-    rhino_arc_mode_start_end_height
-} rhino_arc_mode;
-
-typedef enum rhino_circle_mode : uint32_t {
-    rhino_circle_mode_default,
-    rhino_circle_mode_center,
-    rhino_circle_mode_two_point,
-    rhino_circle_mode_three_point,
-    rhino_circle_mode_tan_tan_radius,
-    rhino_circle_mode_tan_tan_tan,
-    rhino_circle_mode_fit_points,
-    rhino_circle_mode_around_curve
-} rhino_circle_mode;
 
 typedef struct rhino_radial_request {
     const rhino_point* _Nullable first;

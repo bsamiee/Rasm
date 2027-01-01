@@ -2,12 +2,14 @@ using System.Drawing;
 #if WINDOWS
 using System.Reflection;
 #endif
+using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Events;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using Rhino.Runtime;
 using Xunit;
 using Xunit.Sdk;
 
@@ -17,8 +19,54 @@ namespace Rasm.RhinoCommon.Host.Tests;
 
 public sealed class HostTests(Fixtures fixtures) {
     [Fact]
+    public async Task CancellingOneStartupWaitLeavesTheNextCallerWaitingForAnExplicitGrant() {
+        Atom<int> revoked = Atom(0);
+        RhinoStartup startup = new(() => ignore(revoked.Swap(static count => count + 1)));
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Task<Unit> first = startup.LicensedAsync(stop.Token);
+        Task<Unit> next = startup.LicensedAsync(TestContext.Current.CancellationToken);
+        LicenseStateChangedEventArgs denied = new(callingRhinoCommonAllowed: false);
+        LicenseStateChangedEventArgs granted = new(callingRhinoCommonAllowed: true);
+
+        startup.LicenseChanged(null, denied);
+        startup.Initialized(canSave: true);
+        await stop.CancelAsync();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TestContext.Current.CancellationToken));
+        Assert.False(next.IsCompleted);
+        Assert.False(startup.Ready);
+
+        startup.LicenseChanged(null, granted);
+        _ = await next;
+        Assert.True(startup.Ready);
+        Assert.Equal(0, revoked.Value);
+        startup.LicenseChanged(null, denied);
+        startup.LicenseChanged(null, denied);
+        Assert.Equal(1, revoked.Value);
+        startup.LicenseChanged(null, granted);
+        startup.LicenseChanged(null, denied);
+        Assert.Equal(2, revoked.Value);
+    }
+
+    [Fact]
+    public async Task AStartupFailureReachesWaitingAndLaterCallersWithItsOriginalCause() {
+        RhinoStartup startup = new(static () => Assert.Fail("Licensing never succeeded."));
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Task<Unit> waiting = startup.LicensedAsync(token);
+        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(callingRhinoCommonAllowed: true));
+        Assert.False(waiting.IsCompleted);
+
+        COMException batch = new(nameof(RhinoStartup), unchecked((int)0x80004005));
+        Exception reported = startup.Ended(Error.New(batch)).RequireFailure().ToException();
+
+        Assert.False(startup.Ready);
+        Assert.Same(batch, OperatingSystem.IsWindows() ? Assert.IsType<InvalidOperationException>(reported).InnerException : reported);
+        Assert.Same(reported, await Record.ExceptionAsync(() => waiting.WaitAsync(token)));
+        Assert.Same(reported, await Record.ExceptionAsync(() => startup.LicensedAsync(token)));
+    }
+
+    [Fact]
     public async Task AFailedTestAttachesItsModelOnceAndReleasesItsDocument() {
-        Fixture<RhinoDoc> fixture = await RhinoHost.Document.RunAsync(TestContext.Current.CancellationToken);
+        Fixture<RhinoDoc> fixture = await RhinoHost.Document.RunTestAsync();
         Point3d position = new(2d, 3d, 5d);
         try {
             (uint serial, Guid point) = await RhinoHost.RunAsync(IO.lift(() =>
@@ -46,7 +94,7 @@ public sealed class HostTests(Fixtures fixtures) {
         Size size = new(480, 320);
         Size port = await RhinoHost.RunAsync((
             from session in IO.lift(static () => Session.Assembly.ToOption())
-            from extent in RhinoHost.View(doc, nameof(HostTests), DefinedViewportProjection.Top, size)
+            from extent in RhinoProcess.Floating(doc, nameof(HostTests), DefinedViewportProjection.Top, size)
                 .Bind(static view => IO.lift(() => view.MainViewport.Size).OnMainThread).Bracket()
             from preserved in IO.lift(() => Assert.Equal(session, Session.Assembly.ToOption()))
             select extent).OnMainThread);
@@ -115,7 +163,7 @@ public sealed class HostTests(Fixtures fixtures) {
     public async Task ClosingAViewedDocumentAgainPreservesTheOtherDirtyDocument() {
         IO<RhinoDoc> open = Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), Close);
         Point3d position = new(2, 3, 5);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunOnMainThreadAsync(
             from original in open
             let serial = original.RuntimeSerialNumber
 #if WINDOWS
@@ -137,7 +185,7 @@ public sealed class HostTests(Fixtures fixtures) {
                 Assert.True(remaining.Modified);
                 Assert.Equal(position, Assert.IsType<PointObject>(remaining.Objects.FindId(point)).PointGeometry.Location);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
         static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber)).OnMainThread;
     }

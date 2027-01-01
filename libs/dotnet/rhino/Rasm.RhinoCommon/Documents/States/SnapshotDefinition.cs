@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.SnapShots;
@@ -51,10 +52,8 @@ public sealed record SnapshotRecord<TSubject, TState>(DictionaryCodec<TState> Co
     private IO<bool> Holds(BinaryArchiveReader current, SimpleArrayBinaryArchiveReader saved, TextLog? log) {
         IEqualityComparer<TState> comparer = Comparer.IfNone(EqualityComparer<TState>.Default);
         return from now in Decoded(current)
-               from found in toSeq(Enumerable.Range(0, saved.Count)).FoldUntilM(initialState: false,
-                   (_, index) => Stored(saved.Get(index)).Map(held => held.Exists(state => comparer.Equals(state, now)))
-                       | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false)),
-                   static pair => pair.State).As()
+               from found in Enumerable.Range(0, saved.Count).ExistsM(index => Stored(saved.Get(index)).Map(held => held.Exists(state => comparer.Equals(state, now)))
+                   | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false)))
                from reported in unless(found, IO.lift(() => log?.Print(string.Create(CultureInfo.InvariantCulture,
                    $"{Codec.Name} ({saved.Count} snapshots checked): current state not saved\n")))).As()
                select found;

@@ -10,6 +10,7 @@
 #include <catch2/internal/catch_test_spec_parser.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
+#include <opennurbs.h>
 
 #include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/headless_document.hxx"
@@ -34,6 +35,7 @@ private:
         const auto started =
             kernel_ || RhinoApp().IsHeadless() ? std::expected<void, int>{} : test::Geometry_kernel::open().transform([this](test::Geometry_kernel&& kernel) { kernel_.emplace(std::move(kernel)); });
         *started.or_else([](int status) static -> std::expected<void, int> { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
+        ON::Begin();
     }
 };
 

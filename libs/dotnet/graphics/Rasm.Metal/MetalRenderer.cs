@@ -86,17 +86,10 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values).Choose(static entry => entry.IsValueCreated ? Some(entry.Value) : None) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
-                .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
+            ignore(CommandResources.Released(toSeq(_opened.Values).Choose(static entry => entry.IsValueCreated ? Some(entry.Value) : None)
+                + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue)));
         }
     }
-
-    private sealed class Owned(Lifetime<SharedDevice> shared, HeldResource<IDenoiser> denoiser) : IDisposable {
-        public void Dispose()
-            => _ = (Try.lift(denoiser.Dispose).Run(), Try.lift(shared.Dispose).Run()).Apply(static (_, _) => unit).As().ThrowIfFail();
-    }
-
-    private sealed record KeptGraph(Seq<KernelResource> Readings, PictureGraph Graph);
 
     public const string InstrumentationName = "Rasm.Metal";
 
@@ -113,8 +106,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private readonly SharedDevice _shared;
     private readonly Option<Func<IMTLDevice, Fin<IDenoiser>>> _denoising;
     private readonly HeldResource<IDenoiser> _denoiser;
-    private readonly Scoped<Owned> _owned;
-    private readonly ConditionalWeakTable<object, KeptGraph> _graphs = [];
+    private readonly Scoped<CommandResources> _owned;
+    private readonly ConditionalWeakTable<object, PictureGraph> _graphs = [];
 
     public IMTLDevice Device { get; }
     public GpuSupport Support { get; }
@@ -125,7 +118,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
         (Device, Pace, Pipelines, Support, _shared, _denoising) = (device, pace, pipelines, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
         _denoiser = new HeldResource<IDenoiser>(() => denoising.ToFin(Fault.Of(MetalReason.NoDenoiser, nameof(Denoise))).Bind(open => open(device)));
-        _owned = new Scoped<Owned>(new Owned(shared, _denoiser));
+        _owned = new Scoped<CommandResources>(new CommandResources(shared, _denoiser));
     }
 
     public IMTLCommandQueue Queue => _shared.Queue;
@@ -168,8 +161,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 return _shared.Opened(key, open);
         });
 
-    private Fin<Lifetime<Owned>> Held()
-        => _owned.TryCreateLifetime(out Lifetime<Owned>? held) ? held : Error.New(new ObjectDisposedException(nameof(MetalRenderer)));
+    private Fin<Lifetime<CommandResources>> Held()
+        => _owned.TryCreateLifetime(out Lifetime<CommandResources>? held) ? held : Error.New(new ObjectDisposedException(nameof(MetalRenderer)));
 
     // --- [FRAMES]
 
@@ -189,19 +182,30 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => Submitted(WorkPace.Frame, stream => IO.lift(() =>
             from read in source.Kept(stream.Resources)
             from written in destination.Kept(stream.Resources)
-            from transfer in stream.Transfer(this, source.Texture, destination.Texture, region, color)
+            from transfer in stream.Transfer(this, read.Texture, written.Texture, region, color)
             select transfer).Bind(static transfer => transfer));
 
     // --- [ORDER]
 
     private FrameOrder Paced() => new() { Pace = Pace };
 
-    private IO<Submission> Submitted(FrameOrder order, GraphItem root, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default)
-        => (from ordered in IO.lift(() => order.Ordered(Device))
-            from ended in use(() => ordered, static held => IO.lift(held.Raised))
-            from submission in Submitted(ordered.Pace, stream => Encoded(stream, root, Some(ordered), readings, progress))
-            from followed in IO.lift(ordered.Followed)
-            select submission).BracketFail();
+    private IO<Submission> Submitted(FrameOrder order, GraphItem root, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default) {
+        return use(() => order, static held => IO.lift(held.Raised)).Bind(held => held.Queue.Match(Some: Queued, None: () => Issued(held))).BracketFail();
+
+        IO<Submission> Issued(FrameOrder frame, Scoped<IMTLSharedEvent>? turn = null)
+            => Submitted(frame.Pace, stream => {
+                ignore(turn is null ? unit : stream.Resources.Keep(turn.CreateLifetime()));
+                return Encoded(stream, root, Some(frame), readings, progress);
+            });
+
+        IO<Submission> Queued(IMTL4CommandQueue queue)
+            => IO.lift(() => Optional(Device.CreateSharedEvent()).ToFin(Fault.Of(MetalReason.Refused, nameof(order.Queue)))
+                    .Map(static turn => (Event: turn, Scope: new Scoped<IMTLSharedEvent>(turn))))
+                .Using(turn => IO.lift(() => queue.SignalEvent(turn.Event, 1)).Bind(_ =>
+                    Issued(order with { Waits = order.Waits.Add((turn.Event, 1)), Signals = order.Signals.Add((turn.Event, 2)) }, turn.Scope)
+                        .Ensuring(result => result.IsSucc ? IO.lift(() => queue.WaitForEvent(turn.Event, 2)) : unitIO)),
+                    static turn => IO.lift(turn.Scope.Dispose));
+    }
 
     private IO<Unit> Rehearsed(FrameOrder order, GraphItem root)
         => Away((from stream in Streamed(order.Pace, CommandPurpose.Rehearsal)
@@ -229,7 +233,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                         from submission in Submission.Of(stream)
                         select submission).BracketFail());
 
-    private IO<Unit> Finished<T>(WorkPace pace, Func<CommandStream, IO<T>> encode)
+    internal IO<Unit> Finished<T>(WorkPace pace, Func<CommandStream, IO<T>> encode)
         => use(Submitted(pace, encode)).Bind(static submission => submission.Completed).Bracket();
 
     private static IO<T> Paced<T>(WorkPace pace, IO<T> work) => pace.Share < 1d ? Away(work) : work;
@@ -243,30 +247,32 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             using NSAutoreleasePool pool = new();
             return lent.Map(Fin.Succ).IfNone(() => CommandStream.Opened(Queue)).Map(first => {
                 using IDisposable? opened = lent.IsSome ? null : first;
-                return new CommandStream(first, new CommandResources(Textures, held.Dispose), _shared.Pipelines, _shared.Paced, pace, purpose, cancellation);
+                return new CommandStream(first, Textures, held.Dispose, _shared.Pipelines, _shared.Paced, pace, purpose, cancellation);
             });
         }).Run().MapFail(error => fun(held.Dispose)().Return(error)));
 
     private IO<Option<IMTLTexture>> Encoded(
-        CommandStream buffer, GraphItem root, Option<FrameOrder> order = default, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default,
+        CommandStream buffer, GraphItem root, Option<FrameOrder> requested = default, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default,
         Option<FramePixels> supplied = default, Option<GraphicsStream> coding = default, string? name = null)
         => from graph in IO.lift(() => Graph(root, readings, supplied))
+           from frame in IO.lift(() => requested.Bind(static held => held.Textures).Traverse(textures => textures.Kept(buffer.Resources)).As())
+           let order = frame.Map<FrameOrder>(static held => held) || requested
            from own in IO.lift(coding.Traverse(stream => graph.Digest(root).Map(digest => (Digest: digest, Stream: stream))).As())
            from played in graph.Replays.Filter(row => !own.Exists(held => held.Digest == row.Digest)).IterM(row => Decoded(buffer, row.Picture, row.Frame, row.Digest, supplied))
-           let bound = order.Bind(static held => held.Textures).ToSeq().Bind(textures => graph.Identified().Choose(entry =>
-               Optional(entry.Node.Work as Work.Supplied).Bind(textures.Bound)
-                   .Map(plane => (entry.Node.Digest, Plane: plane, Read: textures.Settled && entry.Required && plane.Digest.IsNone)))).Strict()
-           from hashed in toSeq(bound.Filter(static entry => entry.Read).Map(static entry => entry.Plane.Texture).DistinctBy(static texture => texture.Handle))
-               .MapM(texture => Digest(texture).Map(digest => (texture.Handle, digest)))
+           let bound = frame.ToSeq().Bind(textures => graph.Identified().Choose(entry => textures.Bound(entry.Supplied)
+               .Map(plane => (entry.Digest, Plane: plane, Read: textures.Settled && entry.Required && plane.Digest.IsNone)))).Strict()
+           from hashed in toSeq(bound.Filter(static entry => entry.Read).Map(static entry => entry.Plane).DistinctBy(static plane => plane.Texture.Handle))
+               .MapM(plane => Digest(plane).Map(digest => (plane.Texture.Handle, digest)))
            let digests = toHashMap(hashed)
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
-           from observed in IO.lift(() => buffer.Resources.Observe(contents))
-           let nodes = graph.Compiled(contents, key => own.Exists(held => TextureKey.Pass(held.Digest) == key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Resources.Found(key))
+           from observed in IO.lift(() => buffer.Cache.Observe(contents))
+           let nodes = graph.Compiled(contents, key => own.Exists(held => TextureKey.Pass(held.Digest) == key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Cache.Found(key))
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name ?? (root is KernelRun ? nameof(KernelRun) : nameof(Picture.Frame)))
            from scope in IO.lift(() => {
                buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
                CommandScope opened = new(this, buffer, order, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = own };
                buffer.OnDrop(opened.Drop);
+               ignore(order.Iter(held => buffer.After(held.Waits)));
                return opened;
            })
            from drawn in (from encoded in scope.Encoded(nodes, root)
@@ -278,15 +284,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            select drawn;
 
     private IO<Unit> Decoded(CommandStream buffer, Picture.Generated picture, StreamFrame frame, UInt128 digest, Option<FramePixels> supplied) {
-        return IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest))).Bind(found => found.IsSome ? unitIO
+        return IO.lift(() => buffer.Cache.Found(TextureKey.Pass(digest))).Bind(found => found.IsSome ? unitIO
             : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, frame.GetType()))
               from streams in IO.lift(() => _shared.Opened(typeof(StreamCache), static _ => Fin.Succ(new StreamCache())))
               let counting = Streams.Counting(picture.Extent)
               from drawn in IO.lift(() => streams.Taken(frame.Number, Named, number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
-                  .Transferring(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
-                          .Map(_ => streams.Rested(Named(frame.Number).IfNone(digest), frame.Number, resting.Stream)),
-                      static resting => IO.lift(resting.Stream.Dispose))
-              from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.GetType())))
+                  .Using(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
+                          .Map(_ => Named(frame.Number).IfNone(digest)),
+                      (resting, result) => IO.lift(() => result.Match(
+                          Succ: key => streams.Rested(key, frame.Number, resting.Stream),
+                          Fail: _ => fun(resting.Stream.Dispose)())))
+              from kept in IO.lift(() => buffer.Cache.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.GetType())))
               select unit);
 
         IO<Unit> Shown(int number, GraphicsStream stream)
@@ -303,13 +311,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)
-        => Optional(_graphs.TryGetValue(root.Identity, out KeptGraph? kept) ? kept : null)
-            .Filter(held => supplied.IsNone && held.Readings == readings && held.Graph.Current(Contents)).Match(
-                Some: static held => held.Graph,
-                None: () => PictureGraph.Lowered(root, readings, Contents, _shared.Pipelines.Stitchable, Support, supplied).Map(graph => {
-                    ignore(supplied.IsNone ? fun(() => _graphs.AddOrUpdate(root.Identity, new KeptGraph(readings, graph)))() : unit);
-                    return graph;
-                }));
+        => supplied.IsNone && _graphs.TryGetValue(root.Identity, out PictureGraph? kept) && kept.Current(readings) ? kept
+            : PictureGraph.Lowered(root, readings, Contents, _shared.Pipelines.Stitchable, Support, supplied).Map(graph => {
+                ignore(supplied.IsNone ? fun(() => _graphs.AddOrUpdate(root.Identity, graph))() : unit);
+                return graph;
+            });
 
     // --- [TELEMETRY]
 
@@ -338,10 +344,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public IO<TextureLease> Identified(IMTLTexture texture) => Digest(texture).Bind(digest => IO.lift(() => TextureLease.Lent(texture, Some(digest))));
 
-    private unsafe IO<UInt128> Digest(IMTLTexture texture)
-        => from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
+    private unsafe IO<UInt128> Digest(FrameTexture plane)
+        => from texture in IO.lift(() => plane.Texture)
+           from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
-           from held in IO.lift(() => TextureLease.Lent(texture))
+           let held = plane is TextureLease lease ? lease : TextureLease.Lent(texture)
            from digest in Measured(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), static pins => new imaging_measurement { rows = pins.Of<imaging_measured>(new imaging_measured()), row_count = 1 },
                imaging_measurement_role.digest, [(imaging_measurement_role.picture, new KernelVolume.Held(held))]).Run(held.Shape.Extent, version: None, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
            select digest.Span[0];

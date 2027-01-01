@@ -15,6 +15,9 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
+using Riok.Mapperly.Abstractions;
+using SuperLinq;
 
 namespace Rasm.Metal.Passes;
 
@@ -34,87 +37,71 @@ public static class GlyphFonts {
             None: () => Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).ToFin(Fault.Of(MetalReason.Missing, nameof(NSFont.MonospacedSystemFont))));
 
     internal static IO<Unit> Drawn(CommandScope scope, Tiling.Glyphs field, MPSImage destination)
-        => IO.lift(() => Sheet(field)).Bind(sheet => scope.Drawn(Picture.Of(sheet), destination));
-
-    private static Fin<PixelFrame> Sheet(Tiling.Glyphs field) {
-        using CGColorSpace? colors = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb);
-        return from space in Optional(colors).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))
-               from fonts in field.Fonts.IsEmpty ? Open(None, field.Side).Map(static font => Seq(font)) : field.Fonts.TraverseM(font => Open(font, field.Side)).As()
-               from sheet in Try.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, fonts.Strict(), space, block))).Run()
-               select sheet;
-    }
+        => (from colors in use(IO.lift(static () => Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb))
+                .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))))
+            from fonts in field.Fonts.Map(Some).DefaultIfEmpty().MapM(font => use(IO.lift(() => Open(font, field.Side))))
+            from sheet in IO.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, fonts, colors, block)))
+            select Picture.Of(sheet)).Bracket().Bind(sheet => scope.Drawn(sheet, destination));
 
     private static void Fill(Tiling.Glyphs field, Seq<NSFont> fonts, CGColorSpace colors, Span<float> block) {
         using NSAutoreleasePool pool = new();
         int side = field.Side;
         int rows = field.Extent.Height / side;
-        Seq<(Point Cell, NSAttributedString Text)> ink = toSeq(fonts.Bind(font => field.Elements.Map(text => (Font: font, Text: text))).Index())
-            .Filter(static held => !string.IsNullOrWhiteSpace(held.Item.Text)).Map(held => (
-                new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns),
-                new NSAttributedString(held.Item.Text, new NSStringAttributes { Font = held.Item.Font, ForegroundColor = NSColor.White }))).Strict();
-        double scale = side / ink.Map(static held => held.Text.GetSize()).Fold(1d, static (most, size) => double.Max(most, double.Max(size.Width, size.Height)));
+        Seq<(Point Cell, string Text, NSStringAttributes Style, CGSize Size)> ink = fonts.Map(static font => new NSStringAttributes { Font = font, ForegroundColor = NSColor.White })
+            .Bind(style => field.Elements.Map(text => (Text: text, Style: style))).Map((held, index) => (Cell: new Point(index % field.Columns, rows - 1 - index / field.Columns), held.Text, held.Style))
+            .Filter(static held => !string.IsNullOrWhiteSpace(held.Text)).Map(static held => (held.Cell, held.Text, held.Style, held.Text.StringSize(held.Style))).Strict();
+        double scale = side / ink.Fold(1d, static (most, glyph) => double.Max(most, double.Max(glyph.Size.Width, glyph.Size.Height)));
         block.Clear();
         fixed (float* texels = block) {
             using CGBitmapContext context = new(
                 (nint)texels, field.Extent.Width, field.Extent.Height, 8 * sizeof(float), (nint)field.Extent.Width * 4 * sizeof(float), colors,
                 CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder32Little);
+            using NSGraphicsContext? graphics = NSGraphicsContext.FromCGContext(context, initialFlippedState: false);
             NSGraphicsContext.GlobalSaveGraphicsState();
-            NSGraphicsContext.CurrentContext = NSGraphicsContext.FromCGContext(context, initialFlippedState: false);
-            ignore(ink.Iter(held => {
-                CGSize size = held.Text.GetSize();
-                context.SaveState();
-                double x = (double)held.Cell.X * side;
-                double y = (double)held.Cell.Y * side;
-                context.ClipToRect(new CGRect(x, y, side, side));
-                context.TranslateCTM((NFloat)(x + Margin(size.Width)), (NFloat)(y + Margin(size.Height)));
-                context.ScaleCTM((NFloat)scale, (NFloat)scale);
-                held.Text.DrawAtPoint(CGPoint.Empty);
-                context.RestoreState();
-            }));
-            NSGraphicsContext.GlobalRestoreGraphicsState();
+            try {
+                NSGraphicsContext.CurrentContext = graphics;
+                ignore(ink.Iter(held => {
+                    context.SaveState();
+                    double x = (double)held.Cell.X * side;
+                    double y = (double)held.Cell.Y * side;
+                    context.ClipToRect(new CGRect(x, y, side, side));
+                    context.TranslateCTM((NFloat)(x + Margin(held.Size.Width)), (NFloat)(y + Margin(held.Size.Height)));
+                    context.ScaleCTM((NFloat)scale, (NFloat)scale);
+                    held.Text.DrawAtPoint(CGPoint.Empty, held.Style);
+                    context.RestoreState();
+                }));
+            } finally {
+                NSGraphicsContext.GlobalRestoreGraphicsState();
+            }
         }
-
-        ignore(fonts.Iter(static font => font.Dispose()));
 
         double Margin(double length) => double.Round((side - scale * length) / 2d, MidpointRounding.ToEven);
     }
 }
 
-internal static class Tilings {
+[Mapper(EnumMappingStrategy = EnumMappingStrategy.ByName, EnumMappingIgnoreCase = true, RequiredEnumMappingStrategy = RequiredMappingStrategy.Source, AutoUserMappings = false)]
+internal static partial class Tilings {
     internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
         => field switch {
             Tiling.Laid laid => (laid.Whole || Some(new LaidWhole<Tiling.Laid>(laid, extent, extent, Point.Empty)).Filter(_ => !laid.Omitted.IsEmpty)).Match(
                 Some: whole => Tables(whole.Work, whole.Extent, laid.Omitted).Map(tables => Parted(laid, tables, whole, extent)),
                 None: () => Work.Operation(laid, extent, static (held, _, _) => Stated(held, [Role(held.Plane)]), stable: laid.Lead.Motion.IsNone, numbers: laid.Plane is MosaicPlane.Pieces)),
-            Tiling.Typeset page => from aspect in page.Page.FontSpacing
-                                       ? GlyphFonts.Open(page.Sheet.Fonts.Head, 1).Map(static font => {
-                                           using NSFont face = font;
-                                           return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
-                                       })
-                                       : page.Page.Aspect
-                                   let sheet = (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet)
-                                   select page.Whole.Match(
-                                       Some: whole => Parted(page, sheet, aspect, Tables(whole.Work, sheet, aspect, whole.Extent), whole, extent),
-                                       None: () => Work.Operation((Field: page, Sheet: sheet, Aspect: aspect), extent, static (held, _, _) => Stated(held.Field, held.Sheet, held.Aspect, [Role(held.Field.Plane)]),
-                                           stable: page.Lead.Motion.IsNone)),
+            Tiling.Typeset page => (page.Page.FontSpacing ? GlyphFonts.Open(page.Sheet.Fonts.Head, 1).Map(static font => {
+                using NSFont face = font;
+                return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
+            }) : page.Page.Aspect).Map(aspect => Typeset(page, extent, aspect)),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent)).Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
         };
 
     // --- [MOSAICS]
 
-    private static imaging_mosaic_role Role(MosaicPlane plane)
-        => plane switch {
-            MosaicPlane.Shown => imaging_mosaic_role.shown,
-            MosaicPlane.Surface => imaging_mosaic_role.surface,
-            MosaicPlane.Pieces => imaging_mosaic_role.pieces,
-            MosaicPlane.Edges => imaging_mosaic_role.edges,
-        };
+    private static partial imaging_mosaic_role Role(MosaicPlane plane);
 
     private static imaging_mosaic Parameters(Tiling.Laid laid)
         => laid.Mosaic.Parameters(cuts_seed: laid.Cuts.Parameters(), course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field,
-texels: (laid.Drawing.Map(static held => held.Extent) || laid.Points.Map(static held => held.Extent))
+            texels: (laid.Drawing.Map(static held => held.Extent) || laid.Points.Map(static held => held.Extent))
                 .Map(static extent => new Point(extent.Width, extent.Height).Parameters()).IfNone(default(shading_kernel_origin)), numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default,
-whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
+            whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
 
     private static PlannedOperation Stated(Tiling.Laid laid, Seq<imaging_mosaic_role> written)
         => PlannedOperation.Of(nameof(Planners.imaging_mosaic_plan), _ => Parameters(laid), written, [
@@ -132,16 +119,13 @@ whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
         return omitted.IsEmpty ? Named(run.Values())
             : from asked in Stated(laid, [imaging_mosaic_role.colors]).Asked(extent)
               from size in asked.Size.ToFin(Fault.Of(MetalReason.Missing, imaging_mosaic_role.colors))
-              from marks in Picture.Table(Marked(size), size.Width)
-              select Named(new Picture.Pattern(size, Texels(run.Values()) + Texels(marks)) { Stated = new PixelContent.Values() });
+              let count = size.Width * size.Height
+              let rows = omitted.Filter(number => number > 0 && number <= count).ToArrayByIndex(count, static number => number - 1, static _ => new Vector4(0f, 0f, 0f, -2f))
+              from marks in PixelFrame.From(ImmutableCollectionsMarshal.AsImmutableArray(rows), new PixelContent.Values(), size.Width)
+              select Named(new Picture.Pattern(size, Texels(run.Values()) + Texels(Picture.Of(marks))) { Stated = marks.Content });
 
         Seq<(imaging_mosaic_role Role, Picture Table)> Named(Picture colors)
             => roles.Map((role, index) => (role, index is 0 ? colors : run.Values(index, whole: role is imaging_mosaic_role.tesserae))).Strict();
-
-        Vector4[] Marked(PixelExtent size) {
-            FrozenSet<int> left = omitted.ToFrozenSet();
-            return [.. Enumerable.Range(1, size.Width * size.Height).Select(number => left.Contains(number) ? new Vector4(0f, 0f, 0f, -2f) : Vector4.Zero)];
-        }
 
         static Field Texels(Picture table) => Field.Of(Some(table), Sampling.Nearest, area: UnitRect.Unit);
     }
@@ -166,17 +150,13 @@ whole: default, working: laid.Working, setting_seed: laid.Faces.Parameters());
 
     // --- [PAGES]
 
-    private static imaging_glyph_role Role(PagePlane plane)
-        => plane switch {
-            PagePlane.Shown => imaging_glyph_role.shown,
-            PagePlane.Letters => imaging_glyph_role.choices,
-            PagePlane.Inks => imaging_glyph_role.inks,
-        };
+    [MapEnumValue(PagePlane.Letters, imaging_glyph_role.choices)]
+    private static partial imaging_glyph_role Role(PagePlane plane);
 
     private static imaging_glyph_page Parameters(Tiling.Typeset page, float aspect)
         => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Count,
             weights: page.Letters.IsSome ? (uint)page.Sheet.Weights : 1u, letters: page.Letters.Map(static held => (uint)held.Count).IfNone(0u), seed: page.Seed.Parameters(),
-texels: default, origin: default, whole: default, course_interval: page.Lead.Moved.Seconds, course_motion: page.Lead.Moved.Field) with { aspect = aspect };
+            texels: default, origin: default, whole: default, course_interval: page.Lead.Moved.Seconds, course_motion: page.Lead.Moved.Field) with { aspect = aspect };
 
     private static PlannedOperation Stated(Tiling.Typeset page, Picture sheet, float aspect, Seq<imaging_glyph_role> written)
         => PlannedOperation.Of(nameof(Planners.imaging_glyph_plan), _ => Parameters(page, aspect), written, [
@@ -191,16 +171,24 @@ texels: default, origin: default, whole: default, course_interval: page.Lead.Mov
         return roles.Map((role, index) => (role, run.Values(index, whole: role is imaging_glyph_role.cells))).Strict();
     }
 
-    private static Work Parted(Tiling.Typeset page, Picture sheet, float aspect, Seq<(imaging_glyph_role Role, Picture Table)> tables, LaidWhole<Tiling.Typeset> whole, PixelExtent extent)
-        => page.Plane is PagePlane.Shown
-            ? Work.Operation((Page: page with { Whole = None, Detail = None, Letters = None, Lead = new() }, Sheet: sheet, Aspect: aspect, Tables: tables, whole.Canvas, whole.Origin), extent, static (held, _, textures) =>
-                textures(held.Tables[int.Min(2, held.Tables.Count - 1)].Role is imaging_glyph_role.cells ? held.Tables[2].Table : held.Tables[0].Table).Bind(static texture => texture.Dimensions).Map(cells =>
-                    PlannedOperation.Of(nameof(Planners.imaging_glyph_plan), Parameters(held.Page, held.Aspect) with {
-                        texels = new Point(cells.Width, cells.Height).Parameters(),
-                        origin = held.Origin.Parameters(),
-                        whole = new Point(held.Canvas.Width, held.Canvas.Height).Parameters(),
-                    }, imaging_glyph_role.shown, [
-                        (imaging_glyph_role.picture, held.Page.Input), (imaging_glyph_role.sheet, held.Sheet), .. held.Tables.Map(static row => (row.Role, new PlannedSource(row.Table))),
-                    ])), stable: page.Lead.Motion.IsNone)
-            : Work.Operation((whole.Work with { Plane = page.Plane }, Sheet: sheet, Aspect: aspect), whole.Extent, static (held, _, _) => Stated(held.Item1, held.Sheet, held.Aspect, [Role(held.Item1.Plane)]), stable: page.Lead.Motion.IsNone);
+    private static Work Typeset(Tiling.Typeset page, PixelExtent extent, float aspect) {
+        Picture sheet = new Picture.Generated(page.Sheet.Extent, page.Sheet);
+        return page.Whole.Match(
+            Some: whole => page.Plane is PagePlane.Shown
+                ? Work.Operation((Page: page with { Whole = None, Detail = None, Letters = None, Lead = new() }, Sheet: sheet, Aspect: aspect,
+                    Tables: Tables(whole.Work, sheet, aspect, whole.Extent), whole.Canvas, whole.Origin), extent, static (held, _, textures) =>
+                    textures(held.Tables.Find(static row => row.Role is imaging_glyph_role.cells).Map(static row => row.Table).IfNone(held.Tables[0].Table)).Bind(static texture => texture.Dimensions).Map(cells =>
+                        PlannedOperation.Of(nameof(Planners.imaging_glyph_plan), Parameters(held.Page, held.Aspect) with {
+                            texels = new Point(cells.Width, cells.Height).Parameters(),
+                            origin = held.Origin.Parameters(),
+                            whole = new Point(held.Canvas.Width, held.Canvas.Height).Parameters(),
+                        }, imaging_glyph_role.shown, [
+                            (imaging_glyph_role.picture, held.Page.Input), (imaging_glyph_role.sheet, held.Sheet), .. held.Tables.Map(static row => (row.Role, new PlannedSource(row.Table))),
+                        ])), stable: page.Lead.Motion.IsNone)
+                : Written(whole.Work with { Plane = page.Plane }, whole.Extent),
+            None: () => Written(page, extent));
+
+        Work Written(Tiling.Typeset field, PixelExtent size)
+            => Work.Operation((Field: field, Sheet: sheet, Aspect: aspect), size, static (held, _, _) => Stated(held.Field, held.Sheet, held.Aspect, [Role(held.Field.Plane)]), stable: page.Lead.Motion.IsNone);
+    }
 }

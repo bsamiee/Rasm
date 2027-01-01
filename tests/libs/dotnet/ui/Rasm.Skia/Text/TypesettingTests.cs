@@ -57,18 +57,14 @@ public sealed class TypesettingTests(RasterFixture raster) {
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
         SKRect bounds = SKRect.Create(48f, 32f);
-        SKImageInfo format = raster.Format;
-        using SKImage actual = raster.Still(input, bounds, theme).Image(format, 2f).Run();
-        using SKImage reference = raster.Still(input with { Spans = ["İ"] }, bounds, plain).Image(format, 2f).Run();
-        using SKImage undotted = raster.Still(input with { Spans = ["I"] }, bounds, plain).Image(format, 2f).Run();
-        using SKPixmap actualPixels = actual.PeekPixels();
-        using SKPixmap expectedPixels = reference.PeekPixels();
-        using SKPixmap undottedPixels = undotted.PeekPixels();
+        byte[] Drawn(View.Text text, SolvedTheme style) => raster.Read(text, bounds, static pixels => pixels.GetPixelSpan().ToArray(), 2f, style);
+        byte[] actual = Drawn(input, theme);
+        byte[] expected = Drawn(input with { Spans = ["İ"] }, plain);
 
         Assert.Equal(16f, theme.Typed(TypeRole.Body).Size);
         Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
-        Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
-        Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
+        Assert.Equal(expected, actual);
+        Assert.NotEqual(expected, Drawn(input with { Spans = ["I"] }, plain));
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <latch>
 #include <memory>
@@ -43,7 +44,7 @@ public:
     }
 
     auto await(const auto& matcher) const -> void {
-        REQUIRE(test::await_main_loop([this] { return lock_.run([this] { return ids_.size() >= expected_; }); }));
+        REQUIRE(test::await_main_loop(std::chrono::steady_clock::now, [this] { return lock_.run([this] { return ids_.size() >= expected_; }); }));
         const auto [ids, on_main] = lock_.run([this] { return std::pair{ids_, on_main_thread_}; });
         CHECK_THAT(ids, matcher);
         CHECK(on_main);
@@ -113,6 +114,9 @@ TEST_CASE("A throwing main-loop task cannot strand the next posted task", "[rhin
     }};
     worker.join();
     CHECK(observed->empty());
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+        CFRunLoopStop(CFRunLoopGetMain());
+    });
     observed->await(Catch::Matchers::RangeEquals(expected));
 }
 

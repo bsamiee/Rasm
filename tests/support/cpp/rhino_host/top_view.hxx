@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -10,11 +12,20 @@
 #include <rhinoSdkViewport.h>
 
 #include "rhino/buffers.h"
+#include "rhino/errors.h"
 #include "rhino/viewport/depth.h"
 
 namespace test {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Depth_scene {
+    std::unique_ptr<rhino_depth_scene, std::constant_wrapper<rhino_depth_scene_destroy>> scene{};
+    rhino_status status;
+
+    Depth_scene(const ON_Viewport& camera, std::uint32_t width, std::uint32_t height, std::span<const rhino_depth_object> objects)
+        : status{rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene))} {}
+};
 
 struct Depth_image {
     std::span<double> depths;

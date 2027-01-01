@@ -10,12 +10,13 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 internal static unsafe class NativeEvents {
     internal static DocumentEvent<T> Of<T>(
-        rhino_event_flags kinds, SentEntry<rhino_event, Option<T>> read, Func<T, Option<uint>>? document = null, Option<Guid> subject = default, [CallerMemberName] string label = "")
-        => new(label, (headless, wanted, deliver) => Watched(label, kinds, headless, wanted, rhino_event_delivery.main_thread,
+        rhino_event_flags kinds, SentEntry<rhino_event, Option<T>> read, Func<T, Option<uint>>? document = null, Option<Guid> subject = default,
+        rhino_event_delivery delivery = rhino_event_delivery.main_thread, [CallerMemberName] string label = "")
+        => new(label, (headless, wanted, deliver) => Watched(label, kinds, headless, wanted, delivery,
             raised => read(raised).Iter(deliver).Return(rhino_status.done), subject), document ?? (static _ => None));
 
     internal static IO<Unit> Watched(
-        string label, rhino_event_flags kinds, HeadlessSources headless, Option<uint> document, rhino_event_delivery delivery, NativeEntry<rhino_event> receive, Option<Guid> subject = default)
+        string label, rhino_event_flags kinds, HeadlessSources headless, Option<uint> document, rhino_event_delivery delivery, SentEntry<rhino_event, rhino_status> receive, Option<Guid> subject = default)
         => unitIO.Bind(_ => Native.Available
             ? Registered(label, new() {
                 kinds = kinds, subject = Conversions.Unset(subject), document = Conversions.Unset(document), headless = (rhino_headless_flags)headless, delivery = delivery,
@@ -23,7 +24,7 @@ internal static unsafe class NativeEvents {
             : IO.fail<Unit>(Native.Unavailable));
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Registered(string label, rhino_watch watch, NativeEntry<rhino_event> receive)
+    private static IO<Unit> Registered(string label, rhino_watch watch, SentEntry<rhino_event, rhino_status> receive)
         => Native.Register(label, receive, (session, context, handle) => {
             rhino_watch held = watch;
             return NativeMethods.rhino_watch_register(session, &held, new() { on = &Raised, released = &Native.Released, context = context }, handle);
@@ -31,7 +32,7 @@ internal static unsafe class NativeEvents {
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<NativeEntry<rhino_event>>(context, receive => receive(raised));
+    private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<SentEntry<rhino_event, rhino_status>>(context, receive => receive(raised));
 
     internal static ObjectRevision Revision(rhino_object_revision held) => new(held.id, held.serial);
     internal static Seq<T> Rows<T>(T* rows, nuint count) where T : unmanaged => [.. new ReadOnlySpan<T>(rows, checked((int)count))];

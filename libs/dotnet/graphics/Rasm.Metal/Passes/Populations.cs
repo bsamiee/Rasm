@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -66,7 +67,7 @@ public static class Populations {
     private const int PitchesPerTile = 8;
     private const string TileControl = $"{nameof(effect_population.emission)}.{nameof(effect_population_emission.tile)}";
 
-    private static readonly Vector2 s_down = new(1f, -1f);
+    internal static Vector2 Down { get; } = new(1f, -1f);
 
     // --- [PICTURES]
 
@@ -76,23 +77,21 @@ public static class Populations {
            from work in DrawnEffect.Of(
                nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
                BoundRecord.Of(bind => Record(layer, outline, source => bind(source))),
-               layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
-                   static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
+               Followed<effect_population_scatter>(layer.Points, static (ref held) => ref held.elements, static (ref held) => ref held.clusters),
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
                (effect_population_layer drawn, nint address, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)address, outline_size = (nuint)steps.Length, canvas = canvas },
                layer.Window, steps)
            select work;
 
     internal static unsafe Fin<EffectReach> Reach(PopulationLayer layer, PixelExtent whole)
-        => Outline(layer).Map(outline => {
+        => Outline(layer).Bind(outline => GraphicsSession.Export(nameof(PopulationTypes.effect_population_layer_reach)).Map(address => {
             effect_population_layer record = Record(layer, outline, static _ => new shading_texture_table { handle = 1 });
-            float radius = ((delegate* unmanaged[Cdecl]<effect_population_layer*, uint, uint, float>)NativeMethods.Export(nameof(PopulationTypes.effect_population_layer_reach)))(
-                &record, (uint)whole.Width, (uint)whole.Height);
+            float radius = ((delegate* unmanaged[Cdecl]<effect_population_layer*, uint, uint, float>)address)(&record, (uint)whole.Width, (uint)whole.Height);
             return new EffectReach(int.CreateSaturating(float.Ceiling(radius)));
-        });
+        }));
 
     private static Fin<Option<DistanceProgram>> Outline(PopulationLayer layer)
-        => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As();
+        => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(Down))).As();
 
     private static Vector4 Stream(PointScatter scatter)
         => scatter.StreamArea.Map(static part => {
@@ -102,7 +101,7 @@ public static class Populations {
 
     private static effect_population_layer Record(PopulationLayer layer, Option<DistanceProgram> outline, Func<Picture, shading_texture_table> bind)
         => new() {
-            population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
+            population = Downward(layer.Points.Parameters(bind), layer.Center, -(float)layer.Turn.Radians),
             turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
             stream_window = Stream(layer.Points.Elements), cluster_window = layer.Points.Clusters.Map(static group => Stream(group.Places)).IfNone(Vector4.Zero),
             sprite = new effect_population_sprite {
@@ -118,23 +117,24 @@ public static class Populations {
             },
         };
 
-    internal static effect_population_scatter Downward(effect_population_scatter population, Vector2 center) {
-        return population with { elements = Placed(population.elements), clusters = Placed(population.clusters) };
-
-        shading_scatter_settings Placed(shading_scatter_settings places)
-            => places with {
-                travel = (places.travel + center) * s_down,
-                fall = places.fall * s_down,
-                attitude = places.attitude with { turn = places.attitude.turn * new Vector3(-1f, 1f, 1f) },
-            };
+    internal static effect_population_scatter Downward(effect_population_scatter population, Vector2 center, float turn) {
+        Vector2 offset = Vector2.Transform(center, Matrix3x2.CreateRotation(turn));
+        return population with { elements = Downward(population.elements, offset), clusters = Downward(population.clusters, offset) };
     }
+
+    private static shading_scatter_settings Downward(shading_scatter_settings places, Vector2 offset = default)
+        => places with {
+            travel = (places.travel + offset) * Down,
+            fall = places.fall * Down,
+            attitude = places.attitude with { turn = places.attitude.turn * new Vector3(-1f, 1f, 1f) },
+        };
 
     // --- [FIELDS]
 
     public static Field Drawn(this PointScatter scatter, bool within = false, float softness = 0f, Vector2 drift = default, Option<Field> clock = default) {
         RecordField<field_scatter> scattered = Field.Of<field_scatter>(bind => new() {
-            elements = Downward(new effect_population_scatter { elements = scatter.Parameters(picture => bind(picture)) }, Vector2.Zero).elements,
-            place = new field_placement { basis = field_basis.side }, softness = softness, drift = drift * s_down,
+            elements = Downward(scatter.Parameters(picture => bind(picture))),
+            place = new field_placement { basis = field_basis.side }, softness = softness, drift = drift * Down,
             reading = within ? field_scatter_reading.within : field_scatter_reading.covered,
         }).Following(static (ref row) => ref row.elements.density, scatter.Density)
             .Following(static (ref row) => ref row.elements.size, scatter.Size)
@@ -142,6 +142,10 @@ public static class Populations {
             .Following(static (ref row) => ref row.elements.attractor, scatter.Attractor);
         return clock.Fold(scattered, static (held, time) => held.Reading(static (ref row) => ref row.clock, time));
     }
+
+    internal static FieldGraph Followed<T>(PointPopulation population, FieldMember<T, shading_scatter_settings> elements, FieldMember<T, shading_scatter_settings> clusters) where T : unmanaged
+        => population.Clusters.Fold(Followed(new FieldGraph { Time = (float)population.Elements.Time }, population.Elements, Field.Offset(elements)),
+            (graph, group) => Followed(graph, group.Places, Field.Offset(clusters)));
 
     internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
         => graph.Following(places.Density, static (ref shading_scatter_settings held) => ref held.density, start, FieldReach.Element)
@@ -175,12 +179,12 @@ public static class Populations {
     extension(MetalRenderer renderer) {
         public Func<float, Vector2, float, float, IO<Seq<(Vector2 Site, float Radius, Vector4 Draws)>>> Sites(PointPopulation population)
             => (side, center, clearance, contact) => renderer.Elements(population, side, center, clearance, contact).Map(elements =>
-                toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
+                toSeq(MemoryMarshal.ToEnumerable(elements)).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
 
         public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f)
             => Spaced(population, side, center, clearance, contact, emission =>
                 Emitted<effect_population_element>(renderer, emission, effect_population_role.elements).Map(elements =>
-                    (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
+                    (ReadOnlyMemory<PopulationElement>)MemoryMarshal.ToEnumerable(elements)
                         .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()));
 
         public IO<VectorDrawing> Scattered(VectorDrawing artwork, VectorScatter scatter)
@@ -189,7 +193,7 @@ public static class Populations {
                     new effect_population_marks { angle = scatter.Angle, margin = scatter.Margin, reach = scatter.Reach, weight = scatter.Weight },
                     [(effect_population_role.density, scatter.Density), (effect_population_role.directions, scatter.Directions),
                         (effect_population_role.outline, scatter.Outline), (effect_population_role.lines, scatter.Lines)]).Map<VectorDrawing>(marks =>
-                    new VectorDrawing.Group(toSeq(marks.ToArray()).Filter(static mark => mark.tint.W > 0f).Map(mark => artwork with {
+                    new VectorDrawing.Group(toSeq(MemoryMarshal.ToEnumerable(marks)).Filter(static mark => mark.tint.W > 0f).Map(mark => artwork with {
                         Transform = artwork.Transform * mark.transform,
                         Opacity = Fraction.Clamped(artwork.Opacity * mark.tint.W),
                     }).Strict())));

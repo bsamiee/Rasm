@@ -170,9 +170,9 @@ internal sealed record LookLibrary {
                Look.Stack stack => Available(doc, stack),
                Look.Single single => Ready(doc, single.Effect.Needs).Map(_ => (Look: look, Missing: Seq<string>())),
            }
-           from written in (Live(doc) >> (everyView ? DocumentGrade.Of(doc) : DocumentGrade.Worked(doc)).Write(new Commit<DocumentGrade>(
+           from written in (Live(doc) >> DocumentGrade.Edit(doc,
                Wording.Write(LocalText.Culture, "Undo.Look.Applied", ("name", look.DisplayName(LocalText.Culture))),
-               before => prepared.Look.On(before.Stack, target).Map(stack => new DocumentGrade(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))).OnMainThread
+               before => prepared.Look.On(before.Stack, target).Map(stack => new DocumentGrade(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook)), everyView)).OnMainThread
            from warned in prepared.Missing.IterM(static resource => Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Resource", ("resource", resource))))
            select unit;
 

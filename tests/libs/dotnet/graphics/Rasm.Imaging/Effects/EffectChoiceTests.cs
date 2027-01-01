@@ -68,7 +68,7 @@ public sealed class EffectChoiceTests {
     public void AMissingSecondGuideRefusesTheWholeMaskAndNamesTheMissingPlane() {
         Picture input = new Picture.Frame();
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
-        EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
+        EffectContext context = EffectSamples.Context with { Subject = Some(input) };
 
         Assert.Equal(PlaneRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
     }

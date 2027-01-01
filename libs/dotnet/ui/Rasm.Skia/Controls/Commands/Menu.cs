@@ -28,19 +28,24 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     public bool LivePreview { get; init; } = true;
     public Option<NodaTime.Duration> SubmenuDelay { get; init; } = NodaTime.Duration.Zero;
 
-    public override View Build(BuildContext context) {
+    public override View Build(BuildContext context) => Build(context, CommandEntry<TState>.Shown(Rows, State, context));
+
+    internal Adaptive Opened(Seq<CommandEntry<TState>> entries) => new(context => Build(context, entries));
+
+    private Flex Build(BuildContext context, Seq<CommandEntry<TState>> visible) {
         CultureInfo culture = context.Format.Culture;
         Search found = Search.Everything.With(Query);
-        Seq<(CommandEntry<TState> Entry, Option<CommandState<TState>> Stated, View Item)> items = Matching(found, culture).Map(entry => {
-            Option<CommandState<TState>> stated = Stated(entry.Row);
-            return (Entry: entry, Stated: stated, Item: Drawn(entry, stated).Stretched(PhysicalAxis.Horizontal) with { Key = entry.Key });
+        Seq<(CommandEntry<TState> Entry, Option<Interaction> Press, Option<IO<Unit>> Preview, View Item)> items = Matching(visible, found, context).Map(entry => {
+            (Option<Interaction> press, Option<CommandState<TState>> command, Option<Bound<bool>> toggle) = Resolved(entry.Row);
+            View item = Drawn(entry, press, command, toggle).Stretched(PhysicalAxis.Horizontal) with { Key = entry.Key };
+            return (Entry: entry, Press: press, Preview: command.Bind(static held => held.PreviewAction), Item: item);
         }).Strict();
 
-        Interaction.Choose choose = CommandAppearance.Hover(State, items.Map(static item => (item.Entry.Key, item.Stated.Bind(static held => held.PreviewAction))), LivePreview);
-        Seq<View> rows = toSeq(items.GroupAdjacent(static item => item.Entry.Section)).Map((section, index) => {
+        Option<Interaction> hover = CommandAppearance.Hover(State, items.Map(static item => (item.Entry.Key, item.Preview)), LivePreview);
+        Seq<View> rows = toSeq(items.GroupAdjacent(static item => (item.Entry.Scope, item.Entry.Section))).Map((section, index) => {
             Key first = section.First().Entry.Key;
             return (index is 0 ? Seq<View>() : Seq(Divider(PhysicalAxis.Vertical) with { Key = new Key.Named(nameof(StyleRole.Divider)).Under(first) }))
-                + section.Key.Map<View>(name => new Text(name) {
+                + section.Key.Section.Map<View>(name => new Text(name) {
                     Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
                     Role = TypeRole.Note,
                     Accessibility = new() { Role = AccessibilityRole.Heading },
@@ -50,7 +55,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         View list = EmptyContent.Filter(_ => items.IsEmpty).IfNone(() =>
             new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, rows) {
                 Gap = Gap.Row,
-                Behavior = Behavior.None with { Interaction = choose },
+                Behavior = Behavior.None with { Interaction = hover },
             }) { Accessibility = scroll }.Grown());
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Field.Map<View>(entry => entry with {
@@ -62,39 +67,42 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         };
 
         View Inspected() {
-            Option<CommandEntry<TState>> active = items.Find(item => context.Hovered.Exists(path => path.Exists(item.Entry.Key.Equals)))
-                .Map(static item => item.Entry)
-                || State.Hovered.Bind(key => items.Find(item => item.Entry.Key == key || item.Entry.Identity == key).Map(static item => item.Entry))
-                || items.Head.Map(static item => item.Entry);
+            Seq<CommandEntry<TState>> entries = items.Map(static item => item.Entry);
+            Option<CommandEntry<TState>> active = context.Hovered.Bind(path => entries.Find(entry => path.Exists(entry.Key.Equals)))
+                || State.Hovered.Bind(key => entries.Find(item => item.Key == key || item.Identity == key)) || entries.Head;
             Flex plain = new(PhysicalAxis.Horizontal, list) { Key = Slots.Fragment };
             return active.Bind(entry => Preview(entry.Identity).Map<View>(pane => new Layers(pane) { Key = entry.Key, BoxSizing = pane.BoxSizing }))
                 .Match<View>(Some: pane => new Fitted(plain with { Views = plain.Views.Add(pane) }, plain), None: () => new Fitted(plain));
         }
 
         Option<IO<Unit>> Submitted(Search search)
-            => (search.Terms == found.Terms ? items.Map(static item => item.Stated) : Matching(search, culture).Map(entry => Stated(entry.Row)))
-                .Choose(static stated => stated.Bind(static held => held.Action)).Head;
+            => (search.Terms == found.Terms ? items.Choose(static item => item.Press) : Matching(visible, search, context).Choose(entry => Resolved(entry.Row).Press))
+                .Choose(static part => part is Interaction.Press { Held.IsNone: true } click ? Some(click.Run(default)) : None).Head;
 
-        View Drawn(CommandEntry<TState> entry, Option<CommandState<TState>> stated) {
+        (Option<Interaction> Press, Option<CommandState<TState>> Command, Option<Bound<bool>> Toggle) Resolved(Row<TState> row) {
+            Option<CommandState<TState>> command = row is Command<TState> action ? CommandState.Resolve(action, State) : None;
+            Option<Bound<bool>> toggle = row is Field<TState, bool> flag ? flag.Member.In(State) : None;
+            return (command.Bind(static held => held.Press) || toggle.Filter(static bound => bound.Refused.IsNone)
+                .Bind(bound => Toggle.Flipped(bound, row.Kind.IfNone(ControlKind.Check))), command, toggle);
+        }
+
+        View Drawn(CommandEntry<TState> entry, Option<Interaction> press, Option<CommandState<TState>> command, Option<Bound<bool>> toggle) {
             Option<string> badge = State.Targets.Head.Bind(target => Badges(target, entry.Identity));
             return entry.Row switch {
-                Command<TState> command => stated.Map(held => held switch {
-                    CommandState<TState>.Offered { Choices: var rows } => Submenu(command, rows, badge),
-                    CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessibilityRole.MenuItem, CommandAppearance.Emphasized(command), held.Refusal,
-                        held.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), badge, [Label(command)], context),
+                Command<TState> action => command.Map(held => held switch {
+                    CommandState<TState>.Offered { Choices: var choices } => Submenu(action, () => Nested(choices), badge),
+                    CommandState<TState>.Executable or CommandState<TState>.Refused => Action(action, AccessibilityRole.MenuItem,
+                        CommandAppearance.Emphasized(action), held.Refusal, press, badge, [Label(action)], context),
                 }).IfNone(Empty),
-                Group<TState> group => Submenu(group, group.Children, badge),
-                Field<TState, bool> flag => Toggled(flag, flag.Member.In(State), badge),
+                Group<TState> group => Submenu(group, () => Nested(group.Rows).Opened(entry.Members.Map(static member => member with { Section = None })), badge),
+                Field<TState, bool> flag => toggle.Map(bound => {
+                    HashSet<StyleState> states = Toggle.Marked(bound.Value).Union(bound.States);
+                    return Action(flag, AccessibilityRole.CheckBox, states, bound.Refused, press, badge,
+                        [new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Label(flag)], context);
+                }).IfNone(Empty),
                 Field<TState> field => InlineField(entry.Key, field),
                 Display<TState> display => State.Targets.Head.Bind(target => display.View(target, None)).IfNone(Empty),
             };
-        }
-
-        View Toggled(Field<TState, bool> field, Bound<bool> bound, Option<string> badge) {
-            HashSet<StyleState> states = Toggle.Marked(bound.Value).Union(bound.States);
-            return Action(field, AccessibilityRole.CheckBox, states, bound.Refused,
-                Toggle.Flipped(bound with { Settable = bound.Settable && bound.Refused.IsNone }, field.Kind.IfNone(ControlKind.Check)), badge,
-                [new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Label(field)], context);
         }
 
         View InlineField(Key key, Field<TState> field) {
@@ -111,11 +119,13 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             };
         }
 
-        View Submenu(Row<TState> row, Seq<Row<TState>> children, Option<string> badge)
-            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(UnitPoint.Trailing, [StyleState.Changed])), context),
-                () => new Menu<TState>(children, State) {
-                    Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages,
-                }) {
+        Menu<TState> Nested(Seq<Row<TState>> children)
+            => new(children, State) {
+                Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages,
+            };
+
+        View Submenu(Row<TState> row, Func<View> children, Option<string> badge)
+            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(UnitPoint.Trailing, [StyleState.Changed])), context), children) {
                 Trigger = new Trigger.Press { Delay = SubmenuDelay },
                 Side = UnitPoint.TopTrailing,
                 Style = new(StyleRole.ListRow) { States = CommandAppearance.Emphasized(row) },
@@ -127,39 +137,32 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             CommandAppearance.Caption(row, label => new Text(found.Marked(label, culture)) { Role = TypeRole.Body, MaxLines = 1 })) { Align = UnitPoint.Leading };
     }
 
-    private Seq<CommandEntry<TState>> Matching(Search search, CultureInfo culture) {
-        Seq<CommandEntry<TState>> rows = CommandEntry<TState>.Shown(Rows, State).Bind(Entry).Strict();
+    private Seq<CommandEntry<TState>> Matching(Seq<CommandEntry<TState>> visible, Search search, BuildContext context) {
+        CultureInfo culture = context.Format.Culture;
+        Seq<CommandEntry<TState>> rows = Entries(visible, search);
         return search.Terms.IsEmpty && !Recent.IsEmpty ? Prioritized() : rows;
 
-        Seq<CommandEntry<TState>> Entry(CommandEntry<TState> entry)
-            => entry.Row switch {
-                Group<TState> group when !group.Folded || !search.Terms.IsEmpty => entry.Members(group, State).Bind(Entry),
-                Group<TState> group => Toolbar<TState>.Shown(group.Children, State).IsEmpty ? [] : Seq(entry),
-                Command<TState> or Field<TState> or Display<TState> when search.Terms.IsEmpty
-                    || search.Matches(entry.Row.Name.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms + entry.Section.ToSeq(), culture)
-                    => Seq(entry),
-                Command<TState> command => CommandState.Resolve(command, State) is CommandState<TState>.Offered { Choices: var choices }
-                    ? CommandEntry<TState>.Shown(choices, State, entry.Key, command.Name || entry.Section).Bind(Entry) : [],
-                Field<TState> or Display<TState> => [],
-            };
+        Seq<CommandEntry<TState>> Entries(Seq<CommandEntry<TState>> entries, Search remaining)
+            => entries.Bind(entry => {
+                Search missing = remaining.Terms.IsEmpty ? remaining : remaining.Unanswered(entry.Row, culture);
+                return entry.Row switch {
+                    Group<TState> group when !group.Folded || !search.Terms.IsEmpty => Entries(entry.Members, missing),
+                    _ when missing.Terms.IsEmpty => Seq(entry),
+                    Command<TState> command and not (Command<TState>.Run or Command<TState>.Change)
+                        when CommandState.Resolve(command, State) is CommandState<TState>.Offered { Choices: var choices }
+                        => Entries(CommandEntry<TState>.Shown(choices, State, context, entry.Key, command.Name || entry.Section), missing),
+                    Group<TState> or Command<TState> or Field<TState> or Display<TState> => [],
+                };
+            });
 
         Seq<CommandEntry<TState>> Prioritized() {
-            ILookup<Key, CommandEntry<TState>> byIdentity = rows.ToLookup(static row => row.Identity);
             Seq<Key> ordered = Recent.Distinct().Strict();
             HashSet<Key> recent = toHashSet(ordered);
+            ILookup<Option<Key>, CommandEntry<TState>> byIdentity = rows.ToLookup(row => recent.Contains(row.Key) ? Some(row.Key) : Some(row.Identity).Filter(recent.Contains));
             Option<string> title = Messages.Write(culture, nameof(Recent));
-            return ordered.Bind(key => toSeq(byIdentity[key]).Map(item => item with { Section = title }))
-                + rows.Filter(item => !recent.Contains(item.Identity));
+            return ordered.Bind(key => toSeq(byIdentity[key]).Map(item => item with { Scope = None, Section = title })) + toSeq(byIdentity[None]);
         }
     }
-
-    private Option<CommandState<TState>> Stated(Row<TState> row)
-        => row switch {
-            Command<TState> command => CommandState.Resolve(command, State),
-            Field<TState, bool> flag when flag.Kind != Some(ControlKind.Momentary) && flag.Member.In(State) is { Settable: true, Refused.IsNone: true } bound
-                => new CommandState<TState>.Executable(bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false))),
-            Field<TState> or Group<TState> or Display<TState> => None,
-        };
 
     private View Action(Row<TState> row, AccessibilityRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge,
         Seq<View> content, BuildContext context) {

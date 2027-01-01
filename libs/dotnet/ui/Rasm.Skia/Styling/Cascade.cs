@@ -195,13 +195,14 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
 
     internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
 
-    internal Cascade Entered(View node) {
+    internal Cascade Entered(View node, HashSet<StyleState> live = default) {
         ElementStyle style = node.Style;
+        HashSet<StyleState> states = live.IsEmpty ? style.States : style.States.Union(live);
         StyleSheet sheet = Sheet.Combine(style.Rules);
         Cascade scope = ReferenceEquals(Sheet, sheet) ? this : this with { Sheet = sheet };
         Option<TypeRole> type = node.Case<View.Text>().Bind(static text => text.Role);
-        return style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
-            style.Role, node.InheritsStates ? style.States.Union(Enclosing.States) : style.States,
+        return style is { Role.IsNone: true, Tint.IsNone: true, Motion.IsNone: true } && states.IsEmpty && type.IsNone ? scope : scope.Entered(
+            style.Role, node.InheritsStates ? states.Union(Enclosing.States) : states,
             style.Role.IsSome && node.AcceptsBackground ? Some(style.Opacity) : None, style.Tint, style.Motion, type);
     }
 
@@ -211,7 +212,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             (PaneColors own, SKColorF ground) = entry.Role.IsSome ? (scope.Colors, scope.Background) : (scope.Enclosing.Colors, scope.Enclosing.Background);
             RoleStyle style = new(scope.Theme, own, scope.Colors, scope.Sheet, entry.Role.IfNone(scope.Enclosing.Role), entry.States, scope.Enclosing,
                 entry.Tint, entry.Motion, entry.Type, ground, entry.Role.IsSome);
-            HashMap<StyleRole, ViewStyle> within = style.Cascaded.Within;
+            StyleSheet? within = style.Cascaded.Nested;
             Configuration gamut = scope.Theme.Theme.ColorScheme.Gamut;
             (PaneColors colors, SKColorF background) = entry.Surface.Filter(_ => style.Covers)
                 .Map(amount => ContextColor.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
@@ -220,7 +221,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
                     => (under.Colors.On(fill), fill.Blend(under.Background.ToUnicolour(gamut), BlendMode.Normal).ToSKColorF()));
             return scope with {
                 Colors = colors,
-                Sheet = within.IsEmpty || (entry.Role.IsNone && within == scope.Enclosing.Cascaded.Within) ? scope.Sheet : scope.Sheet.Combine(new StyleSheet(within)),
+                Sheet = within is null || (entry.Role.IsNone && within == scope.Enclosing.Cascaded.Nested) ? scope.Sheet : scope.Sheet.Combine(within),
                 Enclosing = style,
                 Background = background,
             };

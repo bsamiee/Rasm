@@ -1,9 +1,9 @@
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 
@@ -24,8 +24,9 @@ public closed record ClipParticipation {
         };
 
     public static ClipParticipation Of(ClippingPlaneSurface surface) {
+        if (!surface.ParticipationListsEnabled) return new Everything();
         surface.GetClipParticipation(out System.Collections.Generic.IEnumerable<Guid> objects, out System.Collections.Generic.IEnumerable<int> layers, out bool exclusion);
-        return surface.ParticipationListsEnabled ? Of(toHashSet(objects), toHashSet(layers), exclusion) : new Everything();
+        return Of(toHashSet(objects), toHashSet(layers), exclusion);
     }
 
     public static IO<ClipParticipation> OfLayers(RhinoDoc doc, HashSet<Guid> objects, HashSet<Guid> layerIds, bool excluded = false)
@@ -43,7 +44,7 @@ public closed record ClipParticipation {
         surface.ParticipationListsEnabled = Listed.IsSome;
     }
 
-    private static ClipParticipation Of(HashSet<Guid> objects, HashSet<int> layers, bool excluded) => excluded ? new Except(objects, layers) : new Only(objects, layers);
+    internal static ClipParticipation Of(HashSet<Guid> objects, HashSet<int> layers, bool excluded) => excluded ? new Except(objects, layers) : new Only(objects, layers);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -61,14 +62,16 @@ public static unsafe class ClippingPlanes {
             select added[0]).Bracket().OnMainThread;
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)
-        => IO.lift(() => Calls.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
+        => IO.lift(() => {
+            Func<Guid, Option<(Guid Id, ClippingPlaneObject[] Planes)>> read = memoUnsafe((Guid id) => Views.Viewports.Read(doc, id, row =>
+                Some((row.Id, Planes: doc.Objects.FindClippingPlanesForViewport(row.Viewport, includeHidden: true)))));
+            return Calls.Each(viewports, (id, index) => Conversions.Required(read(id), index, id));
+        })
             .Bind(found => {
-                Seq<RhinoViewport> distinct = toSeq(found.DistinctBy(static viewport => viewport.Id)).Strict();
-                HashSet<Guid> ids = toHashSet(distinct.Map(static viewport => viewport.Id));
+                HashSet<Guid> ids = toHashSet(found.Map(static row => row.Id));
                 return ObjectEdits.Edit(
                     doc,
-                    new ObjectTarget.Lookup(objects => distinct.SelectMany(viewport => Conversions.Rows(objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
-                        .DistinctBy(static plane => plane.Id)),
+                    new ObjectTarget.Lookup(_ => found.SelectMany(static row => Conversions.Rows(row.Planes)).DistinctBy(static plane => plane.Id)),
                     plane => plane switch {
                         ClippingPlaneObject clipping => toSeq(clipping.ClippingPlaneGeometry.ViewportIds()).Filter(ids.Contains)
                             .Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id))),
@@ -121,53 +124,55 @@ public static unsafe class ClippingPlanes {
     // --- [FILLS]
 
     public static IO<Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills)>> Fills(RhinoDoc doc, ObjectTarget planes, bool unclippedFills = false)
-        => (from scope in IO.env
-            from cutters in planes.In(doc).Bind(found => IO.lift(() => Calls.Each(found, static (held, index) => held switch {
-                ClippingPlaneObject plane => Fin.Succ(plane),
-                _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
-            })))
+        => IO.env.Bind(scope => (
+            from selected in planes.In<ClippingPlaneObject>(doc)
+            let cutters = selected.Map(static plane => (Clipper: plane, Faces: Faces(plane.ClippingPlaneGeometry))).Strict()
             from owners in cutters.IsEmpty ? IO.pure(Seq<RhinoObject>()) : ObjectTarget.All.Shaped.In(doc)
             from pieces in Instances.Placed(owners, static piece => piece.Object.Visible ? BlockEntry.Open : BlockEntry.None)
+            from cache in use(static () => new PlaneIntersectionCache())
             let tolerance = doc.ModelAbsoluteTolerance
-            from cuts in pieces.MapM(piece => Cut(piece, cutters, tolerance, unclippedFills, scope.Token))
-            select cuts.Flatten().Strict()).OnMainThread;
+            from cuts in pieces.MapM(piece => Cut(piece, cutters, tolerance, unclippedFills, cache, scope).Bracket())
+            select cuts.Flatten().Strict()).Bracket()).OnMainThread;
 
     public static IO<Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills, ResolvedStyle Style)>> FillsStyled(
         RhinoDoc doc, ObjectTarget planes, Option<Guid> viewport = default, bool unclippedFills = false)
         => Fills(doc, planes, unclippedFills)
             .Bind(rows => rows.MapM(row => ResolvedStyle.Of(doc, row.Piece, viewport, row.Plane).Map(style => (row.Piece, row.Plane, row.Fills, Style: style)))).OnMainThread;
 
+    private static Seq<Plane> Faces(ClippingPlaneSurface surface) {
+        Plane plane = surface.Plane;
+        return plane.Cons(surface.Depth.Filter(static depth => depth > 0d).Map(depth => new Plane(plane.Origin + depth * plane.ZAxis, plane.YAxis, plane.XAxis)).ToSeq());
+    }
+
     private static IO<Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills)>> Cut(
-        PlacedObject piece, Seq<ClippingPlaneObject> planes, double tolerance, bool unclipped, CancellationToken cancellation) {
+        PlacedObject piece, Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces)> planes, double tolerance, bool unclipped, PlaneIntersectionCache cache, EnvIO scope) {
         GeometryBase shape = piece.Object.Geometry;
-        BoundingBox bounds = shape is Brep or Extrusion or SubD or Mesh ? shape.GetBoundingBox(piece.Placement) : BoundingBox.Unset;
-        Seq<Point3d> corners = bounds.IsValid ? toSeq(bounds.GetCorners()) : [];
+        BoundingBox bounds = shape is Brep or Extrusion or Surface or SubD or Mesh ? shape.GetBoundingBox(piece.Placement) : BoundingBox.Unset;
         Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces)> cutters = planes
-            .Filter(plane => !plane.ClippingPlaneGeometry.ParticipationListsEnabled || plane.ObjectParticipates(piece.Owner.Id))
-            .Map(static plane => (plane, Faces(plane.ClippingPlaneGeometry))).Strict();
+            .Filter(row => !row.Clipper.ClippingPlaneGeometry.ParticipationListsEnabled || row.Clipper.ObjectParticipates(piece.Owner.Id)).Strict();
         Seq<Plane> bounding = unclipped ? [] : cutters.Bind(static cutter => cutter.Faces).Strict();
+        Atom<FrozenSet<Brep>> visible = Atom(FrozenSet<Brep>.Empty);
+        Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect =
+            Section.IntersectionOf(shape, piece.Placement, tolerance, join: true, pointCloudAsPoints: false, piece.Object.Document, cache, scope.Token);
         return cutters.MapM(cutter => cutter.Faces
-                .Filter(face => corners.Exists(at => face.DistanceTo(at) <= tolerance) && corners.Exists(at => face.DistanceTo(at) >= -tolerance))
-                .MapM(face => Filled(face).Bind(fills => bounding.FoldM(fills, (kept, other) => kept.MapM(fill => Shown(fill, other)).Map(static parts => parts.Flatten().Strict()))))
+                .Filter(face => bounds.IsValid && face.DistanceTo(bounds, out double low, out double high) && low <= tolerance && high >= -tolerance)
+                .MapM(face => Section.Cut(intersect, face, piece.Object.Id, scope.Token)
+                    .Map(static section => section.Curves.Filter(static curve => curve.IsClosed).Strict())
+                    .Bind(loops => loops.IsEmpty ? IO.pure(Seq<Brep>()) : Held(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance))))
+                    .Bind(fills => bounding.FoldM(fills, (kept, other) => kept.MapM(fill => Shown(fill, other)).Map(static parts => parts.Flatten().Strict()))))
                 .Map(fills => (Piece: piece, Plane: cutter.Clipper, Fills: fills.Flatten().Strict())))
-            .Map(static cuts => cuts.Filter(static cut => !cut.Fills.IsEmpty).Strict());
+            .Map(static cuts => cuts.Filter(static cut => !cut.Fills.IsEmpty).Strict())
+            .Bind(cuts => cuts.IsEmpty ? IO.pure(cuts) : Scopes.Acquired(IO.pure(cuts.Bind(static cut => cut.Fills).Strict())).Scoped(Some(scope))
+                .Bind(fills => visible.SwapIO(_ => fills.ToFrozenSet<Brep>(System.Collections.Generic.ReferenceEqualityComparer.Instance))).Map(_ => cuts).Uninterrupted);
 
-        static Seq<Plane> Faces(ClippingPlaneSurface surface) {
-            Plane plane = surface.Plane;
-            return plane.Cons(surface.Depth.Filter(static depth => depth > 0d).Map(depth => new Plane(plane.Origin + depth * plane.ZAxis, plane.YAxis, plane.XAxis)).ToSeq());
-        }
-
-        IO<Seq<Brep>> Filled(Plane plane)
-            => Scopes.Acquired(IO.lift(() => Intersection.GeometryPlane(shape, plane, tolerance, joinCurves: true, pointCloudAsPoints: false, includeHiddenObjects: false,
-                    piece.Object.Document, piece.Placement, cache: null, cancellation, out Curve[] curves, out Point3d[] _) || curves is not null ? Conversions.Rows(curves) : []))
-                .Map(static curves => curves.Filter(static curve => curve.IsClosed).Strict())
-                .Bind(loops => loops.IsEmpty ? IO.pure(Seq<Brep>()) : Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance) ?? [], minimum: 0)));
+        IO<Seq<Brep>> Held(IO<Seq<Brep>> make)
+            => Scopes.Acquired(make, rows => IO.lift(() => Calls.Disposed(rows.Filter(row => !visible.Value.Contains(row)))));
 
         IO<Seq<Brep>> Shown(Brep fill, Plane plane)
             => fill.GetBoundingBox(plane) switch {
                 { Min.Z: var low } when low >= -tolerance => IO.pure(Seq(fill)),
                 { Max.Z: var high } when high <= tolerance => IO.pure(Seq<Brep>()),
-                _ => Scopes.Acquired(Calls.Many(() => fill.Trim(new Plane(plane.Origin, plane.YAxis, plane.XAxis), tolerance), minimum: 0)),
+                _ => Held(Calls.Many(() => fill.Trim(new Plane(plane.Origin, plane.YAxis, plane.XAxis), tolerance), minimum: 0)),
             };
     }
 }

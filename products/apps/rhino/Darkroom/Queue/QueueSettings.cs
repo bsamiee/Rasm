@@ -59,8 +59,8 @@ internal closed record QueueNotice {
 
     internal sealed record Stopped(long Done, long Total, Option<string> NextView) : QueueNotice {
         internal static Stopped Of(ViewRun run)
-            => new(run.Jobs.Count(static job => job.Job.Saved >= job.Job.Frames), run.Jobs.Count,
-                (run.Active || run.Jobs.Find(static job => job.Job.Saved < job.Job.Frames)).Map(static job => job.Job.Frames is 1 ? job.Entry.Label
+            => new(run.Jobs.Count(static job => job.FullyRendered), run.Jobs.Count,
+                (run.Active || run.Jobs.Find(static job => !job.FullyRendered)).Map(static job => job.Job.Frames is 1 ? job.Entry.Label
                     : Wording.Write(LocalText.Culture, "Run.Next", ("frame", job.Job.Saved + 1), ("view", job.Entry.Label))));
     }
 
@@ -68,7 +68,6 @@ internal closed record QueueNotice {
     internal sealed record Failed(Error Reason) : QueueNotice;
 
     public Notification.Severity Severity => Row.Severity;
-    public string Tag => Row.Tag;
 
     private (Notification.Severity Severity, string Tag, string Title) Row
         => this switch {
@@ -101,7 +100,7 @@ internal closed record QueueNotice {
 
     internal PushMessage Pushed(string title, string text)
         => new(title, text) {
-            Tags = [Tag],
+            Tags = [Row.Tag],
             Priority = Severity switch {
                 Notification.Severity.Serious => PushPriority.Urgent,
                 Notification.Severity.Warning => PushPriority.High,

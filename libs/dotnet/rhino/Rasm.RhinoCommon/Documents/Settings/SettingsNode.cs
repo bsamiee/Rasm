@@ -25,10 +25,10 @@ internal sealed record SettingAccess<T>(
 
     internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, legacyKeyList: null);
 
-    internal Fin<Option<T>> ReadFrom(PersistentSettings settings, string name, bool rest = false)
-        => Find(settings, name) is { } entry
-            ? Read(entry, rest).Bind(found => rest || found.IsSome ? found : Read(entry, arg2: true))
-            : Option<T>.None;
+    internal IO<Option<T>> ReadFrom(IO<Option<PersistentSettings>> settings, string name, bool rest = false)
+        => settings.Bind(node => IO.lift(() => node.Bind(held => Optional(Find(held, name))).Match<Fin<Option<T>>>(
+            Some: entry => Read(entry, rest).Bind(found => rest || found.IsSome ? found : Read(entry, arg2: true)),
+            None: static () => Option<T>.None))).OnMainThread;
 }
 
 public sealed record SettingsNode : StoreAddress, IConfigurationSource {
@@ -92,11 +92,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     // --- [READS]
 
-    public IO<Option<T>> Default<T>(Key key) where T : notnull {
-        string name = key.Identifier;
-        SettingAccess<T> access = SettingAccess.Of<T>(name, None);
-        return Existing.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name, rest: true)).As().Map(static value => value.Bind(identity)))).OnMainThread;
-    }
+    public IO<Option<T>> Default<T>(Key key) where T : notnull => SettingAccess.Of<T>(key.Identifier, None).ReadFrom(Existing, key.Identifier, rest: true);
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
         => Existing.Map(static found => found.ToSeq()
@@ -124,7 +120,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
             None: () => Created);
         IO<Option<PersistentSettings>> read = fallback.IsSome ? opened.Map(static settings => Some(settings)) : Existing;
         return new(
-            read.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name)).As().Map(static value => value.Bind(identity)))).OnMainThread,
+            access.ReadFrom(read, name),
             value => opened.Bind(settings => Write(settings, name, access, value)).OnMainThread,
             Saved,
             refused: Some(read.Bind(found => IO.lift(() => found.Bind(settings => Optional(access.Find(settings, name))).Traverse(entry => access.Refused(entry)).As()
@@ -229,11 +225,11 @@ file sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Opt
 
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))
-            .Map(_ => Execution.Direct(Node(keyspace).Keys.Map(rows => rows.Exists(row => string.Equals(row.Key, key, StringComparison.Ordinal)))
+            .Map(_ => Execution.Direct(Node(keyspace).Existing.Map(found => found.Exists(node => node.Keys.Contains(key, StringComparer.Ordinal))).OnMainThread
                 .Bind(held => held ? Store(keyspace, key, None).Map(_ => true) : IO.pure(value: false))));
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
-        => Execution.Direct(Node(keyspace).Existing.Map(found => found.Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())));
+        => Execution.Direct(Node(keyspace).Existing.Map(found => found.Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())).OnMainThread);
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => changed.Match<Fin<Execution<WatchSubscription>>>(

@@ -5,6 +5,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 
 namespace Rasm.Masonry;
 
@@ -22,68 +23,48 @@ internal sealed record RingBed(double Along, Complex At, Complex Outward, bool L
 internal sealed class RingLines {
     private sealed record Edge(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks, double Left = 1d, double Right = 1d);
 
-    private sealed class Half {
-        private readonly ProfileLine _line;
-        private readonly bool _left;
-        private readonly double _foot;
-        private readonly double _rise;
-        private readonly double _length;
-        private readonly Option<(double Limit, double Tilt, double Run)> _level;
+    private sealed record Half(double Length, bool SpringsLevel, bool LeveledBed,
+        Func<double, (double Share, double Station)> Course, Func<double, double> Lag, Func<double, double> Passed, Func<RingDistance, double, double> Laid) {
+        public static Half Of(ProfileLine line, bool left, double level) {
+            (Complex spring, Complex normal, _) = line.Side(0d, left);
+            double rise = Height(1d);
+            double length = left ? line.Length : line.TotalLength - line.Length;
+            bool springs = rise > ArchProfile.Tolerance && normal.Imaginary <= ArchProfile.Tolerance;
+            bool leveled = level > 0d && springs;
+            double limit = leveled ? Brent.FindRoot(share => Height(share) - level * rise, 0d, 1d, ArchProfile.Tolerance) : 0d;
+            double initial = Square(0d);
+            double tilt = leveled ? Square(limit) : 0d;
+            double run = length - Measured(limit);
+            double total = leveled ? Height(limit) + run * Trig.Sinc(tilt / double.Pi) : length;
+            double packed = Packed(1d);
+            return new(packed, springs, leveled, Course, Lag, share => !leveled && line.Slope is 0d ? share : Packed(share) / packed,
+                (distance, share) => Packed(share) + (distance.Foot + distance.At(share)) / 2d * (Square(share) - Lag(share) - initial + (leveled ? initial : 0d)));
 
-        public double Length { get; }
-
-        public Half(ProfileLine line, bool left, double level) {
-            (_line, _left) = (line, left);
-            _foot = At(0d).Imaginary;
-            _rise = At(1d).Imaginary - _foot;
-            _length = left ? line.Length : line.TotalLength - line.Length;
-            _level = level > 0d && SpringsLevel ? Some(Leveled(level)) : None;
-            Length = Packed(1d);
-        }
-
-        public bool SpringsLevel => _rise > ArchProfile.Tolerance && _line.Normal(0d, _left).Imaginary <= ArchProfile.Tolerance;
-        public bool LeveledBed => _level.IsSome;
-
-        public (double Share, double Station) Course(double passed) {
-            double limit = Brent.FindRoot(along => Lying(along) - passed, 0d, 1d, ArchProfile.Tolerance);
-            return (Height(limit) / _rise, limit);
-
-            double Lying(double along) {
-                double height = Height(along);
-                return height / (height + (_length - Measured(along)) * Trig.Sinc(Square(along) / double.Pi));
+            (double Share, double Station) Course(double passed) {
+                double at = Brent.FindRoot(share => Lying(share) - passed, 0d, 1d, ArchProfile.Tolerance);
+                return (Height(at) / rise, at);
             }
+
+            double Lying(double share) {
+                double height = Height(share);
+                return height / (height + (length - Measured(share)) * Trig.Sinc(Square(share) / double.Pi));
+            }
+
+            double Packed(double share) {
+                double measured = Measured(share);
+                double remaining = length - measured;
+                return !leveled ? measured : share <= limit ? Height(share) : total - remaining * Trig.Sinc(remaining / run * tilt / double.Pi);
+            }
+
+            double Square(double share) {
+                Complex outward = share is 0d ? normal : line.Normal(share, left);
+                return double.Atan2(outward.Imaginary, left ? -outward.Real : outward.Real);
+            }
+
+            double Lag(double share) => !leveled ? 0d : share <= limit ? Square(share) : tilt * (length - Measured(share)) / run;
+            double Height(double share) => line.Side(share, left).Point.Imaginary - spring.Imaginary;
+            double Measured(double share) => share is 1d ? length : line.Measured(share, left);
         }
-
-        public double Lag(double share)
-            => _level.Map(level => share <= level.Limit ? Square(share) : level.Tilt * (_length - Measured(share)) / level.Run).IfNone(0d);
-
-        public double Passed(double share) => _level.IsNone && _line.Slope is 0d ? share : Packed(share) / Length;
-
-        public double Laid(RingDistance distance, double share)
-            => Packed(share) + (distance.Foot + distance.At(share)) / 2d * (Square(share) - Lag(share) - Square(0d) + Lag(0d));
-
-        private (double Limit, double Tilt, double Run) Leveled(double level) {
-            double limit = Brent.FindRoot(along => Height(along) - level * _rise, 0d, 1d, ArchProfile.Tolerance);
-            return (limit, Square(limit), _length - Measured(limit));
-        }
-
-        private double Packed(double share) => _level.Match(
-            Some: level => {
-                double remaining = _length - Measured(share);
-                return share <= level.Limit ? Height(share)
-                    : Height(level.Limit) + level.Run * Trig.Sinc(level.Tilt / double.Pi)
-                        - remaining * Trig.Sinc(remaining / level.Run * level.Tilt / double.Pi);
-            },
-            None: () => Measured(share));
-
-        private double Square(double share) {
-            Complex normal = _line.Normal(share, _left);
-            return double.Atan2(normal.Imaginary, _left ? -normal.Real : normal.Real);
-        }
-
-        private Complex At(double share) => _line.Side(share, _left).Point;
-        private double Height(double share) => At(share).Imaginary - _foot;
-        private double Measured(double share) => share is 1d ? _length : _line.Measured(share, _left);
     }
 
     private readonly ArchProfile _profile;
@@ -94,10 +75,10 @@ internal sealed class RingLines {
     private readonly Func<double, double> _soffit;
     private readonly ICache<RingDistance, Edge> _edges;
 
-    public RingLines(ArchShape shape, ArchRing ring) {
-        (_profile, _aim, _corner) = (shape.Profile, shape.Type.Aim(ring.Slope), ring.Corner);
+    public RingLines(ArchProfile profile, Option<Complex> aim, ArchRing ring) {
+        (_profile, _aim, _corner) = (profile, aim, ring.Corner);
         ProfileLine line = _profile.Bedding;
-        _sides = (new(line, left: true, ring.Level), new(line, left: false, ring.Level));
+        _sides = (Half.Of(line, left: true, ring.Level), Half.Of(line, left: false, ring.Level));
         Complex sum = line.Normal(1d, left: true) + line.Normal(1d, left: false);
         _axis = Complex.Abs(sum) > ArchProfile.Tolerance ? sum / Complex.Abs(sum) : Complex.ImaginaryOne;
         _soffit = _profile is { Foiled: true, Line.Level: ProfileLine.Struck { Half: var arcs } } ? Foiled(arcs, ring.Count) : identity;
@@ -163,12 +144,13 @@ internal sealed class RingLines {
             double eave = _profile.Pointed && _aim.IsNone && distance != RingDistance.Soffit
                 ? Station(distance, new RingBed(1d, crown, _profile.Bedding.Normal(1d, left), left)) : apex;
             double fan = double.Abs(eave - apex) > ArchProfile.Tolerance ? ArcPolygon.Length(Traced(distance, eave, apex, RingSection.Drawn)) : 0d;
-            double square = Side(left).Laid(_aim.IsSome ? RingDistance.Soffit : distance, 1d);
+            double Along(double share) => Side(left).Laid(_aim.IsSome ? RingDistance.Soffit : distance, share);
+            double square = Along(1d);
             double half = square + fan;
             return (half, laid => laid switch {
                 <= ArchProfile.Tolerance => Bed(left ? 0d : 2d),
                 _ when half - laid <= ArchProfile.Tolerance => Bed(1d),
-                _ when laid <= square => Bed(StationOf(Brent.FindRoot(share => Side(left).Laid(_aim.IsSome ? RingDistance.Soffit : distance, share) - laid, 0d, 1d, ArchProfile.Tolerance))),
+                _ when laid <= square => Bed(StationOf(Brent.FindRoot(share => Along(share) - laid, 0d, 1d, ArchProfile.Tolerance))),
                 _ => Fanned(edge.At(double.Lerp(eave, apex, (laid - square) / fan)) - crown),
             });
 
@@ -178,6 +160,11 @@ internal sealed class RingLines {
     }
 
     // --- [EDGES]
+
+    public Joint Across(RingDistance low, RingDistance high, double along) {
+        RingBed bed = Bed(along);
+        return new(At(low, bed), At(high, bed));
+    }
 
     public Complex At(RingDistance distance, RingBed bed) => EdgeAt(distance).At(Station(distance, bed));
 
@@ -237,7 +224,7 @@ internal sealed class RingLines {
         Option<ArcChain> exact = _profile.Bedding is ProfileLine.Struck struck && _aim.IsNone && distance.Crown == distance.Foot && distance != RingDistance.Soffit
             ? struck.Whole.Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption())
             : None;
-        return distance == RingDistance.Soffit ? new Edge(None, _profile.Line.At, 2d, _profile.Line.Stations.Add(1d) + _profile.Line.Stations.Map(static station => 2d - station))
+        return distance == RingDistance.Soffit ? new Edge(None, _profile.Line.At, 2d, _profile.Line.Breaks)
             : exact.Match(
                 Some: chain => new Edge(Some(chain), along => chain.Locate(along / 2d).Point, 2d,
                     toSeq(chain.Stations.Init.Map(static at => 2d * at).Filter(static at => double.Abs(at - 1d) > ArchProfile.Tolerance).Add(1d).Order()).Strict()),
@@ -251,6 +238,11 @@ internal sealed class RingLines {
         Complex crown = line.At(1d);
         bool point = _profile.Pointed && _aim.IsNone;
         double middle = point && distance.Crown > 0d ? 2d : 1d;
+        Option<ArcChain> pair = middle is 2d && line is ProfileLine.Struck { Half.Arcs: [.., var last] }
+            ? ArcChain.Validated([last], ArchProfile.Tolerance).Bind(static side => side.Symmetric(Complex.Zero, Complex.ImaginaryOne))
+                .Bind(chain => chain.Offset(distance.Crown, corner)).ToOption()
+            : None;
+        bool extend = line.Slope is not 0d && corner != ArcCorner.Round && (corner == ArcCorner.Extended || line.Level.Arcs is [.., { Sweep: <= 0d }]);
         Func<double, Complex> before = EdgeOf(left: true);
         Func<double, Complex> after = EdgeOf(left: false);
         Seq<double> cuts = middle is 2d ? joins.Add(1d) : joins;
@@ -280,15 +272,10 @@ internal sealed class RingLines {
                     Some: aim => at + (at - aim) * ((distance.Crown - at.Imaginary + line.Slope * at.Real) / (at.Imaginary - aim.Imaginary - line.Slope * at.Real)),
                     None: () => at + outward * distance.At(share));
             });
-            return point && distance.Crown > 0d ? Capped() : SideAt;
+            return middle is 2d ? Capped() : SideAt;
 
             Func<double, Complex> Capped() {
                 Complex eave = SideAt(1d);
-                Option<ArcChain> pair = line is ProfileLine.Struck { Half.Arcs: [.., var last] }
-                    ? ArcChain.Validated([last], ArchProfile.Tolerance).Bind(static side => side.Symmetric(Complex.Zero, Complex.ImaginaryOne))
-                        .Bind(chain => chain.Offset(distance.Crown, corner)).ToOption()
-                    : None;
-                bool extend = line.Slope is not 0d && corner != ArcCorner.Round && (corner == ArcCorner.Extended || line.Level.Arcs is [.., { Sweep: <= 0d }]);
                 double reach = _axis.Dot(line.Normal(1d, left));
                 Complex tip = crown + _axis * (extend && reach > ArchProfile.Tolerance ? distance.Crown / reach : distance.Crown);
                 Complex apex = pair.Map(static chain => chain.Locate(0.5).Point).IfNone(tip);

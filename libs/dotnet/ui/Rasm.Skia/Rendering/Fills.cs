@@ -8,9 +8,9 @@ namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<StyleState, float> Tones, SKRect Frame, float Headroom, float Clock, Option<SKPoint> Pointer);
+internal sealed record FillKey(LayoutNode Layout, Option<RoleStyle> Apart, HashMap<StyleState, float> Tones, SKRect Frame, float Headroom, float Clock, Option<SKPoint> Pointer);
 
-internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintContext Context, SKRect Frame, int Index) {
+internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintContext Context, SKRect Frame) {
     internal Option<RoleStyle> Apart { get; init; }
 
     internal PaintTarget Target
@@ -31,7 +31,7 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
     internal Option<Unicolour> Pigment(ColorValue value) => Apart.Match(Some: style => style.Pigment(value), None: () => Context.Pigment(value, Layout));
 
     internal FillKey Key(PaintInputs inputs)
-        => new(Layout, Apart.IsSome ? ~Index : Index, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
+        => new(Layout, Apart, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
             inputs.Timed || inputs.Arts.Exists(icon => icon switch {
                 Icon.Art art => Pass.Art(Layout, art).Exists(static media => media.Media.Animated),
                 Icon.Outlined => false,
@@ -43,12 +43,16 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
 
 internal static class Fills {
     extension(LayoutNode parent) {
-        internal Seq<LayoutNode> PaintOrder
+        internal bool StacksReversed
             => parent.Style.Cascaded.StacksReversed.Filter(_ => parent.View.Style.Role.IsSome).IfNone(() =>
                 (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
-                || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet)))))
-                ? parent.Children.Rev() : parent.Children;
+                || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet)))));
+
+        internal Seq<LayoutNode> PaintOrder => parent.StacksReversed ? parent.Children.Rev() : parent.Children;
     }
+
+    internal static Seq<(Paint Source, SKPaint Paint)> Layers(FillContext held)
+        => held.Layout.Style.Fills.Choose(source => Painted(held, source).Map(paint => (source, paint)));
 
     internal static Option<SKPaint> Painted(FillContext held, Paint fill, Option<StrokeLine> line = default, float alpha = 1f) {
         return (fill, line.IsSome) switch {
@@ -56,7 +60,7 @@ internal static class Fills {
             (Paint.Hatch { Color: var ink, Screening: var screening }, false) => Inked(ink, screening),
             (Paint.NinePatch, false) => held.Pass.Cache.Solid(held.Pass.Resources, SKColors.Black),
             (Paint.Hatch or Paint.NinePatch, true) or (Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art, _)
-                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, (held.Key(fill.Inputs), line, alpha), () => fill.Shader(held.Target).Map(Brushed)),
+                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, (held.Key(fill.Inputs), fill, line, alpha), () => fill.Shader(held.Target).Map(Brushed)),
         };
 
         Option<SKPaint> Inked(ColorValue ink, float share) => held.Color(ink).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color.WithAlpha(color.Alpha * share), line: line));
@@ -95,7 +99,7 @@ internal static class Icons {
         => icon switch {
             Icon.Art art => pass.ArtFrame(layout, art).Iter(frame => DrawArtwork(canvas, frame, box, snap, art.Tinted ? color() : None)),
             Icon.Outlined { Shape: var shape } => (from ink in color()
-                                                   from traced in Outline.Keyed(pass.Cache, pass.Resources, outline(shape))
+                                                   from traced in Outline.Keyed(pass.Cache, pass.Resources, outline(shape)).ToOption()
                                                    select (traced, ink))
                 .Iter(held => canvas.DrawPath(held.traced.Path, pass.Cache.Solid(pass.Resources, held.ink))),
         };

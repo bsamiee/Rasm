@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using MaterialStudio.Surfaces;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -86,7 +87,7 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredPr
         => new(walls, Asked.Choose(measure => MeasuredSurface.Spread(walls.Map(static wall => wall.Surface), measure.Property, measure.Lane).ToOption()
             .Map(spread => measure with { Spread = Some(spread) })).Strict());
 
-    internal BoundingBox Bounds => Walls.Fold(BoundingBox.Empty, static (box, wall) => BoundingBox.Union(box, wall.Mesh.GetBoundingBox(wall.Placement)));
+    internal BoundingBox Bounds { get; } = Walls.Fold(BoundingBox.Empty, static (box, wall) => BoundingBox.Union(box, wall.Mesh.GetBoundingBox(wall.Placement)));
 
     internal Option<(MeasuredProperty Measure, ColorScale Colors)> Colored(Option<MaterialProperty> property)
         => from measure in Measures.Find(measure => Some(measure.Property) == property)
@@ -128,6 +129,7 @@ internal sealed class Building {
     private readonly RhinoDoc _document;
     private readonly Atom<BuildingSite> _site = Atom(new BuildingSite());
     private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
+    private readonly Channel<Unit> _meshes = Channel.CreateBounded<Unit>(1);
     private readonly Ref<BuildingReading> _reading = Ref(BuildingReading.Empty);
 
     private Building(RhinoDoc document) => _document = document;
@@ -160,7 +162,7 @@ internal sealed class Building {
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from building in IO.lift(() => Of(doc))
-           from released in Scopes.Released(building.Settled(BuildingReading.Empty))
+           from released in Scopes.Released(Ask(doc, []) >> building.Settled(BuildingReading.Empty))
            from measured in (HostEvent.Of(building._asked).Signal() + (SiteChanged(doc) + DocumentEvents.ModelChanged(doc)).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
                .Within(_ => building.Renewed, Rasm.RhinoCommon.Events.Delivery.Latest)
            select unit;
@@ -181,7 +183,7 @@ internal sealed class Building {
 
     private IO<Unit> Replaced(SurfaceMeasurement measurement, Seq<ReachedSurface> reached)
         => (from earlier in _reading.Exchange(static held => held with { IsMeasuring = true, Refusal = None })
-            from made in Scopes.Acquired(measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
+            from made in Scopes.Acquired(measurement.Measure(_document, reached, earlier.Walls), fresh => _reading.ValueIO.Bind(now => SurfaceMeasurement.Dropped(fresh, now.Walls)))
             from read in IO.lift(() => BuildingReading.Of(made)).OffMainThread
             from ground in measurement.Level(_document)
             from compass in Compass(_document)
@@ -191,16 +193,20 @@ internal sealed class Building {
     private IO<Unit> Told(Func<BuildingReading, BuildingReading> change) => _reading.Exchange(change).Map(static _ => unit);
 
     private IO<Unit> Settled(BuildingReading next)
-        => _reading.Exchange(_ => next).Bind(prior => SurfaceMeasurement.Dropped(prior.Walls, next.Walls));
+        => Scopes.Serialized(_meshes, _reading.Exchange(_ => next).Bind(prior => SurfaceMeasurement.Dropped(prior.Walls, next.Walls)).Uninterrupted);
 
     // --- [VIEW]
 
     internal static Widget Model(WidgetState<StudioState> state) {
         BuildingReading measured = state.Value.Measured;
-        return !state.Value.Bench.Guided || !state.Session.Shows(StudioTools.Edit) ? Widget.Empty
-            : (measured.Walls.IsEmpty ? Widget.Empty : Sited(state, measured, measured.Bounds)) + measured.Colored(state.Value.Bench.Colored).Map(held => Widget.Deferred(held.Measure,
-                MeasuredObject.Show(state.Value.Document, measured.Walls, held.Measure.Property, held.Colors, held.Measure.Lane).Map(static _ => Widget.Empty), requiredForPresentation: false)).IfNone(Widget.Empty);
+        return !state.Value.Bench.Guided || !state.Session.Shows(StudioTools.Edit) || measured.Walls.IsEmpty ? Widget.Empty
+            : Sited(state, measured, measured.Bounds) + measured.Colored(state.Value.Bench.Colored).Map(held => Deferred(state.Value, held.Measure.Property,
+                MeasuredObject.Show(state.Value.Document, measured.Walls, held.Measure.Property, held.Colors, held.Measure.Lane).Map(static _ => Widget.Empty))).IfNone(Widget.Empty);
     }
+
+    private static Widget Deferred(StudioState state, object key, IO<Widget> draw)
+        => Widget.Deferred((key, state.Measured.Walls), IO.lift(() => Of(state.Document)).OnMainThread.Bind(building =>
+            Scopes.Serialized(building._meshes, building._reading.ValueIO.Bind(now => now.Walls == state.Measured.Walls ? draw : IO.pure(Widget.Empty)))), requiredForPresentation: false);
 
     private static Widget Sited(WidgetState<StudioState> state, BuildingReading measured, BoundingBox bounds) {
         const double Around = 0.6;
@@ -214,10 +220,10 @@ internal sealed class Building {
             Some<Func<StudioState, Domain<double>>>(static _ => new Domain<double>.Measured(Scale.Angle.Within(0d, double.Pi / 2d)))));
         return Manipulators.Sky(state.Of(s_from.Member), height, measured.Compass with { Origin = foot }, Around * double.Hypot(bounds.Diagonal.X, bounds.Diagonal.Y), falls: true)
             + Handles.Along(ground, rise).Arrowed(new Plane(rise.Position, rise.Direction), 6d, 18d)
-            + Widget.Deferred((nameof(BuildingSite.Ground), foot.Z, measured.Walls.Map(static wall => wall.Alone), role), IO.lift(() => {
+            + Deferred(state.Value, (foot.Z, role), IO.lift(() => {
                 Seq<Primitive> crossed = measured.Walls.Bind(wall => Crossed(wall, new Plane(foot, Vector3d.ZAxis))).Strict();
                 return crossed.IsEmpty ? Widget.Empty : new WidgetPart(crossed) { Role = role };
-            }).OffMainThread, requiredForPresentation: false);
+            }).OffMainThread);
 
         static Seq<Primitive> Crossed(MeasuredObject wall, Plane ground)
             => wall.Placement.TryGetInverse(out Transform back) && ground.Transform(back)
@@ -308,7 +314,7 @@ internal sealed class Building {
             Help = "What stands on these layers and those under them keeps rain and sky off the walls, wets them and is dripped on. Without one, everything visible does.",
         },
         StudioTools.Note("Shelter", static state => Conversions.Present(state.Bench.Guided && state.Site.Shelter.ForAll(id => Named(state, id).IsNone), "Everything visible counts as shelter.")),
-        Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => toSeq(state.Document.Layers).Filter(layer => !layer.IsDeleted && !state.Site.Shelter.Exists(id => id == layer.Id)).Map(static layer => layer.Id).Strict(),
+        Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => state.ShelterLayers.Filter(layer => !state.Site.Shelter.Contains(layer.Id)).Map(static layer => layer.Id).Strict(),
             static (state, id) => state with { Site = state.Site with { Shelter = state.Site.Shelter.Add(id) } }) with {
             Shown = static state => state.Bench.Guided,
             Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone(id.ToString())),
@@ -344,6 +350,6 @@ internal sealed class Building {
         Shown = static state => state.Finish.IsSome,
     };
 
-    private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
+    private static Option<string> Named(StudioState state, Guid layer) => state.ShelterLayers.Find(row => row.Id == layer).Map(static row => row.Name);
     private static MaterialTarget.Surfaces Walls(StudioState state) => new(state.Targets);
 }

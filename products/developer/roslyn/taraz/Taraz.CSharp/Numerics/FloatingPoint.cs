@@ -66,7 +66,7 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
                    let last = LastOperation(refusal)
                    let exits = last is IThrowOperation or IReturnOperation or IBranchOperation
                    where !IsTested(choice, comparison.Variable) && !IsCapturedAsSyntax(choice, host)
-                   let flow = host.Flow(choice, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                   let flow = host.Flow(analysis)
                    from source in (
                        from read in References(choice, comparison.Variable)
                        where ContainingBody(read) == ContainingBody(choice) && read.Syntax.SpanStart >= comparison.Test.Syntax.Span.End && !IsWrite(read)
@@ -142,7 +142,7 @@ public sealed class EpsilonDivisorRule() : CompilationStartAnalyzer(Descriptors.
                         _ => 0d,
                     }) is > 0d and var greatest
                     && Constant(dividend) is { } numerator and not 0d && !IsCapturedAsSyntax(operation, host)
-                    && Least(host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken), divisor) is > 0d and var least
+                    && Least(host.Flow(analysis), divisor) is > 0d and var least
                     && Math.Abs(numerator) / least > greatest
                         ? [Diagnostic.Create(Descriptors.EpsilonDivisor, divisor.Syntax.GetLocation(), divisor.Syntax, dividend.Syntax)]
                         : []),

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
-using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
@@ -49,25 +48,8 @@ public static partial class SvgFile {
             => Changed(saved: false, static only => only.Transform.IsIdentity && only.Mask.IsNone, only => only with { Mask = mask });
     }
 
-    private static readonly FrozenDictionary<SKBlendMode, BlendingMode> s_blends = new Dictionary<SKBlendMode, BlendingMode> {
-        [SKBlendMode.SrcOver] = BlendingMode.Normal,
-        [SKBlendMode.Multiply] = BlendingMode.Multiply,
-        [SKBlendMode.Screen] = BlendingMode.Screen,
-        [SKBlendMode.Overlay] = BlendingMode.Overlay,
-        [SKBlendMode.Darken] = BlendingMode.Darken,
-        [SKBlendMode.Lighten] = BlendingMode.Lighten,
-        [SKBlendMode.ColorDodge] = BlendingMode.ColorDodge,
-        [SKBlendMode.ColorBurn] = BlendingMode.ColorBurn,
-        [SKBlendMode.HardLight] = BlendingMode.HardLight,
-        [SKBlendMode.SoftLight] = BlendingMode.SoftLight,
-        [SKBlendMode.Difference] = BlendingMode.Difference,
-        [SKBlendMode.Exclusion] = BlendingMode.Exclusion,
-        [SKBlendMode.Hue] = BlendingMode.Hue,
-        [SKBlendMode.Saturation] = BlendingMode.Saturation,
-        [SKBlendMode.Color] = BlendingMode.Color,
-        [SKBlendMode.Luminosity] = BlendingMode.Luminosity,
-        [SKBlendMode.Plus] = BlendingMode.Add,
-    }.ToFrozenDictionary();
+    private static readonly FrozenDictionary<SKBlendMode, BlendingMode> s_blends = toSeq(BlendingMode.Items)
+        .Choose(static mode => mode.Svg.Map(blend => (Blend: blend, Mode: mode))).ToFrozenDictionary(static row => row.Blend, static row => row.Mode);
 
     [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
     private static partial Regex Escaped { get; }
@@ -77,19 +59,22 @@ public static partial class SvgFile {
     public static IO<VectorDrawing> Read(string path, Option<SvgParameters> parameters = default)
         => Opened(path, () => SvgService.Open(path, parameters.ToNullable()));
 
-    public static IO<VectorDrawing> Read(ReadOnlyMemory<byte> data, string name, Option<SvgParameters> parameters = default)
-        => Opened(name, () => SvgService.Open(data.AsStream(), parameters.ToNullable()));
+    public static IO<VectorDrawing> Read(ReadOnlyMemory<byte> data, string name, Option<SvgParameters> parameters = default) {
+        ImageBytes bytes = data;
+        return Opened(name, () => bytes.Read(stream => SvgService.Open(stream, parameters.ToNullable())));
+    }
 
     private static IO<VectorDrawing> Opened(string name, Func<SvgDocument?> open)
         => (from document in IO.lift(() => Optional(open()).ToFin(Fault.Of(ImagingReason.Unreadable, name)))
             from scene in IO.lift(() => (SvgSceneRuntime.TryCompile(document, new Assets(), DrawAttributes.None, out SvgSceneDocument? compiled) ? Optional(compiled) : None)
                 .ToFin(Fault.Of(ImagingReason.Unreadable, name)))
-            let text = toSeq(scene.Traverse()).Find(static node => node is { Kind: SvgSceneNodeKind.Text, IsVisible: true, IsDisplayNone: false })
+            let nodes = toSeq(scene.Traverse())
+            let text = nodes.Find(static node => node is { Kind: SvgSceneNodeKind.Text, IsVisible: true, IsDisplayNone: false })
                 .Map(static node => (node.ElementTypeName, node.ElementId))
             from outlined in text.Fold(IO.pure(unit), static (_, live) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, live)))
             from picture in IO.lift(() => Optional(scene.CreateModel()).ToFin(Fault.Of(ImagingReason.Unreadable, name)))
             let user = UnitsNet.Length.FromInches(QuantityValue.FromTerms(1, document.Ppi))
-            let names = toSeq(scene.Traverse()).Choose(static node => Optional(node.ElementAddressKey).Bind(key => Named(node.Element).Map(name => (Key: key, Name: name))))
+            let names = nodes.Choose(static node => Optional(node.ElementAddressKey).Bind(key => Named(node.Element).Map(name => (Key: key, Name: name))))
                 .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Name, StringComparer.Ordinal)
             from drawn in Drawn(picture, user, names)
             select drawn with { Unit = Some(user) })
@@ -236,7 +221,7 @@ public static partial class SvgFile {
     }
 
     private static Option<VectorMask> Bounded(ClipPath? clip)
-        => Optional(clip).Filter(static held => !held.IsEmpty || Bounded(held.Clip).IsSome).Map(static held => new VectorMask(Covered(held)));
+        => Optional(clip).Map(Covered).Filter(static group => !group.Drawings.IsEmpty).Map(static group => new VectorMask(group));
 
     private static VectorPath Outlined(SKPath path) {
         return new(Finished(toSeq(path.Commands ?? []).Fold((Drawn: Seq<VectorSubpath>(), Open: new VectorSubpath(Complex.Zero, [])), static (held, command) => command switch {

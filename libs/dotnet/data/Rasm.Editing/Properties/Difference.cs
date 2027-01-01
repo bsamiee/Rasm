@@ -70,7 +70,7 @@ public sealed record Differences<TState>(Seq<Difference<TState>> Rows) where TSt
     }
 
     public Differences<TState> Except(Differences<TState> other)
-        => this with { Rows = Rows.Filter(row => !other.Rows.Exists(held => row.Key.Within(held.Key) || held.Key.Within(row.Key))).Strict() };
+        => this with { Rows = Rows.Filter(row => !other.Rows.Exists(held => row.Key.Intersects(held.Key))).Strict() };
 }
 
 internal sealed record ValueDifference<TState, T> : Difference<TState> where TState : notnull where T : notnull {

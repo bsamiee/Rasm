@@ -106,10 +106,7 @@ internal static class Filmstrip {
     private static readonly StyleRole s_end = new();
     private static readonly StyleRole s_selection = new();
 
-    private static readonly ImageFit s_height = new(static (frame, image) => {
-        float width = frame.Height * image.Width / float.Max(1f, image.Height);
-        return new SKRect(frame.MidX - width / 2f, frame.Top, frame.MidX + width / 2f, frame.Bottom);
-    });
+    private static readonly ImageRules s_frame = ImageRules.Default with { Fit = ImageFit.Along(PhysicalAxis.Vertical) };
 
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
@@ -375,7 +372,7 @@ internal static class Filmstrip {
 
     private static ItemPicture.Drawn Frame(ItemPicture.Live picture, bool selected)
         => new(new View.Layers([
-            new LivePicture(picture) { Rules = ImageRules.Default with { Fit = s_height } }.Grown(),
+            new LivePicture(picture) { Rules = s_frame }.Grown(),
             .. selected ? Seq(new View.Layers { Style = s_selection }.Grown()) : [],
         ]));
 

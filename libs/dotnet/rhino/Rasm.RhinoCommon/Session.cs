@@ -113,7 +113,7 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
 
     private static readonly Lifecycle s_closed = new Lifecycle.Closed();
 
-    private Lifecycle _state = new Lifecycle.Opening(Cancelled: false);
+    private volatile Lifecycle _state = new Lifecycle.Opening(Cancelled: false);
     private int _enqueuing;
     private readonly AsyncManualResetEvent _drained = new(initialState: true);
 
@@ -228,6 +228,11 @@ public static class Session {
     public static IO<HostSession> Open(Guid product, Assembly assembly, ILogger log)
         => IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product)).Bind(_ => OpenCore(None, product, assembly, log));
 
+    public static Fin<HostSession> Open(IO<HostSession> open, Func<HostSession, IO<Unit>> configure)
+        => Run(open, nameof(Open)).Bind(owner => owner.Run(unitIO.Bind(_ => configure(owner)).Scoped(Some(owner.Scope)), nameof(Open)).Match(
+            Succ: _ => owner,
+            Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
+
     public static IO<T> Use<T>(Guid product, Assembly assembly, ILogger log, IO<T> work)
         => Scopes.Acquired(Open(product, assembly, log), static session => session.Close).Bind(session => With(session, work)).Bracket();
 
@@ -269,38 +274,39 @@ public static class Session {
             .Bind(static ambient => ambient?.Close ?? Closed(static _ => true)).Uninterrupted;
 
     internal static IO<Unit> Closed(Func<SessionRegistration, bool> matches) {
-        return IO.lift(Closing).Bind(tasks => Calls.Each(tasks.Map(Complete)).Map(unit)).Uninterrupted;
+        return IO.liftAsync(() => Task.WhenAll<Fin<Unit>>(Closing()
+                .Map(static closing => (closing.Registration, Task: closing.Task.Value)).Strict()
+                .Filter(static closing => !IsExecuting(closing.Registration))
+                .Select(static closing => closing.Task.JoinAsync(CancellationToken.None))))
+            .Bind(static results => results.Select(static outcome => IO.lift(outcome)).RunEvery()).Uninterrupted;
 
         Seq<(SessionRegistration Registration, Lazy<JoinableTask<Fin<Unit>>> Task)> Closing() {
             lock (s_gate) return toSeq(s_registrations).Filter(matches).Choose(static slot =>
                 slot.BeginClosing(StartReleaseAsync).Map(task => (slot, task))).Strict();
         }
-
-        static IO<Unit> Complete((SessionRegistration Registration, Lazy<JoinableTask<Fin<Unit>>> Task) closing)
-            => IO.lift(() => closing.Task.Value).Bind(task => IsExecuting(closing.Registration)
-                ? unitIO
-                : IO.liftAsync(() => task.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
     }
 
     private static JoinableTask<Fin<Unit>> StartReleaseAsync(HostSession session)
-        => session.Pending.Context.Factory.RunAsync(() => RanAsync(
-            ReleaseCore(session).Ensuring(IO.lift(() => {
+        => session.Pending.Context.Factory.RunAsync(async () => {
+            await Task.Yield().ConfigureAwait(false);
+            return await RanAsync(Tracking(session, ReleaseCore(session).Ensuring(IO.lift(() => {
                 lock (s_gate) {
                     s_registrations.Remove(session.Registration);
                     session.Registration.MarkClosed();
                 }
-            })), CancellationToken.None));
+            }))), CancellationToken.None).ConfigureAwait(false);
+        });
 
     private static IO<Unit> ReleaseCore(HostSession bound)
-        => (Calls.Each(Seq(
+        => (Seq(
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => bound.Registration.WaitForEnqueuingAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
-                IO.lift(bound.Scope.DisposeResources),
+                IO.lift(bound.Scope.DisposeResources).OnMainThread,
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
                 IO.lift(bound.HangNotifications.Dispose),
-                IO.lift(bound.Activities.Dispose))).Map(unit)
+                IO.lift(bound.Activities.Dispose)).RunEvery()
             | @catch(error => IO.lift(() => bound.Logger.Failed(error, nameof(Close))) >> IO.fail<Unit>(error)))
         .Ensuring(when(bound.Host.IsSome, IO.lift(() => Optional(bound.Logger as IDisposable).Iter(static held => held.Dispose()))).As())
         .Uninterrupted;
@@ -310,7 +316,8 @@ public static class Session {
     public static Fin<T> Run<T>(
         IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default, Option<HostSession> owner = default)
         => Joined(IO.lift(() => Reserve(operation, owner)).Bind(held => held
-            .Map(bound => IO.liftAsync(environment => EnqueueAsync(bound, () => RanAsync(Owned(bound, work, operation, link), environment)).JoinAsync(CancellationToken.None))
+            .Map(bound => IO.liftAsync(environment => Enqueued(bound, () => bound.Starting.RunAsync(
+                    () => RanAsync(Owned(bound, work.Bracket(), operation, link), environment))).JoinAsync(CancellationToken.None))
                 .Bind(static outcome => IO.lift(outcome)))
             .IfNone(work)));
 
@@ -326,15 +333,18 @@ public static class Session {
 
     public static Task<Fin<T>> StartAsync<T>(
         IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default, Option<HostSession> owner = default)
-        => OutcomeAsync(Begin(operation, owner, held => held.Match(
+        => OutcomeAsync(Begin(work, operation, link, owner));
+
+    private static Fin<StartedWork<T>> Begin<T>(IO<T> work, string operation, Option<TraceLink> link, Option<HostSession> owner)
+        => Begin(operation, owner, held => held.Match(
             Some: bound => RanAsync(Owned(bound, work, operation, link), bound.Scope.Token),
-            None: () => RanAsync(work, CancellationToken.None))));
+            None: () => RanAsync(work, CancellationToken.None)));
 
     private static Task<Fin<T>> OutcomeAsync<T>(Fin<StartedWork<T>> started) => started.Match(Succ: static work => work.Task, Fail: static error => Task.FromResult<Fin<T>>(error));
 
     private static Fin<StartedWork<T>> Begin<T>(string operation, Option<HostSession> owner, Func<Option<HostSession>, Task<Fin<T>>> run) {
         return Reserve(operation, owner).Map(held => held.Match(
-            Some: bound => new StartedWork<T>(EnqueueAsync(bound, () => DeferredAsync(held))),
+            Some: bound => new StartedWork<T>(Enqueued(bound, () => bound.Starting.RunAsync(() => DeferredAsync(held)))),
             None: () => s_threading.IsValueCreated
                 ? new StartedWork<T>(s_threading.Value.Factory.RunAsync(() => DeferredAsync(held)))
                 : new StartedWork<T>(Task.Run(() => run(held)))));
@@ -345,9 +355,16 @@ public static class Session {
         }
     }
 
-    private static JoinableTask<Fin<T>> EnqueueAsync<T>(HostSession owner, Func<Task<Fin<T>>> run) {
+    internal static IO<T> Shared<T>(HostSession owner, IO<T> body) {
+        AsyncLazy<T> shared = new(() => Tracking(owner, body).RunAsync(owner.Scope).AsTask(), owner.Starting);
+        return IO.liftVAsync(scope => Reserve(nameof(Scopes.PerSession), owner).Match(
+            Succ: _ => new ValueTask<T>(Enqueued(owner, () => shared.GetValueAsync(scope.Token))),
+            Fail: error => IO.fail<T>(error).RunAsync(scope)));
+    }
+
+    private static T Enqueued<T>(HostSession owner, Func<T> start) {
         try {
-            return owner.Starting.RunAsync(run);
+            return start();
         } finally {
             lock (s_gate) owner.Registration.EndStart();
         }
@@ -393,9 +410,7 @@ public static class Session {
         })));
 
     public static IO<Unit> StartJoined(IO<Unit> work, IO<Unit> previous, [CallerArgumentExpression(nameof(work))] string operation = "")
-        => Begin(operation, None, held => held.Match(
-                Some: bound => RanAsync(Owned(bound, previous >> work, operation, None), bound.Scope.Token),
-                None: () => RanAsync(previous >> work, CancellationToken.None)))
+        => Begin(previous >> work, operation, None, None)
             .Match(Succ: static started => IO.liftAsync(() => started.Join(CancellationToken.None).ToUnit()), Fail: _ => previous);
 
     internal static Fin<StartedWork<T>> StartFork<T>(IO<T> body, EnvIO scope)

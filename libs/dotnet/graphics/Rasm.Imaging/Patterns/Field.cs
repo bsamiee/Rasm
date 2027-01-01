@@ -17,14 +17,27 @@ namespace Rasm.Imaging.Patterns;
 public delegate ref TMember FieldMember<TRecord, TMember>(ref TRecord record) where TRecord : unmanaged where TMember : unmanaged;
 
 public closed record FieldPart(int Offset) {
-    public sealed record Following(int Offset, Field Field, Type Number, int Lanes, bool Once) : FieldPart(Offset) {
+    public sealed record Following(int Offset, Field Field, int Lanes, parameter_scalar Scalar = parameter_scalar.float32, FieldReach Reach = FieldReach.Texel) : FieldPart(Offset) {
+        public static Following Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field, int start = 0, FieldReach reach = FieldReach.Texel)
+            where TRecord : unmanaged where TNumber : unmanaged {
+            parameter_scalar scalar = Type.GetTypeCode(typeof(TNumber)) switch {
+                TypeCode.Byte => parameter_scalar.uint8,
+                TypeCode.UInt16 => parameter_scalar.uint16,
+                TypeCode.UInt32 => parameter_scalar.uint32,
+                TypeCode.Int32 => parameter_scalar.int32,
+                TypeCode.Object when typeof(TNumber) == typeof(Half) => parameter_scalar.float16,
+                _ => parameter_scalar.float32,
+            };
+            return new(start + Field.Offset(member), field, Unsafe.SizeOf<TNumber>() / (int)ShadingTypes.parameter_scalar_size(scalar), scalar, reach);
+        }
+
         public (field_control Control, field_knot[] Knots) Control() {
-            field_knot[] knots = [.. Field.Response.ToSeq().Bind(static curve => curve.Knots).Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })];
+            field_knot[] knots = [.. Field.Response.ToSeq().Bind(static curve => curve.Knots).Map(static knot => knot.Parameters())];
             return (new field_control {
-                lane = Lanes is 1 && Field.Lane is FieldLane.Each ? FieldLane.X : Field.Lane, reach = Once ? FieldReach.Surface : FieldReach.Texel, offset = (uint)Offset, lanes = (ushort)Lanes,
-                scalar = Number == typeof(uint) ? parameter_scalar.uint32 : Number == typeof(int) ? parameter_scalar.int32 : parameter_scalar.float32,
+                lane = Lanes is 1 && Field.Lane is FieldLane.Each ? FieldLane.X : Field.Lane, reach = Reach, offset = (uint)Offset, lanes = (ushort)Lanes,
+                scalar = Scalar,
                 response = Field.Response.Map(static curve => new field_response {
-                    blend = curve.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),
+                    blend = curve.Blend.Parameters(),
                     measure = curve.Measure.Map(value: field_measure.value, area: field_measure.area, piece: field_measure.piece),
                 }).IfNone(default(field_response)) with { knots = new() { count = (uint)knots.Length } },
             }, knots);
@@ -59,7 +72,7 @@ public class Field {
     private protected Field(Type record, ReadOnlyMemory<byte> bytes, Seq<FieldPart> parts, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (this, record, bytes, parts, lane);
     private Field(Field held, FieldLane lane) => (Source, Record, Bytes, Parts, Lane) = (held.Source, held.Record, held.Bytes, held.Parts, lane);
 
-    public uint Kind => (uint)(s_kinds.TryGetValue(Record, out field_kind kind) ? kind : field_kind.added);
+    public uint Kind => (uint)s_kinds.GetValueOrDefault(Record, field_kind.added);
     public Field X => new(Worked, FieldLane.X);
     public Field Y => new(Worked, FieldLane.Y);
     public Field Z => new(Worked, FieldLane.Z);
@@ -76,7 +89,7 @@ public class Field {
     public Seq<Picture> Pictures
         => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
 
-    public Seq<FieldPart.Following> Follows => Parts.Choose(static part => part is FieldPart.Following follows ? Some(follows) : None);
+    public Seq<FieldPart.Following> Follows => toSeq(Parts.OfType<FieldPart.Following>());
 
     // --- [SOURCES]
 
@@ -127,14 +140,13 @@ public class Field {
     public Field Through(Func<float, float> level, float length = 1f, int samples = 65)
         => Through(Fraction.Partition(samples).Map(share => (length * share, level(share))));
 
-    public Field Through(Response<float> numbers) => Answered(Worked, Vectors(numbers, static number => new Vector4(number)));
+    public Field Through(Response<float> numbers) => Answered(Worked, numbers.Map(static number => new Vector4(number)));
     public Field Through(Response<Vector4> vectors) => Answered(Worked.Single, vectors);
 
     public Field Through(Response<Unicolour> colors) {
-        Response<Vector4> stated = Vectors(colors, Light);
-        bool uneven = stated.Knots.Exists(knot => knot.Value.W != stated.Knots[0].Value.W);
-        bool clear = stated.Knots.Exists(static knot => knot.Value.W < 1f);
-        return Through((stated.Blend == ResponseBlend.Perceptual && uneven) || (stated.Blend == ResponseBlend.Pigment && clear)
+        Response<Vector4> stated = colors.Map(Light);
+        return Through((stated.Blend == ResponseBlend.Perceptual && stated.Knots.Exists(knot => knot.Value.W != stated.Knots[0].Value.W))
+            || (stated.Blend == ResponseBlend.Pigment && stated.Knots.Exists(static knot => knot.Value.W < 1f))
             ? stated with { Blend = ResponseBlend.Linear, Knots = Interpolated(stated.Knots, (_, _, at) => colors.At(at).Map(Light)) }
             : stated);
     }
@@ -165,9 +177,6 @@ public class Field {
            select new Response<Vector4>((under + colors + over).Strict()) { Blend = ResponseBlend.Linear };
 
     private static Field Answered(Field read, Response<Vector4> response) => new(read, read.Lane) { Response = Some(response) };
-
-    private static Response<Vector4> Vectors<T>(Response<T> response, Func<T, Vector4> lanes) where T : notnull
-        => new(response.Knots.Map(knot => new Knot<Vector4>(knot.At, lanes(knot.Value))).Strict()) { Blend = response.Blend, Measure = response.Measure };
 
     private static bool Near(Vector4 low, Vector4 high, Vector4 actual, double at)
         => Vector4.LessThanOrEqualAll(Vector4.Abs(Vector4.Lerp(low, high, (float)at) - actual), new Vector4(NearestLight) + 0.005f * Vector4.Abs(actual));
@@ -202,7 +211,7 @@ public class Field {
         return (from change in Optional(moved)
                 from amount in plain
                 from curve in first.Response.Filter(static held => !held.Knots.IsEmpty && held.Blend != ResponseBlend.Pigment && held.Blend != ResponseBlend.Perceptual)
-                select Answered(first, curve with { Knots = curve.Knots.Map(knot => knot with { Value = change(knot.Value, amount) }).Strict() })).IfNone(Stepped);
+                select Answered(first, curve.Map(value => change(value, amount)))).IfNone(Stepped);
 
         Field Stepped() {
             (Field left, Field right, Option<Field> mask) = (first.Worked, second.Worked, within.Map(static held => held.Worked.Single));
@@ -261,15 +270,14 @@ public class Field {
     }
 
     public static Seq<Field> Ordered(params Seq<Field> fields) {
-        return fields.Fold(Seq<Field>(), Visited);
+        return fields.Fold((Seen: ImmutableHashSet.Create<Field>(ReferenceEqualityComparer.Instance), Steps: Seq<Field>()), Visited).Steps;
 
-        static Seq<Field> Visited(Seq<Field> held, Field field)
-            => held.Exists(one => ReferenceEquals(one, field.Source)) ? held
-                : field.Parts.Choose(static part => part switch {
-                    FieldPart.Following { Field: var followed } => Some(followed),
-                    FieldPart.Reading { Field: var read } => Some(read),
-                    FieldPart.Showing or FieldPart.Listing => None,
-                }).Fold(held, Visited).Add(field.Source);
+        static (ImmutableHashSet<Field> Seen, Seq<Field> Steps) Visited((ImmutableHashSet<Field> Seen, Seq<Field> Steps) held, Field field)
+            => held.Seen.Contains(field.Source) ? held : field.Parts.Fold(held, static (prior, part) => part switch {
+                FieldPart.Following follow => Visited(prior, follow.Field),
+                FieldPart.Reading read => Visited(prior, read.Field),
+                FieldPart.Showing or FieldPart.Listing => prior,
+            }).Map((seen, steps) => (seen.Add(field.Source), steps.Add(field.Source)));
     }
 }
 
@@ -279,10 +287,9 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
     internal RecordField(TRecord record, Seq<FieldPart> parts)
         : base(typeof(TRecord), MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record)).ToArray(), parts, record is field_value or field_picture or field_combination ? FieldLane.Each : FieldLane.X) => _record = record;
 
-    public RecordField<TRecord> Following<TNumber>(FieldMember<TRecord, TNumber> member, Field field, bool once = false) where TNumber : unmanaged {
-        int lanes = Unsafe.SizeOf<TNumber>() / sizeof(float);
-        return With(new FieldPart.Following(Offset(member), lanes is 1 ? field.Single : field,
-            typeof(TNumber) == typeof(uint) || typeof(TNumber) == typeof(int) ? typeof(TNumber) : typeof(float), lanes, once));
+    public RecordField<TRecord> Following<TNumber>(FieldMember<TRecord, TNumber> member, Field field, FieldReach reach = FieldReach.Texel) where TNumber : unmanaged {
+        FieldPart.Following part = FieldPart.Following.Of(member, field, reach: reach);
+        return With(part is { Lanes: 1, Field.Lane: FieldLane.Each } ? part with { Field = field.Single } : part);
     }
 
     public RecordField<TRecord> Following(FieldMember<TRecord, float> member, VaryingNumber number)
@@ -299,4 +306,17 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
 
     public RecordField<TRecord> With(Func<TRecord, TRecord> change) => new(change(_record), Parts);
     private RecordField<TRecord> With(FieldPart part) => new(_record, Parts.Add(part));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class FieldResponses {
+    extension(ResponseBlend blend) {
+        public field_blend Parameters()
+            => blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual);
+    }
+
+    extension(Knot<Vector4> knot) {
+        public field_knot Parameters() => new() { at = (float)knot.At, value = knot.Value };
+    }
 }

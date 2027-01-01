@@ -98,7 +98,7 @@ public sealed record SceneClip(Plane Plane, Option<double> Depth, ClipParticipat
     public Option<ObjectAttributes> Attributes { get; init; }
 
     public bool Removes(Point3d point)
-        => (point - Plane.Origin) * Plane.ZAxis is > 0d and var distance && distance <= Depth.IfNone(double.PositiveInfinity);
+        => Plane.DistanceTo(point) is > 0d and var distance && distance < Depth.IfNone(double.PositiveInfinity);
 
     public bool Clips(SceneInstance instance)
         => Participation switch {

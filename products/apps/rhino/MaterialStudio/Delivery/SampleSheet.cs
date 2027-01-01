@@ -12,7 +12,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
@@ -145,8 +144,8 @@ internal static class SampleSheet {
                 Row.Of(static (Agreement held) => held.Light) with { Name = "Light" },
                 Row.Of(static (Agreement held) => held.Tolerance) with { Name = "Accepted variation" })) { Accept = "Save in This Model" },
                 held => UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(
-                    (nameof(By), held.By.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Distance), held.Distance.Bind(static word => Conversions.Present(word.Trim()))),
-                    (nameof(Light), held.Light.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Tolerance), held.Tolerance.Bind(static word => Conversions.Present(word.Trim())))), Some(section)));
+                    (nameof(By), held.By), (nameof(Distance), held.Distance), (nameof(Light), held.Light), (nameof(Tolerance), held.Tolerance))
+                    .Map(static value => value.Bind(static word => Conversions.Present(word.Trim()))), Some(section)));
     }
 
     private const int Widest = 4_096;
@@ -184,7 +183,7 @@ internal static class SampleSheet {
             Shown = static state => Agreement.Of(state).IsSome,
             Help = "Record who agreed to the approved state and how to compare deliveries with it. These words belong to this approval in this model.",
         },
-        Row.Run<StudioState>("Save Sample Sheet…", static state => MaterialFiles.Formed(state, finish =>
+        Row.Run<StudioState>("Save Sample Sheet…", static state => state.RequiredFinish.Map(finish =>
             (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
              from print in IO.lift(PagePrint.Validated(PrintPaper.Of(state.Bench.Delivery.Sheet), state.Bench.Delivery.Density))
              from page in Drawn(state, finish, print)
@@ -193,7 +192,7 @@ internal static class SampleSheet {
              select shown).Bracket())) with {
             Help = "A PDF with the material at the print scale over a ruler, three ages, the joint in section, the mix, counts and sources. Print it at actual size.",
         },
-        Row.Run<StudioState>("Print Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Chosen(state, finish))) with {
+        Row.Run<StudioState>("Print Sample Sheet…", static state => state.RequiredFinish.Map(finish => Chosen(state, finish))) with {
             Help = "The same sheet on the smallest paper of a printer that holds it, at actual size.",
         }) { Name = "Print", Shown = static state => state.Finish.IsSome };
 
@@ -284,10 +283,7 @@ internal static class SampleSheet {
                from light in last.Match(
                    Some: held => Laid(held, width, extent),
                    None: () => new DesignPicture(width, extent) { Orthographic = true, Margin = 0.05f, Samples = Some(Samples) }.Draw(finish.Design, Some(doc)))
-               from shown in IO.lift(() => light.Straight.Converted(ColorEncoding.Srgb))
-               from stream in use(static () => new MemoryStream())
-               from written in new PictureFile.Raster(shown, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream).OffMainThread
-               from image in PageMark.Image.Decode(stream.ToArray(), (at.Left, at.Bottom), (at.Width, at.Height))
+               from image in PageMark.Image.Of(light, (at.Left, at.Bottom), (at.Width, at.Height), alpha: false)
                select (PageMark)image;
 
         int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
@@ -298,29 +294,9 @@ internal static class SampleSheet {
            from pitch in IO.lift(maps.Pitch.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialMaps.Pitch))))
            from colors in IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Base, [], static (_, color) => color with { W = 1f })).OffMainThread
            let step = width.Meters.ToDouble() / (pitch.Meters.ToDouble() * extent.Width)
-           from laid in IO.lift(() => Repeated(colors, extent, step)).OffMainThread
+           from laid in IO.lift(() => new PixelFrame(default, extent, extent, colors.Content, colors.Resampled(extent, (WrapMode.Periodic, WrapMode.Periodic),
+               step: (step, step), origin: (0, -extent.Height), samples: int.Max(1, (int)double.Ceiling(step))))).OffMainThread
            select laid;
-
-    private static PixelFrame Repeated(PixelFrame picture, PixelExtent extent, double step) {
-        int taps = int.Max(1, (int)double.Ceiling(step));
-        return new PixelFrame(default, extent, extent, picture.Content, Sample);
-
-        Vector4 Sample(int index) {
-            (int row, int column) = int.DivRem(index, extent.Width);
-            return taps is 1 ? Between((column + 0.5d) * step, (row - extent.Height + 0.5d) * step)
-                : Enumerable.Range(0, taps * taps).Aggregate(Vector4.Zero, (sum, tap) => sum + Between((column + (tap % taps + 0.5d) / taps) * step, (row - extent.Height + (tap / taps + 0.5d) / taps) * step)) / (taps * taps);
-        }
-
-        Vector4 Between(double across, double down) {
-            (int left, int top) = ((int)double.Floor(across - 0.5d), (int)double.Floor(down - 0.5d));
-            (float right, float below) = ((float)(across - 0.5d - left), (float)(down - 0.5d - top));
-            return Vector4.Lerp(Vector4.Lerp(Texel(left, top), Texel(left + 1, top), right), Vector4.Lerp(Texel(left, top + 1), Texel(left + 1, top + 1), right), below);
-        }
-
-        Vector4 Texel(int column, int row) => picture[Turned(row, picture.Extent.Height) * picture.Extent.Width + Turned(column, picture.Extent.Width)];
-
-        static int Turned(int place, int side) => (place % side + side) % side;
-    }
 
     // --- [DRAWING]
 
@@ -381,10 +357,10 @@ internal static class SampleSheet {
     private static Seq<string> Counted(StudioState state, MaterialFinish finish, MaterialPieces repeat, Option<LaidRun> wall) {
         (double length, double height, _) = repeat.Pieces.MaxBy(static piece => piece.Size.Length)?.Size ?? default;
         double perArea = repeat.Pieces.Map(static piece => piece.Element).Distinct().Count / (finish.Width * finish.Width).SquareMeters.ToDouble();
-        Seq<double> joints = toSeq(repeat.Joints.Map(static joint => joint.Width).Order()).Strict();
-        string narrow = Sized(joints.Head.IfNone(0d));
-        string wide = Sized(joints.Last.IfNone(0d));
-        FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought)
+        string narrow = Sized(repeat.Joints.MinBy(static joint => joint.Width)?.Width ?? 0d);
+        string wide = Sized(repeat.Joints.MaxBy(static joint => joint.Width)?.Width ?? 0d);
+        Seq<MaterialOrder> orders = wall.ToSeq().Bind(static run => run.Orders);
+        FrozenDictionary<string, int> bought = orders.Bind(static order => order.Bought)
             .Filter(static units => units.Kind.IsNone).Choose(static units => units.Lot.Bind(static lot => lot.Name).Map(name => (Name: name, units.Count))).GroupBy(static lot => lot.Name, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static lot => lot.Key, static lot => lot.Sum(static units => units.Count), StringComparer.OrdinalIgnoreCase);
         return [
@@ -396,7 +372,7 @@ internal static class SampleSheet {
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)
                 ? LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to buy", ("name", lot.Name), ("share", lot.Share), ("count", count))
                 : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1, MidpointRounding.ToEven)))),
-            .. LaidRun.Specials(wall.ToSeq().Bind(static run => run.Orders)).Map(static kind => LocalText.Write("{name}: {count, number} to buy", ("name", kind.Name), ("count", kind.Count))),
+            .. LaidRun.Specials(orders).Map(static kind => LocalText.Write("{name}: {count, number} to buy", ("name", kind.Name), ("count", kind.Count))),
         ];
 
         string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
@@ -410,7 +386,7 @@ internal static class SampleSheet {
                 ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2, MidpointRounding.ToEven)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
             + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{special, plural, =0 {{count, number} units to buy before breakage} other {{count, number} units to buy before breakage, {special, number} of them specials}}",
                 ("count", run.Bought), ("special", LaidRun.Specials(run.Orders).Sum(static kind => kind.Count)))).ToSeq()
-            + Conversions.Present(LaidSurface.Told(run.Left, "nothing says how the bond runs over it").Trim()).ToSeq();
+            + Conversions.Present(run.Omitted.Trim()).ToSeq();
     }
 
     private static Seq<(string Entry, string Name, double Share)> Mix(MaterialDesign design)

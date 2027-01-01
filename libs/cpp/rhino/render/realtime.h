@@ -6,7 +6,6 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/sdk.h"
-#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,7 +71,6 @@ typedef enum rhino_realtime_mouse_click : uint32_t { rhino_realtime_mouse_click_
 
 typedef struct rhino_realtime_event {
     CRhinoDisplayPipeline* _Nullable pipeline;
-    const rhino_render_view* _Nullable view;
     const ON_Viewport* _Nullable viewport;
     const ON_Mesh* _Nullable mesh;
     const ON_Material* _Nullable material;

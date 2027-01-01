@@ -42,9 +42,8 @@ public static class StandardObserver {
            from rows in working.Configuration.Xyz.Observer.ColorMatching
            let width = (longest - shortest) / count
            from resolved in Fault.Unless(rows.Count > 1 && width >= rows[1].Wavelength - rows[0].Wavelength, ImagingReason.Range, (shortest, longest, count))
-           let bands = Range(0, count).ToSeq().Map(band => rows
-               .Filter(row => (int)float.Floor((row.Wavelength - shortest) / width) == band)
-               .Fold(Vector3.Zero, (sum, row) => sum + row.Matching * light(row.Wavelength))).Strict()
+           let grouped = rows.ToLookup(row => (int)float.Floor((row.Wavelength - shortest) / width))
+           let bands = Range(0, count).ToSeq().Map(band => grouped[band].Aggregate(Vector3.Zero, (sum, row) => sum + row.Matching * light(row.Wavelength))).Strict()
            let total = bands.Fold(Vector3.Zero, static (sum, band) => sum + band)
            from lit in Fault.Unless(Vector3.GreaterThanAll(total, Vector3.Zero), ImagingReason.Degenerate, (shortest, longest, count))
            let balance = Vector3.Transform(Vector3.One, working.ToXyz) / total

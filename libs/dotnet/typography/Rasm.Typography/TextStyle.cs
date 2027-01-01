@@ -51,7 +51,8 @@ public sealed record TextStyle : Monoid<TextStyle> {
     public Option<char> Replacement { get; init; }
     public Option<TextDirection> Direction { get; init; }
 
-    public bool Masks => Replacement.Exists(static mask => mask is not '\0');
+    public bool Masks => Mask.IsSome;
+    internal Option<char> Mask => Replacement.Filter(static mask => mask is not '\0');
 
     public TextStyle Combine(TextStyle rhs)
         => ReferenceEquals(rhs, Empty) ? this
@@ -93,14 +94,13 @@ internal sealed record ResolvedStyle(TextStyle Stated) {
     internal SKFontStyleSlant Slant => Stated.Italic.IfNone(noneValue: false) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
     internal float LineHeight => Stated.LineHeight.IfNone(1f);
     internal TextDirection Direction => Stated.Direction.IfNone(TextDirection.Auto);
-    internal TextCase Case => Stated.Case.IfNone(TextCase.Written);
+    internal TextCase Case => Stated.Masks ? TextCase.Written : Stated.Case.IfNone(TextCase.Written);
     internal FontPalette Palette => Stated.Palette.IfNone(FontPalette.Default);
-    internal Option<char> Mask => Stated.Replacement.Filter(static mask => mask is not '\0');
 
     internal static ResolvedStyle Of(FontCatalog fonts, TextStyle stated) {
         ResolvedStyle style = new(stated);
-        SKTypeface primary = fonts.Instance(fonts.Typeface(style), style);
-        Font font = fonts.HarfBuzzFont(primary);
+        SKTypeface primary = fonts.Typeface(style);
+        FontCatalog.OpenTypeFont font = fonts.HarfBuzzFont(primary);
         return style with {
             Cell = primary.IsFixedPitch ? Advance('0') : None,
             Tab = from columns in stated.Tab.Filter(static columns => columns > 0)
@@ -111,7 +111,7 @@ internal sealed record ResolvedStyle(TextStyle Stated) {
         };
 
         Option<float> Advance(char symbol)
-            => (font.TryGetGlyph(symbol, out uint glyph) ? Some(font.GetHorizontalGlyphAdvance(glyph) * TextRuns.PerUnit(primary, style.FontSize)) : None)
+            => (font.TryGetGlyph(symbol, out uint glyph) ? Some(font.GetHorizontalGlyphAdvance(glyph) * (style.FontSize / font.Scale)) : None)
                 .Filter(static width => width > 0f);
     }
 }

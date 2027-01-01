@@ -33,10 +33,6 @@
         <Using Remove="@(Using)" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Mac Assemblies">
-        <PackageReference Update="@(_RhinoMacAssembly->'%(Filename)')" ExcludeAssets="compile;runtime" />
-    </ItemGroup>
-
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and ('$(TestHost)' == 'metal' or '$(MetalValidation)' == 'true')">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>

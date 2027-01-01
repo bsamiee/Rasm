@@ -41,17 +41,18 @@ public readonly ref struct PixelView {
         => new(area.Size, Stride, Format, Bytes.Slice((BottomUp ? Size.Height - area.Bottom : area.Y) * Stride + area.X * Format.Bytes,
             (area.Height - 1) * Stride + area.Width * Format.Bytes), BottomUp, new System.Drawing.Point(Origin.X + area.X, Origin.Y + area.Y));
 
-    public Memory2D<byte> Alpha() {
+    public unsafe Memory2D<byte> Alpha() {
         byte[] alpha = GC.AllocateUninitializedArray<byte>(Size.Width * Size.Height);
-        for (int y = 0; y < Size.Height; y++)
-            Row(y).AsSpan2D(Size.Width, sizeof(uint)).GetColumn(sizeof(uint) - 1).CopyTo(alpha.AsSpan(y * Size.Width, Size.Width));
+        fixed (byte* data = Bytes)
+        fixed (byte* destination = alpha)
+            _ = Converted((nint)data, Size, Stride, Format.Layout, BottomUp, (nint)destination, Size.Width, SKColorType.Alpha8).ThrowIfFail();
         return new Memory2D<byte>(alpha, Size.Height, Size.Width);
     }
 
     public DisplayImage.Pixels Copy()
         => new(Bytes.ToArray(), Size) { Format = Format, RowBytes = Stride, BottomUp = BottomUp };
 
-    public Fin<Bitmap> ToBitmap() {
+    public unsafe Fin<Bitmap> ToBitmap() {
         fixed (byte* data = Bytes)
             return Filled((nint)data, Size, Stride, Format.Layout, BottomUp);
 
@@ -63,7 +64,7 @@ public readonly ref struct PixelView {
                 }));
     }
 
-    public Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
+    public unsafe Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
         fixed (byte* data = Bytes)
             return Convert((nint)data, Size, Stride, Format.Layout, BottomUp, picture, at);
     }
@@ -73,26 +74,29 @@ public readonly ref struct PixelView {
             .Bind(_ => Try.lift(Fin<Unit> () => {
                 BitmapData locked = picture.LockBits(new Rectangle(System.Drawing.Point.Empty, picture.Size), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
                 try {
-                    SKImageInfo info = new(size.Width, size.Height, layout, SKAlphaType.Unpremul);
-                    using SKPixmap source = new(info, data, stride);
-                    int step = bottomUp ? -locked.Stride : locked.Stride;
-                    nint start = locked.Scan0 + (nint)(at.Y + (bottomUp ? size.Height - 1 : 0)) * locked.Stride + (nint)at.X * sizeof(uint);
-                    SKImageInfo block = new(size.Width, step > 0 ? size.Height : 1, SKColorType.Bgra8888, SKAlphaType.Unpremul);
-                    for (int y = 0; y < size.Height; y += block.Height) {
-                        nint destination = start + (nint)y * step;
-                        if (!source.ReadPixels(block, destination, int.Abs(step), 0, y))
-                            return Fault.Of(RhinoReason.Declined, info, y);
-                    }
-
-                    return unit;
+                    nint start = locked.Scan0 + (nint)at.Y * locked.Stride + (nint)at.X * sizeof(uint);
+                    return Converted(data, size, stride, layout, bottomUp, start, locked.Stride, SKColorType.Bgra8888);
                 } finally {
                     picture.UnlockBits(locked);
                 }
             }).Run());
 
-    internal static Fin<T> Read<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> draw, params ReadOnlySpan<object?> held)
-        => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => Read(pixels, read), draw, held)
-            .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(static result => result);
+    private static Fin<Unit> Converted(nint data, Size size, int stride, SKColorType layout, bool bottomUp, nint target, int pitch, SKColorType color) {
+        SKImageInfo info = new(size.Width, size.Height, layout, SKAlphaType.Unpremul);
+        using SKPixmap source = new(info, data, stride);
+        int step = bottomUp ? -pitch : pitch;
+        nint start = target + (bottomUp ? (nint)(size.Height - 1) * pitch : 0);
+        SKImageInfo block = new(size.Width, step > 0 ? size.Height : 1, color, color.GetAlphaType(SKAlphaType.Unpremul));
+        for (int y = 0; y < size.Height; y += block.Height) {
+            if (!source.ReadPixels(block, start + (nint)y * step, int.Abs(step), 0, y))
+                return Fault.Of(RhinoReason.Declined, info, y);
+        }
+
+        return unit;
+    }
+
+    internal static Fin<T> Read<T>(object source, Func<PixelView, T> read, SentEntry<rhino_rows, rhino_status> draw, params ReadOnlySpan<object?> held)
+        => Native.One<rhino_pixels, T>(source, pixels => Read(pixels, read), draw, held);
 
     internal static unsafe Fin<T> Read<T>(rhino_pixels pixels, Func<PixelView, T> read)
         => DisplayPixelFormat.TryGet((uint)pixels.format, out DisplayPixelFormat? format) && pixels.pixel_size == format.Bytes

@@ -1,5 +1,4 @@
 using Rasm.Editing;
-using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -92,12 +91,7 @@ public sealed record ReachedSurface(PlacedObject Placed, Seq<ComponentIndex> Fac
         => IO.lift(() => Faces.Head.Filter(face => Conversions.Rows(Placed.Object.SubobjectMaterialComponents).Exists(part => part == face)).Match(
             Some: face => new SurfaceTarget(Placed.Object.Id, face), None: () => SurfaceTarget.Whole(Wearer.Id))).Bind(shown => shown.Material(doc)).OnMainThread;
 
-    public IO<GeometryBase> Shape
-        => Calls.Of(() => Placed.Object.Geometry).Bind(geometry => geometry.DuplicateFaces(Faces))
-            .Bind(part => Scopes.Transfer(() => part.Duplicate(), copy =>
-                (Placed.Placement.IsIdentity ? IO.pure(copy) : Step.Transformed<GeometryBase>(Placed.Placement).Run(copy))
-                    .Map(moved => Calls.Disposed(Seq(copy).Filter(held => !ReferenceEquals(held, moved))).Return(moved))))
-            .Bracket().OnMainThread;
+    public IO<GeometryBase> Shape => Placed.Geometry(Faces);
 }
 
 public closed record MaterialTarget {
@@ -364,9 +358,8 @@ public closed record MaterialTarget {
             => from original in Calls.Of(() => item.GetMaterial(frontMaterial: true))
                let id = item.Id
                from row in use(() => new Material(original))
-               from paint in toSeq(doc.Materials).Find(held => !held.IsDeleted && held.RenderMaterialInstanceId == material.Id).Match(
-                   Some: static held => IO.pure(held.Id),
-                   None: () => Simulated().Bind(Added).Map(index => doc.Materials[index].Id))
+               from index in Contents.MaterialIndex(doc, material.Id)
+               let paint = doc.Materials[index].Id
                let channel = row.MaterialChannelIndexFromId(paint, bAddIdIfNotPresent: true)
                from added in IO.lift(Fault.Unless(channel > 0, RhinoReason.Declined, paint))
                from edited in ChangedFaces(id, brep, faces, channel)
@@ -377,10 +370,8 @@ public closed record MaterialTarget {
             => use(Calls.Copied(brep, copy => faces.Iter(face => copy.Faces[face.Index].MaterialChannelIndex = channel)))
                 .Bind(copy => ObjectEdits.Replace(doc, id, copy, ObjectModes.Ignored)).Map(unit);
 
-        IO<int> Added(Material row) => IO.lift(() => Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, material.Id)));
-
         IO<Unit> Applied(Guid id, Material row)
-            => from index in Added(row)
+            => from index in IO.lift(() => Conversions.Present(doc.Materials.Add(row)).ToFin(Fault.Of(RhinoReason.Declined, material.Id)))
                from item in Calls.Of(() => doc.Objects.FindId(id))
                from held in use(Calls.Of(item.Attributes.Duplicate))
                from written in Calls.Accepted(() => {
@@ -389,7 +380,7 @@ public closed record MaterialTarget {
                })
                select written;
 
-        IO<Material> Simulated(Material? row = null)
+        IO<Material> Simulated(Material? row)
             => use(() => row is null ? new Material() : new Material(row)).Bind(held => IO.lift(() => {
                 Material simulation = held;
                 material.SimulateMaterial(ref simulation, RenderTexture.TextureGeneration.Allow);

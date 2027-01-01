@@ -10,7 +10,7 @@ namespace Rasm.Metal.Benchmarks;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Metal", "Film", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Metal", "Film", BenchHost.ProcessCounters)]
 public class FilmBenchmarks : RendererBenchmarks {
     private static readonly FilmPhotograph s_film = FilmPhotograph.Damaged with { Gauge = FilmGauge.Super16 };
 

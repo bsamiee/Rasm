@@ -31,18 +31,12 @@ public closed record ThemeKey {
         public PropertyInfo Member { get; }
         internal Func<System.Drawing.Color> Read { get; }
 
-        private Setting(PropertyInfo member, MethodInfo getter, MethodInfo setter) {
-            Member = member;
-            Read = getter.CreateDelegate<Func<System.Drawing.Color>>();
-            _write = setter.CreateDelegate<Action<System.Drawing.Color>>();
-        }
+        private Setting(PropertyInfo member, Func<System.Drawing.Color> read, Action<System.Drawing.Color> write) => (Member, Read, _write) = (member, read, write);
 
         public Preference<System.Drawing.Color> Preference => AppSettings.Setting(Read, _write);
 
         internal static Option<Setting> Find(MemberInfo? member)
-            => member is PropertyInfo { GetMethod: { IsStatic: true } getter, SetMethod: { IsStatic: true } setter } property && property.PropertyType == typeof(System.Drawing.Color)
-                ? Some(new Setting(property, getter, setter))
-                : None;
+            => AppSettings.Access<System.Drawing.Color>(member).Map(static held => new Setting(held.Property, held.Read, held.Write));
     }
 
     public sealed record Ground : ThemeKey;
@@ -262,11 +256,12 @@ public sealed record RhinoTheme(string Name) {
             let bound = toHashMap(toSeq(live.Keys).Choose(key => Colors(key).Map(binding => (key, binding))))
             from hooked in Calls.Scoped(() => toHashSet(toSeq(bound.Keys).Choose(static key =>
                 key is ThemeKey.Paint { Member: var member } && ThemeSettings.GetPaintColorHook(member) is not null ? Some(member) : None)))
-            from solved in IO.lift(Solved(bound, live, hooked, dark))
+            from scope in IO.env
+            from solved in IO.lift(Solved(bound, live, hooked, dark, scope.Token))
             select solved).OnMainThread;
 
     private static Fin<HashMap<ThemeKey, System.Drawing.Color>> Solved(
-        HashMap<ThemeKey, ColorBinding> bound, HashMap<ThemeKey, System.Drawing.Color> live, HashSet<PaintColor> hooked, bool dark) {
+        HashMap<ThemeKey, ColorBinding> bound, HashMap<ThemeKey, System.Drawing.Color> live, HashSet<PaintColor> hooked, bool dark, CancellationToken cancellationToken) {
         static ThemeKey Source(ThemeKey key) => key is ThemeKey.Ground ? ViewportBackground : key;
         return toSeq(bound.Keys)
             .ToBidirectionalGraph(
@@ -274,7 +269,7 @@ public sealed record RhinoTheme(string Name) {
                     .Filter(source => source != key && bound.ContainsKey(source))
                     .Map(source => new SEquatableEdge<ThemeKey>(key, source)),
                 allowParallelEdges: false)
-            .SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle))
+            .SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle), cancellationToken)
             .Map(order => order.Rev().Fold(HashMap<ThemeKey, Fin<Unicolour>>(), (known, key) => known.Add(key,
                 Resolve(key, known).MapFail(error => Fault.Of(RhinoReason.Invalid, key, inner: error)))))
             .Bind(static known => toSeq(known.AsIterable()).Traverse(static row => row.Value.Map(color => (row.Key, Color: ToColor(color)))).As())

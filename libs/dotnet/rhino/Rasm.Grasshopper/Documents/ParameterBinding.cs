@@ -6,6 +6,7 @@ using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Conversion;
+using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
@@ -47,10 +48,13 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
     // --- [READING]
 
     internal static ParameterBinding Of(IParameter parameter, Access access, Option<Site> site, bool locked = false) {
-        Option<IParameter> store = locked ? None
-            : Origin(parameter).Filter(held => ReferenceEquals(held, parameter) || site.Exists(held.PersistentDataWeak.IsCoincidentWith));
+        Option<IParameter> store = locked ? None : Origin(parameter).Filter(held => ReferenceEquals(held, parameter) || site.Exists(at => access switch {
+            Access.Item => held.PersistentDataWeak.IsCoincidentWith(at),
+            Access.Twig => held.PersistentDataWeak.Paths.Exists(at.Path),
+            Access.Tree => true,
+        }));
         ParameterBinding held = new(Some(parameter), access, site, store.IfNone(parameter).PersistentDataWeak ?? Garden.ITreeEmpty()) { Store = store };
-        return store.IsSome && held.IsReferenced ? Of(parameter, access, site, locked: true) : held;
+        return store.IsSome && held.IsReferenced ? held with { Store = None, Persistent = parameter.PersistentDataWeak ?? Garden.ITreeEmpty() } : held;
     }
 
     internal static ParameterBinding Of(IParameter parameter, Side side, Access access, Option<Site> focus) {
@@ -83,7 +87,7 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
 
     private static bool Coincides(object? actual, object? held)
         => (actual, held) switch {
-            (IPear captured, IPear observed) => Equals(captured.Item, observed.Item) && Equals(captured.Meta, observed.Meta),
+            (IPear captured, IPear observed) => Garden.PearEquality(captured, observed, includeMetaData: true),
             _ => ReferenceEquals(actual, held),
         };
 
@@ -91,29 +95,41 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
 
     // --- [STORAGE]
 
+    internal static bool Compact(StateShape shape)
+        => shape is StateShape.Sequence { Element: not (StateShape.Maybe or StateShape.Sequence { Element: StateShape.Maybe }) }
+            && Slot.Element(shape.Type).IsNone;
+
     private static Option<IParameter> Origin(IParameter input)
-        => !input.IsDriven() ? Some(input)
-            : input is { Inputs.Count: 1, Document: { } document } && !input.IsModified && WireGraph.Ends(document, input.Inputs) is [var source]
-                && source is NumberSliderObject or { Attributes: FloatingParameterAttributes } && !source.IsDriven()
-                && (source.PersistentDataWeak.Type == input.PersistentDataWeak.Type || (IsNumber(source.PersistentDataWeak.Type) && IsNumber(input.PersistentDataWeak.Type)))
-                ? Some(source) : None;
+        => input switch {
+            _ when !input.IsDriven() => Some(input), { Inputs.Count: 1, Document: { } document } and not IDeclaredParameter { HandlesCollection: true } when !input.IsModified
+                                                         && WireGraph.Ends(document, input.Inputs) is [var source] && source is NumberSliderObject or { Attributes: FloatingParameterAttributes }
+                                                         && !source.IsDriven() && source is not IDeclaredParameter { HandlesCollection: true }
+                                                         && (source.PersistentDataWeak.Type == input.PersistentDataWeak.Type || Numeric(source.PersistentDataWeak.Type, input.PersistentDataWeak.Type)) => Some(source),
+            _ => None,
+        };
 
-    private static bool IsNumber(Type type) => !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal;
+    private static bool Numeric(Type source, Type target) {
+        static bool Number(Type type) => !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal;
+        return Number(source) && Number(target);
+    }
 
-    internal Fin<DocumentEdit> Written(Seq<(Site Site, ITree Data, int Leaf, bool Preserve)> edits, bool compact, Guid gesture = default, CancellationToken cancellationToken = default)
+    internal Fin<DocumentEdit> Written(Seq<(Site Site, ITree Data, int Leaf)> edits, StateShape shape, Guid gesture = default, CancellationToken cancellationToken = default)
         => from store in Store.ToFin(Fault.Of(RhinoReason.Unwritable, Parameter.Map(static held => held.InstanceId)))
-           from tree in edits.FoldM(Persistent, (tree, edit) => Fitted(edit.Data, tree.Type, cancellationToken)
-               .Map(data => tree.WithData(edit.Site, Access, data, edit.Preserve, compact, edit.Leaf))).As()
+           let preserve = shape is StateShape.Maybe || Slot.Element(shape.Type).IsNone
+           let compact = Compact(shape)
+           from tree in edits.FoldM(Persistent, (tree, edit) => Fitted(edit.Data, Persistent.Type, cancellationToken)
+               .Map(data => tree.WithData(edit.Site, Access, data, preserve, compact, edit.Leaf))).As()
            select DocumentEdit.SetData(store, tree, Some(Persistent), gesture);
 
     private static Fin<ITree> Fitted(ITree data, Type stored, CancellationToken cancellationToken)
-        => data.Type == stored || !IsNumber(data.Type) || !IsNumber(stored) ? Fin.Succ(data)
+        => data.Type == stored || !Numeric(data.Type, stored) ? Fin.Succ(data)
             : data.MapPears((site, pear) => ConversionServer.ConvertPear(pear, stored, out IPear number) ? Fin.Succ(number) : Fault.Of(RhinoReason.Mismatched, (site, pear.Type, stored)), cancellationToken);
 
     // --- [VALIDITY]
 
     internal bool Same(ParameterBinding other)
-        => Parameter == other.Parameter && ReferenceEquals(Persistent, other.Persistent) && Site == other.Site && Store == other.Store && Meta == other.Meta;
+        => Parameter == other.Parameter && ReferenceEquals(Persistent, other.Persistent) && Site == other.Site && Store == other.Store
+            && Access == other.Access && Meta.IsSome == other.Meta.IsSome && MetaData.Equals(Meta.ValueUnsafe(), other.Meta.ValueUnsafe());
 
     internal bool Captured(Func<IParameter, ITree?> tree)
         => Parameter.ForAll(parameter => Solved.Match(

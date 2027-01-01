@@ -7,7 +7,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -55,8 +54,8 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
     internal Seq<Command<TItem>> Actions<TItem>(Workspace workspace, DeliveryPlan plan, Option<Error> failure, Option<T> selected = default) where TItem : notnull
         => failure.Bind(error => FileRows.Recovery<TItem>(workspace, error)).ToSeq()
             + (selected || Written.Head).Filter(static file => file.Receipt.IsSome
-                && file.Identity is not FileIdentity.Companion { Export: OutputExport.Lut }).Map(file => (Command<TItem>)Row.Run<TItem>(
-                Wording.Write(LocalText.Culture, "Files.Open"), _ => file.Identity is FileIdentity.Companion { Export: OutputExport.Proof }
+                && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut }).Map(file => (Command<TItem>)Row.Run<TItem>(
+                Wording.Write(LocalText.Culture, "Files.Open"), _ => file is PlannedFile.Auxiliary { Export: OutputExport.Proof }
                     ? FileViewer.Open(file.Destination) : OutputProof.Open(workspace, plan, file))).ToSeq()
             + Conversions.Present<Command<TItem>>(!Written.IsEmpty, Row.Run<TItem>(Wording.Write(LocalText.Culture, "Files.ShowInFinder"),
                 _ => FileViewer.Reveal(Written.Map(static file => file.Destination)))).ToSeq();
@@ -214,12 +213,11 @@ internal static class FileRows {
         };
 
     private static IO<Unit> Change(Workspace workspace, string label, Func<OutputCapture, Fin<OutputCapture>> write)
-        => ViewList.Of(workspace.Document).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, label),
-            queue => write(queue.Output).Map(output => queue with { Output = output })));
+        => ViewRows.Edited(workspace.Document, Wording.Write(LocalText.Culture, label), queue => write(queue.Output).Map(output => queue with { Output = output }));
 
     private static IO<Unit> Browse(Workspace workspace)
         => StockDialog.Folder(Wording.Write(LocalText.Culture, "Files.Folder"), workspace.Document,
-                workspace.Delivery.Folder || Optional(workspace.Queue.Output.Folder as OutputFolder.Absolute).Map(static absolute => absolute.Folder))
+                workspace.Delivery.Plan.Map(static plan => plan.Folder) || Optional(workspace.Queue.Output.Folder as OutputFolder.Absolute).Map(static absolute => absolute.Folder))
             .Bind(path => Change(workspace, "Files.Folder", capture => OutputFolder.Validated(path.To()).Map(next => capture with { Folder = next })));
 
     private static bool IsFolderFailure(Error failure) => failure.HasException<IOException>() || failure.HasException<UnauthorizedAccessException>()
@@ -228,11 +226,11 @@ internal static class FileRows {
     // --- [COMMANDS]
 
     public static Command<Workspace> Deliver { get; } = Row.Run<Workspace>(nameof(Deliver), static workspace =>
-        workspace.Delivery.Plan.Filter(plan => workspace.Delivery.Active.IsNone && !plan.Files.IsEmpty && !workspace.Delivery.AllWritten(plan))
+        workspace.Delivery.Pending
             .ToFin(workspace.Delivery.Failure.IfNone(Fault.Of(FinishingReason.Missing, nameof(DeliveryPlan))))
             .Map(plan => IO.lift(() => ignore(Session.StartAsync(DeliveryReading.Deliver(workspace.Document, plan), nameof(Deliver)))))) with {
         Emphasis = Emphasis.Primary,
-        Shown = static workspace => workspace.Delivery.Active.IsNone && workspace.Delivery.Plan.Exists(plan => !plan.Files.IsEmpty && !workspace.Delivery.AllWritten(plan)),
+        Shown = static workspace => workspace.Delivery.Pending.IsSome,
     };
 
     public static Command<Workspace> Reveal { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Files.ShowInFinder"), static workspace =>
@@ -299,7 +297,7 @@ internal static class CompanionRows {
             .Mapped(static proof => proof.IsSome, static on => Conversions.Present(on, new ProofPaper()));
         return [
             new(Toggle(Property.Of(static (Workspace state) => state.Queue.Output.ExportLut), Wording.Write(LocalText.Culture, "Files.Lut", ("look", FileRows.LookName(workspace)))),
-                Planned<OutputExport.Lut>(), LutFormat.Cube.Extension,
+                Planned<OutputExport.Lut>(), OutputExport.Lut.Default.Table.Format.Extension,
                 excluded.IsEmpty ? Wording.Write(LocalText.Culture, "Files.LutPointColor") : Wording.LutOmitted(excluded, LocalText.Culture)) {
                 Picture = workspace.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live(
                     (nameof(OutputExport.Lut), workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, workspace.Picture.LutOmitted),
@@ -315,7 +313,7 @@ internal static class CompanionRows {
                            select (Command<Bound<bool>>)Row.Run<Bound<bool>>(Wording.Write(LocalText.Culture, "Files.Proof.Inspect"),
                                _ => OutputProof.Select(workspace, held, first))).ToSeq(),
             },
-            new(Toggle(proofed, Wording.Write(LocalText.Culture, "ProofSheet.Title")), Planned<OutputExport.Proof>(), ".pdf", Wording.Write(LocalText.Culture, "ProofSheet.Detail")),
+            new(Toggle(proofed, Wording.Write(LocalText.Culture, "ProofSheet.Title")), Planned<OutputExport.Proof>(), ProofSheet.Format.Extension.To(), Wording.Write(LocalText.Culture, "ProofSheet.Detail")),
         ];
 
         Bound<bool> Toggle(Property<Workspace, bool> setting, string name) => setting.In(form.State) with { Name = name, Settable = editable };

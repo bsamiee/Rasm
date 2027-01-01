@@ -10,6 +10,9 @@ namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshEditTests {
+    private static Mesh Sheet(int columns = 1)
+        => Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), columns, 1);
+
     private static Mesh WithFaces(Point3d[] vertices, IEnumerable<MeshFace> faces) {
         Mesh mesh = new();
         mesh.Vertices.AddVertices(vertices);
@@ -21,7 +24,7 @@ public sealed class MeshEditTests {
 
     [Fact]
     public async Task ARejectedSplitCannotLeaveAnEarlierCutOnTheEdge() {
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        using Mesh sheet = Sheet();
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
             new GeometryEdit.SplitEdge(new ComponentIndex(ComponentIndexType.MeshTopologyEdge, 0), 0.25d, 1.1d).Stepped(ModelGrid.Model).Run(sheet), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
@@ -35,7 +38,7 @@ public sealed class MeshEditTests {
     [InlineData(ComponentIndexType.MeshVertex, -1)]
     [InlineData(ComponentIndexType.MeshVertex, 4)]
     public async Task AFacePatchNamesTheInvalidVertexPick(ComponentIndexType kind, int index) {
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        using Mesh sheet = Sheet();
         MeshEdit.Patch patch = new(new ComponentIndex(ComponentIndexType.MeshVertex, 0), new ComponentIndex(kind, index), new ComponentIndex(ComponentIndexType.MeshVertex, 3));
         RhinoReason reason = kind is ComponentIndexType.MeshVertex ? RhinoReason.OutOfRange : RhinoReason.Mismatched;
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(patch.Stepped(ModelGrid.Model).Run(sheet), reason);
@@ -46,7 +49,7 @@ public sealed class MeshEditTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task DuplicatePicksPreserveTheInvalidDeletionIndex(bool ngon) {
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 2, 1);
+        using Mesh sheet = Sheet(columns: 2);
         Assert.Equal(1, sheet.Ngons.AddPlanarNgons(ModelGrid.Model.Absolute));
         GeometryEdit remove = ngon ? new MeshEdit.RemoveNgons { Ngons = [0, 0, 1] }
             : new GeometryEdit.Delete(Seq(0, 0, 2).Map(static face => new ComponentIndex(ComponentIndexType.MeshFace, face)));
@@ -68,36 +71,36 @@ public sealed class MeshEditTests {
 
     // --- [WALLS]
 
-    [Fact]
-    public async Task AnObliqueOffsetUsesOnlyTheNormalComponentForVolume() {
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
-        GeometryEdit.Offset offset = new(5d) { Direction = Some(new Vector3d(0, 0.6, 0.8)), Solid = true };
-        using EditShapes result = await RhinoHost.RunAsync(offset.Tracked(ModelGrid.Model, sheet));
+    private static Mesh Prism(EditShapes result, double height) {
         Mesh prism = Assert.IsType<Mesh>(Assert.Single(result.Values));
         Assert.True(prism.IsClosed);
-        Assert.Equal(1, prism.SolidOrientation());
-        Assert.Equal(48d, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d(4, 6, 4), prism.GetBoundingBox(accurate: true).Max, ModelGrid.Model.Absolute);
+        Assert.Equal(12d * height, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
         Assert.Equal(4, result.Added.Count);
         Assert.Distinct(result.Added);
-        Assert.All(result.Added, wall => Assert.Equal(2d, prism.Faces.GetFaceCenter(wall.Index).Z, ModelGrid.Model.Absolute));
+        Assert.All(result.Added, wall => Assert.Equal(height / 2, prism.Faces.GetFaceCenter(wall.Index).Z, ModelGrid.Model.Absolute));
+        return prism;
+    }
+
+    [Fact]
+    public async Task AnObliqueOffsetUsesOnlyTheNormalComponentForVolume() {
+        using Mesh sheet = Sheet();
+        GeometryEdit.Offset offset = new(5d) { Direction = Some(new Vector3d(0, 0.6, 0.8)), Solid = true };
+        using EditShapes result = await RhinoHost.RunAsync(offset.Tracked(ModelGrid.Model, sheet));
+        Mesh prism = Prism(result, height: 4d);
+        Assert.Equal(1, prism.SolidOrientation());
+        RhinoHost.PointsClose(new Point3d(4, 6, 4), prism.GetBoundingBox(accurate: true).Max, ModelGrid.Model.Absolute);
     }
 
     [Fact]
     public async Task ExtrudingOneQuadMovesItsFaceAndReportsTheNewSideWalls() {
-        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        using Mesh sheet = Sheet();
         using EditShapes walled = await RhinoHost.RunAsync(new GeometryEdit.Extrude(new Vector3d(0, 0, 5)) {
             Parts = [new(ComponentIndexType.MeshFace, 0)],
             KeepOriginalFaces = true,
             FaceDirection = MeshExtruderFaceDirectionMode.OrientClosedFrontOut,
         }.Tracked(ModelGrid.Model, sheet));
-        Mesh prism = Assert.IsType<Mesh>(Assert.Single(walled.Values));
+        Mesh prism = Prism(walled, height: 5d);
         Assert.True(prism.IsValidWithLog(out string log), log);
-        Assert.True(prism.IsClosed);
-        Assert.Equal(60d, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
-        Assert.Equal(4, walled.Added.Count);
-        Assert.Distinct(walled.Added);
-        Assert.All(walled.Added, wall => Assert.Equal(2.5d, prism.Faces.GetFaceCenter(wall.Index).Z, ModelGrid.Model.Absolute));
         Assert.Contains(walled.Moved, component => component.ComponentIndexType is ComponentIndexType.MeshFace
             && Math.Abs(prism.Faces.GetFaceCenter(component.Index).Z - 5d) <= ModelGrid.Model.Absolute);
         Assert.Equal(0d, sheet.GetBoundingBox(accurate: true).Max.Z);

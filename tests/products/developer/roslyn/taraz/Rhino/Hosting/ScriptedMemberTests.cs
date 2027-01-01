@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Hosting;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Hosting;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ScriptedMemberTests : CodeFixVerifier<ScriptedMemberRule, RhinoCodeFix, CSharpCodeFixTest<ScriptedMemberRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class ScriptedMemberTests : RhinoRuleTest<ScriptedMemberRule> {
     [Fact]
     public Task OnlyACompleteCommandInTheScriptArgumentHasAnSdkReplacement()
         => VerifyAnalyzerAsync("""

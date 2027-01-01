@@ -38,7 +38,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
             Grips = Grips.Ramp.OnLattice() with { Adjusted = placed.Grips.Adjusted },
             Chosen = Chosen,
             Face = (key, at) => Value.Stopped(key, placed.Face(key, at), static (held, at) => held.Stops.At(at).Map(static stop => stop.Color),
-                static (held, at, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == at ? stop with { Color = color } : stop)),
+                static (held, at, color) => held.WithStops(held.Stops.Map((stop, index) => index == at ? stop with { Color = color } : stop)),
                 stop => stop.Value.Map<View>(color => new ColorPicker(stop) { Alpha = Alpha, Gamut = Gamut, Space = Space }
                     .Picker(ColorPicker.In(color, Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut)), [], format.Culture)).IfNone(Bound.Blank)),
         }).Drawn(track.Plane, Painted(ramp))).IfNone(Bound.Blank);

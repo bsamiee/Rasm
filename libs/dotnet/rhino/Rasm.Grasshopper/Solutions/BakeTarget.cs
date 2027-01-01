@@ -1,13 +1,13 @@
 using System.Globalization;
 using Grasshopper2.Bake;
 using Grasshopper2.Extensions;
-using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -49,11 +49,11 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal IO<int> LayerNamed(string path, EditTransaction staging)
         => this switch {
-            RhinoDoc document => IO.lift(() => (Found: Conversions.Present(document.Layers.FindFlexible(path)), document.Layers.Count)).Bind(held => held.Found.Match(
-                Some: IO.pure,
-                None: () => EditTransaction.Created(
-                    IO.lift(() => Conversions.Present(document.Layers.AddFlexible(path)).ToFin(Fault.Of(RhinoReason.Declined, path))),
-                    _ => Enumerable.Range(held.Count, document.Layers.Count - held.Count).Reverse().IterM(index => Calls.Accepted(() => document.Layers.Delete(index, quiet: true)))))),
+            RhinoDoc { Layers: var layers } => EditTransaction.Created(IO.lift(() => {
+                int count = layers.Count;
+                return (Index: layers.AddFlexible(path), Added: Enumerable.Range(count, layers.Count - count));
+            }), row => row.Added.Reverse().Select(index => Calls.Accepted(() => layers.Delete(index, quiet: true))).RunEvery())
+                .Bind(row => IO.lift(Conversions.Present(row.Index).ToFin(Fault.Of(RhinoReason.Declined, path)))),
             File3dm file => Named(file.AllLayers, path, staging),
         };
 
@@ -63,7 +63,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             return IO.lift(() => Optional(layers.FindName(name, id))).Bind(found => found.Match(
                 Some: IO.pure,
                 None: () => Inserted(staging, layers, () => layers.AddLayer(name,
-                    parent.Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black), id), layers.FindIndex)));
+                    parent.Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black), id))));
         }
 
         return IO.lift(() => Conversions.Present(layers.FindFlexible(path))).Bind(existing => existing.Match(
@@ -73,12 +73,14 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 .Bind(found => IO.lift(found.Map(static layer => layer.Index).ToFin(Fault.Of(RhinoReason.Missing, path))))));
     }
 
-    private static IO<T> Inserted<T>(EditTransaction staging, File3dmCommonComponentTable<T> table, Func<int> add, Func<int, T> find) where T : ModelComponent
-        => staging.Apply(IO.lift(() => Conversions.Present(add()).ToFin(Fault.Of(RhinoReason.Declined, table.ComponentType))),
-                index => IO.lift(() => find(index) is { } row
+    private static IO<T> Inserted<T>(EditTransaction staging, File3dmCommonComponentTable<T> table, Func<int> add) where T : ModelComponent {
+        System.Collections.Generic.IReadOnlyList<T> rows = table;
+        return staging.Apply(IO.lift(() => Conversions.Present(add()).ToFin(Fault.Of(RhinoReason.Declined, table.ComponentType))),
+                index => IO.lift(() => rows[index] is { } row
                     ? Fault.Unless(table.Delete(row), RhinoReason.Declined, (table.ComponentType, index))
                     : fun(() => table.Delete(index))()))
-            .Bind(index => IO.lift(() => Conversions.Required(find(index), subject: (table.ComponentType, index))));
+            .Bind(index => IO.lift(() => Conversions.Required(rows[index], subject: (table.ComponentType, index))));
+    }
 
     internal IO<Unit> LayerAt(int index, EditTransaction staging) {
         IO<Unit> Fill(int count, IO<int> add)
@@ -98,8 +100,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 Inserted(staging, layers, () => layers.Count is 0
                     ? layers.AddDefaultLayer(nameof(Layer.Default), System.Drawing.Color.Black)
                     : layers.AddLayer($"{nameof(Layer)} {layers.Count}",
-                        toSeq(layers).Find(static layer => !layer.IsDeleted).Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black)),
-                    layers.FindIndex).Map(static layer => layer.Index)),
+                        toSeq(layers).Find(static layer => !layer.IsDeleted).Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black))).Map(static layer => layer.Index)),
         });
     }
 
@@ -108,7 +109,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             RhinoDoc document => EditTransaction.Created(
                 IO.lift(() => Conversions.Present(document.Groups.Add()).ToFin(Fault.Of(RhinoReason.Declined, nameof(ObjectAttributes.AddToGroup)))),
                 added => Calls.Accepted(() => document.Groups.Delete(added))),
-            File3dm { AllGroups: var groups } => Inserted(staging, groups, groups.AddGroup, groups.FindIndex).Map(static group => group.Index),
+            File3dm { AllGroups: var groups } => Inserted(staging, groups, groups.AddGroup).Map(static group => group.Index),
         };
 
     internal IO<Seq<int>> Groups(Guid id)
@@ -128,54 +129,56 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     internal static IO<Guid> Filed(File3dm file, string name, Material made, Option<Guid> held, EditTransaction staging)
         => from named in IO.lift(() => (made.Name, made.RenderMaterialInstanceId) = (name, Guid.Empty))
            from id in held.Match(
-               Some: id => staging.Apply(IO.lift(() => Conversions.Required(file.AllMaterials.FindId(id), subject: name).Map(live => {
-                   Material prior = new(live);
-                   _ = Channels(live).Iter(channel => ignore(made.MaterialChannelIndexFromId(channel, bAddIdIfNotPresent: true)));
-                   (made.Id, made.Index) = (live.Id, live.Index);
-                   live.CopyFrom(made);
-                   return (Live: live, Prior: prior);
-               })), static changed => IO.lift(() => changed.Live.CopyFrom(changed.Prior))).Map(_ => id),
-               None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made), file.AllMaterials.FindIndex).Map(static added => added.Id))
-           from embedded in IO.lift(() => {
-               FrozenSet<string> files = file.EmbeddedFiles.Select(static embedded => Path.GetFileName(embedded.Filename)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-               return BakedContent.Textures(made, static (_, path) => path).Somes().Distinct()
-                   .Filter(path => !files.Contains(Path.GetFileName(path)) && File.Exists(path)).Iter(path => ignore(file.EmbeddedFiles.Add(path)));
-           })
+               Some: id => from live in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(id), subject: name))
+                           from cleared in IO.lift(made.ClearMaterialChannels)
+                           from channels in IO.lift(() => toSeq(Enumerable.InfiniteSequence(1, 1)
+                               .Select(index => (Index: index, Id: live.MaterialChannelIdFromIndex(index))).TakeWhile(static channel => channel.Id != Guid.Empty))
+                               .Traverse(channel => Fault.Unless(made.MaterialChannelIndexFromId(channel.Id, bAddIdIfNotPresent: true) == channel.Index,
+                                   RhinoReason.Declined, channel)).As())
+                           from saved in Changed(staging, live, made)
+                           select id,
+               None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made)).Map(static added => added.Id))
            select id;
 
-    private static Seq<Guid> Channels(Material worn) => toSeq(Enumerable.InfiniteSequence(1, 1).Select(worn.MaterialChannelIdFromIndex).TakeWhile(static id => id != Guid.Empty)).Strict();
+    private static IO<Unit> Changed(EditTransaction staging, Material live, Material made)
+        => staging.Apply(Scopes.Acquired(IO.lift(() => new Material(live))), IO.lift(() => {
+            (made.Id, made.Index) = (live.Id, live.Index);
+            live.CopyFrom(made);
+        }), (prior, _) => IO.lift(() => live.CopyFrom(prior)));
 
-    private static IO<GeometryBase> Channeled(File3dm file, BakePiece piece)
-        => piece.Faces.IsEmpty ? IO.pure(piece.Geometry) :
-            from worn in IO.lift(() => Conversions.Required(file.AllMaterials.FindIndex(piece.Attributes.MaterialIndex), subject: nameof(ObjectAttributes.MaterialIndex)))
-            from shape in Scopes.Acquired(piece.Geometry switch {
-                Extrusion extrusion => Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)),
-                Surface surface => Calls.Of<GeometryBase>(surface.ToBrep),
-                var other => Calls.Copied(other),
-            })
-            from painted in IO.lift(() => piece.Faces.Traverse(row =>
-                (shape, piece.Geometry is Extrusion extrusion ? extrusion.GetBrepFormComponentIndex(row.Face) : row.Face) switch {
-                    (Brep brep, { Index: var index }) => Conversions.Within(index, brep.Faces.Count)
-                        .Map(_ => ignore(brep.Faces[index].MaterialChannelIndex = worn.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: true))),
-                    _ => unit,
-                }).As())
-            select shape;
+    private static IO<GeometryBase> Channeled(File3dm file, BakePiece piece, EditTransaction staging) {
+        return piece.Faces.IsEmpty ? IO.pure(piece.Geometry) : piece.Geometry switch {
+            Brep brep => Painted(brep.DuplicateBrep, identity),
+            Extrusion extrusion => Painted(() => extrusion.ToBrep(splitKinkyFaces: false), extrusion.GetBrepFormComponentIndex),
+            Surface surface => Painted(surface.ToBrep, identity),
+            var other => IO.pure(other),
+        };
+
+        IO<GeometryBase> Painted(Func<Brep> copy, Func<ComponentIndex, ComponentIndex> face)
+            => from worn in IO.lift(() => Conversions.Required(file.AllMaterials.FindIndex(piece.Attributes.MaterialIndex), subject: nameof(ObjectAttributes.MaterialIndex)))
+               from shape in Scopes.Acquired(Calls.Of(copy))
+               let missing = piece.Faces.Exists(row => worn.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: false) <= 0)
+               from palette in missing ? Scopes.Acquired(IO.lift(() => new Material(worn))) : IO.pure(worn)
+               from painted in IO.lift(() => piece.Faces.Traverse(row => {
+                   int index = face(row.Face).Index;
+                   return from valid in Conversions.Within(index, shape.Faces.Count)
+                          let channel = palette.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: missing)
+                          from accepted in Fault.Unless(channel > 0, RhinoReason.Declined, row.Material)
+                          select ignore(shape.Faces[index].MaterialChannelIndex = channel);
+               }).As())
+               from saved in when(missing, Changed(staging, worn, palette)).As()
+               select (GeometryBase)shape;
+    }
 
     // --- [BLOCKS]
 
-    internal IO<Option<Guid>> BlockContent(Guid id)
-        => this switch {
-            RhinoDoc document => Definitions.Find(document, id).Map(found => found.Map(row => BakedContent.Of(document.Manifest, row))),
-            File3dm file => IO.lift(() => Optional(file.AllInstanceDefinitions.FindId(id)).Map(row => BakedContent.Of(file, row))),
-        };
-
     internal static IO<Guid> Defined(File3dm file, DefinitionMetadata metadata, Seq<BakePiece> pieces, Option<Guid> held, EditTransaction staging) {
         File3dmInstanceDefinitionTable blocks = file.AllInstanceDefinitions;
-        return from shapes in pieces.MapM(piece => Channeled(file, piece))
+        return from shapes in pieces.MapM(piece => Channeled(file, piece, staging))
                from made in Inserted(staging, blocks, () => blocks.Add(
                    metadata.Name.Unused(name => blocks.FindName(name) is not null),
                    Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription), Point3d.Origin,
-                   shapes, pieces.Map(static piece => piece.Attributes)), blocks.FindIndex)
+                   shapes, pieces.Map(static piece => piece.Attributes)))
                from members in staging.Apply(IO.lift(made.GetObjectIds), ids => IO.lift(() => ignore(file.Objects.Delete(ids))))
                let id = made.Id
                from pointed in held.ToSeq().Bind(old => Instances(file).Filter(row => row.Placement.ParentIdefId == old)
@@ -192,21 +195,24 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         => Conversions.Rows(file.Objects).Choose(static held => held is { IsDeleted: false, Geometry: InstanceReferenceGeometry placed } ? Some((held, placed)) : None);
 
     internal static (Seq<BakeRecord.Resource> Blocks, Seq<BakeRecord.Resource> Materials, IO<Unit> Cleared) Clearing(
-        File3dm file, Seq<BakeRecord.Resource> blocks, Seq<BakeRecord.Resource> materials, Seq<BakeRecord.Resource> named) {
+        File3dm file, Seq<BakeRecord.Resource> blocks, Seq<BakeRecord.Resource> materials, Seq<BakeRecord.Resource> named, Seq<BakeRecord.Resource> painted) {
         ILookup<Guid, Guid> uses = (blocks.IsEmpty ? [] : Instances(file)).ToLookup(static row => row.Placement.ParentIdefId, static row => row.Instance.Id);
         (Seq<BakeRecord.Resource> freed, HashSet<Guid> members) = blocks.Rev().Fold((Freed: Seq<BakeRecord.Resource>(), Members: HashSet<Guid>()), (held, row) =>
             uses[row.Id].All(held.Members.Contains)
                 ? (held.Freed.Add(row), held.Members.AddOrUpdateRange(file.AllInstanceDefinitions.FindId(row.Id)?.GetObjectIds() ?? [])) : held);
-        HashSet<Guid> worn = materials.IsEmpty ? [] : toHashSet((Conversions.Rows(file.Objects).Filter(held => !held.IsDeleted && !members.Contains(held.Id)).Bind(Worn)
-            + Conversions.Rows(file.AllLayers).Choose(layer => Optional(file.AllMaterials.FindIndex(layer.RenderMaterialIndex))).Map(static row => row.Id)).Distinct());
+        HashSet<Guid> worn = materials.IsEmpty ? [] : toHashSet(Conversions.Rows(file.Objects).Filter(held => !held.IsDeleted && !members.Contains(held.Id)).Bind(Worn)
+            + Conversions.Rows(file.AllLayers).Choose(layer => Optional(file.AllMaterials.FindIndex(layer.RenderMaterialIndex))).Map(static row => row.Id));
         (Seq<BakeRecord.Resource> shown, Seq<BakeRecord.Resource> unworn) = materials.Partition(row => worn.Contains(row.Id));
-        return (blocks.Filter(row => !freed.Exists(gone => gone == row)).Strict(), shown, IO.lift(() => {
+        Seq<string> pictures = painted.Choose(row => Optional(file.AllMaterials.FindId(row.Id)))
+            .Bind(material => MaterialTexture.Read(material, static (_, reference) => Conversions.Present(reference?.FullPath)).Somes()).Distinct().Strict();
+        return (toSeq(blocks.Except(freed)).Strict(), shown, IO.lift(() => {
+            _ = pictures.IsEmpty ? unit : toSeq(pictures.Filter(File.Exists).ExceptBy(file.EmbeddedFiles.Select(static embedded => Path.GetFileName(embedded.Filename)),
+                static path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)).Iter(path => ignore(file.EmbeddedFiles.Add(path)));
             _ = freed.Iter(row => ignore(file.AllInstanceDefinitions.Delete(file.AllInstanceDefinitions.FindId(row.Id))));
             _ = file.Objects.Delete(members);
             _ = unworn.Iter(row => ignore(file.AllMaterials.Delete(file.AllMaterials.FindId(row.Id))));
-            Seq<InstanceDefinitionGeometry> live = Conversions.Rows(file.AllInstanceDefinitions);
-            return named.Filter(row => !live.Exists(held => held.Id != row.Id && string.Equals(held.Name, row.Name, StringComparison.OrdinalIgnoreCase)))
-                .Iter(row => live.Find(held => held.Id == row.Id).Iter(held => held.Name = row.Name));
+            return named.Filter(row => file.AllInstanceDefinitions.FindName(row.Name) is not { } held || held.Id == row.Id)
+                .Iter(row => Optional(file.AllInstanceDefinitions.FindId(row.Id)).Iter(held => held.Name = row.Name));
         }));
 
         Seq<Guid> Worn(File3dmObject held)
@@ -214,41 +220,25 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 whole.Id.Cons(held.Geometry is Brep brep ? toSeq(brep.Faces).Map(face => whole.MaterialChannelIdFromIndex(face.MaterialChannelIndex)) : []));
     }
 
-    // --- [TEXT]
-
-    internal IO<Option<string>> Text(string entry, KeyName section)
-        => this switch {
-            RhinoDoc document => UserText.Get(document, entry, Some(section)),
-            File3dm file => UserText.Get(file, entry, Some(section)),
-        };
-
-    internal IO<Unit> WriteText(string entry, KeyName section, string text, EditTransaction staging)
-        => this switch {
-            RhinoDoc document => Put(document, entry, section, Some(text)),
-            File3dm file => UserText.Get(file, entry, Some(section))
-                .Bind(prior => staging.Apply(Put(file, entry, section, Some(text)), _ => Put(file, entry, section, prior))),
-        };
-
-    private static IO<Unit> Put(TextOwner owner, string entry, KeyName section, Option<string> text)
-        => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((entry, text)), Some(section));
-
     // --- [READING]
 
+    internal TextOwner Text => this switch { RhinoDoc document => document, File3dm file => file };
+
     public IO<Seq<BakedObject>> Baked(params Seq<Guid> sources)
-        => IO.pure(this).Bind(target => IO.lift(() => target.Found(toHashSet(sources.Filter(static id => id != Guid.Empty)))).OnMainThread
+        => IO.pure(this).Bind(target => IO.lift(() => target.Found(toHashSet(sources.Filter(static id => id != Guid.Empty))))
             .Bind(found => toSeq(found.GroupBy(static row => row.Object.Key.ProcessGuid)).MapM(rows => BakeRecord.Read(target, Some(rows.Key)).Map(record => record.Standing(toSeq(rows).Strict()))))
-            .Map(static rows => rows.Flatten().Strict()));
+            .Map(static rows => rows.Flatten().Strict())).OnMainThread;
 
     internal Seq<(BakedObject Object, Func<Guid> Content)> Found(HashSet<Guid> sources) {
         ManifestTable rows = Manifest;
         return sources.IsEmpty ? [] : (this switch {
-            RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(new ObjectEnumeratorSettings {
+            RhinoDoc document => toSeq(document.Objects.GetObjectList(new ObjectEnumeratorSettings {
                 HiddenObjects = true,
                 LockedObjects = true,
                 ReferenceObjects = false,
-            })).Filter(obj => From(sources, obj.Attributes)).Choose(obj => Known(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj))),
-            File3dm file => Conversions.Rows(file.Objects)
-                .Filter(obj => !obj.IsDeleted && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom) && From(sources, obj.Attributes))
+            })).Filter(obj => obj is not null && From(sources, obj.Attributes)).Choose(obj => Known(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj))),
+            File3dm file => toSeq(file.Objects)
+                .Filter(obj => obj is { IsDeleted: false } && From(sources, obj.Attributes) && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom))
                 .Choose(obj => Known(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, () => BakedContent.Of(rows, obj))),
         }).Strict();
 
@@ -272,7 +262,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     internal IO<Seq<Guid>> Added(Seq<BakePiece> pieces, EditTransaction staging)
         => this switch {
             RhinoDoc document => ObjectEdits.Add(document, pieces.Map(static piece => new GeometryPair(piece.Geometry, Some(piece.Attributes))).Strict()),
-            File3dm file => pieces.MapM(piece => Channeled(file, piece).Bind(shape => Placed(file, shape, piece.Attributes, staging)).Bracket()),
+            File3dm file => pieces.MapM(piece => Channeled(file, piece, staging).Bind(shape => Placed(file, shape, piece.Attributes, staging)).Bracket()),
         };
 
     private static IO<Guid> Placed(File3dm file, GeometryBase shape, ObjectAttributes attributes, EditTransaction staging)
@@ -283,6 +273,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     internal IO<Guid> Changed(BakedObject row, BakePiece piece, EditTransaction staging) {
         return IO.pure(this).Bind(target => target switch {
             RhinoDoc document =>
+                from kept in EditTransaction.Keep(document, [row.Id])
                 from id in row.State is BakeDataState.Valid && row.Content.Exists(content => content.Shape == piece.Shape)
                     ? IO.pure(row.Id)
                     : ObjectEdits.Replace(document, row.Id, piece.Geometry, ObjectModes.Ignored)
@@ -304,51 +295,42 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         }
     }
 
-    internal IO<Unit> Keyed(Guid id, BakeKey key)
-        => this switch {
-            RhinoDoc document => Rewritten(document, id, (found, data) => {
-                key.AssignToDictionary(data);
-                return Fault.Unless(data.Set(BakeKey.BakeObjectGuid, id) && data.Set(BakeKey.BakeObjectHash, found.Geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture)),
-                    RhinoReason.Declined, key);
-            }),
-            File3dm file => IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: key).Map(found => fun(() => key.AssignToObject(found))())),
-        };
-
-    private static IO<Unit> Rewritten(RhinoDoc document, Guid id, Func<RhinoObject, ArchivableDictionary, Fin<Unit>> change)
-        => (from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id))
-            from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: id)))
-            from changed in IO.lift(() => change(found, attributes.UserDictionary))
-            from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, id))
-            select unit).Bracket();
-
     internal IO<Unit> Deleted(Seq<Guid> ids, EditTransaction staging)
         => this switch {
             RhinoDoc document => ObjectEdits.Remove(document, new ObjectTarget.Ids(ids), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit),
-            File3dm { Objects: var objects } =>
-                from originals in ids.MapM(id =>
-                    from item in IO.lift(() => Conversions.Required(objects.FindId(id), subject: id))
-                    from copied in IO.lift(item.EnsurePrivateCopy)
-                    from owned in IO.lift(Fault.Unless(!item.IsDocumentControlled && item.Id == id, RhinoReason.Declined, id))
-                    select (Id: id, Item: item))
-                from removed in originals.IterM(row => staging.Apply(
-                    IO.lift(() => Fault.Unless(objects.Delete(row.Id), RhinoReason.Declined, row.Id)),
-                    _ => IO.lift(() => objects.Add(row.Item)) >> IO.lift(() => Fault.Unless(objects.FindId(row.Id) is not null, RhinoReason.Declined, row.Id))))
-                select unit,
+            File3dm { Objects: var objects } => ids.IterM(id => staging.Apply(
+                from item in Scopes.Acquired(IO.lift(() => Conversions.Required(objects.FindId(id), subject: id)))
+                from copied in IO.lift(item.EnsurePrivateCopy)
+                from owned in IO.lift(Fault.Unless(!item.IsDocumentControlled && item.Id == id, RhinoReason.Declined, id))
+                select item,
+                IO.lift(() => Fault.Unless(objects.Delete(id), RhinoReason.Declined, id)),
+                (item, _) => IO.lift(() => objects.Add(item)) >> IO.lift(() => Fault.Unless(objects.FindId(id) is not null, RhinoReason.Declined, id)))),
         };
 
-    internal IO<Unit> Severed(Guid id, EditTransaction staging) {
+    internal IO<Unit> Keyed(Guid id, Option<BakeKey> key, EditTransaction staging) {
         static Fin<Unit> Clear(ArchivableDictionary dictionary)
             => s_keys.Filter(dictionary.ContainsKey).Strict()
                 .Traverse(key => Fault.Unless(dictionary.Remove(key), RhinoReason.Declined, key)).As().Map(static _ => unit);
 
         return this switch {
-            RhinoDoc document => Rewritten(document, id, static (_, data) => Clear(data)),
+            RhinoDoc document => (
+                from kept in EditTransaction.Keep(document, [id])
+                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id))
+                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: id)))
+                let data = attributes.UserDictionary
+                from changed in IO.lift(() => key.Match(Some: held => {
+                    held.AssignToDictionary(data);
+                    return Fault.Unless(data.Set(BakeKey.BakeObjectGuid, id) && data.Set(BakeKey.BakeObjectHash, found.Geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture)),
+                        RhinoReason.Declined, held);
+                }, None: () => Clear(data)))
+                from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, id))
+                select unit).Bracket(),
             File3dm file =>
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: id))
                 let dictionary = found.Attributes.UserDictionary
-                from prior in staging.Apply(IO.lift(dictionary.Clone), snapshot =>
-                    IO.lift(() => Fault.Unless(dictionary.ReplaceContentsWith(snapshot), RhinoReason.Declined, id)))
-                from cleared in IO.lift(() => Clear(dictionary))
+                from prior in when(dictionary.ContainsKey(BakeKey.BakeProcessGuid), staging.Apply(IO.lift(dictionary.Clone), snapshot =>
+                    IO.lift(() => Fault.Unless(dictionary.ReplaceContentsWith(snapshot), RhinoReason.Declined, id))).Map(unit)).As()
+                from changed in IO.lift(() => key.Match<Fin<Unit>>(Some: held => fun(() => held.AssignToObject(found))(), None: () => Clear(dictionary)))
                 select unit,
         };
     }

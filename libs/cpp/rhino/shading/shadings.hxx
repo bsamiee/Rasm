@@ -4,7 +4,6 @@
 #include <expected>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <stop_token>
 #include <utility>
 
@@ -49,8 +48,8 @@ struct rhino_shading_snapshot {
     std::shared_ptr<rhino::shading::Engine> engine;
     std::shared_ptr<const rhino::shading::Shaded_view> view;
     std::weak_ptr<rhino::shading::Shading> shading;
-    std::mutex gate{};
-    std::optional<std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error>> drawn{};
+    std::once_flag once{};
+    std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error> drawn{};
 
-    auto visibility() -> std::expected<std::shared_ptr<const rhino::shading::Visibility>, rhino::values::Rhino_error>;
+    auto visibility() -> decltype(drawn);
 };

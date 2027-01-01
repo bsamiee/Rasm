@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Host;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-public static class ModelGrid {
+internal static class ModelGrid {
     public static Tolerances Model { get; } = Tolerances.Validated(RhinoMath.DefaultDistanceToleranceMillimeters, 0.01, RhinoMath.DefaultAngleTolerance).ThrowIfFail();
 
 #if CSCHECK

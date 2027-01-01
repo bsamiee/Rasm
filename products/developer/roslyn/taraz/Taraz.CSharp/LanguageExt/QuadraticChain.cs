@@ -55,8 +55,8 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
 public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSpread) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = LanguageExtSymbols.For(host);
-        IMethodSymbol? add = package.Seq is null ? null : host.Members("M:LanguageExt.Seq`1.Add(`0)").OfType<IMethodSymbol>().FirstOrDefault();
-        IMethodSymbol? cons = package.Seq is null ? null : host.Members("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})").OfType<IMethodSymbol>().FirstOrDefault();
+        IMethodSymbol? add = package.Seq is null ? null : host.Member("M:LanguageExt.Seq`1.Add(`0)") as IMethodSymbol;
+        IMethodSymbol? cons = package.Seq is null ? null : host.Member("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})") as IMethodSymbol;
         ImmutableArray<INamedTypeSymbol> sequences = [
             .. new[] { package.Seq, host.Type(typeof(ImmutableArray<>)), host.Type(typeof(List<>)) }.OfType<INamedTypeSymbol>(),
         ];

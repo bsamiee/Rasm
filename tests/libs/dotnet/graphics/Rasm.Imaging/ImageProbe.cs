@@ -9,7 +9,7 @@ namespace Rasm.Imaging.Tests;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ExrChannelReport(string Dtype, int Height, int Width, ImmutableArray<double> Values);
+internal sealed record ExrChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ExrPartReport(
     string? Name,
@@ -17,10 +17,9 @@ internal sealed record ExrPartReport(
     ImmutableArray<ImmutableArray<int>> DataWindow,
     ImmutableArray<ImmutableArray<int>> DisplayWindow,
     ImmutableDictionary<string, JsonElement> Attributes,
-    ImmutableDictionary<string, ExrChannelReport> Channels);
+    ImmutableDictionary<string, ExrChannel> Channels);
 
 internal sealed record ExrReadReport(ImmutableArray<ExrPartReport> Parts);
-internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ImageReport(
     string Format,
@@ -50,7 +49,7 @@ internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
 [CollectionDefinition]
 public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture>;
 
-public sealed class ImageProbeFixture : IAsyncLifetime {
+public sealed class ImageProbeFixture : IAsyncDisposable {
     private const int DiagnosticCharacters = 4096;
 
     private static readonly TimeSpan s_shutdown = TimeSpan.FromSeconds(5);
@@ -73,25 +72,24 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     private (Process Process, StringBuilder Errors)? _worker;
 
-    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+    internal async Task<ImmutableArray<ExrPartReport>> ReadExrAsync(string path)
+        => (await CallAsync<ExrReadReport>(new { op = "read-exr", path }).ConfigureAwait(false)).Parts;
 
-    internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation) => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
+    internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrChannel> channels)
+        => CallAsync<JsonElement>(new { op = "write-exr", path, header, channels });
 
-    internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
-        => CallAsync<JsonElement>(new { op = "write-exr", path, header, channels }, cancellation);
+    internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha = false, int level = 0)
+        => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha, level });
 
-    internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation, int level = 0)
-        => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha, level }, cancellation);
+    internal Task<IccReport> ReadIccAsync(byte[] bytes) => CallAsync<IccReport>(new { op = "read-icc", bytes });
 
-    internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
-        => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
+    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path) => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path });
 
-    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation) => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
+    internal async Task<ImmutableArray<SampleReport>> WriteSamplesAsync(string folder)
+        => (await CallAsync<SamplesReport>(new { op = "write-samples", folder }).ConfigureAwait(false)).Samples;
 
-    internal async Task<ImmutableArray<SampleReport>> WriteSamplesAsync(string folder, CancellationToken cancellation)
-        => (await CallAsync<SamplesReport>(new { op = "write-samples", folder }, cancellation).ConfigureAwait(false)).Samples;
-
-    private async Task<TResult> CallAsync<TResult>(object request, CancellationToken cancellation) {
+    private async Task<TResult> CallAsync<TResult>(object request) {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
         string line = JsonSerializer.Serialize(request, s_json);
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try {

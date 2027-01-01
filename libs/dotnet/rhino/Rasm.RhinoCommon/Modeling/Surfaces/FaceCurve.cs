@@ -120,7 +120,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                     (BrepFace face, true) => Calls.Many(() => face.TrimAwareIsoCurve(across, at), minimum: 0),
                     _ => Calls.Of(() => surface.IsoCurve(across, at)).Map(static curve => Seq(curve)),
                 })))
-                select Shapes<Curve>.Sourced(pieces, static made => new Shapes<Curve>(made)),
+                select Shapes<Curve>.Sourced(pieces),
             Mapped { Curve: var curve, Mapping: var mapping, Domain: var domain } => IO.lift(() => curve.Subdomain(domain))
                 .Bind(span => mapping.Mapped(surface, curve, span, conditions.Tolerances.Absolute)).Map(static curves => new Shapes<Curve>(curves)),
         });

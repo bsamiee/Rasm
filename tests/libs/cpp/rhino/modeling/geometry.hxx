@@ -27,19 +27,6 @@ inline auto sheet(const ON_Plane& plane = ON_Plane::World_xy, const ON_Interval&
     return surface;
 }
 
-template <typename Row, typename Receiver>
-auto taking_geometry(Receiver& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
-    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
-                const auto length = static_cast<std::ptrdiff_t>(count);
-                const auto pieces = std::views::zip(std::views::counted(static_cast<const Row*>(rows), length), std::views::counted(geometry, length));
-                std::ranges::for_each(pieces, [context](auto&& piece) {
-                    auto& [row, slot] = piece;
-                    static_cast<Receiver*>(context)->take(row, std::unique_ptr<ON_Geometry>{std::exchange(slot, nullptr)});
-                });
-                return rhino_status_done;
-            }};
-}
-
 inline auto taking_geometry(std::vector<std::unique_ptr<ON_Geometry>>& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
     return {.context = &output, .receive = [](void* context, const void*, std::size_t count, ON_Geometry** geometry) static {
                 const auto slots = std::views::counted(geometry, static_cast<std::ptrdiff_t>(count));

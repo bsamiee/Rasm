@@ -36,6 +36,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     private sealed class Processor(material_interface* table, NativeResource native, ShaderSources sources) : MaterialLibrary(table, native, sources);
 
     internal delegate (scheduling_status Status, T Value) LibraryCall<T>(material_library* library, void** error);
+    internal delegate scheduling_status Creation<T>(material_library* library, T** made, void** error) where T : unmanaged;
 
     private static readonly Lazy<nint> s_table = new(static () => Matched(NativeMethods.InterfaceDigest, NativeMethods.material_interface_verify, static () => (nint)NativeMethods.material_interface_read()));
     private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open().RunSafe());
@@ -92,7 +93,12 @@ public abstract unsafe class MaterialLibrary : IDisposable {
         }, nameof(Usage)));
 
     internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject));
-    internal Fin<T> Created<T>(LibraryCall<nint> call, object subject, Func<nint, T> create) => Native.Retained(address => Answered(Table, (material_library*)address, call, subject).Map(create));
+
+    internal Fin<T> Created<TNative, T>(Creation<TNative> call, object subject, Func<nint, T> create) where TNative : unmanaged
+        => Native.Retained(address => Answered(Table, (material_library*)address, (library, error) => {
+            TNative* made = null;
+            return (call(library, &made, error), (nint)made);
+        }, subject).Map(create));
 
     internal static Vector3 Daylight(shading_surface_properties surface)
         => surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(&surface) : default;
@@ -142,30 +148,29 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     internal virtual int LargestSide => MetalInterface.imaging_pixel_maximum_texture_side;
 
-    public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
+    public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32)
+        => IO.lift(() => Fault.Unless(lanes is >= 1 and <= 4, MaterialReason.Invalid, lanes).Bind(_ => Allocated(extent, lanes, scalar, mapped: true)));
     public IO<SurfaceTexture> Texture(PixelFrame picture) => IO.lift(() => Filled(picture, picture.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
 
     internal virtual Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
-        => MemoryTexture.Of(extent, lanes is 3 ? 4 : lanes, scalar).Map<SurfaceTexture>(static made => made);
+        => MemoryTexture.Of(extent, Width(lanes), scalar);
+
+    private static int Width(int lanes) => lanes is 3 ? 4 : lanes;
 
     internal virtual Fin<SurfaceTexture> Filled(PixelFrame picture, Option<ColorEncoding> straight)
         => picture.Content is PixelContent.Values { Whole: true }
-            ? from numbers in picture.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
-              from texture in Allocated(picture.Extent, 1, TextureScalar.Uint32, mapped: true)
-              let copied = fun(() => numbers.Span.CopyTo(texture.Texels<uint>()))()
-              select texture
-            : from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
-              from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
-                  int height = rows.Length / picture.Extent.Width;
-                  rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
-              }, straight)
-              select texture;
+            ? MemoryTexture.Of(picture.Extent, 1, TextureScalar.Uint32, texture => picture.CopyTo(texture.Texels<uint>()))
+            : MemoryTexture.Of(picture.Extent, 4, TextureScalar.Float32, texture =>
+                picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
+                    int height = rows.Length / picture.Extent.Width;
+                    rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
+                }, straight));
 
     internal virtual Fin<SurfaceTexture> Taken(void* texture)
-        => from made in MemoryTexture.Lent(*(shading_texture_memory*)texture)
-           from kept in MemoryTexture.Of(made.Extent, (int)made.Memory.lanes, made.Memory.scalar)
-           let copied = fun(() => made.Texels<byte>().CopyTo(kept.Texels<byte>()))()
-           select (SurfaceTexture)kept;
+        => MemoryTexture.Lent(*(shading_texture_memory*)texture).Bind(made => MemoryTexture.Of(made.Extent, (int)made.Memory.lanes, made.Memory.scalar, kept => {
+            made.Texels<byte>().CopyTo(kept.Texels<byte>());
+            return unit;
+        }));
 
     internal virtual void* Address(SurfaceTexture texture, PinnedMemory pins)
         => texture is MemoryTexture held ? pins.Of<shading_texture_memory>(held.Memory) : throw Foreign(texture);
@@ -176,7 +181,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     internal virtual Fin<long> Rows(int width, Seq<int> lanes, int share) {
         GCMemoryInfo memory = GC.GetGCMemoryInfo();
-        return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / ((long)width * sizeof(float) * lanes.Sum(static count => count));
+        return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / lanes.Sum(count => MemoryTexture.RowBytes(width, Width(count), TextureScalar.Float32));
     }
 
     // --- [CLEANUP]

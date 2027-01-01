@@ -7,7 +7,6 @@
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Replacing a grip registration revokes the old token", "[unit][rhino][grips][host]") {
-    ON::Begin();
     rhino::widgets::Grips state{ON_CreateId()};
     const CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
     const auto first = state.allocate_token();

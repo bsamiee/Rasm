@@ -147,7 +147,7 @@ internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame F
             Gesture.Magnify pinched => Frame.At(pinched.About).Bind(about => Window.Zoomed(about, 1d / pinched.Scale)),
             Gesture.Rotate rotate when Frame.Plane is PlotPlane.Polar polar && Navigate.Free.Contains(PhysicalAxis.Horizontal)
                 => polar.Shifted(new Vector2((float)(-Math.IEEERemainder(rotate.Rotation, Math.Tau) / Math.Tau * polar.Angle.Domain.Span), 0f)),
-            Gesture.Press or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => None,
+            Gesture.Press or Gesture.Rotate or Gesture.Perform or Gesture.Text => None,
         };
 
     private Option<PlotPlane> Commanded(Gesture.Perform perform) {

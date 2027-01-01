@@ -59,7 +59,7 @@ public sealed record PictureRegion {
         ColorEncoding linear = ColorEncoding.LinearSrgb;
         return from encoding in picture.Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, picture.Content))
                from extent in PixelExtent.Validated(int.Max(1, (int)float.Round(rows * Proportion, MidpointRounding.ToEven)), int.Max(1, (int)rows))
-               let decoded = encoding == linear ? static color => color : encoding.Transform(linear)
+               let decoded = encoding.Transform(linear)
                select Averaged(extent, picture.Content is PixelContent.Colors { Alpha: var alpha }
                    ? alpha.Map(
                        straight: decoded, associated: color => decoded(default(Unassociating).Invoke(color)), opaque: color => decoded(color with { W = 1f }))

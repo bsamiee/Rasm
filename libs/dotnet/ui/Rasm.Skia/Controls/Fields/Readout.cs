@@ -29,9 +29,12 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
     public Option<Seq<double>> Trend { get; init; }
     public Option<StyleRole> Colored { get; init; } = StyleRole.Stat;
 
-    public override View Build(BuildContext context) {
-        QuantityFormat format = Value.Formatted(context.Format);
-        Option<Measurement<T>> measured = Value.Measured(context.Format);
+    public override View Build(BuildContext context)
+        => Value is Bound<string> text && (Accessibility.Secret || TextField.Masked(text.Domain, Kind))
+            ? new TextField(text with { Settable = false }) { Kind = ControlKind.Secret }
+            : Presented(Value.Formatted(context.Format), Value.Measured(context.Format));
+
+    private View Presented(QuantityFormat format, Option<Measurement<T>> measured) {
         Option<string> label = measured.Bind(static held => held.Text).Filter(static text => text.Length > 0) || Value.Value.Map(value => Value.Domain.Written(format, value));
         Figures shown = new(measured, format, label, Thresholds);
         Option<Seq<double>> series = measured.Bind(static held => held.Values).Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });

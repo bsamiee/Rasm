@@ -9,12 +9,11 @@ namespace Rasm.Materials.Benchmarks.Layouts;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Layouts", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Layouts", BenchHost.ProcessCounters)]
 public class MaterialPiecesBenchmarks {
     private const float Length = 0.225f;
     private const float Height = 0.075f;
 
-    private MaterialLibrary? _library;
     private MaterialDesign? _design;
     private MaterialPieces? _last;
     private int _step;
@@ -24,8 +23,7 @@ public class MaterialPiecesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _library = MaterialLibrary.Default.Run();
-        _design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, _library).ThrowIfFail();
+        _design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, MaterialLibrary.Default.Run()).ThrowIfFail();
         Verify();
     }
 

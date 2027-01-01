@@ -35,6 +35,10 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
     [JsonIgnore]
     public Seq<FileReceipt> Receipts => State.Receipts;
 
+    internal bool Aligned(Seq<FileReceipt> receipts)
+        => !receipts.IsEmpty && receipts.Count == Entries.Count && Entries.Zip(receipts)
+            .ForAll(static pair => pair.Second.ByteCount >= 0 && string.Equals(pair.First.DestinationKey, pair.Second.Key, StringComparison.Ordinal));
+
     // --- [STEPS]
 
     public static Operation<StagedSet> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries, Option<StagePointer> pointer = default)
@@ -81,7 +85,7 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
 
     public static Operation<Option<StagedSet>> Read(string pointerKey)
         => Blob.Read(pointerKey, static (meta, content) => Codec.Read(content).Bind(set => IO.lift(Fault
-            .Unless(set.State.Phase is StagePhase.Published, StorageReason.Corrupt, meta.Key)
+            .Unless(set.State.Phase is StagePhase.Published && set.Aligned(set.Receipts), StorageReason.Corrupt, meta.Key)
             .Map(_ => set with { State = set.State with { PointerRevision = Some(meta.Revision) } }))));
 }
 
@@ -166,7 +170,7 @@ public abstract class StageBackend {
         => (existing.State.Phase is StagePhase.Prepared
                ? SealEntries(existing.StageId, existing.StagePrefix, existing.Entries, digest).Bind(receipts => Write(existing with { State = new StageState(StagePhase.Sealed, receipts) }))
                : IO.pure(existing))
-            .Bind(set => Aligned(set, set.Receipts) && set.Receipts.ForAll(receipt => receipt.Digest.Kind == digest) ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set)));
+            .Bind(set => set.Aligned(set.Receipts) && set.Receipts.ForAll(receipt => receipt.Digest.Kind == digest) ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set)));
 
     private IO<Unit> Discard(StagedSet set)
         => set.State.Phase switch {
@@ -207,16 +211,16 @@ public abstract class StageBackend {
     private IO<StagedSet> Finish(StagedSet set, Option<Precondition> when, bool sweep)
         => set.State switch {
             { Phase: StagePhase.Sealed, Receipts: var receipts }
-                => from aligned in IO.lift(Fault.Unless(Aligned(set, receipts), StorageReason.Corrupt, set))
+                => from aligned in IO.lift(Fault.Unless(set.Aligned(receipts), StorageReason.Corrupt, set))
                    let condition = set.Pointer.IsSome ? Some<Precondition>(new Precondition.Absent()) : when
                    let decision = set with { State = new StageState(StagePhase.Committed, receipts, condition) }
                    from accepted in Write(decision)
                    from published in accepted == decision ? Finish(accepted, condition, sweep: false) : IO.fail<StagedSet>(Rejected(accepted))
                    select published,
             { Phase: StagePhase.Published } held when sweep || when.IsNone || held.Condition == when => Cleaned(set),
-            { Phase: StagePhase.Committed } held when (sweep || when.IsNone || held.Condition == when) && Aligned(set, held.Receipts)
+            { Phase: StagePhase.Committed } held when (sweep || when.IsNone || held.Condition == when) && set.Aligned(held.Receipts)
                 => from accepted in Publish(set)
-                   from valid in IO.lift(Fault.Unless(Aligned(set, accepted.Receipts) && set.Pointer.IsSome == accepted.PointerRevision.IsSome, StorageReason.Corrupt, set))
+                   from valid in IO.lift(Fault.Unless(set.Aligned(accepted.Receipts) && set.Pointer.IsSome == accepted.PointerRevision.IsSome, StorageReason.Corrupt, set))
                    let terminal = set with { State = new StageState(StagePhase.Published, accepted.Receipts, held.Condition, accepted.PointerRevision) }
                    from written in FilePublication.AfterClaim(Write(terminal), terminal)
                    from completed in written == terminal
@@ -228,16 +232,21 @@ public abstract class StageBackend {
 
     private IO<StagedSet> Cleaned(StagedSet terminal) => FilePublication.AfterClaim(Cleanup(terminal.StageId, terminal.StagePrefix), terminal).Map(_ => terminal);
 
-    protected Fin<Seq<StageEntry>> Entries(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
+    protected Fin<StagedSet> Manifest(StagedSet set)
+        => (from entries in Entries(set.StageId, set.StagePrefix, set.Entries.Map(static entry => (entry.RelativeName, entry.DestinationKey)))
+            from condition in ValidateCondition(set.State.Condition)
+            from pointer in set.Pointer.Traverse(held => ValidatePointer(held, entries)).As()
+            from valid in Fault.Unless(entries == set.Entries
+                && (set.State.Phase is StagePhase.Prepared ? set.Receipts.IsEmpty : set.Aligned(set.Receipts))
+                && set.State.PointerRevision.IsSome == (set.State.Phase is StagePhase.Published && set.Pointer.IsSome), StorageReason.Corrupt, set.State)
+            select set).MapFail(error => Fault.Of(StorageReason.Corrupt, set, inner: error));
+
+    private Fin<Seq<StageEntry>> Entries(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
         => from nonEmpty in Fault.Unless(!entries.IsEmpty, StorageReason.Invalid, (Stage: stageId, Prefix: prefix))
            from unique in toSeq(entries.CountBy(static entry => entry.RelativeName, EntryComparer).Concat(entries.CountBy(static entry => entry.DestinationKey, EntryComparer)))
                .Traverse(static count => Fault.Unless(count.Value is 1, StorageReason.Invalid, (Entry: count.Key, Uses: count.Value))).As()
            from staged in Validate(stageId, prefix, entries)
            select staged;
-
-    private static bool Aligned(StagedSet set, Seq<FileReceipt> receipts)
-        => !receipts.IsEmpty && receipts.Count == set.Entries.Count && set.Entries.Zip(receipts)
-            .ForAll(static pair => pair.Second.ByteCount >= 0 && string.Equals(pair.First.DestinationKey, pair.Second.Key, StringComparison.Ordinal));
 
     private static Fault<StorageReason> Rejected(StagedSet set) => Fault.Of(StorageReason.PreconditionFailed, set);
 }

@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
 using Darkroom.Looks;
-using Rasm.Editing;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -29,7 +28,7 @@ internal static class QueueChecks {
     // --- [FINDINGS]
 
     public static IO<Seq<RenderFinding>> Find(QueuePlan plan, ViewSet set, QueueTarget target, QueueSettings settings, params Seq<RenderCheck> without)
-        => Measured(plan, set, target, settings, without).Map(static result => result.Findings);
+        => Measured(plan, set, target, settings, without).Bind(result => Handoff(target, result.Findings));
 
     internal static IO<(Seq<RenderFinding> Findings, long RequiredBytes)> Measured(
         QueuePlan plan, ViewSet set, QueueTarget target, QueueSettings settings, params Seq<RenderCheck> without)
@@ -39,9 +38,10 @@ internal static class QueueChecks {
            let rows = plan.Refusals + separated.Second
            let passing = plan.Without(Refused(rows))
            from assets in Assets(passing, separated.First)
-           let repeated = Repeated(passing.Without(Refused(assets)), set)
+           let available = passing.Without(Refused(assets))
+           let repeated = Repeated(available, set)
            from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L, Refusals: Seq<RenderFinding>()))
-               : passing.Without(Refused(assets + repeated)).RequiredStorage(set, settings)
+               : available.Without(Refused(repeated)).RequiredStorage(set, settings)
            from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked).OnMainThread : IO.pure(Seq<RenderFinding>())
            from delivery in required.Delivery > 0 ? RenderCheck.Space.Find(plan.Checked with { Reserve = settings.FreeSpace, Required = required.Delivery }).OnMainThread : IO.pure(Seq<RenderFinding>())
            let tight = (kept + delivery).Map(finding => finding with { Refuses = finding.Refuses && set.Entries.Count <= 1 })
@@ -69,11 +69,7 @@ internal static class QueueChecks {
             .. RenderCheck.Standard.Filter(check => check != RenderCheck.Space && !(target is QueueTarget.JobFile ? without + s_machine : without).Exists(held => held == check)),
             new RenderCheck(plan => IO.lift(() => Conversions.Present(set.Entries.IsEmpty,
                 new RenderFinding(Fault.Of(FinishingReason.NoActiveEntries, plan.Document.Name), Refuses: true)).ToSeq()).OnMainThread),
-            .. target switch {
-                QueueTarget.JobFile { Folder: var folder } => Seq(RenderCheck.CopiedTo(folder)),
-                QueueTarget.OtherRhino { Quits: true } => Seq(Untitled),
-                QueueTarget.Here or QueueTarget.OtherRhino => [],
-            },
+            .. target is QueueTarget.JobFile file ? Seq(RenderCheck.CopiedTo(file.Folder)) : Seq<RenderCheck>(),
         ];
 
     private static RenderCheck KeptSpace(QueueSettings settings, long requiredKeptBytes)
@@ -110,9 +106,7 @@ internal static class QueueChecks {
 
     private static (string Caption, IO<Unit> Run) TurnOff(RhinoDoc doc, QueuedRender entry)
         => (Wording.Write(LocalText.Culture, "Check.TurnOff"),
-            ViewList.Of(doc).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)),
-                queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(FinishingReason.Missing, entry.Id))
-                    .Map(held => queue.Replaced(held with { Active = false })))));
+            ViewRows.Changed(doc, entry.Id, Wording.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)), static held => held with { Active = false }));
 
     private static Seq<RenderFinding> Repeated(QueuePlan plan, ViewSet set)
         => !set.Output.Overwrite ? [] : toSeq(plan.Entries
@@ -124,10 +118,9 @@ internal static class QueueChecks {
     // --- [ASSETS]
 
     private static bool IsMissingAsset(RenderFinding finding)
-        => !finding.Reason.FoldM(leaf => guard<Seq>(leaf is Fault<RhinoReason> { Reason: var reason } fault
-            && ((finding.Asset.IsSome && reason == Some(RhinoReason.Missing))
-                || (finding.Owner.IsSome && (reason == Some(RhinoReason.Unreadable)
-                    || (reason == Some(RhinoReason.Mismatched) && fault.Subject is ValueTuple<string, Option<string>>)))))).As().IsEmpty;
+        => !finding.Reason.FoldM(leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
+            && ((finding.Asset.IsSome && fault.HasReason(RhinoReason.Missing)) || (finding.Owner.IsSome && (fault.HasReason(RhinoReason.Unreadable)
+                || (fault.HasReason(RhinoReason.Mismatched) && fault.Subject is ValueTuple<string, Option<string>>)))))).As().IsEmpty;
 
     private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<RenderFinding> findings)
         => findings.IsEmpty || plan.Entries.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
@@ -171,17 +164,17 @@ internal static class QueueChecks {
 
     // --- [HANDOFF]
 
-    internal static IO<Unit> Saved
-        => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsSome).Strict())
-            .Bind(static open => open.MapM(static doc => doc.Write([new DocumentFile()])))
-            .Map(static _ => unit)
-            .OnMainThread;
+    private static Seq<RhinoDoc> Modified(bool titled)
+        => Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(open => open.Modified && Conversions.Present(open.Path).IsSome == titled).Strict();
 
-    private static RenderCheck Untitled { get; } = new(static _ => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())
-        .Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone)
-        .Map(static open => new RenderFinding(Fault.Of(FinishingReason.Edited, open.RuntimeSerialNumber), Refuses: true) {
-            Remedy = (Wording.Write(LocalText.Culture, "Check.SaveTitled"), Saved),
-        }).Strict()).OnMainThread);
+    internal static IO<Unit> Saved
+        => IO.lift(static () => Modified(titled: true)).Bind(static open => open.IterM(static doc => doc.Write([new DocumentFile()]).Map(unit))).OnMainThread;
+
+    internal static IO<Seq<RenderFinding>> Handoff(QueueTarget target, Seq<RenderFinding> findings)
+        => target is not QueueTarget.OtherRhino { Quits: true } ? IO.pure(findings) : IO.lift(() => findings + Modified(titled: false)
+            .Map(static open => new RenderFinding(Fault.Of(FinishingReason.Edited, open.RuntimeSerialNumber), Refuses: true) {
+                Remedy = (Wording.Write(LocalText.Culture, "Check.SaveTitled"), Saved),
+            }).Strict()).OnMainThread;
 }
 
 internal static class QueueInspection {
@@ -200,7 +193,7 @@ internal static class QueueInspection {
             Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Map(doc => {
                 _ = Of(doc).Swap(static state => state.Invalidated);
                 return serial;
-            })) + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
+            })).Shared() + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
 
     internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
 
@@ -215,6 +208,10 @@ internal static class QueueInspection {
 
         return HostEvent.Of(panel.Session.Changed).Distinct(static _ => unit, Demanded).Within(Update)
             >> HostEvent.Of(LookLibrary.Of(doc).Changed).Signal(perTurn: true).Within(_ => cache.ValueIO.Bind(state => state.Visible ? Refresh(doc) : unitIO))
+            >> (DocumentEvents.ModifiedChanged.Signal() + DocumentEvents.Saved.Signal() + DocumentEvents.Created.Signal()
+                + DocumentEvents.Opened.Signal() + DocumentEvents.Closing.Signal()).Signal(perTurn: true)
+                .Within(_ => cache.ValueIO.Bind(state => state.Visible && state.Measured.ForAll(static row => row.Target is QueueTarget.OtherRhino { Quits: true })
+                    ? Signal(doc) : unitIO))
             >> panel.Session.Shown.Bind(Update);
     }
 
@@ -233,7 +230,8 @@ internal static class QueueInspection {
                            [new RenderFinding(error, Refuses: true) { Jobs = error.FoldM(leaf => leaf is Fault<FinishingReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Take(1).Strict() }], 0L))))
                from stored in rows.SwapMaybeIO(current => Conversions.Present(
                    current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))
-               select (measured.Findings, measured.Bytes);
+               from findings in QueueChecks.Handoff(target, measured.Findings)
+               select (findings, measured.Bytes);
     }
 
     private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));

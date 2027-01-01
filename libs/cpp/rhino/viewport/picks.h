@@ -5,8 +5,10 @@
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
+#include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +17,14 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct rhino_pick_location {
+    rhino_point point;
+    double curve_parameter;
+    rhino_point2d surface_parameter;
+    int32_t trim_index;
+    uint32_t reserved;
+} rhino_pick_location;
 
 // --- [FILTERS]
 
@@ -75,6 +85,10 @@ typedef struct rhino_choice {
 } rhino_choice;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rhino_status rhino_pick_location_read(const CRhinoObjRef* reference, rhino_pick_location* location);
+
+[[gnu::nothrow]] rhino_status rhino_pick_location_set(CRhinoObjRef* reference, const rhino_pick_location* location, rhino_uuid viewport);
 
 [[gnu::nothrow]] rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids);
 

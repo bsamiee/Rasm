@@ -3,6 +3,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
@@ -50,7 +51,8 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
         };
 
         View Trigger(Bound<bool> bound, Seq<View> face) {
-            HashSet<StyleState> marks = CommandAppearance.Folds(open, bound.Settable).Union(HeaderStyle.States);
+            bool enabled = bound.Settable && bound.Refused.IsNone;
+            HashSet<StyleState> marks = CommandAppearance.Marks(open, enabled).Union(HeaderStyle.States).Union(bound.States);
             View chevron = CommandAppearance.Chevron(UnitPoint.Trailing, marks);
             AccessibilityProperties spoken = new AccessibilityProperties {
                 Role = AccessibilityRole.Disclosure,
@@ -62,10 +64,10 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
             return new Flex(PhysicalAxis.Horizontal, ChevronFirst ? chevron.Cons(face) : face.Add(chevron)) {
                 Key = toggleKey,
                 Align = UnitPoint.Center,
-                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.States) } : HeaderStyle,
+                Style = HeaderStyle with { States = marks },
                 Behavior = Behavior.None with {
-                    Interaction = bound.Settable ? Some<Interaction>(new Interaction.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
-                    Help = CommandAppearance.HelpTip(spoken.Help),
+                    Interaction = enabled ? Some<Interaction>(new Interaction.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
+                    Help = CommandAppearance.HelpTip(spoken.Description),
                 },
                 Accessibility = spoken,
             };
@@ -78,7 +80,7 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<Selection> O
     public ElementStyle HeaderStyle { get; init; } = StyleRole.Header;
 
     public override View Build(BuildContext context) {
-        Seq<Destination> sections = toSeq(Destinations.DistinctBy(static section => section.Key)).Strict();
+        Seq<Destination> sections = Destinations.Distinct(static section => section.Key).Strict();
         Bound<Selection> opened = Open with { Value = Open.Value.IfNone(Selection.Unselected) };
         return new Flex(PhysicalAxis.Vertical, sections.Map((section, index) => {
             Item<Key> face = section.Face.In(context.Format.Culture);
@@ -100,7 +102,7 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<Selection> O
                     Settable = Open.Settable && section.Enabled && (Collapsible || !isOpen),
                     Help = face.Note,
                 },
-                HeaderStyle = HeaderStyle,
+                HeaderStyle = HeaderStyle with { States = HeaderStyle.States.Union(face.Marks) },
                 ChevronFirst = true,
                 Accessibility = new() { PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen },
             };

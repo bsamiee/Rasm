@@ -30,7 +30,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
 
         private Option<int> Inner(double tolerance, BrepFace wall, Brep piece)
             => toSeq(piece.Faces).Find(face => face.InteriorPoint().ToOption().Exists(point =>
-                    wall.ClosestPoint(point, out double u, out double v) && wall.IsPointOnFace(u, v) is not PointFaceRelation.Exterior
+                    wall.ClosestPoint(point, out double u, out double v) && wall.IsPointOnFace(u, v, tolerance) is not PointFaceRelation.Exterior
                     && double.Abs(wall.PointAt(u, v).DistanceTo(point) - Thickness) <= 2d * tolerance
                     && face.ClosestPoint(point, out double s, out double t) && face.OrientedNormalAt(s, t) * wall.OrientedNormalAt(u, v) < 0d))
                 .Map(static face => face.FaceIndex);
@@ -46,7 +46,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
             => Calls.Of(() => brep.InsetFaces(faces, Distance, Group, Loose, IgnoreSeams, CreaseCorners, tolerances.Absolute, tolerances.Angle));
 
         internal IO<Brep> Blamed(Tolerances tolerances, Brep brep, Seq<int> faces, Error error)
-            => faces.Map(static (face, at) => (Source: at, Item: face)).Apart(tolerances, face => Scopes.Acquired(Made(tolerances, brep, [face])).Map(static _ => unit).Bracket())
+            => faces.Apart(tolerances, face => Scopes.Acquired(Made(tolerances, brep, [face])).Map(static _ => unit).Bracket())
                 .Bind(alone => IO.fail<Brep>(alone.Refused.IsEmpty ? error
                     : Error.Many(alone.Refused.Map<Error>(row => Fault.Of(RhinoReason.Declined, (nameof(Inset), Face: faces[row.At[0]]), row.At[0], row.Error)).Strict())));
     }
@@ -81,9 +81,9 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
         Tolerances tolerances = conditions.Tolerances;
         return (offset.Face.ToSeq() switch {
             [var face] =>
-                from held in IO.lift(() => brep.Within(Seq(face)))
+                from held in IO.lift(() => GeometryEdit.Named(brep, ComponentIndexType.BrepFace, [face]))
                 from parts in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(
-                    brep.Faces[face.Index], offset.Distance, offset.Loose ? 0d : tolerances.Absolute, offset.BothSides, offset.Solid))).Bind(GeometrySplit.Shells).Bracket()
+                    brep.Faces[held[0]], offset.Distance, offset.Loose ? 0d : tolerances.Absolute, offset.BothSides, offset.Solid))).Bind(GeometrySplit.Shells).Bracket()
                 select new EditShapes([.. parts.Values]) { Findings = Opened(tolerances, parts.Values, offset.Solid) },
             _ when offset.BothSides || offset.Loose => IO.fail<EditShapes>(Fault.Of(RhinoReason.Unsupported, offset)),
             _ => (from answered in Scopes.Captured(() => (

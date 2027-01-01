@@ -1,19 +1,22 @@
-using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Interactions;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Layout;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewComparison {
-    internal static bool SameActions(View prior, View next)
-        => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Accessibility == next.Accessibility
-            && (prior, next) switch {
-                (View.Component, View.Component) => false,
-                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Interaction, pair.Second.Interaction)),
+    internal static Option<TextSelection> Selection(View view) => view.Behavior.Interaction.Bind(Option<TextSelection> (part) => part switch {
+        Interaction.Select select => view.Written.Bind(text => select.Share(text.Content)),
+        Interaction.Enter enter => enter.CurrentSelection,
+        Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate or Interaction.Trace or Interaction.Chord or Interaction.Browse => None,
+    });
+
+    internal static bool SameView(View prior, View next)
+        => ReferenceEquals(prior, next) || (next is View.List or View.Text or View.Image or View.Glyph or View.Native
+            && ReferenceEquals(prior.Behavior, next.Behavior) && prior.Equals(next) && (prior, next) switch {
+                (View.Text a, View.Text b) => a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Interaction, pair.Second.Interaction)),
                 (View.List a, View.List b) => ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
-                (View.Overflowing a, View.Overflowing b) => ReferenceEquals(a.Rest, b.Rest),
-                (View.Opening a, View.Opening b) => ReferenceEquals(a.Opened, b.Opened) && SameReference(a.Dismissed, b.Dismissed) && SameReference(a.Matching, b.Matching),
-                (View.Plotted a, View.Plotted b) => SameReference(a.Hovered, b.Hovered) && SameReference(a.Pointed, b.Pointed) && SameReference(a.Crosshair, b.Crosshair),
                 _ => true,
             });
 
@@ -22,17 +25,15 @@ internal static class ViewComparison {
             && (prior, next) switch {
                 (View.Text a, View.Text b) => a.Spans == b.Spans && a.Role == b.Role && a.MaxLines == b.MaxLines && a.MaxHeight == b.MaxHeight
                     && a.Truncation == b.Truncation && a.Alignment == b.Alignment && a.KashidaShare == b.KashidaShare && a.VerticalAlignment == b.VerticalAlignment
-                    && a.Placeholder == b.Placeholder,
+                    && a.Placeholder == b.Placeholder && Selection(a) == Selection(b),
                 (View.Glyph a, View.Glyph b) => a.Icon == b.Icon,
                 (View.Image a, View.Image b) => a.Source == b.Source && a.Rules == b.Rules,
-                (View.Mark a, View.Mark b) => a.Figure == b.Figure && a.Inspect == b.Inspect,
+                (View.Mark a, View.Mark b) => a.Figure == b.Figure && a.Inspect == b.Inspect && Selection(a) == Selection(b),
                 (View.Native a, View.Native b) => a.Control == b.Control,
                 (View.Flex a, View.Flex b) => a.Axis == b.Axis && a.Gap == b.Gap && a.Align == b.Align && a.Wraps == b.Wraps && a.Baseline == b.Baseline && a.Views.Count == b.Views.Count,
                 (View.Grid a, View.Grid b) => a.Columns == b.Columns && a.Align == b.Align && a.Rows.Count == b.Rows.Count
                     && a.Rows.Zip(b.Rows).ForAll(static pair => pair.First.Count == pair.Second.Count),
-                (View.List a, View.List b) => a.Axis == b.Axis && Keyed.Same(a.Keys, b.Keys) && a.Extent == b.Extent && a.Across == b.Across
-                    && a.Align == b.Align && ReferenceEquals(a.Rows, b.Rows) && a.VariableExtent == b.VariableExtent && a.Anchor == b.Anchor
-                    && ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
+                (View.List, View.List) => SameView(prior, next),
                 (View.Scroll a, View.Scroll b) => a.Axis == b.Axis && a.Snap == b.Snap && a.Follows == b.Follows && a.KeepsEnd == b.KeepsEnd,
                 (View.Layers a, View.Layers b) => a.Align == b.Align && a.Views.Count == b.Views.Count,
                 (View.Arranged a, View.Arranged b) => a.Rule == b.Rule && a.Views.Count == b.Views.Count,
@@ -47,9 +48,5 @@ internal static class ViewComparison {
             });
 
     internal static bool SameReference<T>(Option<T> left, Option<T> right) where T : class
-        => (left.Case, right.Case) switch {
-            (null, null) => true,
-            (T first, T second) => ReferenceEquals(first, second),
-            _ => false,
-        };
+        => ReferenceEquals(left.Case, right.Case);
 }

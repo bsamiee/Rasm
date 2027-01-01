@@ -45,7 +45,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
     public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
         Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
-        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
+        CollectionView<Key> tabs = new(Recorded(Pane, "Tabs", Some(keys), edits),
             key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
             Arrangement = new Arrangement.Tabs(),
             Chosen = Bound.ReadOnly<Selection>(new Key.Named("chosen"), "Chosen", new Selection.One(keys.Head)),
@@ -123,8 +123,8 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         (SKRect from, SKRect to) = (Framed(mount, keys[0]), Framed(mount, keys[1]));
         SKPoint target = new(to.MidX, to.MidY);
 
-        _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, target), 40, None),
-            (Pointer(EditPhase.Commit, target), 70, None), (new InputEvent.Drop(EditPhase.Commit, target, "elsewhere"), 100, None));
+        _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10), (Pointer(EditPhase.Preview, target), 40),
+            (Pointer(EditPhase.Commit, target), 70), (new InputEvent.Drop(EditPhase.Commit, target, "elsewhere"), 100));
 
         Assert.Equal("elsewhere", Assert.Single(dropped.Value));
     }

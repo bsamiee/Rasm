@@ -99,7 +99,6 @@ auto attach(const std::shared_ptr<List>& list, const Binding& binding = {}) -> A
 // --- [FOCUS]
 
 TEST_CASE("Releasing one of two attachments keeps the focused list and its press", "[rhino][overlay]") {
-    ON::Begin();
     CRhinoViewport viewport;
     const auto list = choices(viewport, 1.0);
     const auto [state, overlay, first] = attach(list);
@@ -115,7 +114,7 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
         .authority = acquire(list, chosen.part, viewport.DocumentRuntimeSerialNumber(), since, pointer_contact(viewport)),
         .target = held->reference(),
         .down = {.point = ON_3dPoint::UnsetPoint, .at = since},
-        .viewport = viewport.RuntimeSerialNumber()
+        .position = {.viewport = viewport.RuntimeSerialNumber(), .at = {}, .device = {}}
     };
     REQUIRE(release(*state, first).has_value());
     CHECK(overlay->focused() == chosen);
@@ -135,7 +134,6 @@ TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and ev
             {0.5, 0U, rhino_part_flags_disabled, {1U}},
             {1.0, std::nullopt, rhino_part_flags_none, {1U, 2U}}}));
     CAPTURE(current, locked.has_value(), locked.value_or(0U));
-    ON::Begin();
     CRhinoViewport viewport;
     const auto list = choices(viewport, current, action);
     std::ranges::for_each(locked, [&list](std::uint32_t part) { list->marked[part].locked = true; });
@@ -156,7 +154,7 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     };
     take_focus(*overlay, *document(), {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
     CHECK(claimed() == rhino_input_state_flags_overlay_focused);
-    overlay->canvas->release_keyboard_focus(*document());
+    overlay->canvas->release_keyboard_focus(serial());
     CHECK(claimed() == 0U);
 }
 
@@ -165,7 +163,6 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
 TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action", "[rhino][overlay]") {
     const bool secondary = GENERATE(false, true);
     CAPTURE(secondary);
-    ON::Begin();
     CRhinoViewport viewport;
     const auto grip = [](double depth, bool offers) static {
         return test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, depth}, .input = {.kind = rhino_input_kind_press}, .secondary = {.count = offers ? 1U : 0U}};
@@ -191,7 +188,6 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
 // --- [ENTRIES]
 
 TEST_CASE("Entry positions count only editable fields on accepted labels and follow viewport scale", "[rhino][entry]") {
-    ON::Begin();
     CRhinoViewport viewport;
     const std::array grips{test::Placed_primitive{}, test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}}};
     const auto list = grips_at(viewport, grips, {.components = {{}, {.flags = rhino_component_flags_locked}, {}}});
@@ -228,7 +224,6 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
         {{{-32.0, 64.0}, 0.0, 1.0, L"", {-32.0, 64.0}}, {{12.0, 52.0}, 0.0, 10.0, L"", {12.0, 52.0}}, {{-32.0, 64.0}, 7.0, 1.0, L"", {0.0, 7.0}}, {{-1.0, 2.0}, 0.0, 100.0, L"%", {0.0, 1.0}}}));
     const auto percent = GENERATE(0, 37, 100);
     CAPTURE(limits.t0, limits.t1, whole, factor, percent);
-    ON::Begin();
     CRhinoViewport viewport;
     const double initial = std::lerp(limits.t0, limits.t1, 0.375);
     const auto list = grips_at(viewport, std::array{test::Placed_primitive{}}, {.components = {{.range = limits, .whole = whole}}, .values = {initial}});

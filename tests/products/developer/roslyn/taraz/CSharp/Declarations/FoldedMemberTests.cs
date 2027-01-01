@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -10,150 +9,117 @@ namespace Taraz.Tests.CSharp.Declarations;
 public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task FoldingAcrossFilesRemovesOnlyTheDeclarationWhoseLastReadWasReplaced()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            NumberOfFixAllIterations = 1,
-            TestState = {
-                Sources = {
-                    ("/Graph.cs", """
-                    public static class Api {
-                        public static int Exposed() => 1;
-                    }
+        => VerifyEditsAsync([
+            ("/Graph.cs", """
+            public static class Api {
+                public static int Exposed() => 1;
+            }
 
-                    internal static partial class Graph {
-                        internal static int {|TNET0102:Once|}(int value) => value * 2;
+            internal static partial class Graph {
+                internal static int {|TNET0102:Once|}(int value) => value * 2;
 
-                        internal static int Twice() => 2;
-                    }
-                    """),
-                    ("/Readers.cs", """
-                    internal static partial class Graph {
-                        internal static int Reader(int value) => Once(value) + Twice() + Api.Exposed();
-                    }
+                internal static int Twice() => 2;
+            }
+            """,
+            """
+            public static class Api {
+                public static int Exposed() => 1;
+            }
 
-                    internal static class Other {
-                        internal static int Again() => Graph.Twice();
-                    }
-                    """),
-                },
-            },
-            FixedState = {
-                Sources = {
-                    ("/Graph.cs", """
-                    public static class Api {
-                        public static int Exposed() => 1;
-                    }
+            internal static partial class Graph {
+                internal static int Twice() => 2;
+            }
+            """),
+            ("/Readers.cs", """
+            internal static partial class Graph {
+                internal static int Reader(int value) => Once(value) + Twice() + Api.Exposed();
+            }
 
-                    internal static partial class Graph {
-                        internal static int Twice() => 2;
-                    }
-                    """),
-                    ("/Readers.cs", """
-                    internal static partial class Graph {
-                        internal static int Reader(int value) => value * 2 + Twice() + Api.Exposed();
-                    }
+            internal static class Other {
+                internal static int Again() => Graph.Twice();
+            }
+            """,
+            """
+            internal static partial class Graph {
+                internal static int Reader(int value) => value * 2 + Twice() + Api.Exposed();
+            }
 
-                    internal static class Other {
-                        internal static int Again() => Graph.Twice();
-                    }
-                    """),
-                },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            internal static class Other {
+                internal static int Again() => Graph.Twice();
+            }
+            """),
+        ], fixAllIterations: 1);
 
     [Fact]
     public Task FoldsOnlyWhereTheAssemblyOwnsTheDeclaration()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            GlobalConfig = """
-                is_global = true
+        => VerifyEditsAsync([
+            ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }", null),
+            ("/Local.cs", """
+            internal static class Local {
+                internal static int {|TNET0102:Value|} => 3;
+                internal static int Sum() => Shared.Value + Value;
+            }
+            """,
+            """
+            internal static class Local {
+                internal static int Sum() => Shared.Value + 3;
+            }
+            """),
+        ], globalConfig: """
+            is_global = true
 
-                [/Shared.cs]
-                build_metadata.Compile.Link = Sources/Shared.cs
-                """,
-            TestState = {
-                    Sources = {
-                        ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
-                        ("/Local.cs", """
-                    internal static class Local {
-                        internal static int {|TNET0102:Value|} => 3;
-                        internal static int Sum() => Shared.Value + Value;
-                    }
-                    """),
-                    },
-                },
-            FixedState = {
-                    Sources = {
-                        ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
-                        ("/Local.cs", """
-                    internal static class Local {
-                        internal static int Sum() => Shared.Value + 3;
-                    }
-                    """),
-                    },
-                },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            [/Shared.cs]
+            build_metadata.Compile.Link = Sources/Shared.cs
+            """);
 
     [Fact]
     public Task KeepsMemberAlsoReadByGeneratedCodeOrImplementingAnInterface()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            TestState = {
-                    Sources = {
-                        ("/Seeds.cs", """
-                    internal static class Seeds {
-                        internal static int {|TNET0102:Plain|}() => 1;
+        => VerifyEditsAsync([
+            ("/Seeds.cs", """
+            internal static class Seeds {
+                internal static int {|TNET0102:Plain|}() => 1;
 
-                        internal static int Shared() => 2;
+                internal static int Shared() => 2;
 
-                        internal static int Use() => Plain() + Shared();
-                    }
+                internal static int Use() => Plain() + Shared();
+            }
 
-                    internal interface IShape {
-                        string Describe();
-                    }
+            internal interface IShape {
+                string Describe();
+            }
 
-                    internal sealed class Square : IShape {
-                        public string Describe() => "square";
+            internal sealed class Square : IShape {
+                public string Describe() => "square";
 
-                        public new string {|TNET0102:ToString|}() => "square";
+                public new string {|TNET0102:ToString|}() => "square";
 
-                        internal static string Shown(Square square) => square.Describe() + square.ToString();
-                    }
-                    """),
-                        ("/Seeds.g.cs", """
-                    // <auto-generated/>
-                    internal static class GeneratedReader {
-                        internal static int Read() => Seeds.Shared();
-                    }
-                    """),
-                    },
-                },
-            FixedState = {
-                    Sources = {
-                        ("/Seeds.cs", """
-                    internal static class Seeds {
-                        internal static int Shared() => 2;
+                internal static string Shown(Square square) => square.Describe() + square.ToString();
+            }
+            """,
+            """
+            internal static class Seeds {
+                internal static int Shared() => 2;
 
-                        internal static int Use() => 1 + Shared();
-                    }
+                internal static int Use() => 1 + Shared();
+            }
 
-                    internal interface IShape {
-                        string Describe();
-                    }
+            internal interface IShape {
+                string Describe();
+            }
 
-                    internal sealed class Square : IShape {
-                        public string Describe() => "square";
+            internal sealed class Square : IShape {
+                public string Describe() => "square";
 
-                        internal static string Shown(Square square) => square.Describe() + "square";
-                    }
-                    """),
-                        ("/Seeds.g.cs", """
-                    // <auto-generated/>
-                    internal static class GeneratedReader {
-                        internal static int Read() => Seeds.Shared();
-                    }
-                    """),
-                    },
-                },
-        }.RunAsync(TestContext.Current.CancellationToken);
+                internal static string Shown(Square square) => square.Describe() + "square";
+            }
+            """),
+            ("/Seeds.g.cs", """
+            // <auto-generated/>
+            internal static class GeneratedReader {
+                internal static int Read() => Seeds.Shared();
+            }
+            """, null),
+        ]);
 
     [Fact]
     public Task FoldingAStaticInitializerMustPreserveItsLifetime()
@@ -253,8 +219,8 @@ public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
 
     [Fact]
     public Task KeepsEntryPointMainEvenWhenReadOnceInCompilation()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            OutputKind = OutputKind.ConsoleApplication,
+        => VerifyAsync(new() {
+            TestState = { OutputKind = OutputKind.ConsoleApplication },
             TestCode = """
                 internal static class Program {
                     internal static int Main() => Helper();
@@ -271,7 +237,7 @@ public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
                     internal static int CallMain() => Main();
                 }
                 """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 
     [Fact]
     public Task KeepsAMethodWhoseLambdaWouldNestInsideAQueryClause()
@@ -291,7 +257,7 @@ public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
 
     [Fact]
     public Task KeepsMembersASeparateAssemblyCanRead()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             GlobalConfig = """
                 is_global = true
                 build_property.TestAssemblyName = Friend
@@ -310,5 +276,5 @@ public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
                     internal static DateTime Current => DateTime.UtcNow;
                 }
                 """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 }

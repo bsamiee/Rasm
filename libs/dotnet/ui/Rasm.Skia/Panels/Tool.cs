@@ -92,7 +92,7 @@ public sealed record ToolSearch<TState> where TState : notnull {
 }
 
 internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
-    private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, BuildContext Context) {
+    private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, BuildContext Context) {
         private static readonly ToolbarStyle s_lone = new() { Labels = LabelPresentation.Labeled, Align = UnitPoint.Center };
 
         private Search Filter { get; } = Search.Everything.With(Owner.Query);
@@ -114,7 +114,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
             Seq<(bool Divides, View View)> lines = Owner.Layout.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
             View page = new Flex(PhysicalAxis.Vertical, lines.Zip(lines.Tail.Map(static next => !next.Divides).Add(value: false), static (line, continues) => (line.View, Kept: !line.Divides || continues))
                 .Filter(static line => line.Kept).Map(static line => line.View)) { Gap = Owner.Layout.Gap }.Grown();
-            Option<View> sided = Owner.Layout.SwitcherSide.Filter(_ => Tools.Count > 1).Map(side => side.Axis == PhysicalAxis.Horizontal
+            Option<View> sided = Owner.Layout.SwitcherSide.Filter(_ => Owner.Declared.Tools.Count > 1).Map(side => side.Axis == PhysicalAxis.Horizontal
                 ? new Fitted(Beside(side), Beside(Side.Top)).Grown() : Beside(side));
             return sided.IfNone(page) with {
                 Style = Owner.Declared.Style(Owner.State),
@@ -155,7 +155,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         private Option<View> Stated(PanelPart part, bool alone)
             => part.Switch(
                 (Drawing: this, Alone: alone),
-                switcher: static held => held.Drawing.Owner.Layout.SwitcherSide.IsSome || held.Drawing.Tools.Count < 2 ? None
+                switcher: static held => held.Drawing.Owner.Layout.SwitcherSide.IsSome || held.Drawing.Owner.Declared.Tools.Count < 2 ? None
                     : Some(held.Drawing.Switched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Horizontal)),
                 search: static _ => None,
                 heading: static held => Some(held.Drawing.Tool.Heading.Bind(heading => held.Drawing.Owner.State.Targets.Head.Map(heading))
@@ -170,9 +170,9 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
 
         private View Switched(PhysicalAxis axis)
             => Owner.Layout.Switcher is Arrangement.List
-                ? new Menu<TState>(Tools.Map<Row<TState>>(tool => (Row.Run<TState>(tool.Name, _ => Owner.Open.Settable
+                ? new Menu<TState>(Owner.Declared.Tools.Map<Row<TState>>(tool => (Row.Run<TState>(tool.Name, _ => Owner.Open.Settable
                     ? Owner.Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Owner.Open.Key)) with { Key = tool.Key, Help = tool.Help }).Styled(icon: tool.Icon)), Owner.State)
-                : new Tabs(Tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Owner.Open with { Value = Tool.Key }) {
+                : new Tabs(Owner.Declared.Tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Owner.Open with { Value = Tool.Key }) {
                     Axis = axis,
                     Labels = Owner.Layout.Switcher is Arrangement.Icons ? LabelPresentation.IconOnly : LabelPresentation.Adaptive,
                     Style = StyleRole.Switcher,
@@ -186,15 +186,9 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 Collapses = collapses,
                 Closed = from state in Owner.State.Targets.Head from close in Tool.Search.Closed select close(state),
                 Submitted = (from state in Owner.State.Targets.Head from submit in Tool.Search.Submitted select (Func<string, IO<Unit>>)(words => submit(state, query, words)))
-                    || Owner.Declared.SearchArrangement.Filter(static results => results is Arrangement.Gallery).Map(results => First(results)),
+                    || Owner.Declared.SearchArrangement.Map(results => (Form with { Results = Some(results) }).First(Context)),
                 Accessibility = new() { Shortcut = Tool.Search.Keys },
             });
-
-        private Func<string, IO<Unit>> First(Arrangement results)
-            => text => Search.Of(text) switch {
-                { Terms.IsEmpty: true } => unitIO,
-                var find => (Form with { Filter = find, Results = Some(results) }).First(Context).IfNone(unitIO),
-            };
 
         private Option<View> Bar(Seq<Row<TState>> rows, bool alone)
             => Toolbar<TState>.Shown(rows, Owner.State).IsEmpty ? None : Some(new Toolbar<TState>(rows, Owner.State) { Axis = PhysicalAxis.Horizontal }
@@ -243,8 +237,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
     public PanelArrangement Layout { get => field ?? Declared.Docked; init; }
     public Option<Bound<string>> Query { get; init; }
 
-    public override View Build(BuildContext context) {
-        Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
-        return Interface<TState>.Current(tools, Open.Value).Map(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
-    }
+    public override View Build(BuildContext context)
+        => Interface<TState>.Current(Declared.Tools, Open.Value).Map(tool => new Drawing(this, tool, context).Panel())
+            .IfNone(() => new Layers { Style = Declared.Style(State) });
 }

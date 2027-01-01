@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
@@ -49,51 +48,44 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
     public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
 
     public IO<ColorTransform> Baked(IRenderer renderer, int size, Func<Picture, Picture> graded, Gamut working, ColorEncoding target)
-        => from nodes in IO.lift(Nodes(size, renderer.Largest))
-           from extent in IO.lift(Folded(nodes, renderer.Largest))
+        => from grid in IO.lift(Folded(size, renderer.Largest, static side => (Int128)side * side * side))
            let linear = ColorEncoding.Linear(working)
-           let cube = Sampled(extent, nodes, index => {
-               (int blue, int plane) = int.DivRem(index, size * size);
-               (int green, int red) = int.DivRem(plane, size);
-               return new Vector4(red, green, blue, size - 1) / (size - 1);
-           })
+           let cube = Picture.Of(new PixelFrame(default, grid.Extent, grid.Extent, new PixelContent.Values(), index => index < grid.Count ? Node(index, size) : Vector4.Zero))
            let lattice = new Picture.Transformed(cube, ColorTransform.Of([Back, Encoding.To(linear)]))
-           from read in renderer.Rendered(new Picture.Transformed(graded(lattice), linear.To(target)), extent)
-           from table in IO.lift(ColorTransform.Cube.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
+           from read in renderer.Rendered(new Picture.Transformed(graded(lattice), linear.To(target)), grid.Extent)
+           from table in IO.lift(ColorTransform.Cube.From(size, Samples(read, grid.Count), Vector3.Zero, Vector3.One))
            from shaper in Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(renderer).Map(static curve => Seq(curve))
            select ColorTransform.Of(shaper.Add(table));
 
     private IO<ColorTransform> Shaper(IRenderer renderer)
         => from ends in IO.lift(PixelExtent.Validated(2, 1))
            from bounds in renderer.Rendered(new Picture.Transformed(Ramp(ends, Vector4.UnitW, Vector4.One), Back), ends)
-           from extent in IO.lift(Folded(ushort.MaxValue + 1, renderer.Largest))
-           let low = bounds.View.Span[0, 0]
-           let high = bounds.View.Span[0, 1]
+           from grid in IO.lift(Folded(ushort.MaxValue + 1, renderer.Largest, static length => length))
+           let extent = grid.Extent
+           let low = bounds[0]
+           let high = bounds[1]
            from curve in renderer.Rendered(new Picture.Transformed(Ramp(extent, low, high), Into), extent)
            from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
            select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
-    private static Fin<int> Nodes(int size, PixelExtent largest)
+    private static Fin<(int Count, PixelExtent Extent)> Folded(int size, PixelExtent largest, Func<int, Int128> nodes)
         => from valid in Fault.Unless(size >= 2, ImagingReason.Range, size)
-           let count = (Int128)size * size * size
-           from held in Fault.Unless(count <= (Int128)largest.Width * largest.Height, ImagingReason.Oversize, (size, count))
-           select (int)count;
+           let count = nodes(size)
+           from held in Fault.Unless(count <= largest.Count, ImagingReason.Oversize, (size, count))
+           from extent in PixelExtent.Validated((int)Int128.Min(count, largest.Width), (int)((count - 1) / largest.Width + 1))
+           from fits in extent.FrameLength
+           select ((int)count, extent);
 
-    private static Fin<PixelExtent> Folded(int count, PixelExtent largest)
-        => PixelExtent.Validated(int.Min(count, largest.Width), (int)((count + (long)largest.Width - 1) / largest.Width));
-
-    private static Picture Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
-        int count = extent.Width * extent.Height;
-        return Sampled(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
+    private static Vector4 Node(int index, int size) {
+        (int blue, int plane) = int.DivRem(index, size * size);
+        (int green, int red) = int.DivRem(plane, size);
+        return new Vector4(red, green, blue, size - 1) / (size - 1);
     }
 
-    private static Picture Sampled(PixelExtent extent, int count, Func<int, Vector4> sample)
-        => Picture.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
-            Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
-            for (int at = 0; at < count; at++)
-                texels[at] = sample(at);
-            texels[count..].Clear();
-        }));
+    internal static Picture Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
+        float last = long.Max(extent.Count - 1, 1);
+        return Picture.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), index => Vector4.Lerp(low, high, index / last)));
+    }
 
     private static ReadOnlyMemory<float> Samples(PixelFrame frame, int count) {
         float[] samples = GC.AllocateUninitializedArray<float>(3 * count);

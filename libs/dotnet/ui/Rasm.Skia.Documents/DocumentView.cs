@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using AngleSharp.Dom;
+using AngleSharp.Html;
 using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using AngleSharp.Text;
@@ -8,7 +10,6 @@ using Markdig.Extensions.CustomContainers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -17,6 +18,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
+using Rasm.Traversals;
 using Rasm.Typography;
 using Rasm.Unicode;
 using SuperLinq;
@@ -25,10 +27,14 @@ namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DocumentView(string Source) : View.Component {
+public sealed record DocumentView(string Source) : TextView(Source, TextDirection.Auto) {
+    private sealed record Content(Func<int, View> Written, Func<Option<int>, View> Marker) {
+        internal Seq<View> Drawn(Seq<Func<Content, View>> blocks) => blocks.Map(block => block(this)).Strict();
+    }
+
     private sealed class Page {
         internal sealed record Leaf(int Row, Seq<(string Text, Option<StyleRole> Role, Option<string> Address)> Runs, bool Code, bool Captions,
-            Option<string> Language, Option<int> Level, Seq<string> Notes, Option<IHtmlImageElement> Picture) {
+            Option<string> Language, Option<int> Level, Seq<string> Notes, Option<(Uri Address, Option<string> Label, Option<string> Title)> Picture) {
             internal string Content { get; } = string.Concat(Runs.Map(static run => run.Text));
         }
 
@@ -61,51 +67,147 @@ public sealed record DocumentView(string Source) : View.Component {
             (Role: s_underlined, Style: new TextStyle { Underline = UnderlineStyle.Solid }), (Role: s_raised, Style: new TextStyle { Variant = FontVariant.Superscript }),
             (Role: s_lowered, Style: new TextStyle { Variant = FontVariant.Subscript })).Map(static row => (row.Role, ViewStyle.Empty with { TextStyle = row.Style }))));
 
-        private readonly FrozenDictionary<INode, int> _parts;
         private readonly ILookup<int, int> _byRow;
         private readonly FrozenDictionary<string, int> _named;
-        private readonly FrozenDictionary<Key, int> _rows;
 
-        internal Seq<Seq<INode>> Rows { get; }
+        internal Seq<(Func<Content, View> Draw, Option<int> Lines)> Rows { get; }
         internal Seq<Key> Keys { get; }
         internal Seq<Leaf> Leaves { get; }
         internal SourceText Text { get; }
         internal HashMap<int, int> Folds { get; }
 
         internal Page(string source, Option<MarkdownPipeline> pipeline) {
-            IHtmlDocument document = new HtmlParser().ParseDocument(pipeline.Map(steps => Converted(source, steps)).IfNone(source));
-            Rows = Optional(document.Body).Map(static body => Rowed(body)).IfNone([]);
-            Seq<(int Row, Seq<INode> Nodes)> written = Rows.Map(static (row, index) => toSeq(SuperEnumerable.TraverseDepthFirst(row,
-                    static nodes => nodes is [IElement element] && IsBlock(element) ? Grouped(element) : []))
+            using IHtmlDocument document = new HtmlParser().ParseDocument(pipeline.Map(steps => Converted(source, steps)).IfNone(source));
+            Func<INode, Seq<Seq<INode>>> grouped = memoUnsafe<INode, Seq<Seq<INode>>>(static parent =>
+                toSeq(parent.ChildNodes.Where(static node => node is IText || (node is IElement element && !s_unread.Contains(element.LocalName)))
+                    .Segment(static (node, before, _) => IsBlock(node) || IsBlock(before)).Select(static nodes => toSeq(nodes).Strict()))
+                    .Filter(static nodes => nodes.Exists(static node => node is IElement || !string.IsNullOrWhiteSpace(node.TextContent))).Strict());
+            Seq<Seq<INode>> rows = Optional(document.Body).Map(Rowed).IfNone([]);
+            Seq<(int Row, Seq<INode> Nodes)> written = rows.Map((row, index) => toSeq(SuperEnumerable.TraverseDepthFirst(row,
+                    nodes => nodes is [IElement element] && IsBlock(element) ? grouped(element) : []))
                 .Filter(static nodes => nodes is not [IElement element] || !IsBlock(element)).Map(nodes => (Row: index, Nodes: nodes))).Flatten().Strict();
             Leaves = written.Map(static leaf => Read(leaf.Row, leaf.Nodes)).Strict();
             _byRow = Leaves.Index().ToLookup(static entry => entry.Item.Row, static entry => entry.Index);
             Text = SourceText.Of(Leaves.Map(static leaf => leaf.Content));
-            _parts = written.Map(static (leaf, part) => leaf.Nodes.Map(node => (Node: node, Part: part))).Flatten()
-                .ToFrozenDictionary(static row => row.Node, static row => row.Part);
+            System.Collections.Generic.Dictionary<INode, int> parts = written.Index().SelectMany(static leaf => leaf.Item.Nodes.Select(node => (Node: node, Part: leaf.Index)))
+                .ToDictionary(static row => row.Node, static row => row.Part);
             _named = toSeq(document.All).Choose(element => from name in Stated(element, AttributeNames.Id) || Stated(element, AttributeNames.Name)
-                                                           from part in PartsOf(toSeq(element.GetDescendantsAndSelf().Concat(element.GetAncestors()))).Head
+                                                           from part in toSeq(element.GetDescendantsAndSelf().Concat(element.GetAncestors()))
+                                                               .Choose(node => parts.TryGetValue(node, out int index) ? Some(index) : None).Head
                                                            select (Name: name, Part: part))
                 .DistinctBy(static row => row.Name, StringComparer.OrdinalIgnoreCase)
                 .ToFrozenDictionary(static row => row.Name, static row => row.Part, StringComparer.OrdinalIgnoreCase);
-            Keys = Rows.Map((row, index) => row is [IElement { Id: { Length: > 0 } id }] && PartOf(new Key.Named(id)).Exists(part => RowOf(part) == index)
+            Keys = rows.Map((row, index) => row is [IElement { Id: { Length: > 0 } id }] && PartOf(new Key.Named(id)).Exists(part => RowOf(part) == index)
                 ? new Key.Named(id) : (Key)new Key.Position((uint)index)).Strict();
-            _rows = Keys.Map(static (key, index) => (Key: key, Index: index)).ToFrozenDictionary(static row => row.Key, static row => row.Index);
-            Seq<(int Row, int Level)> headings = Rows.Map(static (row, index) => (Row: index, Level: row is [IHtmlHeadingElement heading] ? LevelOf(heading) : 0))
-                .Filter(static row => row.Level > 0).Strict();
+            Rows = rows.Map(row => (Draw: Block(row), Lines: row is [IHtmlTableElement table] ? Some(table.Rows.Length) : None)).Strict();
+            Seq<(int Row, int Level)> headings = rows.Choose(static (index, row) => row is [IHtmlHeadingElement heading] ? Some((index, LevelOf(heading))) : None).Strict();
             Folds = toHashMap(headings.Map((heading, index) => (heading.Row, End: headings.Skip(index + 1).Find(next => next.Level <= heading.Level)
                 .Map(static next => next.Row).IfNone(Rows.Count))).Filter(static fold => fold.End - fold.Row > 1));
+
+            Seq<Seq<INode>> Rowed(INode parent)
+                => grouped(parent).Bind(nodes => nodes is [IElement element] && s_wrappers.Contains(element.LocalName) && !IsNote(element) && !IsMath(element)
+                    && !IsAlert(element) ? Rowed(element) : [nodes]).Strict();
+
+            Seq<Func<Content, View>> Children(INode parent) => grouped(parent).Map(Block).Strict();
+
+            Func<Content, View> Block(Seq<INode> nodes) => nodes is [IElement element] && IsBlock(element) ? element switch {
+                IHtmlHrElement => static _ => Divider(PhysicalAxis.Vertical),
+                IHtmlTableElement table => Tabled(table),
+                IHtmlOrderedListElement or IHtmlUnorderedListElement => Listed(element),
+                _ when element is IHtmlQuoteElement || IsAlert(element) => Quoted(element),
+                _ => Stacked(element),
+            } : Written(parts[nodes[0]]);
+
+            static Func<Content, View> Written(int part) => content => content.Written(part);
+
+            Func<Content, View> Stacked(IElement element)
+                => Stack(Children(element), IsNote(element) ? Some(StyleRole.Section) : s_surfaces.Find(element.LocalName), s_spoken.Find(element.LocalName));
+
+            static Func<Content, View> Stack(Seq<Func<Content, View>> children, Option<StyleRole> surface, Option<AccessibilityRole> spoken)
+                => surface.IsNone && spoken.IsNone && children is [var only] ? only
+                    : content => new Flex(PhysicalAxis.Vertical, content.Drawn(children)) { Style = new(surface), Accessibility = new() { Role = spoken } };
+
+            Func<Content, View> Quoted(IElement element) {
+                View edge = toSeq(element.ClassList).Choose(s_alerts.Find).Fold(Divider(PhysicalAxis.Horizontal), static (held, tone) => held.WithState(tone));
+                Seq<Func<Content, View>> children = Children(element);
+                return content => new Flex(PhysicalAxis.Horizontal, edge, new Flex(PhysicalAxis.Vertical, content.Drawn(children)).Stretched(PhysicalAxis.Horizontal));
+            }
+
+            Func<Content, View> Listed(IElement list) {
+                Seq<Seq<INode>> items = grouped(list);
+                int step = list is IHtmlOrderedListElement { IsReversed: true } ? -1 : 1;
+                Option<int> start = list is IHtmlOrderedListElement ordered ? Some(ordered.IsReversed && !ordered.HasAttribute(AttributeNames.Start)
+                    ? items.Count(static nodes => nodes is [IHtmlListItemElement]) : ordered.Start) : None;
+                Seq<Func<Content, View>> entries = items.Offsets(start,
+                    (number, nodes) => nodes is [IHtmlListItemElement item] ? Ordinal(item, number).Map(at => at + step) : number,
+                    (nodes, number) => nodes is [IHtmlListItemElement item] ? Listing(item, Ordinal(item, number)) : Block(nodes)).Strict();
+                return Stack(entries, None, AccessibilityRole.List);
+
+                static Option<int> Ordinal(IHtmlListItemElement item, Option<int> number)
+                    => number.Map(at => item.Value ?? at);
+            }
+
+            Func<Content, View> Listing(IHtmlListItemElement item, Option<int> number) {
+                Option<bool> check = grouped(item).Head.Bind(static nodes => nodes.Bind(static node => toSeq(node.GetDescendantsAndSelf()))
+                    .Choose(static node => node is IHtmlInputElement box && IsCheckBox(box) ? Some(box.IsDefaultChecked) : None).Head);
+                Seq<Func<Content, View>> children = Children(item);
+                return content => new Flex(PhysicalAxis.Horizontal, [
+                    .. check.IsSome ? Seq<View>() : [content.Marker(number)], new Flex(PhysicalAxis.Vertical, content.Drawn(children)).Stretched(PhysicalAxis.Horizontal),
+                ]) {
+                    Style = ElementStyle.None with { States = check.IfNone(noneValue: false) ? [StyleState.Chosen] : [] },
+                    Accessibility = new() { Role = check.IsSome ? AccessibilityRole.CheckBox : AccessibilityRole.ListItem },
+                }.Stretched(PhysicalAxis.Horizontal);
+            }
+
+            Func<Content, View> Tabled(IHtmlTableElement table) {
+                Seq<IHtmlTableRowElement> lines = toSeq(table.Rows).Strict();
+                int columns = lines.Map(static line => toSeq(line.Cells).Sum(static cell => cell.ColumnSpan)).Max(0);
+                Seq<Sizing> widths = toSeq(table.Children.OfType<IHtmlTableColumnElement>().SelectMany(static parent =>
+                    parent.Children.OfType<IHtmlTableColumnElement>().DefaultIfEmpty(parent).SelectMany(column => Enumerable.Repeat(
+                        (Width(column) || Width(parent)).IfNone(Sizing.Content), int.Max(1, column.Span)))).Take(columns));
+                Tracks tracks = new(toSeq(Range(0, columns)).Map(index => widths.At(index).IfNone(Sizing.Content)).Strict());
+                Seq<Seq<Func<Content, View>>> cells = lines.Map(line => toSeq(line.Cells).Map(Cell).Strict()).Strict();
+                Option<Func<Content, View>> caption = Optional(table.Caption).Map(Stacked);
+                return GridOf(tracks, cells, caption);
+
+                static Option<Sizing> Width(IElement element)
+                    => (Styled(element, AttributeNames.Width) || Stated(element, AttributeNames.Width))
+                        .Bind<Sizing>(static width => width is [.. var share, '%'] && float.TryParse(share, CultureInfo.InvariantCulture, out float percent)
+                            ? new Sizing.Share(Fraction.Clamped(percent / 100f)) : None);
+            }
+
+            static Func<Content, View> GridOf(Tracks tracks, Seq<Seq<Func<Content, View>>> cells, Option<Func<Content, View>> caption) => content => {
+                View grid = new Grid(tracks, cells.Map(content.Drawn).Strict()) {
+                    Accessibility = new() { Role = AccessibilityRole.Grid, Grid = new AccessibilityGrid { RowCount = cells.Count, ColumnCount = tracks.Sizes.Count } },
+                };
+                return caption.Map<View>(draw => new Flex(PhysicalAxis.Vertical, draw(content), grid)).IfNone(grid);
+            };
+
+            Func<Content, View> Cell(IHtmlTableCellElement cell) {
+                bool heads = cell is IHtmlTableHeaderCellElement;
+                Seq<Func<Content, View>> children = Children(cell);
+                TrackSpan span = new(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan));
+                Fraction alignment = (Styled(cell, "text-align") || Stated(cell, AttributeNames.Align)).Map(static side => side switch {
+                    "center" => Fraction.Half,
+                    "right" or "end" => Fraction.MaxValue,
+                    _ => Fraction.MinValue,
+                }).IfNone(Fraction.MinValue);
+                return content => new Flex(PhysicalAxis.Vertical, content.Drawn(children)) {
+                    Style = heads ? StyleRole.Header : StyleRole.Cell,
+                    BoxSizing = BoxSizing.Content with { Span = span },
+                    Align = new UnitPoint(alignment, Fraction.MinValue),
+                    Accessibility = new() { Role = AccessibilityRole.GridCell, Grid = new AccessibilityGrid { IsHeader = heads } },
+                };
+            }
         }
 
-        internal static Option<string> Stated(IElement element, string attribute) => Optional(element.GetAttribute(attribute)?.Trim()).Filter(static text => text.Length > 0);
-        internal static bool IsCheckBox(IHtmlInputElement box) => string.Equals(box.Type, "checkbox", StringComparison.OrdinalIgnoreCase);
+        private static Option<string> Stated(IElement element, string attribute) => Optional(element.GetAttribute(attribute)?.Trim()).Filter(static text => text.Length > 0);
+        private static bool IsCheckBox(IHtmlInputElement box) => box.Type.Isi(InputTypeNames.Checkbox);
 
         private static int LevelOf(IHtmlHeadingElement heading) => heading.LocalName[^1] - '0';
         private static bool IsMath(IElement element) => element.ClassList.Contains("math");
 
         // --- [PLACES]
-
-        internal int PartOf(INode node) => _parts[node];
 
         internal Option<int> PartOf(Key key) => key switch {
             Key.Named { Name: var name } => _named.TryGetValue(name, out int part) ? Some(part) : None,
@@ -115,26 +217,18 @@ public sealed record DocumentView(string Source) : View.Component {
 
         internal Option<int> PartIn(int row) => toSeq(_byRow[row]).Head;
         internal int RowOf(int part) => Leaves[part].Row;
-        internal int RowOf(Key key) => _rows[key];
+        internal int RowOf(Key key) => key is Key.Named named ? RowOf(_named[named.Name]) : (int)((Key.Position)key).Index;
 
         internal float Estimated(int row, Func<string, float> prose, Func<string, float> code, float line)
-            => Rows[row] is [IHtmlTableElement table] ? table.Rows.Length * line
-                : float.Max(prose(""), _byRow[row].Sum(part => (Leaves[part].Code ? code : prose)(Leaves[part].Content)));
-
-        private Seq<int> PartsOf(Seq<INode> nodes) => nodes.Choose(node => _parts.TryGetValue(node, out int part) ? Some(part) : None);
+            => Rows[row].Lines.Map(count => count * line).IfNone(() => float.Max(prose(""), _byRow[row].Sum(part => (Leaves[part].Code ? code : prose)(Leaves[part].Content))));
 
         // --- [BLOCKS]
 
-        internal static bool IsNote(IElement element) => string.Equals(element.GetAttribute(AttributeNames.Role), "note", StringComparison.Ordinal);
-        internal static bool IsAlert(IElement element) => element.ClassList.Contains("markdown-alert");
-        internal static bool IsBlock(INode node) => node is IElement element && !s_unread.Contains(element.LocalName) && (s_blocks.Contains(element.LocalName) || element.Children.Any(IsBlock));
+        private static bool IsNote(IElement element) => string.Equals(element.GetAttribute(AttributeNames.Role), "note", StringComparison.Ordinal);
+        private static bool IsAlert(IElement element) => element.ClassList.Contains("markdown-alert");
+        private static bool IsBlock(INode node) => node is IElement element && !s_unread.Contains(element.LocalName) && (s_blocks.Contains(element.LocalName) || element.Children.Any(IsBlock));
 
-        internal static Seq<Seq<INode>> Grouped(INode parent)
-            => toSeq(parent.ChildNodes.Where(static node => node is IText || (node is IElement element && !s_unread.Contains(element.LocalName)))
-                .Segment(static (node, before, _) => IsBlock(node) || IsBlock(before)).Select(static nodes => toSeq(nodes).Strict()))
-                .Filter(static nodes => nodes.Exists(static node => node is IElement || !string.IsNullOrWhiteSpace(node.TextContent))).Strict();
-
-        internal static Option<string> Styled(IElement element, string property)
+        private static Option<string> Styled(IElement element, string property)
             => Optional(element.GetAttribute(AttributeNames.Style)).ToSeq().Bind(static style => toSeq(style.Split(';'))).Choose(rule => rule.Split(':', 2) is [var name, var value]
                 && string.Equals(name.Trim(), property, StringComparison.OrdinalIgnoreCase) ? Some(value.Trim()) : None).Last;
 
@@ -144,10 +238,6 @@ public sealed record DocumentView(string Source) : View.Component {
             return parsed.ToHtml(pipeline);
         }
 
-        private static Seq<Seq<INode>> Rowed(INode parent)
-            => Grouped(parent).Bind(static nodes => nodes is [IElement element] && s_wrappers.Contains(element.LocalName) && !IsNote(element) && !IsMath(element)
-                && !IsAlert(element) ? Rowed(element) : [nodes]).Strict();
-
         // --- [INLINES]
 
         private static Leaf Read(int row, Seq<INode> nodes) {
@@ -155,8 +245,7 @@ public sealed record DocumentView(string Source) : View.Component {
             Seq<IElement> within = nodes.Bind(static node => toSeq(node.GetDescendantsAndSelf().OfType<IElement>())).Strict();
             bool math = above.Exists(IsMath);
             bool code = math || above.Exists(static element => element is IHtmlPreElement);
-            string raw = string.Concat(nodes.Map(static node => node.TextContent));
-            return new(row, code ? [(math ? Unquoted(raw) : raw.TrimEnd('\r', '\n'), None, None)]
+            return new(row, code ? [(math ? Unquoted(Raw()) : Raw().TrimEnd('\r', '\n'), None, None)]
                 : Collapsed(Runs(nodes, above.Rev().Fold((Option<StyleRole>.None, Option<string>.None), Inherited))),
                 Code: code,
                 Captions: above.Exists(static element => element is IHtmlTableCaptionElement || element.LocalName.Is(TagNames.Figcaption)),
@@ -165,7 +254,11 @@ public sealed record DocumentView(string Source) : View.Component {
                 Level: above.Choose(static element => element is IHtmlHeadingElement heading ? Some(LevelOf(heading)) : None).Head,
                 Notes: within.Choose(static element => Stated(element, AttributeNames.Title).Map(title => element.LocalName.Is(TagNames.Abbr) ? $"{element.TextContent}: {title}" : title))
                     .Distinct().Strict(),
-                Picture: string.IsNullOrWhiteSpace(raw) && toSeq(within.OfType<IHtmlImageElement>().Take(2)) is [var only] ? Some(only) : None);
+                Picture: toSeq(within.OfType<IHtmlImageElement>().Take(2)) is [var only] && string.IsNullOrWhiteSpace(Raw())
+                    ? Stated(only, AttributeNames.Src).Bind(static address => Uri.TryCreate(address, UriKind.RelativeOrAbsolute, out Uri? uri) ? Some(uri) : None)
+                        .Map(uri => (uri, Stated(only, AttributeNames.Alt), Stated(only, AttributeNames.Title))) : None);
+
+            string Raw() => string.Concat(nodes.Map(static node => node.TextContent));
         }
 
         private static Seq<(string Text, Option<StyleRole> Role, Option<string> Address)> Runs(Seq<INode> nodes, (Option<StyleRole> Role, Option<string> Address) inherited) {
@@ -204,7 +297,7 @@ public sealed record DocumentView(string Source) : View.Component {
 
     private static readonly MarkdownPipeline s_markdown = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
     private static readonly StyleRole s_prose = new();
-    private static readonly ImageRules s_picture = ImageRules.Default with { Fit = ImageFit.ScaleDown };
+    private static readonly ConditionalWeakTable<DocumentView, Page> s_pages = [];
 
     private static readonly HashMap<string, StyleRole> s_surfaces = [(TagNames.Pre, StyleRole.Section), (TagNames.Figure, StyleRole.Section), (TagNames.Aside, StyleRole.Section),
         (TagNames.Details, StyleRole.Section), (TagNames.Footer, StyleRole.Quiet)];
@@ -217,39 +310,25 @@ public sealed record DocumentView(string Source) : View.Component {
     public Option<MarkdownPipeline> Pipeline { get; init; } = s_markdown;
     public Func<Option<string>, string, Seq<Span>> Tokens { get; init; } = static (_, code) => [code];
     public Option<Func<Uri, Option<ImageSource>>> Pictured { get; init; }
-    public Seq<LineMark> Marks { get; init; }
+    public ImageRules Pictures { get; init; } = ImageRules.Default with { Fit = ImageFit.ScaleDown };
+    public Func<Option<int>, CultureInfo, View> Marker { get; init; } = static (number, culture) => new Text(number.Map(at => $"{culture.Figure(at)}.").IfNone("\u2022"));
     public bool Foldable { get; init; }
-    public Option<Bound<HashSet<Key>>> Closed { get; init; }
-
-    public Search Find { get; init; } = Search.Everything;
-    public Option<Bound<string>> Query { get; init; }
-    public bool Searchable { get; init; } = true;
-
-    public Option<Bound<TextSelection>> Selection { get; init; }
     public Option<Func<Uri, IO<Unit>>> Followed { get; init; }
     public Option<Func<Key, IO<Unit>>> Navigated { get; init; }
-    public Option<Key> Anchor { get; init; }
 
-    public TextDirection Direction { get; init; } = TextDirection.Auto;
-    public int TabSize { get; init; } = 4;
-
-    public string PlainText() => new Page(Source, Pipeline).Text.Content;
-    public Key KeyAt(int offset) => PartKey(new Page(Source, Pipeline).Text.PartAt(offset));
-    public Seq<System.Range> Matches(Search find, CultureInfo culture) => new Page(Source, Pipeline).Text.Matches(find, culture);
+    private Page Parsed => s_pages.GetValue(this, static view => new Page(view.Source, view.Pipeline));
+    internal override SourceText Parts => Parsed.Text;
 
     public override View Build(BuildContext context) {
-        Page page = context.Remembered((Source, Pipeline), static given => new Page(given.Source, given.Pipeline));
-        Reader reader = new(context, Key.IfNone(static () => new Key.Named(nameof(DocumentView))), Find, Query, Searchable);
+        Page page = context.Remembered((Source, Pipeline), _ => Parsed);
+        Reader reader = new(context, Key.IfNone(static () => new Key.Named(nameof(DocumentView))), this);
         Option<Bound<TextSelection>> selection = reader.Selecting(Selection, page.Text.Content);
-        HashMap<int, Seq<LineMark>> marked = context.Remembered(Marks, LineMark.ByLine);
-        Seq<(Bound<TextSelection> Into, System.Range At)> hits = reader.Found(page.Text, selection);
-        Option<int> seen = Anchor.Bind(page.PartOf) || selection.Bind(static bound => bound.Value).Filter(held => held.HasSelection
-            && (held.Range == page.Text.Whole(page.Text.PartAt(held.Range.Start)).Range || hits.Exists(hit => (hit.At.Start.Value, hit.At.End.Value) == held.Range)))
-            .Map(held => page.Text.PartAt(held.Range.Start));
+        ILookup<int, LineMark> marked = context.Remembered(Marks, LineMark.ByLine).Lines;
+        Content content = new(Written, number => Marker(number, reader.Culture));
+        Option<int> seen = Anchor.Bind(page.PartOf) || page.Text.Caret(selection);
         Folding folding = reader.Folded(Foldable ? page.Folds : [], row => page.Keys[row], Closed, seen.Map(page.RowOf),
-            row => page.PartIn(row).Map(part => page.Text.Reached(selection, part)).IfNone(unitIO));
-        Interaction.Choose rows = context.Remembered((page, folding.Closed),
-            static given => new Interaction.Choose(Folding.Shown(given.page.Keys.Count, given.Closed).Map(row => given.page.Keys[row]).Strict()));
+            row => page.PartIn(row).Bind(part => page.Text.Reached(selection, part)));
+        Interaction.Choose rows = context.Remembered((page, folding.Closed), static given => Folding.Shown(given.page.Keys.Count, given.Closed, row => given.page.Keys[row]));
         Func<Key, float> estimate = context.Remembered((page, Prose: context.Heights(TypeRole.Body), Code: context.Heights(TypeRole.Code), context.Theme.Control),
             static given => new Func<Key, float>(key => given.page.Estimated(given.page.RowOf(key), given.Prose, given.Code, given.Control)));
         return page.Keys.IsEmpty ? Empty : reader.Searched(new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, rows.Keys, Row) {
@@ -262,117 +341,39 @@ public sealed record DocumentView(string Source) : View.Component {
                 }).With(StyleRole.Code, ViewStyle.Empty with { TextStyle = new TextStyle { Direction = TextDirection.LeftToRight, Tab = given.TabSize } }))
             },
             Behavior = Behavior.None with { Interaction = rows with { Anchor = seen.Map(part => page.Keys[page.RowOf(part)]) } },
-        }).Grown(), hits);
+        }).Grown(), page.Text, selection);
 
         View Row(Key key) {
             int row = page.RowOf(key);
             Option<int> target = seen.Filter(part => page.RowOf(part) == row);
             Option<string> heading = folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Leaves[part].Content)));
-            View drawn = new Layers(Drawn(page.Rows[row])) {
-                Behavior = Behavior.None with { Interaction = target.Map<Interaction>(static part => new Interaction.Choose([PartKey(part)]) { Anchor = PartKey(part) }) },
-            }.Stretched(PhysicalAxis.Horizontal);
+            View block = page.Rows[row].Draw(content);
+            View drawn = (block is Text ? block : new Layers(block) {
+                Behavior = Behavior.None with { Interaction = target.Map(LineKey).Map<Interaction>(static key => new Interaction.Choose([key]) { Anchor = key }) },
+            }).Stretched(PhysicalAxis.Horizontal);
             return (folding.Folds.IsEmpty ? drawn : new Flex(PhysicalAxis.Horizontal, [
                 .. Reader.Chevron(folding, row, _ => heading), drawn, .. folding.Closed.Find(row).Map(_ => Reader.Badge("\u2026", folding.Toggle(row), heading)).ToSeq(),
             ]).Stretched(PhysicalAxis.Horizontal)) with { Key = key };
         }
 
-        View Drawn(Seq<INode> nodes) => nodes is [IElement element] && Page.IsBlock(element) ? Block(element) : Written(nodes);
-
-        // --- [BLOCKS]
-
-        View Block(IElement element) => element switch {
-            IHtmlHrElement => Divider(PhysicalAxis.Vertical),
-            IHtmlTableElement table => Tabled(table),
-            IHtmlOrderedListElement list => Listed(list, index => $"{reader.Culture.Figure(list.Start + (list.IsReversed ? -index : index))}."),
-            IHtmlUnorderedListElement list => Listed(list, static _ => "\u2022"),
-            _ when element is IHtmlQuoteElement || Page.IsAlert(element) => Quoted(element),
-            _ => Stacked(element),
-        };
-
-        Seq<View> Children(INode parent) => Page.Grouped(parent).Map(Drawn).Strict();
-
-        View Stacked(IElement element) {
-            Seq<View> children = Children(element);
-            Option<StyleRole> surface = Page.IsNote(element) ? Some(StyleRole.Section) : s_surfaces.Find(element.LocalName);
-            Option<AccessibilityRole> spoken = s_spoken.Find(element.LocalName);
-            return surface.IsNone && spoken.IsNone && children is [var only] ? only
-                : new Flex(PhysicalAxis.Vertical, children) { Style = new(surface), Accessibility = new() { Role = spoken } };
-        }
-
-        View Quoted(IElement element)
-            => new Flex(PhysicalAxis.Horizontal, toSeq(element.ClassList).Choose(s_alerts.Find).Fold(Divider(PhysicalAxis.Horizontal), static (edge, tone) => edge.WithState(tone)),
-                new Flex(PhysicalAxis.Vertical, Children(element)).Stretched(PhysicalAxis.Horizontal));
-
-        View Listed(IElement list, Func<int, string> marker)
-            => new Flex(PhysicalAxis.Vertical, Page.Grouped(list).Map((nodes, index) => nodes is [IHtmlListItemElement item] ? Listing(item, marker(index)) : Drawn(nodes))) {
-                Accessibility = new() { Role = AccessibilityRole.List },
-            };
-
-        View Listing(IHtmlListItemElement item, string marker) {
-            Option<IHtmlInputElement> check = Page.Grouped(item).Head.Bind(static nodes => nodes.Bind(static node => toSeq(node.GetDescendantsAndSelf()))
-                .Choose(static node => node is IHtmlInputElement box && Page.IsCheckBox(box) ? Some(box) : None).Head);
-            return new Flex(PhysicalAxis.Horizontal, [
-                .. check.IsSome ? Seq<View>() : [new Text(marker)], new Flex(PhysicalAxis.Vertical, Children(item)).Stretched(PhysicalAxis.Horizontal),
-            ]) {
-                Style = ElementStyle.None with { States = check.Exists(static box => box.IsDefaultChecked) ? [StyleState.Chosen] : [] },
-                Accessibility = new() { Role = check.IsSome ? AccessibilityRole.CheckBox : AccessibilityRole.ListItem },
-            }.Stretched(PhysicalAxis.Horizontal);
-        }
-
-        View Tabled(IHtmlTableElement table) {
-            Seq<IHtmlTableRowElement> lines = toSeq(table.Rows).Strict();
-            int columns = lines.Map(static line => toSeq(line.Cells).Sum(static cell => cell.ColumnSpan)).Max(0);
-            Seq<Sizing> widths = toSeq(table.GetDescendants().OfType<IHtmlTableColumnElement>()).Map(static column => Page.Styled(column, AttributeNames.Width)
-                .Bind(static width => width is [.. var share, '%'] && float.TryParse(share, CultureInfo.InvariantCulture, out float percent) ? Some(percent) : None)
-                .Map<Sizing>(static percent => new Sizing.Share(Fraction.Clamped(percent / 100f))).IfNone(Sizing.Content)).Strict();
-            View grid = new Grid(new Tracks(toSeq(Range(0, columns)).Map(index => widths.At(index).IfNone(Sizing.Content)).Strict()),
-                lines.Map(line => toSeq(line.Cells).Map(Cell).Strict()).Strict()) {
-                Accessibility = new() { Role = AccessibilityRole.Grid, Grid = new AccessibilityGrid { RowCount = lines.Count, ColumnCount = columns } },
-            };
-            return Optional(table.Caption).Map<View>(caption => new Flex(PhysicalAxis.Vertical, Stacked(caption), grid)).IfNone(grid);
-        }
-
-        View Cell(IHtmlTableCellElement cell) {
-            bool heads = cell is IHtmlTableHeaderCellElement;
-            return new Flex(PhysicalAxis.Vertical, Children(cell)) {
-                Style = heads ? StyleRole.Header : StyleRole.Cell,
-                BoxSizing = BoxSizing.Content with { Span = new TrackSpan(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan)) },
-                Align = new UnitPoint((Optional(cell.GetAttribute(AttributeNames.Align)) || Page.Styled(cell, "text-align")).Map(static side => side switch {
-                    "center" => Fraction.Half,
-                    "right" or "end" => Fraction.MaxValue,
-                    _ => Fraction.MinValue,
-                }).IfNone(Fraction.MinValue), Fraction.MinValue),
-                Accessibility = new() { Role = AccessibilityRole.GridCell, Grid = new AccessibilityGrid { IsHeader = heads } },
-            };
-        }
-
-        // --- [TEXT]
-
-        View Written(Seq<INode> nodes) {
-            int part = page.PartOf(nodes[0]);
+        View Written(int part) {
             Page.Leaf leaf = page.Leaves[part];
-            return leaf.Picture.Bind(Shown).IfNone(() => leaf.Content.Length is 0 ? Empty : Worded(leaf, part));
+            return (from picture in leaf.Picture
+                    from read in Pictured
+                    from source in read(picture.Address)
+                    select (View)new Flex(PhysicalAxis.Horizontal, new Image(source) {
+                        Rules = Pictures,
+                        Accessibility = new() { Label = picture.Label },
+                        Behavior = Behavior.None with { Help = picture.Title.Map<View>(static title => new Text(title)) },
+                    }) { Key = LineKey(part) }).IfNone(() => leaf.Content.Length is 0 ? Empty : Worded(leaf, part));
         }
-
-        Option<View> Shown(IHtmlImageElement image)
-            => from read in Pictured
-               from address in Page.Stated(image, AttributeNames.Src)
-               from uri in Uri.TryCreate(address, UriKind.RelativeOrAbsolute, out Uri? parsed) ? Some(parsed) : None
-               from source in read(uri)
-               select (View)new Flex(PhysicalAxis.Horizontal, new Image(source) {
-                   Rules = s_picture,
-                   Accessibility = new() { Label = Page.Stated(image, AttributeNames.Alt) },
-                   Behavior = Behavior.None with { Help = Page.Stated(image, AttributeNames.Title).Map<View>(static title => new Text(title)) },
-               });
 
         View Worded(Page.Leaf leaf, int part) {
-            Seq<LineMark> marks = marked.Find(part).IfNone([]);
-            Option<string> help = AccessibilityProperties.Joined(leaf.Notes + marks.Choose(static mark => mark.Help));
-            HashSet<StyleState> states = toHashSet(marks.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States)));
             HashMap<string, Interaction> links = toHashMap(leaf.Runs.Choose(static run => run.Address).Distinct().Choose(address => Linked(address).Map(run => (address, run))));
-            View text = page.Text.Selectable(new Text(reader.Written(leaf.Content, leaf.Code ? Tokens(leaf.Language, leaf.Content)
-                    : leaf.Runs.Map(run => new Span(run.Text) { Role = run.Role, Interaction = run.Address.Bind(links.Find) }).Strict(), marks)) {
-                Key = PartKey(part),
+            Seq<Span> runs = leaf.Code ? Tokens(leaf.Language, leaf.Content) : leaf.Runs.Map(run => new Span(run.Text) { Role = run.Role, Interaction = run.Address.Bind(links.Find) }).Strict();
+            (Seq<Span> spans, HashSet<StyleState> states, Option<string> help) = reader.Written(leaf.Content, runs, toSeq(marked[part]) + MarksAt(part), leaf.Notes);
+            View text = page.Text.Selectable(new Text(spans) {
+                Key = LineKey(part),
                 Role = leaf.Level.Map(static level => level > 1 ? TypeRole.Heading : TypeRole.Title) || (leaf.Code ? Some(TypeRole.Code) : leaf.Captions ? Some(TypeRole.Note) : None),
                 Style = new(leaf.Code ? Some(StyleRole.Code) : leaf.Captions ? Some(StyleRole.Caption) : None),
                 Behavior = Behavior.None with { Help = help.Map<View>(static note => new Text(note)) },
@@ -384,12 +385,10 @@ public sealed record DocumentView(string Source) : View.Component {
         Option<Interaction> Linked(string address)
             => (from fragment in address is ['#', _, ..] ? Some(Uri.UnescapeDataString(address[1..])) : None
                 from part in page.PartOf(new Key.Named(fragment))
-                from run in Navigated.Map(navigate => navigate(new Key.Named(fragment))) || selection.Map(bound => bound.Write(EditPhase.Commit, page.Text.Whole(part)))
+                from run in Navigated.Map(navigate => navigate(new Key.Named(fragment))) || page.Text.Reached(selection, part, whole: true)
                 select (Interaction)new Interaction.Press(_ => run))
                 || (from follow in Followed
                     from uri in Uri.TryCreate(address, UriKind.RelativeOrAbsolute, out Uri? destination) ? Some(destination) : None
                     select (Interaction)new Interaction.Press(_ => follow(uri)));
     }
-
-    private static Key.Ordinal PartKey(int part) => new((uint)part);
 }

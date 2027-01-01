@@ -99,7 +99,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 
     internal static Option<StateShape> Element(Type type)
         => type.IsConstructedGenericType && type.GetGenericTypeDefinition() is var kind
-            && (kind == typeof(Pear<>) || kind == typeof(Twig<>) || kind == typeof(Tree<>) || kind == typeof(Option<>) || kind == typeof(Tagged<,>))
+            && (kind == typeof(Pear<>) || kind == typeof(Twig<>) || kind == typeof(Tree<>) || kind == typeof(Tagged<,>) || kind == typeof(Option<>) || kind == typeof(Nullable<>))
             ? Some(StateShape.Of(type.GenericTypeArguments[0])) : None;
 
     internal static Access AccessOf<T>(Type container) where T : notnull

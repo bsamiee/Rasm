@@ -104,13 +104,17 @@ auto simple_array_of(const Range& range, Projection projection = {}) -> std::exp
     return assign_range(array, range, projection).transform([&] { return std::move(array); });
 }
 
-template <std::ranges::sized_range Range, typename Decode, data::outcomes::Outcome Result = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Range>>>
-auto simple_array_of(const Range& range, Decode decode) -> std::expected<ON_SimpleArray<typename Result::value_type>, Rhino_error> {
+template <std::ranges::sized_range Range,
+    typename Decode,
+    typename Place = data::outcomes::Unplaced,
+    data::outcomes::Outcome Result = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Range>>>
+auto simple_array_of(const Range& range, Decode decode, Place place = {}) -> std::expected<ON_SimpleArray<typename Result::value_type>, Rhino_error> {
     return bounded_count<int>(std::ranges::size(range)).and_then([&](int count) {
         ON_SimpleArray<typename Result::value_type> array{static_cast<std::size_t>(count)};
-        return data::outcomes::require(array.Capacity() >= count, Rhino_error::out_of_memory)
-            .and_then([&] { return data::outcomes::each(range, [&](const auto& row) { return std::invoke(decode, row).transform([&](const auto& item) { array.Append(item); }); }); })
-            .transform([&] { return std::move(array); });
+        const auto append = [&](auto&& row) { return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&](const auto& item) { array.Append(item); }); };
+        return data::outcomes::require(array.Capacity() >= count, Rhino_error::out_of_memory).and_then([&] { return data::outcomes::each(range, append, std::move(place)); }).transform([&] {
+            return std::move(array);
+        });
     });
 }
 
@@ -218,7 +222,7 @@ auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::
 
 template <std::derived_from<ON_Object> Derived>
 auto as(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return data::outcomes::present(lent, Rhino_error::invalid).and_then([](const ON_Object& object) static { return as<Derived>(object); });
+    return data::outcomes::present(Derived::Cast(lent), lent ? Rhino_error::mismatched : Rhino_error::invalid);
 }
 
 template <std::derived_from<ON_Geometry> Geometry>

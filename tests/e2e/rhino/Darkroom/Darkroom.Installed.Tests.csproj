@@ -23,6 +23,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>

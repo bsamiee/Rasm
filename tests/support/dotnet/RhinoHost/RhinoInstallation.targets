@@ -33,16 +33,4 @@
         <NxExternalPath Include="$(_RhinoPropertyList)" />
         <NxExternalPath Include="$(_RhinoUserApplication)/Contents/Info.plist" Condition="'$(_RhinoUserApplication)' != '' and '$(_RhinoUserApplication)' != '$(RhinoApplication)'" />
     </ItemGroup>
-
-    <ItemGroup Label="Runtime Configuration" Condition="'$(_SuiteHost)' == 'rhino'">
-        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(_RhinoApplicationPath)" Condition="'$(_RhinoApplicationPath)' != ''" />
-        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
-    </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="RequireRhinoApplication">
-        <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
-        <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
-    </Target>
 </Project>

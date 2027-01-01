@@ -42,10 +42,11 @@ public sealed class ViewportRef : IDisposable {
     public ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
         (View, Viewport, Detail) = (view, viewport, detail);
         Pending = detail.Filter(_ => pending);
-        Id = Pending.Map(static held => held.DetailGeometry.Viewport.Id).IfNone(() => viewport.Id);
+        Id = Pending.Map(Viewports.Id).IfNone(() => viewport.Id);
+        Target = detail.Map(static held => held.Id).IfNone(Id);
     }
 
-    public ViewportTarget Target => Detail.Map(static detail => detail.Id).IfNone(() => View.MainViewport.Id);
+    public ViewportTarget Target { get; }
     public bool ProjectionLocked => Viewport.LockedProjection || Detail.Exists(static detail => detail.DetailGeometry is { IsProjectionLocked: true });
     public IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit).OnMainThread;
 

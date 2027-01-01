@@ -26,7 +26,7 @@ internal sealed class SessionPanes<TState>(
     Func<Edit<string>, IO<Unit>> editSearch,
     IO<Unit> unsearched) where TState : notnull {
     private sealed record Inputs(Interface<TState> Declared, SessionState State, SessionView View, Snapshot<TState> Snapshot, SolvedTheme Theme, Option<UnitPoint> DockEdge,
-        Seq<Pane<TState>> Visible, Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts, Option<PaneContent> Question, Option<(string Query, Seq<Row<TState>> Rows)> Search);
+        Seq<Pane<TState>> Visible, Seq<(Key Key, Toast Toast)> Toasts, Option<PaneContent> Question, Option<(string Query, Seq<Row<TState>> Rows)> Search);
 
     private sealed record Built(SpotReading Reading, Option<Spot> Spot, Seq<PaneContent> Contents);
 
@@ -43,10 +43,6 @@ internal sealed class SessionPanes<TState>(
 
     // --- [PANES]
 
-    internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
-        => declared.Panes.Filter(pane => (!state.Hidden || pane.WhileHidden) && snapshot.Targets.Head.Exists(head => pane.Shown(head, view))
-            && declared.Shows(pane, snapshot, state.Layout.Tool)).Strict();
-
     internal static bool Opened(Snapshot<TState> snapshot, Pane<TState> pane)
         => pane.Open.ForAll(open => snapshot.Targets.Head.Bind(open.Member.Read).IfNone(noneValue: false));
 
@@ -57,7 +53,7 @@ internal sealed class SessionPanes<TState>(
         SessionView view,
         Snapshot<TState> rawSnapshot,
         Option<UnitPoint> dockEdge,
-        Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> toasts,
+        Seq<(Key Key, Toast Toast)> toasts,
         Option<PaneContent> question,
         Option<(string Query, Seq<Row<TState>> Rows)> search) {
         Snapshot<TState> snapshot = rawSnapshot with {
@@ -73,19 +69,27 @@ internal sealed class SessionPanes<TState>(
         Bound<string> query = typed with {
             Edited = edit => edit.Phase == EditPhase.Cancel ? relaid(next => next with { Queries = next.Queries.Remove(layout.Query) }) : typed.Edited(edit),
         };
-        Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
+        (Seq<Tool<TState>> tools, Option<Tool<TState>> current, Seq<Pane<TState>> visible) = declared.Visible(snapshot, view);
         Inputs inputs = new(declared, state with { Spot = None }, view with { Spot = None }, snapshot, mount.Theme, dockEdge, visible, toasts, question, search);
         if (_inputs != Some(inputs))
             (_inputs, _built) = (inputs, []);
 
+        Option<Drop> drop = declared.Dropped.Filter(_ => !state.Hidden).Map(dropped => new Drop((transfer, _, _) =>
+            CommandState.Resolve(new Command<TState>.Run(target => dropped(target, transfer)), snapshot) switch {
+                CommandState<TState>.Executable { Run: var run } => run,
+                CommandState<TState>.Refused { Reason: var reason } => reason,
+                CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, typeof(TState)),
+            }));
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Bind(pane => Recalled(pane.Key, shown => {
             View content = new Form<TState>(snapshot) { Groups = Composed(pane, shown), Arrangement = pane.Arrangement, Style = pane.Style };
             return [Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content), layout, pane.Name, snapshot.Format)];
-        }).Map(content => content.Place is Place.Pointer ? content with { Place = content.Place.Anchored(state.Spot) } : content)).Strict();
+        }, drop).Map(content => content.Place is Place.Pointer ? content with { Place = content.Place.Anchored(state.Spot) } : content)).Strict();
         return state.Hidden ? panes
-            : Recalled(Slots.Tools, shown => Tools(declared, snapshot, mount, layout, dockEdge, visible, query, page => Composed(page, shown))) + panes
+            : Recalled(Slots.Tools, shown => Tools(declared, snapshot, mount, layout, dockEdge, (tools, current, visible), query, page => Composed(page, shown)), drop) + panes
             + Recalled(Slots.Notices, _ => toasts.IsEmpty ? [] : [new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
-                new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))])
+                new Notices(from entry in toSeq(toasts.TakeLast(declared.NoticeLimit))
+                            let toast = entry.Toast.In(messages, mount.Theme.Host.Format.Culture)
+                            select (entry.Key, toast, toast.Lifetime(mount.Theme.Host.ReadingTime)), dismissToast))])
             + Recalled(Slots.Question, _ => question.ToSeq())
             + Recalled(Slots.Search, _ => search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(
                 open.Rows.Rewritten((Command<TState>.Run run) => run with { Effect = held => run.Effect(held).Map(effect => effect.Bind(_ => unsearched)) }),
@@ -99,13 +103,17 @@ internal sealed class SessionPanes<TState>(
             => (page.Groups + page.Composed.Map(compose => compose(snapshot, shown, mount.Theme)).IfNone([]))
                 .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
 
-        Seq<PaneContent> Recalled(Key slot, Func<SessionView, Seq<PaneContent>> build) {
+        Seq<PaneContent> Recalled(Key slot, Func<SessionView, Seq<PaneContent>> build, Option<Drop> fallback = default) {
             Option<Built> kept = _built.Find(slot).Filter(held => !held.Reading.Taken || held.Spot == state.Spot);
             _ = kept.Iter(held => held.Reading.Follow(state.Spot));
             return kept.Map(static held => held.Contents).IfNone(() => {
                 SpotReading reading = new(state.Spot);
-                Seq<PaneContent> contents = build(view with { Reading = reading });
-                Seq<PaneContent> built = (state.Hidden ? contents : Received(declared, snapshot, contents)).Map(content => content with { Layout = Some(remembered) }).Strict();
+                Seq<PaneContent> built = build(view with { Reading = reading }).Map(pane => pane with {
+                    Layout = Some(remembered),
+                    Content = fallback.IsNone || pane.Pane != slot ? pane.Content : pane.Content with {
+                        Behavior = pane.Content.Behavior with { Drop = Drop.Combine(pane.Content.Behavior.Drop, fallback) },
+                    },
+                }).Strict();
                 _built = _built.AddOrUpdate(slot, new Built(reading, state.Spot, built));
                 return built;
             });
@@ -113,20 +121,19 @@ internal sealed class SessionPanes<TState>(
     }
 
     private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionLayout layout, Option<UnitPoint> dockEdge,
-        Seq<Pane<TState>> visible, Bound<string> query, Func<Page<TState>, Seq<Group<TState>>> compose) {
+        (Seq<Tool<TState>> Tools, Option<Tool<TState>> Current, Seq<Pane<TState>> Panes) visible, Bound<string> query, Func<Page<TState>, Seq<Group<TState>>> compose) {
         PanelState state = layout.Panel;
-        Seq<Tool<TState>> tools = declared.Shown(snapshot).Strict();
-        Option<Tool<TState>> current = Interface<TState>.Current(tools, layout.Tool);
+        (Seq<Tool<TState>> tools, Option<Tool<TState>> current, Seq<Pane<TState>> panes) = visible;
         UnitPoint edge = (mount.Stage.DockEdge || dockEdge)
             .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
-        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
+        Seq<Row<TState>> switches = panes.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
         Seq<PaneContent> panel = declared.Tools.IsEmpty ? [] : Shown().ToSeq() + Collapsed().ToSeq();
         return state == PanelState.Closed || switches.IsEmpty ? panel
             : panel.Add(new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) { WhileHeld = declared.WhileHeld });
 
         Option<PaneContent> Shown()
             => declared.Arranged(state).Map(arranged => Kept(new PaneContent(Slots.Tools, Placed(arranged.Place), Tier.Panel, new ToolPanel<TState>(declared with {
-                Tools = declared.Tools.Map(tool => current.Exists(shown => shown.Key == tool.Key) ? tool with { Groups = compose(tool).Strict() } : tool),
+                Tools = tools.Map(tool => current.Exists(shown => shown.Key == tool.Key) ? tool with { Groups = compose(tool).Strict() } : tool),
             }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
                 Layout = arranged,
                 Query = Some(query),
@@ -171,17 +178,6 @@ internal sealed class SessionPanes<TState>(
 
         static Key IconKey(Tool<TState> tool) => tool.Key.Under(Slots.Edge);
     }
-
-    private static Seq<PaneContent> Received(Interface<TState> declared, Snapshot<TState> snapshot, Seq<PaneContent> contents)
-        => declared.Dropped
-            .Map(dropped => new Drop((transfer, _, _) =>
-                CommandState.Resolve(new Command<TState>.Run(state => dropped(state, transfer)), snapshot) switch {
-                    CommandState<TState>.Executable { Run: var run } => run,
-                    CommandState<TState>.Refused { Reason: var reason } => reason,
-                    CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, typeof(TState)),
-                }))
-            .Fold(contents, static (held, drop) => held.Map(content => content
-                with { Content = content.Content with { Behavior = content.Content.Behavior with { Drop = drop } } }));
 
     private PaneContent Kept(PaneContent content, SessionLayout layout, Option<string> name, QuantityFormat format) {
         return content.Place switch {
@@ -235,16 +231,14 @@ internal sealed class SessionPanes<TState>(
             [
                 new View.Text(localized.Title) { Role = TypeRole.Title },
                 .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
-                    new Form<TAnswer>(snapshot, localized.Groups)).Grown()),
+                    new Form<TAnswer>(snapshot, localized.Groups) { Arrangement = localized.Arrangement }).Grown()),
                 new View.Flex(PhysicalAxis.Horizontal, cancel.Button(snapshot), accept.Button(snapshot)) {
                     Align = UnitPoint.TopTrailing, Wraps = true,
                 }.Stretched(PhysicalAxis.Horizontal),
             ]) {
             Style = new(Tier.Modal.Role),
             Accessibility = new() { Label = localized.Title },
-        }) {
-            Entrance = Some<Entrance>(new Entrance.Fade()),
-        }, dismissed, mount.Returns);
+        }) { Entrance = localized.Entrance }, dismissed, mount.Returns);
     }
 
     private Option<View> Recording(SessionLayout layout, Seq<Row<TState>> rows, Key key)

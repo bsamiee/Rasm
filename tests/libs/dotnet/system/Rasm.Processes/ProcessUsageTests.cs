@@ -10,9 +10,9 @@ public sealed class ProcessUsageTests {
     public async Task TwoReadsOfUserTimeBracketTheRuntimesOwnReadingTakenBetweenThem() {
         IO<TimeSpan> user = ProcessUsage.Read().Map(static usage => usage.User.ToTimeSpan());
 
-        TimeSpan before = await user.RunAsync(TestContext.Current.CancellationToken);
+        TimeSpan before = await user.RunTestAsync();
         TimeSpan stated = Environment.CpuUsage.UserTime;
-        TimeSpan after = await user.RunAsync(TestContext.Current.CancellationToken);
+        TimeSpan after = await user.RunTestAsync();
 
         Assert.InRange(stated, before - TimeSpan.FromMicroseconds(1), after + TimeSpan.FromMicroseconds(1));
     }
@@ -40,7 +40,7 @@ public sealed class ProcessUsageTests {
     public async Task MeasureCapturesConsistentUsageAndDeltaForCurrentProcess() {
         (int value, ProcessUsage before, ProcessUsage after, ProcessUsageDelta delta) = await ProcessUsage
             .Measure(IO.lift(static () => 42), Some(ProcessIdentifier.Current))
-            .RunAsync(TestContext.Current.CancellationToken);
+            .RunTestAsync();
 
         Assert.Equal(42, value);
         Assert.Equal(Environment.ProcessId, before.ProcessId);
@@ -58,7 +58,7 @@ public sealed class ProcessUsageTests {
 
     [Fact]
     public async Task SinceRejectsSnapshotsFromDifferentProcesses() {
-        ProcessUsage sample = await ProcessUsage.Read().RunAsync(TestContext.Current.CancellationToken);
+        ProcessUsage sample = await ProcessUsage.Read().RunTestAsync();
         ProcessReason.Invalid mismatch = sample.Since(sample with { ProcessId = sample.ProcessId + 1 }).RequireFailure().Single<ProcessReason.Invalid>();
 
         Assert.Equal("baseline", mismatch.Parameter);

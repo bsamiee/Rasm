@@ -24,12 +24,15 @@ internal static class Storms {
             pane.Passing.IsSome ? Seq(effect_drops_role.drops, effect_drops_role.film) : Seq(effect_drops_role.picture),
             [(effect_drops_role.scene, pane.Picture), (effect_drops_role.whole, PictureCopies.WithMipmaps(pane.Whole)), (effect_drops_role.form, pane.Form)]);
 
-    private static unsafe effect_precipitation_scene Falling(WeatherView weather, PinnedMemory pins) => new() {
-        time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
-        lamps = pins.Of<shading_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
-        surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), travel = Atmospheres.Upright(weather.Settings.Travel), view = Atmospheres.Upright(weather.Camera), whole = Atmospheres.Whole(weather.Camera, weather.Window),
-        shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
-    };
+    private static unsafe effect_precipitation_scene Falling(WeatherView weather, PinnedMemory pins) {
+        shading_camera_view view = Atmospheres.Upright(weather.Camera);
+        return new() {
+            time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
+            lamps = pins.Of<shading_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
+            surroundings = Atmospheres.Around(weather.Surroundings), travel = Atmospheres.Upright(weather.Settings.Travel), view = view, whole = weather.Window.Whole(view),
+            shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
+        };
+    }
 
     private static unsafe effect_drops_scene Struck(PaneFrame pane, float elapsed, PixelExtent extent, PinnedMemory pins) {
         effect_drops drops = pane.Settings.Pane.Parameters();

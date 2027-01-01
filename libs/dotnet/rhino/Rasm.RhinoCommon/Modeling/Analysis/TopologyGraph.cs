@@ -31,7 +31,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
             [Surface surface] => BrepConversion.Scoped(surface).Bind(whole => Of(conditions, [whole], dual)).Bracket(),
             [Brep brep] => Calls.OnGeometry([brep], IO.lift(() => dual
                 ? Build(Enumerable.Range(0, brep.Faces.Count), brep.Edges.SelectMany(static edge => Across(edge.EdgeIndex, edge.AdjacentFaces())),
-                    Through(face => Centroid(brep.Faces[face]), edge => brep.Edges[edge].PointAtMid))
+                    Through(face => Centroid(brep.Faces[face], conditions.Tolerances), edge => brep.Edges[edge].PointAtMid))
                 : Build(Enumerable.Range(0, brep.Vertices.Count), brep.Edges.Select(static edge => Edge(edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, edge.EdgeIndex)),
                     edge => Passable(brep.Edges[edge.Tag].GetLength())))),
             [Mesh mesh] => Calls.OnGeometry([mesh], IO.lift(() => dual
@@ -44,7 +44,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
             [SubD subd] => Calls.OnGeometry([subd], IO.lift(() => dual
                 ? Build(subd.Faces.Select(static face => unchecked((int)face.Id)),
                     subd.Edges.SelectMany(static edge => Across(unchecked((int)edge.Id), Enumerable.Range(0, edge.FaceCount).Select(index => unchecked((int)edge.FaceAt(index).Id)))),
-                    Through(face => Some(subd.Faces.Find(unchecked((uint)face)).ControlNetCenterPoint), edge => subd.Edges.Find(unchecked((uint)edge)).ControlNetLine.PointAt(0.5)))
+                    Through(face => Some(subd.Faces.Find(unchecked((uint)face)).ControlNetCenterPoint), edge => subd.Edges.Find(unchecked((uint)edge)).ControlNetCenterPoint))
                 : Build(subd.Vertices.Select(static vertex => unchecked((int)vertex.Id)),
                     subd.Edges.Select(static edge => Edge(unchecked((int)edge.RelativeVertexAt(0).Id), unchecked((int)edge.RelativeVertexAt(1).Id), unchecked((int)edge.Id))),
                     edge => Passable(subd.Edges.Find(unchecked((uint)edge.Tag)).ControlNetLine.Length)))),
@@ -118,10 +118,11 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
             select Passable(source.DistanceTo(at) + at.DistanceTo(target))).IfNone(double.PositiveInfinity);
     }
 
-    private static Option<Point3d> Centroid(BrepFace face) {
-        using Brep single = face.DuplicateFace(duplicateMeshes: false);
-        using AreaMassProperties? mass = AreaMassProperties.Compute(single, area: true, firstMoments: true, secondMoments: false, productMoments: false);
-        return Optional(mass).Map(static found => found.Centroid);
+    private static Option<Point3d> Centroid(BrepFace face, Tolerances tolerances) {
+        using Brep? single = face.DuplicateFace(duplicateMeshes: false);
+        using AreaMassProperties? mass = single is null ? null : AreaMassProperties.Compute(single, area: true, firstMoments: true,
+            secondMoments: false, productMoments: false, tolerances.Relative, tolerances.Absolute);
+        return Optional(mass).Bind(static found => found.CenterOfMass).Map(static center => center.Center);
     }
 
     private static double Passable(double length) => length is > 0d and < double.PositiveInfinity ? length : double.PositiveInfinity;

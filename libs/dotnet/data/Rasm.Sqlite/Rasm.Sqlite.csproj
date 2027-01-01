@@ -12,7 +12,6 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="HiraokaHyperTools.sqlite-vec"
             ExcludeAssets="contentFiles;build" /> <!-- The wrapper is unused, and package targets reject executables with PlatformTarget=arm64 -->
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="linq2db" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />

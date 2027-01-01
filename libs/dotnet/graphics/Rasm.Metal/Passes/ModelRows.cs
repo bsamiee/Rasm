@@ -70,6 +70,7 @@ internal sealed class ModelRows : IDisposable {
     private readonly Seq<(ModelBody Body, uint Object)> _numbered;
 
     internal viewport_body[] Bodies { get; private set; } = [];
+    internal PlannedSource Source => new(KernelRows.Of(Bodies));
 
     private ModelRows(ModelBuffers buffers, Seq<(ModelBody Body, uint Object)> numbered) => (_buffers, _numbered) = (buffers.Turned(), numbered);
 

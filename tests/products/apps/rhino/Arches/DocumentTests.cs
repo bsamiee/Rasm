@@ -86,7 +86,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
         RhinoHost.PointsClose(new(0d, 0d, 0d), refitted.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(20d, 0d, 0d), refitted.Stood[^1].Span.End, ModelGrid.Model.Absolute);
 
-        ArchState changed = ArchParameters.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
+        ArchState changed = ArchParameters.Ring.Written(Springings.InMetres(opened), 2d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, changed.Arch));
         Brep thickened = Assert.IsType<Brep>(geometry);
         using Shapes<Brep> blocks = new(toSeq(thickened.GetConnectedComponents()));
@@ -146,9 +146,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task PullingASpringingOfCoincidentCopiesMovesOnlyTheObjectTouched() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+    public Task PullingASpringingOfCoincidentCopiesMovesOnlyTheObjectTouched()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             let pair = new Arch(ArchShape.First(ArchType.Semicircular), span)
@@ -160,14 +159,12 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(4d * metre, Extent(doc, original).X, doc.ModelAbsoluteTolerance);
                 Assert.Equal(7d * metre, Extent(doc, copy).X, doc.ModelAbsoluteTolerance);
             })
-            select ends).OnMainThread);
-    }
+            select ends);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task CancellingAfterSeveralPreviewsLeavesBothTheDocumentAndUndoStackAlone() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+    public Task CancellingAfterSeveralPreviewsLeavesBothTheDocumentAndUndoStackAlone()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
             from id in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span))
@@ -190,16 +187,14 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 RhinoHost.PointsClose(new(3d * metre, 3d * metre, 0d), original.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
                 Assert.Equal(prior, ArchDocument.Undone(doc));
             })
-            select discarded).Bracket().OnMainThread);
-    }
+            select discarded);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ASharedCrownStopsEachArchAtItsOwnLimitAndUndoesBothInOneStep() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        double equilateral = 2d * double.Sqrt(3d);
-        await RhinoHost.RunAsync((
+    public Task ASharedCrownStopsEachArchAtItsOwnLimitAndUndoesBothInOneStep()
+        => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            let equilateral = 2d * double.Sqrt(3d)
             from gothic in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             from circular in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
             from first in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Drop), gothic))
@@ -239,6 +234,5 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Contains(nameof(ArchType.Equilateral), written.Description, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains(written.Description, written.History, StringComparison.Ordinal);
             })
-            select replayed).Bracket().OnMainThread);
-    }
+            select replayed);
 }

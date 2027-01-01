@@ -41,7 +41,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
         Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
         Items<Catalogued, Tagged> frames = Row.Each(static (Catalogued state) => state.Rows) with { Selected = Some<Field<Catalogued>>(Row.Of(static (Catalogued state) => state.Chosen)) };
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames.Styled(arrangement: new Arrangement.Frames())));
+        Form<Catalogued> form = new(Held(start, Observe(changes)), new Group<Catalogued>(frames.Styled(arrangement: new Arrangement.Frames())));
         CollectionView<Tagged> strip = Assert.Single(Flattened(form, raster.Context).OfType<CollectionView<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
 
@@ -59,7 +59,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Items<Catalogued, Tagged> items = Row.Each(static (Catalogued row) => row.Rows) with {
             Weight = Some<Func<Catalogued, Tagged, float>>(static (row, item) => item == row.Rows[0] ? 1f : item == row.Rows[1] ? -2f : 3f),
         };
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items.Styled(arrangement: new Arrangement.Frames { Height = Fixed(60f) })));
+        Form<Catalogued> form = new(Held(state), new Group<Catalogued>(items.Styled(arrangement: new Arrangement.Frames { Height = Fixed(60f) })));
         Mount mount = raster.Open(form, new SKSize(520f, 240f));
         SKRect first = Framed(mount, new Key.Named(state.Rows[0].Code));
         SKRect last = Framed(mount, new Key.Named(state.Rows[2].Code));
@@ -81,8 +81,8 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Mount start = raster.Open(frames, new SKSize(440f, 280f));
         SKRect frame = Framed(start, new Key.Named(rows[1].Code));
         SKPoint at = new(frame.MidX, frame.MidY);
-        Mount opened = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None),
-            (new InputEvent.Perform(InputAction.ShowMenu) { At = at }, 3, None));
+        Mount opened = Dispatch(start, (Pointer(EditPhase.Begin, at), 1), (Pointer(EditPhase.Cancel, at), 2),
+            (new InputEvent.Perform(InputAction.ShowMenu) { At = at }, 3));
         Assert.Empty(activated.Value);
         PresentedPane menu = Assert.Single(opened.Panes, static pane => pane.Key != Pane);
         Seq<AccessibilityNode> commands = opened.Accessibility[menu.Key].Flattened;
@@ -100,13 +100,13 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Mount start = raster.Open(strip with { Chosen = Bound.ReadOnly<Selection>(new Key.Named("selected"), "Selected", new Selection.One(chosen)) }, new SKSize(440f, 160f));
         SKRect first = Framed(start, hovered);
 
-        Mount over = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(first.MidX, first.MidY))), 10, None)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
+        Mount over = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(first.MidX, first.MidY))), 10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
 
         Assert.Equal(first.Width + 32f, Framed(over, hovered).Width, 0.5f);
         Assert.Equal(Framed(start, chosen).Width, Framed(over, chosen).Width, 0.5f);
         Assert.Equal(Framed(start, beyond).Left + 32f, Framed(over, beyond).Left, 0.5f);
 
-        Mount left = Dispatch(over, (new InputEvent.Hover(None), 1010, None)).Advance(NodaTime.Duration.FromSeconds(2)).Next;
+        Mount left = Dispatch(over, (new InputEvent.Hover(None), 1010)).Advance(NodaTime.Duration.FromSeconds(2)).Next;
 
         Assert.Equal((first, Framed(start, chosen)), (Framed(left, hovered), Framed(left, chosen)));
     }
@@ -118,7 +118,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Key second = new Key.Ordinal(1u);
         SKRect frame = Framed(start, second);
 
-        Mount moved = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(frame.MidX, frame.MidY), new Vector2(0f, -29f)) { Precise = true }, 10, None));
+        Mount moved = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(frame.MidX, frame.MidY), new Vector2(0f, -29f)) { Precise = true }, 10));
 
         Assert.Equal(frame.Left - 29f, Framed(moved, second).Left, 0.5f);
         Assert.Equal(frame.Top, Framed(moved, second).Top);

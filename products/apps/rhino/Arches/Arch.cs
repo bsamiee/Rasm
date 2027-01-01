@@ -75,7 +75,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     internal Seq<Complex> Envelope
         => s_envelopes.GetOrAdd((Shape, Section, Floor),
             static key => key.Section.Map(section => section.Outline(key.Floor)).IfNone(() => {
-                Seq<Complex> line = key.Shape.Profile.Line.Sampled();
+                Seq<Complex> line = key.Shape.Profile.Line.Sampled(tolerance: ArchStone.Drawn);
                 return (Sill(line[0]) + line + Sill(line[^1])).Strict();
 
                 Seq<Complex> Sill(Complex foot) => key.Floor < foot.Imaginary - ArchProfile.Tolerance ? [new(foot.Real, key.Floor)] : [];
@@ -108,7 +108,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public ArcPolygon Splayed(ArcPolygon face, double depth) {
         Func<Complex, Complex> splay = Splay(depth);
-        return new(face.Shell.Map(corner => corner with { Position = splay(corner.Position) }).Strict());
+        return new(Moved(face.Shell), face.Holes.Map(Moved));
+
+        Seq<ArcVertex> Moved(Seq<ArcVertex> ring) => ring.Map(corner => corner with { Position = splay(corner.Position) }).Strict();
     }
 
     public (Line Front, Line Back) Footprint(bool outsideRing = false) {
@@ -126,15 +128,22 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     // --- [BAYS]
 
-    internal Seq<double> Piers => toSeq(Range(0, int.Max(0, Row.Bays - 1))).Map(PierAfter).Strict();
+    private Seq<int> Joints => toSeq(Range(0, int.Max(0, Row.Bays - 1)));
+    internal Seq<double> Piers => Joints.Map(PierAfter).Strict();
     internal int PierBay => int.Max(0, int.Min(Row.Lead, Row.Bays - 2));
     internal double Pier => PierAfter(PierBay);
-    internal double PierLimit => Widest(LeastAfter);
-    internal double PierMeeting => Widest(FeetAfter);
-    internal bool RingsMeet => Row.Rail.IsNone && !Row.Piers.IsEmpty && Piers.Map((pier, bay) => pier < FeetAfter(bay) - RhinoMath.ZeroTolerance).Exists(identity);
+    internal bool RingsMeet => Row.Rail.IsNone && !Row.Piers.IsEmpty && Joints.Exists(bay => PierAfter(bay) < GapAt(bay).Meeting - RhinoMath.ZeroTolerance);
+
+    internal (double Least, double Meeting) PierLimits {
+        get {
+            int step = int.Max(1, Row.Piers.Count);
+            return toSeq(Enumerable.Sequence(PierBay % step, int.Max(0, Row.Bays - 2), step)).Map(GapAt)
+                .Fold((Least: 0d, Meeting: 0d), static (widest, gap) => (double.Max(widest.Least, gap.Least), double.Max(widest.Meeting, gap.Meeting)));
+        }
+    }
 
     internal double FootLimit
-        => Row.Piers.IsEmpty || Row.Rail.IsNone ? double.PositiveInfinity : toSeq(Range(0, int.Max(0, Row.Bays - 1))).Choose(bay => {
+        => Row.Piers.IsEmpty || Row.Rail.IsNone ? double.PositiveInfinity : Joints.Choose(bay => {
             Seq<int> altered = Seq(bay, bay + 1).Filter(side => Row.OwnAt(side).IsSome).Strict();
             return altered.Count < 2 ? Some((PierAfter(bay) - altered.Sum(side => ReachAt(side, side != bay).Ring)) / (2 - altered.Count)) : None;
         }).Min(double.PositiveInfinity);
@@ -143,9 +152,13 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         int.Max(int.Max(1, Shape.Profile.Bedding.Level.Arcs.Count), Ring.Map(ring => ring.Orders.Sum(static order => order.Headers) * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
             + (Springing > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
 
-    internal Fin<Seq<Arch>> Bays => Resolved();
+    internal Fin<Seq<Arch>> Bays => Row is { Bays: 1, Rail.IsNone: true } && Row.OwnAt(0).IsNone ? Seq(this)
+        : s_bays.GetValue(this, static arch => new(() => arch.Row.Spans(arch).Map(arch.Resolved))).Value;
     internal Seq<Arch> Stood => Bays.ToOption().IfNone([]);
     internal Option<Arch> Standard => Stood.At(Row.Lead);
+    internal bool HasLines => Stood.Exists(static bay => bay.Ring.IsNone);
+    internal Option<int> StoneBay => Some(Row.Lead).Filter(index => Stood.At(index).Exists(static bay => bay.Ring.IsSome))
+        || Stood.Choose(static (index, bay) => bay.Ring.IsSome ? Some(index) : None).Head;
 
     internal Fin<Arch> Varied(params Seq<(int Bay, Func<Arch, Fin<Arch>> Change)> changes)
         => from bays in Bays
@@ -168,15 +181,14 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             && (pair.First.Span.Normal - pair.Second.Span.Normal).Length <= RhinoMath.SqrtEpsilon);
     }
 
-    private double Widest(Func<int, double> width) {
-        int step = int.Max(1, Row.Piers.Count);
-        int first = PierBay % step;
-        return toSeq(Enumerable.Sequence(first, int.Max(0, Row.Bays - 2), step)).Map(width).Max(0d);
-    }
+    private double PierAfter(int bay) => Row.Piers.IsEmpty ? GapAt(bay).Meeting : Row.Piers[bay % Row.Piers.Count];
 
-    private double PierAfter(int bay) => Row.Piers.IsEmpty ? FeetAfter(bay) : Row.Piers[bay % Row.Piers.Count];
-    private double FeetAfter(int bay) => ReachAt(bay, left: false).Ring + ReachAt(bay + 1, left: true).Ring;
-    private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : ReachAt(bay, left: false).Clear + ReachAt(bay + 1, left: true).Clear;
+    private (double Least, double Meeting) GapAt(int bay) {
+        (double before, double right) = ReachAt(bay, left: false);
+        (double after, double left) = ReachAt(bay + 1, left: true);
+        double meeting = right + left;
+        return (Row.Rail.IsSome ? meeting : before + after, meeting);
+    }
 
     private (double Clear, double Ring) ReachAt(int bay, bool left) {
         ((double Clear, double Ring) before, (double Clear, double Ring) after) = s_reaches.GetValue(Row.OwnAt(bay).IfNone(this), static own => new(() => {
@@ -205,18 +217,15 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             var (left, right) => new RingEnds(left, right) { Shared = Row.SharesSpringers },
         };
 
-    private Fin<Seq<Arch>> Resolved(Option<Seq<ArchSpan>> fitted = default)
-        => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_bays.GetValue(this, arch => new(() => fitted.Match(
-                Some: spans => spans,
-                None: () => arch.Row.Spans(arch)).Map(spans => spans.Map((span, index) => arch.Row.OwnAt(index).IfNone(arch) with {
-                    Span = span,
-                    Row = new(),
-                    Wall = arch.Wall.Bind(wall => wall.AtBay(index)),
-                    Walls = arch.Walls,
-                    OutwardDepth = arch.OutwardDepth,
-                    Ends = arch.EndsAt(index),
-                }).Strict()))).Value;
+    private Seq<Arch> Resolved(Seq<ArchSpan> spans)
+        => spans.Map((span, index) => Row.OwnAt(index).IfNone(this) with {
+            Span = span,
+            Row = new(),
+            Wall = Wall.Bind(wall => wall.AtBay(index)),
+            Walls = Walls,
+            OutwardDepth = OutwardDepth,
+            Ends = EndsAt(index),
+        }).Strict();
 
     private Fin<Arch> Reaching(double length, double still) => Span.Reaching(length, still).Map(span => this with { Span = span });
 
@@ -235,7 +244,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     // --- [ACCEPTANCE]
 
-    public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance, Option<Seq<ArchSpan>> fitted = default)
+    public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance) => Accepted(tolerance, []);
+
+    private Fin<Arch> Accepted(double tolerance, Seq<ArchSpan> fitted)
         => from span in Fault.Unless(Length > tolerance && double.IsFinite(Rise), ArchReason.SpanClosed, Length)
            from ramp in Fault.Unless(double.IsFinite(Ramp), MasonryReason.SlopeMissing, Shape.Slope)
            from sides in Fault.Unless(Stilt is >= 0d and < double.PositiveInfinity, ArchReason.FeetSunk, Stilt)
@@ -243,11 +254,11 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                && held.CrestElevation.ForAll(double.IsFinite)),
                MasonryReason.LoadBroken, Wall)
            from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, Row.Piers)
-           from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= LeastAfter(bay) - RhinoMath.ZeroTolerance).ForAll(identity),
+           from apart in Fault.Unless(Row.Piers.IsEmpty || Joints.ForAll(bay => PierAfter(bay) >= GapAt(bay).Least - RhinoMath.ZeroTolerance),
                ArchReason.RingsOverlap, Row.Piers)
            from ring in Ring.Traverse(held => Accepted(held, tolerance)).As()
            let accepted = Ring == ring ? this : this with { Ring = ring }
-           from bays in accepted.Resolved(fitted)
+           from bays in fitted.IsEmpty ? accepted.Bays : s_bays.GetValue(accepted, arch => new(() => arch.Resolved(fitted))).Value
            from sections in bays.Filter(bay => (bay.Shape, bay.Ring, bay.Stilt, bay.Length, bay.Ends) != (accepted.Shape, accepted.Ring, accepted.Stilt, accepted.Length, accepted.Ends))
                .Traverse(bay => Fault.Unless(bay.Length > tolerance && double.IsFinite(bay.Rise), ArchReason.SpanClosed, bay.Length)
                    .Bind(_ => bay.Ring.Traverse(held => bay.Accepted(held, tolerance)).As())).As()
@@ -275,7 +286,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         Arch next = this with { Row = row };
         return row.Rail.IsNone ? next.Accepted() : row.Spans(next, filling: true).Bind(spans => {
             ArchSpan lead = spans[row.Lead];
-            return (next with { Span = lead, Wall = lead.Frame.Equals(Span.Frame) ? Wall : None }).Accepted(RhinoMath.ZeroTolerance, Some(spans));
+            return (next with { Span = lead, Wall = lead.Frame.Equals(Span.Frame) ? Wall : None }).Accepted(RhinoMath.ZeroTolerance, spans);
         });
     }
 

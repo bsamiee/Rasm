@@ -161,6 +161,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -170,6 +171,7 @@
         "type": "Project",
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
+          "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Diagnostics": "[0.1.0, )",

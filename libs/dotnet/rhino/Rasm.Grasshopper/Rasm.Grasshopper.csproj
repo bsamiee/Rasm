@@ -11,42 +11,43 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="GraphShape" />
+        <PackageReference Include="Grasshopper" ExcludeAssets="runtime" PrivateAssets="all" />
         <PackageReference Include="Grasshopper2" />
         <PackageReference Include="Kiwi" />
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolyType" />
-        <PackageReference Include="QuikGraph" />
         <PackageReference Include="QuikGraph.Graphviz" />
-        <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.Numerics.Tensors" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-        <PackageReference Include="UnitsNet" />
-        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
-        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
-        <Publicize Include="Grasshopper2:Grasshopper2.Components.Iteration" />
-        <Publicize Include="Grasshopper2:Grasshopper2.Doc.DocumentIO.ResolvePath" />
-        <Publicize Include="Grasshopper2:Grasshopper2.Doc.DocumentIO.SandBoxAllowsSave" />
-        <Publicize Include="Grasshopper2:Grasshopper2.Doc.TrustedFiles" />
-        <Publicize Include="Grasshopper2:Grasshopper2.Parameters.Special.NumberSliderObject+SliderNumberUndoAction" />
-        <Publicize Include="Grasshopper2:Grasshopper2.UI.Canvas.Canvas.ActiveResponsive" />
+        <_Grasshopper2 Scope="Animation.AnimationServer" Include="FindView;HaltTimers;ResolveCanvas;RestoreTimers" />
+        <_Grasshopper2 Scope="Components" Include="Component.DisplayParameters;Iteration" />
+        <_Grasshopper2 Scope="Components.Standard.Chain" Include="InnerDocument;ObjectInputs;ObjectOutputs" />
+        <_Grasshopper2 Scope="Components.Standard.Cluster" Include="BeginInnerDocumentEdit;_innerDocument" />
+        <_Grasshopper2 Scope="Data.Garden" Include="BulkItemsName" />
+        <_Grasshopper2 Scope="Display.DisplayBag" Include="IsTrimmedEdge" />
+        <_Grasshopper2 Scope="Doc" Include="Document.Identity;TrustedFiles" />
+        <_Grasshopper2 Scope="Doc.DocumentDisplay" Include="ComputeContentSignature;IsDrawn;WithoutSelectedLayer" />
+        <_Grasshopper2 Scope="Doc.DocumentIO" Include="AddSnippetFilesToArchive;ArchiveToDocument;Convert1;DocumentToArchive;ResolveRequirements" />
+        <_Grasshopper2 Scope="Doc.DocumentIO" Include="GetClipboard;ResolvePath;SandBoxAllowsSave;SetClipboard" />
+        <_Grasshopper2 Scope="Doc.DocumentIO+ObjectNodeMatcher" Include="IsObjectNode" />
+        <_Grasshopper2 Scope="Doc.ObjectList" Include="IoObjectKey;IoPluginIdKey;IoPluginNameKey;RepairInputs;RepairOutputs" />
+        <_Grasshopper2 Scope="Documentation" Include="Docs.UnspecifiedObjects;Exporter.CreateRoots;SpecItem;TocItem" />
+        <_Grasshopper2 Scope="Eto.Drawing.StandardFonts" Include="TypefacesChanged" />
+        <_Grasshopper2 Scope="Framework" Include="GrasshopperCorePlugin.CoreId;PluginRequirements.IsCorePlugin" />
+        <_Grasshopper2 Scope="Interop" Include="Grasshopper1.MoveObjects;IGH_DocumentObject.Migrate" />
+        <_Grasshopper2 Scope="Parameters.AbstractParameter" Include="PickManyItems;PickOneItem" />
+        <_Grasshopper2 Scope="Parameters.Special" Include="Listen.CurrentDependencyPath;NumberSliderObject+SliderNumberUndoAction;Platoon" />
+        <_Grasshopper2 Scope="SpecialObjects.JumpObject" Include="AppendToLoops" />
+        <_Grasshopper2 Scope="Types.Conversion.ConversionServer" Include="_methods;_mostRecent;_registrationLock" />
+        <_Grasshopper2 Scope="UI.Canvas.Canvas" Include="ActiveResponsive;ForwardMenuShortcut" />
+        <_Grasshopper2 Scope="UI.Flex.FlexControl" Include="FindOverTarget;IsSaneProjection" />
+        <_Grasshopper2 Scope="UI.TabbedPanel.TabControl" Include="ApplyLoadedRules;CurrentRuleSetName;LoadedRules;PerformTabLayout" />
+        <_Grasshopper2 Scope="Undo" Include="History.FirstRedo;Record.Item" />
+        <Publicize Include="Grasshopper:Grasshopper.CentralSettings.m_tryGetUnknownObjects" />
+        <Publicize Include="@(_Grasshopper2->'Grasshopper2:Grasshopper2.%(Scope).%(Identity)')" />
     </ItemGroup>
 </Project>

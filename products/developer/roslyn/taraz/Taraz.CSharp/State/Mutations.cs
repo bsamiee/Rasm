@@ -67,8 +67,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     private readonly INamedTypeSymbol? _lazy = host.Type(typeof(Lazy<>));
     private readonly INamedTypeSymbol? _mode = host.Type(typeof(LazyThreadSafetyMode));
 
-    private readonly IFieldSymbol? _publication
-        = host.Members($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}").OfType<IFieldSymbol>().FirstOrDefault();
+    private readonly IFieldSymbol? _publication = host.Member($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}") as IFieldSymbol;
 
     private readonly ImmutableArray<INamedTypeSymbol> _concurrent = [
         .. new[] { typeof(ConcurrentBag<>), typeof(ConcurrentQueue<>), typeof(ConcurrentStack<>), typeof(ConcurrentDictionary<,>), typeof(BlockingCollection<>) }

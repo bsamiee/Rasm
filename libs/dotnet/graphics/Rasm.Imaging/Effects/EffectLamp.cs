@@ -12,6 +12,9 @@ namespace Rasm.Imaging.Effects;
 public closed record EffectLamp {
     public sealed record Distant(Vector3 Direction, Vector3 Radiance) : EffectLamp {
         public Angle Radius { get; init; } = Angle.FromDegrees(0.2665d);
+        private double Projection => double.Pow(double.Sin((double)Radius.Radians), 2d);
+        public Vector3 Irradiance => Radiance * (float)(double.Pi * Projection);
+        public Vector3 OnWhite => Radiance * (float)Projection;
     }
 
     public sealed record Sphere(Vector3 Center, UnitsNet.Length Radius, Vector3 Radiance) : EffectLamp;

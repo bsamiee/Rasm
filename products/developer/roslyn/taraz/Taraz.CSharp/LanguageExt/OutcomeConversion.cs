@@ -121,7 +121,7 @@ public sealed class ValidationRoundTripRule() : CompilationStartAnalyzer(Descrip
         if (package is { Fin: null } or { Validation: null } or { Kind: null }) return [];
 
         ImmutableArray<ISymbol> applies = host.Members("O:LanguageExt.ApplicativeExtensions.Apply");
-        IMethodSymbol? asFin = host.Members("O:LanguageExt.FinExtensions.As").OfType<IMethodSymbol>().SingleOrDefault();
+        IMethodSymbol? asFin = host.Member("O:LanguageExt.FinExtensions.As") as IMethodSymbol;
         IOperation? ConvertedValue(IOperation operation, INamedTypeSymbol? from, INamedTypeSymbol? to)
             => operation is IInvocationOperation call && InAssemblyOf(call.TargetMethod, package.Fin) && HasNoArguments(call)
             && Receiver(call) is { } receiver && IsSame(receiver.Type, from) && IsSame(call.Type, to) ? SkipConversions(receiver) : null;
@@ -134,7 +134,7 @@ public sealed class ValidationRoundTripRule() : CompilationStartAnalyzer(Descrip
                         && elements.Select(FinConversions).ToImmutableArray() is var nested && nested.All(static items => !items.IsEmpty)
                         => [.. nested.SelectMany(static items => items)],
                     IInvocationOperation { TargetMethod.Name: "Traverse" or "TraverseM" } traversal when InAssemblyOf(traversal.TargetMethod, package.Prelude)
-                        && traversal.Arguments.FirstOrDefault(static argument => argument.Parameter is { Type.TypeKind: TypeKind.Delegate })?.Value is { } step
+                        && traversal.FirstCallback is { } step
                         && Lambda(step) is { } function && SingleOperation(function.Body) is { } result => FinConversions(result),
                     _ => [],
                 },

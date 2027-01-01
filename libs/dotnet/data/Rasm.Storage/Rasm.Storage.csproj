@@ -17,7 +17,6 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Parsec" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="linq2db" />

@@ -24,11 +24,10 @@ public sealed class ScalerTests(TestHost host) {
         Vector4[] colors = PixelSamples.Create(s_low.Width, s_low.Height,
             sample => quadrants[2 * (sample.Y / (s_low.Height / 2)) + sample.X / (s_low.Width / 2)]);
         using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, colors);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, Vector4.Zero));
-        CancellationToken token = TestContext.Current.CancellationToken;
+        using IMTLTexture output = host.Texture(s_high);
         Picture spatial = new Picture.Reconstructed(new Picture.Frame(), s_high, new ViewReconstruction.Spatial(UpscaleColorMode.Linear));
 
-        _ = await TestHost.Drawn(spatial, new FrameTextures(input, output, [])).RunAsync(token);
+        _ = await TestHost.Drawn(spatial, new FrameTextures(input, output, [])).RunTestAsync();
         Vector4[] actual = TextureSamples.Read(output);
         Vector4[] interiors = [.. from y in new[] { s_high.Height / 4, 3 * s_high.Height / 4 }
                                   from x in new[] { s_high.Width / 4, 3 * s_high.Width / 4 }
@@ -42,7 +41,6 @@ public sealed class ScalerTests(TestHost host) {
     public async Task ACutStartsAHeldHistoryAnew(bool denoised) {
         GpuSupport support = TestHost.Renderer.Support;
         Assert.True((denoised ? support.DenoisedScaling : support.TemporalScaling).IsSome);
-        CancellationToken token = TestContext.Current.CancellationToken;
         Picture prior = Plane(s_low, new(0.75f, 0.5f, 0.25f, 1f));
         Picture current = s_low.Sampled(sample =>
             sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)).Opaque;
@@ -50,13 +48,13 @@ public sealed class ScalerTests(TestHost host) {
         Option<TemporalDenoiseGuides> guides = denoised
             ? Some(new TemporalDenoiseGuides(current, still.Motion, Plane(s_low, new(0f, 0f, 1f, 1f)), still.Depth))
             : None;
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, PixelSamples.Create(s_low.Width, s_low.Height, Vector4.Zero));
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, Vector4.Zero));
+        using IMTLTexture input = host.Texture(s_low);
+        using IMTLTexture output = host.Texture(s_high);
         using TemporalHistory held = new();
         using TemporalHistory fresh = new();
         async Task<Vector4[]> DrawnAsync(Picture color, TemporalHistory history, bool cut) {
             _ = await TestHost.Drawn(new Picture.Reconstructed(color, s_high, still with { Guides = guides }),
-                new FrameTextures(input, output, []) { History = Some(history), Reset = cut }).RunAsync(token);
+                new FrameTextures(input, output, []) { History = Some(history), Reset = cut }).RunTestAsync();
             return TextureSamples.Read(output);
         }
 
@@ -92,7 +90,7 @@ public sealed class ScalerTests(TestHost host) {
         ViewReconstruction.Temporal still = Still();
         IO<PixelFrame> Rendered(PixelExtent output) => TestHost.Renderer.Rendered(new Picture.Reconstructed(Plane(s_low, teal), output, still), output);
 
-        PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame accepted = await Rendered(widest).RunTestAsync();
 
         Expect.Close(teal, accepted.View.Span[widest.Height / 2, widest.Width / 2], 0.03f);
         Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);

@@ -21,10 +21,11 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     private HostAppearance _appearance = appearance;
     private Stage _stage = new(SKRect.Empty, 1f);
     private Option<(HostRequest.Drag Held, SKPoint At)> _dragged;
+    private SKSurfaceProperties? _ownedProperties;
     private PaneRenderer? _renderer;
     private ResourceLease? _drawn;
     private bool _drawing;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public Presentation Shown { get; private set; } = Presentation.Empty;
 
@@ -35,7 +36,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public bool DragsInside { get; init; } = true;
     public PaintDevice Device { get; init; } = new PaintDevice.Raster();
     public SKImageInfo Format { get; init; } = new(0, 0, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
-    public SKSurfaceProperties Properties { get; init; } = new(SKPixelGeometry.Unknown);
+    public SKSurfaceProperties Properties { get => field ?? (_ownedProperties ??= new(SKPixelGeometry.Unknown)); init; }
     public RenderCachePolicy Cache { get; init; } = RenderCachePolicy.Default;
 
     public bool Dragging => _dragged.IsSome;
@@ -49,18 +50,22 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             + _dragged.Bind(static drag => drag.Held.Preview.Map(preview => new PresentedPane(drag.Held.Pane, PanePlane.Above,
                 SKRect.Create(drag.At - new SKPoint(preview.Bounds.MidX, preview.Bounds.MidY), preview.Bounds.Size), preview))).ToSeq();
 
-    private HostThread Thread => field ??= new HostThread(() => Environment.CurrentManagedThreadId == _thread, Post);
+    private HostThread Thread => field ??= new HostThread(() => Environment.CurrentManagedThreadId == _thread, Post) { Stopping = _prefetching.Token };
 
     private IO<bool> Sent(HostSignal signal) => IO.lift(() => _answer).Bind(answer => answer(signal));
 
     private void Post(Action work) {
+        if (_disposed) return;
         if (_scheduler is { } scheduler) {
-            _ = scheduler.Schedule(work);
+            _ = scheduler.Schedule(() => {
+                if (!_disposed) work();
+            });
             return;
         }
 
         _posted.Enqueue(work);
-        Invalidated();
+        if (_disposed) _posted.Clear();
+        else Invalidated();
     }
 
     // --- [SIGNALS]
@@ -70,7 +75,10 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public IO<bool> Send(HostSignal signal)
         => signal switch {
             InputEvent input => IO.lift(() => Routed(input)).Bind(routed => Sent(routed.Event).Map(taken => taken || routed.Dropping)),
-            Stage stage => IO.lift(() => Interlocked.Exchange(ref _stage, stage) != stage).Bind(changed => changed ? Sent(stage) : IO.pure(value: false)),
+            Stage stage => IO.lift(() => {
+                if (stage.Phase != StagePhase.Active) _dragged = None;
+                return Interlocked.Exchange(ref _stage, stage) != stage;
+            }).Bind(changed => changed ? Sent(stage) : IO.pure(value: false)),
             HostAppearance look => IO.lift(() => { _appearance = look; }).Bind(_ => Sent(look)),
             NodaTime.Duration or Option<Spot> => Sent(signal),
             null => IO.pure(value: false),
@@ -87,7 +95,10 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
                 _dragged = drop.Phase == EditPhase.Commit || drop.Phase == EditPhase.Cancel ? None : _dragged.Map(drag => drag with { At = drop.At });
                 return (Event: drop, Dropping: true);
             },
-            None: () => (Event: input, Dropping: false));
+            None: () => {
+                if (input is InputEvent.Unfocused or InputEvent.Closed || (input is InputEvent.Pointer pointer && pointer.Phase == EditPhase.Begin)) _dragged = None;
+                return (Event: input, Dropping: false);
+            });
 
     private static Option<InputEvent.Drop> Dropping(HostRequest.Drag drag, InputEvent input)
         => input switch {
@@ -104,8 +115,8 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             while (_posted.TryDequeue(out Action? work)) work();
             return Shown.Animates;
         }).Bind(animates => when(animates, Sent(clock.GetElapsedTime(0L).ToDuration()).Map(static _ => unit)).As())
-            .Bind(_ => Renderer.Render(canvas, Layers, _stage.Bounds, behind))
-            .Bind(lease => IO.lift(() => Interlocked.Exchange(ref _drawn, lease)?.Dispose()))
+            .Bind(_ => _disposed ? unitIO : Renderer.Render(canvas, Layers, _stage.Bounds, behind)
+                .Bind(lease => IO.lift(() => (_disposed ? lease : Interlocked.Exchange(ref _drawn, lease))?.Dispose())))
             .Ensuring(IO.lift(() => {
                 _drawing = false;
                 if (Shown.Animates) Invalidated();
@@ -113,6 +124,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
 
     public IO<Unit> Present(Presentation next)
         => IO.lift(() => {
+            if (_disposed) return;
             Seq<Painting> fresh = next.Panes.Filter(pane => !Shown.Find(pane.Key).Exists(held => ReferenceEquals(held.Painting, pane.Painting))).Map(static pane => pane.Painting).Strict();
             Shown = next;
             _dragged = _dragged.Filter(drag => next.Find(drag.Held.Pane).IsSome);
@@ -131,6 +143,10 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public void Dispose() {
         if (_disposed) return;
         _disposed = true;
-        Disposables.DisposeAll([_prefetching.Cancel, _prefetching.Dispose, () => _drawn?.Dispose(), () => _renderer?.Dispose()]);
+        _posted.Clear();
+        _dragged = None;
+        _answer = static _ => IO.pure(value: false);
+        Shown = Presentation.Empty;
+        Disposables.DisposeAll([_prefetching.Cancel, _prefetching.Dispose, () => _drawn?.Dispose(), () => _renderer?.Dispose(), () => _ownedProperties?.Dispose()]);
     }
 }

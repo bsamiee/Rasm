@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -66,29 +65,16 @@ internal enum ShaderFunction {
 }
 
 public sealed class FramePresenter {
-    private readonly record struct Record(MTLRenderStages Stage, nuint Slot, ReadOnlyMemory<byte> Bytes) {
+    private readonly record struct Record(MTLRenderStages Stage, nuint Slot, byte[] Bytes) {
         internal static Record Of<T>(MTLRenderStages stage, nuint slot, params ReadOnlySpan<T> values) where T : unmanaged => new(stage, slot, MemoryMarshal.AsBytes(values).ToArray());
     }
 
     private sealed record Drawing(
         nuint Vertices, Seq<Record> Records, Seq<(MTLRenderStages Stage, IMTLTexture Texture)> Textures,
         Lifetime<IMTLRenderPipelineState> Pipeline, Lifetime<IMTLDepthStencilState> Depth) : IDisposable {
-        private readonly Stack<IDisposable> _held = new([Depth, Pipeline]);
+        internal CommandResources Resources { get; } = new(Depth, Pipeline);
 
-        internal T Hold<T>(T owner) where T : IDisposable {
-            _held.Push(owner);
-            return owner;
-        }
-
-        public void Dispose() {
-            Seq<IDisposable> owners;
-            lock (_held) {
-                owners = toSeq(_held).Strict();
-                _held.Clear();
-            }
-
-            _ = owners.Map(static owner => Try.lift(owner.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
-        }
+        public void Dispose() => Resources.Dispose();
     }
 
     private const int RecordAlignment = 16;
@@ -114,10 +100,10 @@ public sealed class FramePresenter {
                 encoder.SetDepthStencilState(drawing.Depth.Value);
                 encoder.SetCullMode(MTLCullMode.None);
                 drawing.Records.Iter(record => {
-                    using System.Buffers.MemoryHandle pinned = record.Bytes.Pin();
                     unsafe {
-                        (record.Stage is MTLRenderStages.Vertex ? encoder.SetVertexBytes : (Action<nint, nuint, nuint>)encoder.SetFragmentBytes)(
-                            (nint)pinned.Pointer, (nuint)record.Bytes.Length, record.Slot);
+                        fixed (byte* start = record.Bytes)
+                            (record.Stage is MTLRenderStages.Vertex ? encoder.SetVertexBytes : (Action<nint, nuint, nuint>)encoder.SetFragmentBytes)(
+                                (nint)start, (nuint)record.Bytes.Length, record.Slot);
                     }
                 });
                 drawing.Textures.Iter(row => (row.Stage is MTLRenderStages.Vertex ? encoder.SetVertexTexture : (Action<IMTLTexture, nuint>)encoder.SetFragmentTexture)(row.Texture, 0));
@@ -132,28 +118,29 @@ public sealed class FramePresenter {
            from held in Try.lift(Fin<Unit> () => Encoded(encoder, buffer, drawing).Map(_ => commands.Keep(drawing))).Run().MapFail(error => fun(drawing.Dispose)().Return(error))
            select held;
 
-    private Fin<Unit> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
+    private unsafe Fin<Unit> Encoded(IMTL4RenderCommandEncoder encoder, IMTL4CommandBuffer commands, Drawing drawing) {
         Seq<int> offsets = drawing.Records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
-        byte[] packed = new byte[offsets[^1]];
-        drawing.Records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
-        return from values in _textures.Leased(packed).Map(drawing.Hold)
-               from tables in drawing.Records.Map(static record => record.Stage).Distinct().TraverseM(stage => Table(stage, values.Buffer)).As()
+        Seq<(Record Record, int Offset)> bound = drawing.Records.Zip(offsets, static (record, offset) => (record, offset)).Strict();
+        return from values in _textures.Leased((nuint)offsets[^1], MTLResourceOptions.HazardTrackingModeTracked).Map(drawing.Resources.Hold)
+               from tables in toSeq(bound.GroupBy(static row => row.Record.Stage)).TraverseM(stage => Table(stage, values.Buffer)).As()
                from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
                select Drawn(resident, tables);
 
-        Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(MTLRenderStages stage, IMTLBuffer values) {
-            Seq<(Record First, int Second)> bound = drawing.Records.Zip(offsets).Filter(row => row.First.Stage == stage).Strict();
-            using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = bound.Fold((nuint)0, static (most, row) => nuint.Max(most, row.First.Slot + 1)), MaxTextureBindCount = 1 };
-            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage).Map(drawing.Hold).Map(table => {
-                bound.Iter(row => table.SetAddress(values.GpuAddress + (ulong)row.Second, row.First.Slot));
-                drawing.Textures.Filter(row => row.Stage == stage).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
-                return (stage, table);
+        Fin<(MTLRenderStages Stage, IMTL4ArgumentTable Table)> Table(IGrouping<MTLRenderStages, (Record Record, int Offset)> stage, IMTLBuffer values) {
+            using MTL4ArgumentTableDescriptor descriptor = new() { MaxBufferBindCount = stage.Max(static row => row.Record.Slot) + 1, MaxTextureBindCount = 1 };
+            return PipelineCache.Refused(_textures.Device.CreateArgumentTable(descriptor, out NSError? error), error, stage.Key).Map(drawing.Resources.Hold).Map(table => {
+                stage.AsIterable().Iter(row => {
+                    row.Record.Bytes.AsSpan().CopyTo(new Span<byte>((byte*)values.Contents + row.Offset, row.Record.Bytes.Length));
+                    table.SetAddress(values.GpuAddress + (ulong)row.Offset, row.Record.Slot);
+                });
+                drawing.Textures.Filter(row => row.Stage == stage.Key).Iter(row => table.SetTexture(row.Texture.GpuResourceId, 0));
+                return (stage.Key, table);
             });
         }
 
         Fin<IMTLResidencySet> Resident(IMTLAllocation[] allocations) {
             using MTLResidencySetDescriptor descriptor = new() { InitialCapacity = (nuint)allocations.Length };
-            return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(drawing.Hold).Map(resident => {
+            return PipelineCache.Refused(_textures.Device.CreateResidencySet(descriptor, out NSError error), error, allocations.Length).Map(drawing.Resources.Hold).Map(resident => {
                 resident.AddAllocations(allocations);
                 resident.Commit();
                 return resident;
@@ -175,7 +162,7 @@ public sealed class FramePresenter {
 
     private Fin<Drawing> Prepared(IMTLDevice device, PassAttachments pass, PresentedPicture picture)
         => from color in Converted(picture.Color, picture.Texture.PixelFormat, pass.Colors.Head.IfNone(MTLPixelFormat.Invalid))
-           let view = picture.Place.Match(Left: static _ => Option<PictureView>.None, Right: static held => Some(held))
+           let view = picture.Place.ToOption()
            let sections = view.Map(static held => held.Sections).IfNone(ReadOnlyMemory<Vector4>.Empty)
            let uniforms = new imaging_present_uniforms {
                opacity = picture.Opacity,
@@ -226,31 +213,25 @@ public sealed class FramePresenter {
 
     // --- [COLORS]
 
-    private static Option<shading_color_pixel> Encoding(PixelContent content, MTLPixelFormat format) {
-        ColorEncoding color = content.Encoding.IfNone(ColorEncoding.LinearSrgb);
-        bool hardware = NativeMethods.imaging_pixel_format_layout((ulong)format, 0UL).srgb != default;
-        bool stored = (color.Transfer is Transfer.Linear || color.Transfer == Transfer.Gamma.Srgb)
-            && (color.Gamut == Gamut.StandardRgb || color.Gamut == Gamut.DisplayP3 || color.Gamut == Gamut.Rec2020);
-        return content is PixelContent.Colors && stored
-            ? Some(new shading_color_pixel { encoding = hardware ? color.Stored with { transfer = shading_color_transfer.linear } : color.Stored, alpha = content.Code() })
-            : None;
-    }
-
-    private static float Headroom(PixelContent content) => content is PixelContent.Colors colors ? colors.Headroom : 1f;
+    private static Option<(shading_color_pixel Pixel, float Peak)> Encoding(PixelContent content, MTLPixelFormat format)
+        => from colors in Optional(content as PixelContent.Colors)
+           let color = colors.Stated.IfNone(ColorEncoding.LinearSrgb)
+           from stored in color.Supported
+           let hardware = NativeMethods.imaging_pixel_format_layout((ulong)format, (ulong)MTLBlitOption.None).srgb != default
+           select (new shading_color_pixel { encoding = hardware ? stored with { transfer = shading_color_transfer.linear } : stored, alpha = colors.Code() }, colors.Headroom);
 
     internal static Fin<Option<imaging_present_color>> Converted(Option<(PixelContent Source, PixelContent Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
         => color.Filter(static pair => pair.Source is PixelContent.Colors || pair.Destination is PixelContent.Colors).Match(
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
-                              let peaks = (Source: Headroom(mapping.Source), Destination: Headroom(mapping.Destination))
-                              let compress = peaks.Source > peaks.Destination
-                              select !compress && input.encoding.primaries == output.encoding.primaries
-                                  && input.encoding.transfer is shading_color_transfer.linear && output.encoding.transfer is shading_color_transfer.linear
-                                  && input.alpha is shading_color_alpha.premultiplied && output.alpha is shading_color_alpha.premultiplied
+                              let compress = input.Peak > output.Peak
+                              select !compress && input.Pixel.encoding.primaries == output.Pixel.encoding.primaries
+                                  && input.Pixel.encoding.transfer is shading_color_transfer.linear && output.Pixel.encoding.transfer is shading_color_transfer.linear
+                                  && input.Pixel.alpha is shading_color_alpha.premultiplied && output.Pixel.alpha is shading_color_alpha.premultiplied
                                   ? Option<imaging_present_color>.None
                                   : Some(new imaging_present_color {
-                                      source = input, destination = output,
-                                      source_peak = peaks.Source, destination_peak = compress ? peaks.Destination : 0f,
+                                      source = input.Pixel, destination = output.Pixel,
+                                      source_peak = input.Peak, destination_peak = compress ? output.Peak : 0f,
                                       levels = destination switch {
                                           MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm => byte.MaxValue,
                                           MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.BGR10A2Unorm => (1 << 10) - 1,

@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Hosting;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Hosting;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class HeadlessEventTests : CodeFixVerifier<HostModeRule, RhinoCodeFix, CSharpCodeFixTest<HostModeRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class HeadlessEventTests : RhinoRuleTest<HostModeRule> {
     [Fact]
     public Task StaticEventsCannotMatchTheSpecificHeadlessDocumentAHandlerWaitsFor()
         => VerifyAnalyzerAsync("""

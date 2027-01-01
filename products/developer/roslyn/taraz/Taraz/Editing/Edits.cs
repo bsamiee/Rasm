@@ -17,10 +17,11 @@ internal static class Edits {
 
     internal static Edit.Replacement Replace(SyntaxNode target, Rewrite rewrite) => rewrite.ToEdit(target.GetLocation());
 
-    internal static ImmutableArray<Edit> Fold(SyntaxNode site, IOperation read, SyntaxNode body, SemanticModel model, CancellationToken token) {
+    internal static ImmutableArray<Edit> Fold(SyntaxNode site, IOperation read, SyntaxNode body, CompilationStart host, CancellationToken token) {
+        SemanticModel model = host.Model(body.SyntaxTree);
         ISymbol? member = TargetSymbol(read);
         IOperation? receiver = CallGraph.Instance(read) is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } and { } instance ? instance : null;
-        Edit? Substitute(SyntaxNode node)
+        Edit.Replacement? Substitute(SyntaxNode node)
             => (node, model.GetSymbolInfo(node, token).Symbol) switch {
                 (ThisExpressionSyntax, _) when receiver is { } target => Replace(node, $"{target}"),
                 (IdentifierNameSyntax, IParameterSymbol parameter) when IsSame(parameter.ContainingSymbol, member) => read is IMethodReferenceOperation
@@ -33,13 +34,24 @@ internal static class Edits {
                     && name.Parent is not (MemberBindingExpressionSyntax or NameColonSyntax) && InheritsFrom(member?.ContainingType, owner) => Replace(node, $"{target}.{node}"),
                 _ => null,
             };
-        return [
+        bool ChangesCapturedText((SyntaxNode Node, Edit.Replacement Change) part)
+            => part.Node.AncestorsAndSelf().Select(node => model.GetOperation(node, token)).FirstOrDefault(static operation => operation is not null)
+                is { } operand && IsCapturedAsSyntax(operand, host)
+                && !string.Equals(part.Node.ToString(), TextChanges.Render(WriteTypes(part.Change, site.GetLocation(), model), token).NewText, StringComparison.Ordinal);
+        ImmutableArray<(SyntaxNode Node, Edit.Replacement Change)> substitutions = [
+            .. from node in body.DescendantNodesAndSelf()
+               where node is SimpleNameSyntax or ThisExpressionSyntax
+               let change = Substitute(node)
+               where change is not null
+               select (node, change),
+        ];
+        return substitutions.Any(ChangesCapturedText) ? [] : [
             (member, read) switch {
                 (IMethodSymbol { Parameters: [var only] }, IMethodReferenceOperation) => Replace(site, $"{only} => {body}"),
                 (IMethodSymbol { Parameters: var parameters }, IMethodReferenceOperation) => Replace(site, $"({parameters:,}) => {body}"),
                 _ => Replace(site, $"{body}"),
             },
-            .. body.DescendantNodesAndSelf().Where(static node => node is SimpleNameSyntax or ThisExpressionSyntax).Select(Substitute).OfType<Edit>(),
+            .. substitutions.Select(static part => part.Change),
         ];
     }
 

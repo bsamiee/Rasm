@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
-using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
@@ -107,18 +106,13 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 .Bind(_ => host.RunAccepted(doc, work.Contact, work.Activation));
     }
 
-    private readonly WidgetSource<TState>.State _source;
-    private readonly RhinoDoc _document;
-    private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
-    private readonly Action<Widget, WidgetState<TState>> _adopted;
-    private readonly CameraPresentation _cameras;
+    private readonly WidgetHost.Mount<TState> _mount;
     private readonly Atom<ViewportFrame> _current;
     private readonly EditSamples _edits;
     private readonly Ref<Option<Contact>> _hovered = Ref(Option<Contact>.None);
     private readonly Ref<Option<Capture>> _pressed = Ref(Option<Capture>.None);
     private readonly Ref<HashSet<ViewportIdentity>> _ports = Ref(HashSet<ViewportIdentity>());
     private readonly Ref<KeyModifiers> _modifiers = Ref(KeyModifiers.None);
-    private readonly Paintings _paintings;
     private readonly WidgetFocus _focus;
     private readonly Lazy<PartControl> _control;
 
@@ -130,17 +124,13 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private ScalarScope Scope { get; }
 
-    private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
-        IO<(Widget Widget, WidgetState<TState> State)> defined, CameraPresentation cameras,
-        Widget first, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, Paintings paintings, EditSamples edits,
-        Action<Widget, WidgetState<TState>> adopted) {
-        (_source, _document, _defined, _cameras, _paintings, _edits) = (source, document, defined, cameras, paintings, edits);
-        _adopted = adopted;
-        _focus = new WidgetFocus(source.Focus);
-        _control = new(() => new PartControl(this) { BoundToActiveView = source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive, DisplayOrder = 1 });
-        Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
-            Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
-                new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
+    private OverlayHost(WidgetHost.Mount<TState> mount, Widget first, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette) {
+        _mount = mount;
+        _edits = new EditSamples(mount.Source.Together);
+        _focus = new WidgetFocus(mount.Source.Focus);
+        _control = new(() => new PartControl(this) { BoundToActiveView = mount.Source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive, DisplayOrder = 1 });
+        Scope = _edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
+            Controls = () => mount.Source.Controls,
         });
         _current = Atom(Frame(first, state, palette, new object()));
     }
@@ -151,7 +141,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private WidgetPresence Presence => _current.Value.Presence;
 
     private ViewportFrame Frame(Widget widget, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, object request)
-        => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
+        => new(_mount.Document, widget, state.Presence, palette, Scope, _mount.Source.Pointer,
             (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
 
     private bool Stated(Option<Guid> viewport, WidgetPart part, WidgetStyleState state)
@@ -159,9 +149,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             rhino_style_state.hover => Matches(_hovered.Value, viewport, part),
             rhino_style_state.pressed => Matches(_pressed.Value.Map(static held => held.Contact), viewport, part),
             rhino_style_state.focused => part.Group.IfNone(part) is var owner && _current.Value.Live(owner)
-                && _source.Focus.Value.Exists(held => viewport.ForAll(held.Viewport.Equals) && owner.StableTarget == Some(held.Target)),
-            rhino_style_state.disabled => !(Presence.Enabled && part.Enabled && part.Group.ForAll(static group => group.Enabled))
-                || part.Input.Held.Exists(static bound => !bound.Settable),
+                && _mount.Source.Focus.Value.Exists(held => viewport.ForAll(held.Viewport.Equals) && owner.StableTarget == Some(held.Target)),
+            rhino_style_state.disabled => !Presence.Enabled || !part.EnabledForInput,
             rhino_style_state.selected => Selected(part) || part.Group.Exists(Selected),
             rhino_style_state.faulted => Matches(_pressed.Value.Map(static held => held.Contact), viewport, part)
                 && part.Input.Held.Exists(static bound => bound.Refused.IsSome),
@@ -178,24 +167,20 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     // --- [HOSTING]
 
-    internal static IO<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source,
-        RhinoDoc document, (Widget Widget, WidgetState<TState> State) first, IO<(Widget Widget, WidgetState<TState> State)> defined,
-        CameraPresentation cameras, Func<Widget, WidgetNeeds> unserved, IO<Unit> retire,
-        EditSamples edits, Action<Widget, WidgetState<TState>> adopted)
+    internal static IO<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetHost.Mount<TState> mount,
+        (Widget Widget, WidgetState<TState> State) first, Func<Widget, WidgetNeeds> unserved)
         => Scopes.Serialized<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
            from scope in IO.env
            from palette in RhinoTheme.HostPalette
-           let paintings = new Paintings()
-           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, cameras.Ready.Value)
-           let host = new OverlayHost<TState>(source, document, defined, cameras, painted.Widget, first.State, palette, paintings, edits, adopted)
-           let refreshWith = fun((Func<object> request) =>
-               serialize((host.Refreshed(request) >> unless(host._pressed.ValueIO.Map(static held => held.IsSome), retire).As()).Scoped(Some(scope))))
+           from painted in mount.Paint(first)
+           let host = new OverlayHost<TState>(mount, painted.Widget, first.State, palette)
+           let refreshWith = fun((Func<object> request) => serialize((host.Refreshed(request) >> host.Retired).Scoped(Some(scope))))
            from watched in HeldKeys.Changed.Within(host.Modified)
            from keys in HeldKeys.Read
            from modified in host._modifiers.Exchange(_ => keys.Modifiers)
-           from published in cameras.Unserved(painted.Pictures)
-           from bound in source.Host is WidgetHost.Overlay overlay ? host.Bind(overlay) : unitIO
-           from accepted in IO.lift(() => adopted(first.Widget, first.State))
+           from published in mount.Cameras.Unserved(painted.Pictures)
+           from bound in mount.Source.Host is WidgetHost.Overlay overlay ? host.Bind(overlay) : unitIO
+           from accepted in IO.lift(() => mount.Adopt(first.Widget, first.State))
            select ((host, new ShownWidget(IO.lift(() => Volatile.Read(ref host._closed) ? BoundingBox.Empty : host._current.Value.Bounds).OnMainThread, unserved(painted.Widget)) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                BoundsIn = viewport => IO.lift(() => host.InView(viewport, host._current.Value.BoundsIn)).OnMainThread,
@@ -206,7 +191,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                Defined = IO.lift(() => host.Shown),
                IsAdopting = () => host.Shown.AwaitingSamples,
                Painted = pipeline => IO.lift(() => Volatile.Read(ref host._closed) ? unit : host._current.Value.Paint(pipeline)),
-               Edits = edits,
+               Edits = host._edits,
                Pressed = (doc, viewport, at) => ViewportIdentity.Of(viewport.ParentView, viewport.Id)
                    .Bind(site => host.Hit(site, viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline?.DpiScale ?? 1d, capture: true))
                    .Match(Some: hit => host.Run(doc, hit, Activation.Click), None: static () => unitIO),
@@ -228,7 +213,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => from scoped in when(overlay.Restricted, Scoped(overlay)).As()
            from watched in overlay.Changed.Within(_ => overlay.Restricted ? Scoped(overlay) : Reconciled)
            from closing in DocumentEvents.Closing.Marks().Within(Departed)
-           from navigated in HostEvent.Of(_source.Focus).Within(focus => IO.lift(() => {
+           from navigated in HostEvent.Of(_mount.Source.Focus).Within(focus => IO.lift(() => {
                _navigated = _pressed.Value.IsNone && focus.Exists(held => Focuses(held.Viewport, held.Target));
                return _navigated ? Hovered(None) : unit;
            }))
@@ -241,7 +226,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                    .Map(static dismissed => dismissed.IsSome),
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
            from control in IO.lift(() => _control.Value).OnMainThread
-           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? control.RegisterForAllDocuments() : _document.ViewUserInterface.Add(control)),
+           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? control.RegisterForAllDocuments() : _mount.Document.ViewUserInterface.Add(control)),
                _ => IO.lift(control.Unregister).OnMainThread).OnMainThread
            from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
@@ -258,7 +243,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             >> Cancelled(contact => contact.Site.Document == document).Map(unit);
 
     private IO<Unit> Reconciled
-        => IO.lift(() => _source.Focus.Value.Filter(held => Focuses(held.Viewport, held.Target)).Match(
+        => IO.lift(() => _mount.Source.Focus.Value.Filter(held => Focuses(held.Viewport, held.Target)).Match(
                 Some: held => _focus.Claim(held.Viewport, held.Target),
                 None: () => {
                     _navigated = false;
@@ -272,10 +257,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         return _modifiers.Exchange(_ => next).Bind(previous => when(next != previous, Repainted).As());
     }
 
-    private IO<Unit> Repainted => _source.Host switch {
+    private IO<Unit> Repainted => _mount.Source.Host switch {
         WidgetHost.Overlay { Restricted: true } => Redrawn(toSeq(_ports.Value).Map(static site => site.View)),
         WidgetHost.Overlay overlay => overlay.Documents.Bind(static documents => documents.IterM(static doc => Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), unitIO))),
-        WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => Commits.Drawn(_document, new Redraw.AllViews(Deferred: true), unitIO),
+        WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => Commits.Drawn(_mount.Document, new Redraw.AllViews(Deferred: true), unitIO),
     };
 
     private static IO<Unit> Redrawn(Seq<uint> views)
@@ -284,32 +269,34 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
-            from defined in _defined
-            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _cameras.Ready.Value)
+            from defined in _mount.Define
+            from painted in _mount.Paint(defined)
             from palette in RhinoTheme.HostPalette
             let frame = Frame(painted.Widget, defined.State, palette, token)
             from installed in _current.SwapIO(_ => frame)
-            from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
-            from published in _cameras.Unserved(painted.Pictures)
+            from accepted in IO.lift(() => _mount.Adopt(defined.Widget, defined.State))
+            from published in _mount.Cameras.Unserved(painted.Pictures)
             let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Bind(static primitive => primitive.Images)))
             from retired in IO.lift(() => toSeq(_bitmaps.Keys).Filter(asset => asset.Asset.Source is { } image && !images.Contains(image))
                 .Strict().Iter(asset => ignore(_bitmaps.TryRemove(asset))))
             from reconciled in Reconciled
-            from repainted in when(_source.Host is WidgetHost.Overlay, Repainted).As()
+            from repainted in when(_mount.Source.Host is WidgetHost.Overlay, Repainted).As()
             select unit).OnMainThread;
 
     // --- [CAPTURES]
 
+    private IO<Unit> Retired => unless(_pressed.ValueIO.Map(static held => held.IsSome), _mount.Retire).As();
+
     private IO<Capture> Pressed(Contact contact)
         => from held in IO.lift(() => new Capture(contact, new PartHold(contact.Part, contact.Scope, contact.Anchor, _edits, new object()) {
-            Contact = Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)), Theme = _source.Theme,
+            Contact = Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)), Theme = _mount.Source.Theme,
         }, _current.Value.Request, contact.Part.Input is PartInput.Hold ? contact.Part.HoverKey.Map(static key => key with { }) : None))
            from current in _pressed.Exchange(active => active.IsNone ? Some(held) : active)
            from acquired in IO.lift(Fault.Unless(current.IsNone, RhinoReason.Declined, contact.Site.Id))
-           from holding in when(Holds.Follows(contact.Part.Input), Holds.Began(this, contact.Site.Document)).As()
-           from focused in IO.lift(() => contact.Part.StableTarget.Filter(_ => _current.Value.Live(contact.Part))
-               .Match(Some: key => _focus.Claim(contact.Site.Id, key), None: _focus.Release))
-           from sampled in (held.Hold.Started >> _source.Captured.SwapIO(_ => held.Mark).Map(unit))
+           from sampled in (when(Holds.Follows(contact.Part.Input), Holds.Began(this, contact.Site.Document)).As()
+               >> IO.lift(() => contact.Part.StableTarget.Filter(_ => _current.Value.Live(contact.Part))
+                   .Match(Some: key => _focus.Claim(contact.Site.Id, key), None: _focus.Release))
+               >> held.Hold.Started >> _mount.Source.Captured.SwapIO(_ => held.Mark).Map(unit))
                .Ensuring(outcome => outcome.IsFail ? Finish(held, cancel: true) : unitIO)
            select held;
 
@@ -325,8 +312,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<bool> Released(Capture capture)
         => _pressed.Exchange(held => held.Exists(active => ReferenceEquals(active, capture)) ? None : held)
             .Bind(prior => prior.Exists(held => ReferenceEquals(held, capture))
-                ? _source.Captured.SwapIO(current =>
-                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Bind(_ => Holds.Ended(this)).Map(static _ => true)
+                ? _mount.Source.Captured.SwapIO(current =>
+                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Ensuring(Holds.Ended(this)).Map(static _ => true)
                 : IO.pure(value: false));
 
     private IO<bool> Cancelled(Func<Contact, bool> matches)
@@ -344,7 +331,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             row => row.View.RuntimeSerialNumber == contact.Site.View ? run(row.Viewport) : None));
 
     private Option<T> InView<T>(Guid viewport, Func<RhinoViewport, Option<T>> run)
-        => Viewports.Read(_source.Host.Held, viewport, row => ViewportIdentity.Of(row.View, row.Id).Exists(Shows) ? run(row.Viewport) : None);
+        => Viewports.Read(_mount.Source.Host.Held, viewport, row => ViewportIdentity.Of(row.View, row.Id).Exists(Shows) ? run(row.Viewport) : None);
 
     private bool Accepted(Contact contact)
         => Shows(contact.Site) && InView(contact, viewport => Conversions.Present(
@@ -357,9 +344,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => InView(contact, viewport => Hit(contact.Site, viewport, contact.Client, viewport.ParentView?.DisplayPipeline?.DpiScale ?? contact.Dpi, observe: true));
 
     private WidgetPresentation Presentation(object request) => new(
-        viewport => _source.Host.Presentation(viewport, () => !Volatile.Read(ref _closed) && ReferenceEquals(_current.Value.Request, request),
-            site => (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site))
-                && !Shown.AwaitingSamples && _cameras.ReadyIn(viewport)),
+        viewport => _mount.Source.Host.Presentation(viewport, () => !Volatile.Read(ref _closed) && ReferenceEquals(_current.Value.Request, request),
+            site => (_mount.Source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site))
+                && !Shown.AwaitingSamples && _mount.Cameras.ReadyIn(viewport)),
         IO.lift(() => Held(request)).Bind(held => held.Match(Some: active => Finish(active, cancel: true).Map(static _ => true), None: static () => IO.pure(value: false))).OnMainThread,
         () => Held(request).IsSome);
 
@@ -370,8 +357,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Unit Hovered(Option<Contact> pointed) {
         (Option<Contact> prior, Option<Contact> hovered) = atomic(() =>
             (_hovered.Value, _hovered.Swap(_ => pointed.Filter(hit => _pressed.Value.ForAll(held => held.Contact.Same(hit))))));
-        _ = Publish(_source.HoverView, static hit => hit.Part.HoverKey.Map(_ => hit.Site.Id));
-        return Publish(_source.Hovered, static hit => hit.Part.HoverKey);
+        _ = Publish(_mount.Source.HoverView, static hit => hit.Part.HoverKey.Map(_ => hit.Site.Id));
+        return Publish(_mount.Source.Hovered, static hit => hit.Part.HoverKey);
 
         Unit Publish<T>(Atom<Option<T>> observed, Func<Contact, Option<T>> read) {
             (Option<T> last, Option<T> next) = (prior.Bind(read), hovered.Bind(read));
@@ -396,12 +383,12 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Some: edit => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
             None: () => activation is Activation.Alternate ? unitIO : part.Input switch {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
-                PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
+                PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _mount.Source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
                 PartInput.Hold => capture.Hold.Requested(doc, onMouseUp: true).Bind(asked => Asked(capture, capture.Hold.Typed(
                     Prompt.Of(prompt, asked.Request, pick => Commit(capture, () => asked.Commit(pick))), edit => Commit(capture, () => edit)))).Bracket(),
                 PartInput.Enclose { Members: var members } => Asked(capture, Prompt.Of(prompt, StockRequest.Window(), window =>
-                    Commit(capture, () => when(window.View.ParentView == Some(contact.Site.View), Viewports.With(doc, contact.Site.Id, held => _source.Together(members
+                    Commit(capture, () => when(window.View.ParentView == Some(contact.Site.View), Viewports.With(doc, contact.Site.Id, held => _mount.Source.Together(members
                         .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
                         .Filter(row => window.Area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
                         .IterM(row => row.Member.Flag.Write(EditPhase.Commit, value: true))))).As()))),
@@ -409,14 +396,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     Commit(capture, () => picked.Head.Map(target => drop.Invoke(picked, target.SelectionPoint(), Some(contact.Site.Id))).IfNone(unitIO)))),
                 PartInput.Passive => unitIO,
             });
-        return Pressed(contact).Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail)));
+        return Pressed(contact).Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail))).Ensuring(Retired);
     }
 
     // --- [DRAWING]
 
     private bool Shows(ViewportIdentity site)
-        => !Volatile.Read(ref _closed) && _source.Host.Held.ForAll(doc => doc.RuntimeSerialNumber == site.Document)
-            && (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
+        => !Volatile.Read(ref _closed) && _mount.Source.Host.Held.ForAll(doc => doc.RuntimeSerialNumber == site.Document)
+            && (_mount.Source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
 
     private IO<Unit> Drawn(RhinoDoc doc) {
         Graphic Layer(GraphicStage stage, DrawFrameStages layer)
@@ -430,7 +417,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private bool Shows(DisplayPipeline pipeline, RhinoDoc? document = null)
         => pipeline.Viewport is { ParentView: var view, Id: var id } && (ViewportIdentity.Of(view, id).Exists(Shows)
             || (view is null && !Volatile.Read(ref _closed) && pipeline.IsCapturing
-                && _source.Host is WidgetHost.Overlay overlay
+                && _mount.Source.Host is WidgetHost.Overlay overlay
                 && (document is null || overlay.Document.ForAll(doc => doc.RuntimeSerialNumber == document.RuntimeSerialNumber))
                 && (!overlay.Restricted || _ports.Value.Exists(site => site.Id == id && (document is null || site.Document == document.RuntimeSerialNumber)))));
 

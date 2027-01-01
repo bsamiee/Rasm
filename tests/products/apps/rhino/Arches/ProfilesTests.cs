@@ -93,7 +93,7 @@ public sealed class ProfilesTests {
 
     [Fact]
     public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), Springings.Span), [], 1d);
+        ArchState state = Springings.InMetres(ArchType.LobedHorseshoe);
         Arch even = ArchParameters.Lobes.Written(state, 6).ThrowIfFail().Arch;
         using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, even));
         Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);

@@ -9,6 +9,7 @@
 #include <set>
 
 #import <Foundation/NSProcessInfo.h>
+#import <objc/runtime.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
@@ -40,6 +41,8 @@ namespace graphics::simulation {
 
 // --- [STORAGE]
 
+constexpr std::byte allocation_lease{};
+
 Pool::Pool(scheduling::Memory memory)
     : memory_{std::move(memory)}, registration_{memory_, {.context = this, .release = [](void* context) static noexcept { static_cast<Pool*>(context)->trim(0U); }}} {}
 
@@ -68,13 +71,6 @@ auto Pool::resource(const scheduling_resource& content, const Shape& shape, cons
         const std::unique_lock held{access_};
         return taken(entries_[kind].emplace_back(Entry{.resource = fresh}));
     });
-}
-
-auto Pool::lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<const Lease>> {
-    const std::unique_lock held{access_};
-    auto alike = entries_ | std::views::values | std::views::join;
-    const auto found = std::ranges::find_if(alike, [named](const Entry& entry) { return entry.resource == named; });
-    return borrowed(found, alike.end()).transform(&Entry::lease);
 }
 
 auto Pool::trim(std::uint64_t rest) -> void {
@@ -120,8 +116,17 @@ auto memory_of(const scheduling::Operation& operation) -> std::expected<std::opt
 
 auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> std::expected<Results, Failure> {
     const auto lease = std::make_shared<Lease>();
+    const std::weak_ptr<const Lease> owner{lease};
+    const auto named = ^{
+        return owner.lock();
+    };
     operation.stream = &frames;
-    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return pool.resource(content, shape, lease); };
+    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) {
+        return pool.resource(content, shape, lease).transform([&](id<MTLResource> allocation) {
+            objc_setAssociatedObject(allocation, &allocation_lease, named, OBJC_ASSOCIATION_COPY);
+            return allocation;
+        });
+    };
     return queue.steps(std::span{&operation, 1UZ})
         .and_then([&](std::span<const scheduling::Step> steps) {
             lease->bytes = std::ranges::fold_left(steps, lease->bytes, [&](std::size_t total, const scheduling::Step& command) {
@@ -264,10 +269,10 @@ auto Member::keep() -> std::expected<void, Failure> {
 auto World::lease(Needs& needs) const -> std::expected<void, Failure> {
     const auto same = [&](const std::shared_ptr<const Member>& member) { return member->clock_ == clock_; };
     const auto retain = [&](Named& row) {
-        const auto entry = pool_.lease(row.allocation);
-        row.lease = entry ? entry->lock() : nullptr;
+        std::shared_ptr<const Lease> (^const read)() = row.allocation != nil ? objc_getAssociatedObject(static_cast<id<MTLAllocation> _Nonnull>(row.allocation), &allocation_lease) : nil;
+        row.lease = read != nil ? read() : nullptr;
         return valid(
-            {{.holds = !entry || row.lease != nullptr,
+            {{.holds = read == nil || row.lease != nullptr,
                 .cause = Cause::missing,
                 .reason = "names a result of a frame that was let go before the scene took it, so another frame may stand in it",
                 .control = row.member}});

@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Skia.Interactions;
 using Rasm.Traversals;
 using SuperLinq;
 
@@ -20,6 +21,7 @@ public closed record CommandState<TState> where TState : notnull {
     public Option<Error> Refusal => this is Refused { Reason: var reason } ? Some(reason) : None;
     public Option<IO<Unit>> Action => this is Executable { Run: var run } ? Some(run) : None;
     public Option<IO<Unit>> PreviewAction => this is Executable { Preview: var preview } ? preview : None;
+    internal Option<Interaction> Press => Action.Map<Interaction>(static run => new Interaction.Press(_ => run));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,10 +45,10 @@ public static class CommandState {
                 .IfFail(static error => new CommandState<TState>.Refused(error));
 
         public override CommandState<TState> Read<T>(Command<TState>.Choose<T> offer)
-            => Candidates(offer, State, Member).Map(CommandState<TState> (choices) => new CommandState<TState>.Offered(GroupedBySection(choices.Map(choice => (
-                Scope: Option<Key>.None,
-                choice.Face.Section,
-                Row: (Row<TState>)choice.Command with { Name = choice.Face.In(State.Format.Culture).Name })))))
+            => Candidates(offer, State, Member).Map(CommandState<TState> (choices) => new CommandState<TState>.Offered(
+                toSeq(choices.GroupAdjacent(static choice => choice.Face.Section,
+                    choice => (Row<TState>)choice.Command with { Name = choice.Face.In(State.Format.Culture).Name }))
+                    .Bind(static section => section.Key.IsNone ? toSeq(section) : Seq<Row<TState>>(new Group<TState>(toSeq(section)) { Name = section.Key })).Strict()))
                 .IfFail(static error => new CommandState<TState>.Refused(error));
     }
 
@@ -65,17 +67,16 @@ public static class CommandState {
         => state.Edited(new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None), new Edit<TState>(EditPhase.Cancel, static target => target));
 
     internal static Seq<(Key Key, string Name, IO<Unit> Run)> Named(Seq<Command<Unit>> commands)
-        => commands.Map(static (command, index) => (Command: command, Key: command.Key.IfNone(() => new Key.Position((uint)index))))
-            .Filter(static held => held.Command.Shown(unit))
-            .Choose(static held => from name in held.Command.Name
-                                   from run in Resolve(held.Command, Stateless).Action
-                                   select (held.Key, name, run)).Strict();
+        => commands.Choose(static (index, command) => from name in command.Name
+                                                      where command.Shown(unit)
+                                                      from run in Resolve(command, Stateless).Action
+                                                      select (command.Key.IfNone(() => new Key.Position((uint)index)), name, run)).Strict();
 
     internal static Seq<TState> Targets<TState>(Snapshot<TState> state) where TState : notnull
         => PreviewHeld(state) ? state.Committed : state.Targets;
 
     internal static bool PreviewHeld<TState>(Snapshot<TState> state) where TState : notnull
-        => state.Held.Exists(static key => key is Key.Path path && path.Segments.AsSpan().EndsWith(s_previewKey.Segments.AsSpan()));
+        => state.Held.Exists(static key => key.Segments.AsSpan().EndsWith(s_previewKey.Segments.AsSpan()));
 
     internal static Fin<Seq<(T Value, Item<T> Face, Command<TState>.Change Command)>> Candidates<TState, T>(
         Command<TState>.Choose<T> offer, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull where T : notnull {
@@ -87,10 +88,8 @@ public static class CommandState {
                from unlocked in Unlocked(state, ownerKey, offerKey)
                let ordered = offer.Offered(target).Distinct().Strict()
                let common = targets.Tail.FoldWhile(toHashSet(ordered), (items, held) => items.Intersect(offer.Offered(held)), static step => !step.State.IsEmpty)
-               let presented = ordered.Map(static (value, index) => (Value: value, Index: index)).Filter(item => common.Contains(item.Value))
-                   .Map(item => (item.Value, item.Index, Face: offer.Face(target, item.Value)))
-                   .Filter(static item => !item.Face.Omitted)
-                   .Map(item => (item.Value, item.Face, item.Index, Command: offer.Choice(item.Value, item.Face, offerKey, (uint)item.Index))).Strict()
+               let presented = ordered.Choose((index, value) => common.Contains(value) && offer.Face(target, value) is { Omitted: false } face
+                   ? Some((Value: value, Face: face, Index: index, Command: offer.Choice(value, face, offerKey, (uint)index))) : None).Strict()
                let distinct = offer.Identity.IsNone || toHashSet(presented.Map(static item => item.Command.Key)).Count == presented.Count
                let choices = presented.Map(item => (item.Value, item.Face, Command: distinct ? item.Command
                    : item.Command with { Key = new Key.Ordinal((uint)item.Index).Under(offerKey) })).Strict()
@@ -99,12 +98,6 @@ public static class CommandState {
                        .Bind(_ => Ready(targets, candidate => offer.Apply(candidate, choice.Value).Map(static _ => unit))), static step => step.State.IsFail)
                select choices;
     }
-
-    internal static Seq<Row<TState>> GroupedBySection<TState>(Seq<(Option<Key> Scope, Option<string> Section, Row<TState> Row)> entries) where TState : notnull
-        => toSeq(entries.GroupAdjacent(static entry => (entry.Scope, entry.Section), static entry => entry.Row)).Bind(static group => group.Key switch {
-            ( { IsNone: true }, { IsNone: true }) => toSeq(group),
-            (var scope, var title) => Seq<Row<TState>>(new Group<TState>(toSeq(group)) { Key = scope, Name = title }),
-        }).Strict();
 
     private static Fin<Unit> Unlocked<TState>(Snapshot<TState> state, Key owner, Key command) where TState : notnull
         => Fault.Unless(!state.Locked.Exists(locked => owner.Within(locked) || command.Within(locked)), EditingReason.ReadOnly, owner);

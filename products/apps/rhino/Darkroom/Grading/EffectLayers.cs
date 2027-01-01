@@ -92,11 +92,12 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
         CultureInfo culture = snapshot.Format.Culture;
         string name = Room.LookHeading(culture);
         EffectChain stack = Room.Stack;
-        Seq<Effect> effects = EffectRows.Visible(Room).Strict();
+        Func<Effect, bool> listed = EffectRows.Listed(stack, Room.View.Open);
+        Seq<Effect> effects = stack.Effects.Filter(listed).Rev().Strict();
         PictureTool.Layers tool = Room.View.Held<PictureTool.Layers>().IfNone(static () => new PictureTool.Layers());
         Factor aspect = Room.Picture.Frame.Map(static frame => RenderPicture.Aspect(frame.Extent)).IfNone(Factor.Unit);
         bool light = !context.Theme.Dark;
-        Fin<EffectChain> baseline = EffectChain.Validated(stack.Effects.Filter(effect => !effects.Exists(listed => listed.Id == effect.Id)));
+        Fin<EffectChain> baseline = EffectChain.Validated(stack.Effects.Filter(effect => !listed(effect)));
         Option<PicturePreview> source = baseline.ToOption().Map<PicturePreview>(static grade => new PicturePreview.Chain(grade));
         Key key = new Key.Named(nameof(EffectLayers));
         Seq<Layer> layers = [

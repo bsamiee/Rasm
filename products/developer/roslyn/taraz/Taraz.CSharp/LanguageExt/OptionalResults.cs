@@ -20,7 +20,7 @@ public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.O
         ISymbol? valueUnsafe = host.Members("O:LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions.ValueUnsafe")
             .FirstOrDefault(member => member is IMethodSymbol { Parameters: [{ Type: var type }, ..] } && IsSame(type, package.Option));
         ImmutableArray<ISymbol> identities = host.Members("O:LanguageExt.Prelude.identity");
-        ISymbol? caseProperty = host.Members("P:LanguageExt.Option`1.Case").FirstOrDefault();
+        ISymbol? caseProperty = host.Member("P:LanguageExt.Option`1.Case");
 
         IEnumerable<Diagnostic> Find(
             IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? replacement, CancellationToken token)

@@ -290,18 +290,19 @@ internal static class ProofRows {
         Seq<Row<Workspace>> Printed(PlannedFile.Print print, EffectChain stack) {
             OutputTarget target = print.Output;
             Seq<RenderChannel> channels = print.Channels.IfNone([]);
-            Seq<string> absent = target.UnavailableGuides(stack, channels).Map(key => key.Title(stack, culture)).Strict();
+            Seq<LayerKey> layers = target.Layers(stack, Some(channels)).Strict();
+            Seq<string> absent = target.UnavailableGuides(channels).Map(key => key.Title(stack, culture)).Strict();
             return Titled(string.Join(" · ", [
                 Wording.Write(culture, target.SupportsLayers ? "Files.WhatOneFileHolds" : "Files.OnePictureAlone"),
                 .. PrintDescription(print, culture).ToSeq(),
                 .. Conversions.Present(!absent.IsEmpty,
                     Wording.Write(culture, "Files.GuidesUnavailable", ("layers", Wording.FormatList(absent, culture)))).ToSeq(),
-            ])).Cons(Sheets(culture, target.Layers(stack, Some(channels)).Map(layer => Layer(workspace, print, stack, channels, layer, culture)).Strict(), print.Extent, focus,
+            ])).Cons(Sheets(culture, layers.Map(layer => Layer(workspace, print, stack, layers, layer, culture)).Strict(), print.Extent, focus,
                 detail => OutputProof.Show(workspace, new OutputProof.Planned(print.Destination, print.Identity) { Focus = detail })));
         }
     }
 
-    private static OutputProof.Sheet Layer(Workspace workspace, PlannedFile.Print print, EffectChain stack, Seq<RenderChannel> channels, LayerKey layer, CultureInfo culture) {
+    private static OutputProof.Sheet Layer(Workspace workspace, PlannedFile.Print print, EffectChain stack, Seq<LayerKey> layers, LayerKey layer, CultureInfo culture) {
         OutputTarget target = print.Output;
         string title = target.SupportsLayers ? layer.Title(stack, culture) : Wording.Write(culture, "Files.Layer.Picture");
         bool omitted = target.SupportsLayers && target.Omitted.Contains(layer);
@@ -325,7 +326,7 @@ internal static class ProofRows {
                 Row.Run<OutputProof.Sheet>(Wording.Write(culture, omitted ? "Undo.Files.IncludeLayer" : "Undo.Files.OmitLayer", ("layer", title)),
                     _ => FileRows.UpdateTarget(workspace, "Files.Layers", target, live => {
                         OutputTarget changed = live.ToggledLayer(layer);
-                        return Fault.Unless(live.Layers(stack, Some(channels)).Exists(key => !changed.Omitted.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
+                        return Fault.Unless(layers.Exists(key => !changed.Omitted.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
                             .Map(_ => Some(changed));
                     }))).ToSeq(),
         };

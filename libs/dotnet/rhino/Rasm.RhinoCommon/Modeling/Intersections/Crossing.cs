@@ -87,9 +87,9 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
                     or Cylinder { IsValid: false } or Box { IsValid: false } or BoundingBox { IsValid: false }), RhinoReason.Invalid, item, index)))
             from tolerant in IO.lift(Fault.Unless(Seq(OverlapTolerance, FittingTolerance).Somes().ForAll(static value => value is > 0d and < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (OverlapTolerance, FittingTolerance)))
-            from pairs in Paired(conditions.Tolerances.Absolute, subjects, others)
+            from pairs in Paired(conditions.Tolerances, subjects, others)
             let single = conditions with { Progress = pairs.Count is 1 ? conditions.Progress : None }
-            from met in pairs.Map(static (pair, index) => (Source: index, Item: pair)).Apart(conditions, pair => Scopes.Acquired(Met(
+            from met in pairs.Apart(conditions, pair => Scopes.Acquired(Met(
                 single, subjects[pair.First], others.Map(set => set[pair.Second]) || Conversions.Present(subjects.Count > 1, subjects[pair.Second]))))
             select CrossingShapes.Joined(
                 met.Made.Map(row => (pairs[row.Source], row.Made)).Strict(),
@@ -101,17 +101,22 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
             work(subject.Items(held.Take(first.Count).Strict()), Other.Map(other => other.Items(held.Skip(first.Count).Strict()))).Bracket());
     }
 
-    private static IO<Seq<(int First, int Second)>> Paired(double tolerance, Seq<object> subjects, Option<Seq<object>> others) {
+    private IO<Seq<(int First, int Second)>> Paired(Tolerances tolerances, Seq<object> subjects, Option<Seq<object>> others) {
         Seq<object> against = others.IfNone(subjects);
+        Seq<object> all = subjects + others.IfNone([]);
         return (subjects.Count, against.Count) switch {
             (1, 1) => IO.pure(Seq((First: 0, Second: 0))),
-            _ when (subjects + against).ForAll(static item => item is GeometryBase) => SpatialSearch.Overlaps(Boxes(subjects), tolerance, others.Map(Boxes)),
+            _ when all.ForAll(static item => item is GeometryBase) => SpatialSearch.Overlaps(Boxes(subjects), Reach(), others.Map(Boxes)),
             _ => IO.pure(toSeq(
                 from first in Enumerable.Range(0, subjects.Count)
                 from second in Enumerable.Range(0, against.Count)
                 where others.IsSome || first < second
                 select (First: first, Second: second)).Strict()),
         };
+
+        double Reach() => double.Max(
+            OverlapTolerance.IfNone(() => all.Exists(static item => item is Surface) ? 2d * tolerances.Absolute : tolerances.Absolute),
+            all.Exists(static item => item is Mesh) ? double.Max(tolerances.Absolute, tolerances.MeshIntersection) : tolerances.Absolute);
     }
 
     private static Seq<BoundingBox> Boxes<T>(Seq<T> shapes) => shapes.Choose(static shape => shape is GeometryBase held ? Some(held.GetBoundingBox(accurate: false)) : None).Strict();

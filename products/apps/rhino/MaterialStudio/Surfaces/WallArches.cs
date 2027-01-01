@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using MaterialStudio.Editing;
+using MathNet.Numerics.LinearRegression;
 using Rasm.Editing.Fields;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
@@ -76,30 +77,27 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
         (double from, double to) = (Along(stones[0].Beds[0].Intrados), Along(stones[^1].Beds[1].Intrados));
         int count = int.Max(places, to > from ? (int)double.Round(places / (to - from), MidpointRounding.ToEven) : places);
         int start = stones[0].Address.Place - int.Min(count - places, (int)double.Round(from * count, MidpointRounding.ToEven));
-        Seq<(double Bend, double Thick)> whole = stones.Filter(stone => !stone.Kind.Is(UnitKind.Key) && own.Filter(unit => unit.Address.Place == stone.Address.Place).ForAll(IsWhole)).Choose(Measured).Strict();
-        Seq<(double Bend, double Thick)> measured = whole.IsEmpty ? stones.Choose(Measured).Strict() : whole;
-        ((double Bend, double Thick) crown, (double Bend, double Thick) foot) = (measured.MinBy(static row => row.Bend), measured.MaxBy(static row => row.Bend));
-        double slope = foot.Bend - crown.Bend is > 0.25d and var apart ? (foot.Thick - crown.Thick) / apart : 0d;
+        ILookup<int, MasonryUnit> placesInRing = own.ToLookup(static unit => unit.Address.Place);
+        Seq<MasonryUnit> whole = stones.Filter(stone => !stone.Kind.Is(UnitKind.Key) && placesInRing[stone.Address.Place].All(static unit => unit.IsFullSize(Fit))).Strict();
+        Seq<(double Bend, double Thick)> measured = (whole.IsEmpty ? stones : whole).Bind(Measured).Strict();
+        (double crown, double slope) = measured.Exists(row => double.Abs(row.Bend - measured[0].Bend) > Closed)
+            ? SimpleRegression.Fit(measured) : (measured.Average(static row => row.Thick), 0d);
         return (new LayoutRing {
-            Crown = Some(UnitsNet.Length.FromMeters(crown.Thick - slope * crown.Bend + beside)), Springing = Some(UnitsNet.Length.FromMeters(crown.Thick + slope * (1d - crown.Bend) + beside)),
+            Crown = Some(UnitsNet.Length.FromMeters(crown + beside)), Springing = Some(UnitsNet.Length.FromMeters(crown + slope + beside)),
             Mortar = stones[0].Kind.Is(UnitKind.Mortar),
             Voussoirs = Some(count), Headers = Conversions.Present(courses.End - courses.From > 1, courses.End - courses.From),
         }, own.Map(unit => new LaidUnit(unit, ring, unit.Address.Place - start, unit.Address.Course - courses.From,
-            own.Filter(other => other.Address.Place == unit.Address.Place && other.Address.Course > unit.Address.Course).Map(static other => other.Address.Course).Min(courses.End) - courses.From))
+            toSeq(placesInRing[unit.Address.Place]).Map(static other => other.Address.Course).Filter(course => course > unit.Address.Course).Min(courses.End) - courses.From))
             .Filter(unit => unit.Voussoir >= 0 && unit.Voussoir < count).Strict());
 
         double Along(Complex at) => soffit.Closest(at).Map(static near => near.Along).IfNone(0d);
 
-        Option<(double Bend, double Thick)> Measured(MasonryUnit stone) {
-            double share = (double)(stone.Address.Place - start) / count;
-            return from foot in stone.Beds.Head
-                   from back in toSeq(own.Filter(unit => unit.Address.Place == stone.Address.Place).OrderByDescending(static unit => unit.Address.Course)).Head.Bind(static unit => unit.Beds.Head)
-                   select (double.Abs(2d * share - 1d), (back.Extrados - foot.Intrados).Dot(Complex.ImaginaryOne * soffit.Locate(share).Tangent));
-        }
-
-        static bool IsWhole(MasonryUnit unit) {
-            (double length, double height) = MasonryUnit.Of(unit.Kind, unit.Address, unit.Face, unit.Along).Size;
-            return double.Abs(length - unit.Size.Length) <= Fit && double.Abs(height - unit.Size.Height) <= Fit;
+        Seq<(double Bend, double Thick)> Measured(MasonryUnit stone) {
+            MasonryUnit outer = placesInRing[stone.Address.Place].Where(static unit => unit.IntradosSides > 0).MaxBy(static unit => unit.Address.Course) ?? stone;
+            return stone.Beds.Zip(outer.Beds).Map((bed, side) => {
+                double share = (double)(stone.Address.Place - start + side) / count;
+                return (double.Abs(2d * share - 1d), (bed.Second.Extrados - bed.First.Intrados).Dot(Complex.ImaginaryOne * soffit.Locate(share).Tangent));
+            });
         }
     }
 
@@ -213,11 +211,11 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
 
     private Rhino.Geometry.Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
 
-    internal Option<WallSetting> Setting(RhinoObject found, double joint)
+    internal Option<WallSetting> Setting(RhinoObject found, double joint, double tolerance)
         => (Unit.Kind.Is(UnitKind.Mortar) ? Lip(joint) : Lines(joint).Choose(line => line.Around(Opening, Unit, Shape(found.Geometry), joint)).Head).Map(setting => setting with {
             Wall = Some<PlacedObject>(Wall),
             Set = Some(Unit.Work),
-            Sides = found.Geometry is Brep solid ? Seen(solid) : [],
+            Sides = found.Geometry is Brep solid ? Seen(solid, tolerance) : [],
         });
 
     private Option<WallSetting> Lip(double joint) {
@@ -241,7 +239,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
             : Unit;
     }
 
-    private Seq<ComponentIndex> Seen(Brep solid) {
+    private Seq<ComponentIndex> Seen(Brep solid, double tolerance) {
         (Rhino.Geometry.Plane front, double reach) = (Front, Unit.Size.Height / 2d * Opening.X.Length);
         (double start, double end) = Unit.Through(Opening.Value.Depth);
         BoundingBox wall = Wall.Geometry.GetBoundingBox(front);
@@ -249,10 +247,14 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
         Seq<(MasonryOpening Opening, Transform Into, Seq<MasonryUnit> Units)> near = Beside.Choose(other => other.ToModel.TryGetInverse(out Transform into)
             ? Some((other.Value, into, other.Value.Units.Filter(unit => !ReferenceEquals(unit, Unit) && Covers(unit, other.Value) && Complex.Abs(unit.Middle - On(into, middle)) < unit.Size.Length + unit.Size.Height + Unit.Size.Length + Unit.Size.Height).Strict()))
             : None).Strict();
-        return toSeq(solid.Faces).Filter(face => !Seq(1d / 6d, 0.5d, 5d / 6d).ForAll(share => IsCovered(face, share))).Map(static face => face.ComponentIndex()).Strict();
+        return toSeq(solid.Faces).Filter(face => !Hidden(face)).Map(static face => face.ComponentIndex()).Strict();
 
-        bool IsCovered(BrepFace face, double share) {
-            (double u, double v) = (face.Domain(0).ParameterAt(share), face.Domain(1).ParameterAt(share));
+        bool Hidden(BrepFace face)
+            => face.TryGetInteriorPoint(out Point3d inside) && face.ClosestPointOnFace(inside, out double u, out double v, 0d) && IsCovered(face, u, v)
+                && Seq(1d / 6d, 0.5d, 5d / 6d).Map(share => (U: face.Domain(0).ParameterAt(share), V: face.Domain(1).ParameterAt(share)))
+                    .Filter(at => face.IsPointOnFace(at.U, at.V, tolerance) is PointFaceRelation.Interior).ForAll(at => IsCovered(face, at.U, at.V));
+
+        bool IsCovered(BrepFace face, double u, double v) {
             Point3d at = face.PointAt(u, v) + (face.OrientationIsReversed ? -reach : reach) * face.NormalAt(u, v);
             return near.Exists(row => row.Units.Exists(unit => unit.Face.Contains(On(row.Into, at)))) || (start >= -Slack && near.ForAll(row => !row.Opening.Outline.Contains(On(row.Into, at)))
                 && front.RemapToPlaneSpace(at, out Point3d inside) && inside.X > wall.Min.X && inside.X < wall.Max.X && inside.Y > wall.Min.Y && inside.Y < wall.Max.Y);
@@ -273,10 +275,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class WallArches {
-    private static readonly DictionaryCodec<Seq<Placed<MasonryOpening>>> s_openings = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
     private static readonly ConditionalWeakTable<RhinoObject, Lazy<int>> s_ringed = [];
-
-    internal static Fin<Seq<Placed<MasonryOpening>>> Openings(RhinoObject wall) => s_openings.Read(wall).Map(static held => held.IfNone([]));
 
     private static double Joint(MaterialFinish finish) => UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d) * finish.Scale;
 
@@ -300,31 +299,27 @@ internal static class WallArches {
 
     // --- [STONES]
 
-    internal static FrozenDictionary<Guid, LaidStone> Stones(RhinoDoc doc) {
-        Seq<RhinoObject> solids = Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+    internal static FrozenDictionary<Guid, LaidStone> Stones(RhinoDoc doc, Option<Seq<RhinoObject>> candidates = default) {
+        Lazy<Seq<RhinoObject>> solids = new(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
             HiddenObjects = true, LockedObjects = true, ReferenceObjects = false, ObjectTypeFilter = ObjectType.Brep | ObjectType.Extrusion,
-        })).Strict();
-        ILookup<UnitAddress, (Guid Id, BoundingBox Box)> loose = solids.Choose(static found => Addressed(found).Map(address => (Address: address, found.Id, Box: found.Geometry.GetBoundingBox(accurate: false))))
+        })).Strict());
+        ILookup<UnitAddress, (Guid Id, BoundingBox Box)> loose = candidates.IfNone(() => solids.Value)
+            .Choose(static found => found.Attributes is { HasUserData: true } attributes && attributes.AttachedDictionary.TryGetDictionary(nameof(WallSetting.Stone), out ArchivableDictionary stone)
+                && stone.TryGetInteger(nameof(UnitAddress.Place), out int place) && stone.TryGetInteger(nameof(UnitAddress.Course), out int course) && stone.TryGetInteger(nameof(UnitAddress.Layer), out int layer)
+                    ? Some((Address: new UnitAddress(place, course, layer), found.Id, Box: found.Geometry.GetBoundingBox(accurate: false))) : None)
             .ToLookup(static row => row.Address, static row => (row.Id, row.Box));
-        return (loose.Count is 0 ? [] : solids).Bind(wall => Stood(wall, Openings(wall).IfFail([]))).DistinctBy(static row => row.Id).ToFrozenDictionary(static row => row.Id, static row => row.Stone);
+        return (loose.Count is 0 ? [] : solids.Value).Bind(wall => Stood(wall, wall.Placements<MasonryOpening>().IfFail([]))).DistinctBy(static row => row.Id).ToFrozenDictionary(static row => row.Id, static row => row.Stone);
 
         Seq<(Guid Id, LaidStone Stone)> Stood(RhinoObject wall, Seq<Placed<MasonryOpening>> openings)
             => openings.Filter(static opening => !opening.Value.Units.IsEmpty).Bind(opening => {
                 Func<double, Seq<LaidLine>> lines = memoUnsafe((double joint) => LaidLine.Of(opening.Value, joint));
-                return opening.Value.Units.Choose(unit => {
+                return opening.Value.Units.Filter(unit => loose.Contains(unit.Address)).Choose(unit => {
                     (double front, double back) = unit.Through(opening.Value.Depth);
                     Point3d at = opening.ToModel * new Point3d(unit.Face.Bounds.Center.X, unit.Face.Bounds.Center.Y, (front + back) / 2d);
                     return toSeq(loose[unit.Address].Where(row => row.Box.Contains(at)).OrderBy(row => row.Box.Center.DistanceToSquared(at))).Head
                         .Map(row => (row.Id, Stone: new LaidStone(wall, opening, unit, openings, lines)));
                 });
             }).Strict();
-
-        static Option<UnitAddress> Addressed(RhinoObject found)
-            => from stone in found.Attributes.AttachedDictionary.Find<ArchivableDictionary>("Stone").ToOption().Bind(identity)
-               from place in stone.Find<int>(nameof(UnitAddress.Place)).ToOption().Bind(identity)
-               from course in stone.Find<int>(nameof(UnitAddress.Course)).ToOption().Bind(identity)
-               from layer in stone.Find<int>(nameof(UnitAddress.Layer)).ToOption().Bind(identity)
-               select new UnitAddress(place, course, layer);
     }
 
     internal static Func<PlacedObject, MaterialFinish, IO<WallSetting>> Settings(RhinoDoc doc) {
@@ -332,8 +327,8 @@ internal static class WallArches {
         return (placed, finish) => IO.lift(() => {
             double joint = Joint(finish);
             return placed.Within.IsEmpty && stones.Value.TryGetValue(placed.Object.Id, out LaidStone? stone)
-                ? stone.Setting(placed.Object, joint).IfNone(static () => new WallSetting())
-                : Openings(placed.Object).Map(rows => new WallSetting(rows.Bind(row => LaidLine.Of(row.Value, joint).Filter(IsFront).Map(line => new Placed<LayoutZone>(row.Origin, row.X, row.Y, row.Z, line.Zone))
+                ? stone.Setting(placed.Object, joint, doc.ModelAbsoluteTolerance).IfNone(static () => new WallSetting())
+                : placed.Object.Placements<MasonryOpening>().Map(rows => new WallSetting(rows.Bind(row => LaidLine.Of(row.Value, joint).Filter(IsFront).Map(line => new Placed<LayoutZone>(row.Origin, row.X, row.Y, row.Z, line.Zone))
                     .Bind(zone => Seq(zone, zone with { Origin = zone.Origin + row.Value.Depth * zone.Z }))).Strict()));
         }).OnMainThread;
     }
@@ -344,7 +339,7 @@ internal static class WallArches {
         StudioTools.Note("Rings", static state => Some(LocalText.Write(
             "{count, plural, one {One arch has} other {{count, number} arches have}} a ring of its own in these walls.", ("count", Count(state))))),
         Row.Run<StudioState>("Lay the Arches With the Wall", static state => (
-            from finish in IO.lift(state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
+            from finish in IO.lift(state.RequiredFinish)
             from stones in IO.lift(() => Stones(state.Document)).OnMainThread
             let walls = toHashSet(state.Laid.Map(static wall => wall.Placed.Object.Id))
             let ring = toSeq(stones).Filter(row => walls.Contains(row.Value.Wall.Id)).Strict()
@@ -366,5 +361,5 @@ internal static class WallArches {
     };
 
     private static int Count(StudioState state)
-        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall => s_ringed.GetValue(wall.Placed.Object, static held => new(() => Openings(held).Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0))).Value);
+        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall => s_ringed.GetValue(wall.Placed.Object, static held => new(() => held.Placements<MasonryOpening>().Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0))).Value);
 }

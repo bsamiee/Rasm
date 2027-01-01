@@ -14,24 +14,29 @@ namespace Rasm.RhinoCommon.PlugIns.Toolbars;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WindowLayout(string Name) {
+    private static readonly NamedCallback s_layoutCommand = OpenToolbars.TabPanels("WindowLayoutOnCommand");
+
     public Option<Guid> Id { get; init; }
     public bool BuiltIn { get; init; }
 
-    public static IO<Seq<WindowLayout>> Installed => ToolbarCallbacks.Layouts();
+    public static IO<Seq<WindowLayout>> Installed { get; } = OpenToolbars.TabPanels("GetWindowLayoutMenuItems").Call(static _ => { }, static args =>
+        args.TryGetStrings("names", out string[] names)
+        && args.TryGetGuids("ids", out Guid[] ids)
+        && args.TryGetInt("coreCount", out int core)
+        && names.Length == ids.Length
+            ? Some(toSeq(names.Zip(ids)).Map((row, index) => new WindowLayout(row.First) {
+                Id = Some(row.Second),
+                BuiltIn = index < core,
+            }).Strict())
+            : None);
 
     public static IO<Unit> Import(RhinoDoc doc, FilePath file)
-        => RhinoCommands.OpenDocument(doc).Bind(open => ToolbarCallbacks.ImportLayout(open, file));
+        => RhinoCommands.OpenDocument(doc).Bind(open => Answered(OpenToolbars.TabPanels("ImportWindowLayout"), open, "filename", file.To(), file));
 
     public IO<Unit> Restore(RhinoDoc doc)
-        => from open in RhinoCommands.OpenDocument(doc)
-           from layouts in Installed
-           from target in IO.lift(Resolve(layouts))
-           from restored in !target.BuiltIn && target.Shadowed(layouts)
-               ? target.Id.Match(
-                   Some: id => ToolbarCallbacks.RestoreLayoutById(open, id),
-                   None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Repeated, target)))
-               : ToolbarCallbacks.RestoreLayout(open, target.Name)
-           select unit;
+        => Resolved(doc, static (open, target, shadowed) => shadowed
+            ? target.Id.Match(Some: id => Restore(open, id), None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Repeated, target)))
+            : Answered(OpenToolbars.TabPanels("RestoreWindowLayout"), open, "name", target.Name, target.Name));
 
     public IO<Unit> Save(RhinoDoc doc)
         => from open in RhinoCommands.OpenDocument(doc)
@@ -43,16 +48,34 @@ public sealed record WindowLayout(string Name) {
            select unit;
 
     public IO<Unit> Delete(RhinoDoc doc)
+        => Resolved(doc, static (open, target, shadowed) =>
+            from removable in IO.lift(Fault.Unless(!target.BuiltIn, RhinoReason.Declined, target))
+            from unshadowed in IO.lift(Fault.Unless(!shadowed, RhinoReason.Unsupported, target))
+            from deleted in Answered(OpenToolbars.TabPanels("DeleteWindowLayout"), open, "name", target.Name, target.Name)
+            select unit);
+
+    private static IO<Unit> Restore(RhinoDoc doc, Guid id)
+        => IO.lift(static () => Fault.Unless(!RhinoApp.IsRunningUnattended, RhinoReason.Unavailable, s_layoutCommand.Name))
+            >> s_layoutCommand.Call(args => {
+                args.Set("documentSerialNumber", doc.RuntimeSerialNumber);
+                args.Set("id", id);
+            }, static _ => Some(unit));
+
+    private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, string key, string value, object subject)
+        => callback.Call(args => {
+            args.Set("rhino_doc_sn", doc.RuntimeSerialNumber);
+            args.Set(key, value);
+        }, static args => args.TryGetBool("result", out bool result) ? Some(result) : None)
+            .Bind(result => IO.lift(Fault.Unless(result, RhinoReason.Declined, (callback.Name, subject))));
+
+    private IO<Unit> Resolved(RhinoDoc doc, Func<RhinoDoc, WindowLayout, bool, IO<Unit>> apply)
         => from open in RhinoCommands.OpenDocument(doc)
            from layouts in Installed
            from target in IO.lift(Resolve(layouts))
-           from removable in IO.lift(Fault.Unless(!target.BuiltIn, RhinoReason.Declined, target))
-           from unshadowed in IO.lift(Fault.Unless(!target.Shadowed(layouts), RhinoReason.Unsupported, target))
-           from deleted in ToolbarCallbacks.DeleteLayout(open, target.Name)
+           from applied in apply(open, target, !target.BuiltIn && layouts.Exists(layout => layout.BuiltIn && layout.IsNamed(target.Name)))
            select unit;
 
     private bool IsNamed(string name) => StringComparer.OrdinalIgnoreCase.Equals(Name, name);
-    private bool Shadowed(Seq<WindowLayout> layouts) => layouts.Exists(layout => layout.BuiltIn && layout.IsNamed(Name));
 
     private Fin<WindowLayout> Resolve(Seq<WindowLayout> layouts)
         => layouts.Filter(layout => Id.Match(Some: id => layout.Id == Some(id), None: () => layout.IsNamed(Name))).Strict() switch {
@@ -65,10 +88,15 @@ public sealed record WindowLayout(string Name) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class OpenToolbars {
-    public static Preference<bool> Sidebar { get; } = AppSettings.Setting(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
+    private sealed record Listed(Guid Id, string English, string Local) {
+        public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
+        public bool Ends(string name) => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name));
+    }
 
-    public static Preference<bool> RecentSidebar { get; } =
-        AppSettings.Setting(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
+    private static readonly NamedCallback s_selectTab = TabPanels("SetAtiveContainerItem");
+
+    public static Preference<bool> Sidebar { get; } = AppSettings.Setting(static () => ToolbarFileCollection.SidebarIsVisible);
+    public static Preference<bool> RecentSidebar { get; } = AppSettings.Setting(static () => ToolbarFileCollection.MruSidebarIsVisible);
 
     public static Preference<(MiddleMouseMode Mode, Option<string> Target)> MiddleMouse { get; } = AppSettings.Of(
         IO.lift(static () => Conversions.Known(GeneralSettings.MiddleMouseMode).Map(static mode => (Mode: mode, Target: mode switch {
@@ -93,8 +121,23 @@ public static class OpenToolbars {
 
     public static IO<Unit> PopUp(RhinoDoc doc, string name, bool container = false, Option<System.Drawing.Point> at = default)
         => from open in RhinoCommands.OpenDocument(doc)
-           from resolved in ToolbarCallbacks.ResolvePopUp(name, container)
-           from shown in ToolbarCallbacks.PopUp(open, resolved, at)
+           from listed in TabPanels("CNamedCallbacks::GetToolBarOrContainerList").Call(args => args.Set("getContainers", container), static args =>
+               args.TryGetStrings("englishNames", out string[] english)
+               && args.TryGetStrings("localizedNames", out string[] local)
+               && args.TryGetGuids("ids", out Guid[] ids)
+               && english.Length == ids.Length && local.Length == ids.Length
+                   ? Some(toSeq(ids).Map((id, index) => new Listed(id, english[index], local[index])).Strict())
+                   : None)
+           from target in IO.lift(Fin<string> () => listed.Filter(row => row.Names(name) || (!container && row.Ends(name))).Strict() switch {
+               [] => Fault.Of(RhinoReason.Missing, (name, container)),
+               [var only] => container ? "$container$" + only.Local : only.Local,
+               var many => Fault.Of(RhinoReason.Repeated, (name, many)),
+           })
+           from shown in new NamedCallback("Rhino.UI.Internal.NamedCallbacks.PopUpToolBar").Call(args => {
+               args.Set("toolBarName", target);
+               args.Set("docSN", open.RuntimeSerialNumber);
+               at.Iter(point => args.Set("location", point));
+           }, NamedCallback.Handled)
            select unit;
 
     extension(ToolbarFile file) {
@@ -108,8 +151,8 @@ public static class OpenToolbars {
             IO<(Guid Bar, Option<RhinoDoc> Doc)> context = Live(doc).Bind(open =>
                 IO.lift(() => file.DockBar(container).ToFin(Fault.Of(RhinoReason.Unavailable, container.Id))).Map(bar => (bar, open)).OnMainThread);
             return Preference.Of(
-                context.Bind(static target => ToolbarCallbacks.ActiveTab(target.Bar, target.Doc)),
-                selected => context.Bind(target => ToolbarCallbacks.SelectTab(target.Bar, selected, target.Doc)));
+                context.Bind(static target => SelectedTab(target.Bar, target.Doc)),
+                selected => context.Bind(target => SelectTab(target.Bar, selected, target.Doc)));
         }
 
         private Option<Guid> DockBar(ToolbarGroup container)
@@ -117,96 +160,27 @@ public static class OpenToolbars {
 
         private IO<Unit> Showing(ToolbarGroup container, bool shown, Option<RhinoDoc> doc)
             => from tabs in file.Containers.Filter(sibling => sibling.Id != container.Id).Choose(file.DockBar).MapM(bar =>
-                   ToolbarCallbacks.ActiveTab(bar, doc).Map(tab => Some((Bar: bar, Tab: tab)))
-                       | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined, RhinoReason.Unsupported), static _ => IO.pure(Option<(Guid Bar, Guid Tab)>.None)))
-               let restore = tabs.Somes().Map(held => ToolbarCallbacks.ActiveTab(held.Bar, doc)
-                   .Bind(current => current == held.Tab ? unitIO : ToolbarCallbacks.SelectTab(held.Bar, held.Tab, doc))).Strict()
+                   SelectedTab(bar, doc).Map(tab => SelectedTab(bar, doc).Bind(current => current == tab ? unitIO : SelectTab(bar, tab, doc)))
+                       | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined, RhinoReason.Unsupported), static _ => IO.pure(unitIO)))
                from written in IO.lift(() => {
                    container.Visible = shown;
                    return Fault.Unless(container.Visible == shown, RhinoReason.Declined, (container.Id, shown));
-               }).Ensuring(Calls.Each(restore))
+               }).Ensuring(Calls.Each(tabs))
                select unit;
     }
 
     private static IO<Option<RhinoDoc>> Live(Option<RhinoDoc> doc) => doc.Traverse(static held => RhinoCommands.OpenDocument(held)).As();
-}
 
-internal static class ToolbarCallbacks {
-    private sealed record Listed(Guid Id, string English, string Local) {
-        public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
-        public bool Ends(string name) => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name));
-    }
+    internal static NamedCallback TabPanels(string action) => new($"Rhino.UI.Internal.TabPanels.NamedCallbacks.{action}");
 
-    private static readonly NamedCallback s_activeTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
-    private static readonly NamedCallback s_selectTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.SetAtiveContainerItem");
-    private static readonly NamedCallback s_layoutItems = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.GetWindowLayoutMenuItems");
-    private static readonly NamedCallback s_importLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.ImportWindowLayout");
-    private static readonly NamedCallback s_restoreLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.RestoreWindowLayout");
-    private static readonly NamedCallback s_layoutCommand = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.WindowLayoutOnCommand");
-    private static readonly NamedCallback s_deleteLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.DeleteWindowLayout");
-    private static readonly NamedCallback s_listed = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.CNamedCallbacks::GetToolBarOrContainerList");
-    private static readonly NamedCallback s_popUp = new("Rhino.UI.Internal.NamedCallbacks.PopUpToolBar");
-
-    internal static IO<Guid> ActiveTab(Guid dockBar, Option<RhinoDoc> doc)
-        => s_activeTab.Call(Docked(dockBar, doc, static _ => { }),
+    private static IO<Guid> SelectedTab(Guid dockBar, Option<RhinoDoc> doc)
+        => TabPanels("AtiveContainerItem").Call(Docked(dockBar, doc, static _ => { }),
             static args => NamedCallback.Handled(args).Bind(_ => args.TryGetGuid("selectedId", out Guid selected) ? Some(selected) : None));
 
-    internal static IO<Unit> SelectTab(Guid dockBar, Guid selected, Option<RhinoDoc> doc)
+    private static IO<Unit> SelectTab(Guid dockBar, Guid selected, Option<RhinoDoc> doc)
         => s_selectTab.Call(Docked(dockBar, doc, args => args.Set("selectedId", selected)),
                 static args => NamedCallback.Handled(args).Bind(_ => args.TryGetBool("success", out bool success) ? Some(success) : None))
             .Bind(success => IO.lift(Fault.Unless(success, RhinoReason.Declined, (s_selectTab.Name, dockBar, selected))));
-
-    internal static IO<Seq<WindowLayout>> Layouts()
-        => s_layoutItems.Call(static _ => { }, static args =>
-                args.TryGetStrings("names", out string[] names)
-                && args.TryGetGuids("ids", out Guid[] ids)
-                && args.TryGetInt("coreCount", out int core)
-                && names.Length == ids.Length
-                    ? Some(toSeq(names.Zip(ids)).Map((row, index) => new WindowLayout(row.First) {
-                        Id = Some(row.Second),
-                        BuiltIn = index < core,
-                    }).Strict())
-                    : None);
-
-    internal static IO<Unit> ImportLayout(RhinoDoc doc, FilePath file) => Answered(s_importLayout, doc, args => args.Set("filename", file.To()), file);
-    internal static IO<Unit> RestoreLayout(RhinoDoc doc, string name) => Answered(s_restoreLayout, doc, args => args.Set("name", name), name);
-
-    internal static IO<Unit> RestoreLayoutById(RhinoDoc doc, Guid id)
-        => IO.lift(static () => Fault.Unless(!RhinoApp.IsRunningUnattended, RhinoReason.Unavailable, s_layoutCommand.Name))
-            >> s_layoutCommand.Call(args => {
-                args.Set("documentSerialNumber", doc.RuntimeSerialNumber);
-                args.Set("id", id);
-            }, static _ => Some(unit));
-
-    internal static IO<Unit> DeleteLayout(RhinoDoc doc, string name) => Answered(s_deleteLayout, doc, args => args.Set("name", name), name);
-
-    internal static IO<string> ResolvePopUp(string name, bool container)
-        => s_listed.Call(args => args.Set("getContainers", container), static args =>
-            args.TryGetStrings("englishNames", out string[] english)
-            && args.TryGetStrings("localizedNames", out string[] local)
-            && args.TryGetGuids("ids", out Guid[] ids)
-            && english.Length == ids.Length && local.Length == ids.Length
-                ? Some(toSeq(ids).Map((id, index) => new Listed(id, english[index], local[index])).Strict())
-                : None).Bind(listed => IO.lift(Fin<string> () => listed.Filter(row => row.Names(name) || (!container && row.Ends(name))).Strict() switch {
-                    [] => Fault.Of(RhinoReason.Missing, (name, container)),
-                    [var only] => container ? "$container$" + only.Local : only.Local,
-                    var many => Fault.Of(RhinoReason.Repeated, (name, many)),
-                }));
-
-    internal static IO<Unit> PopUp(RhinoDoc doc, string targetName, Option<System.Drawing.Point> at)
-        => s_popUp.Call(args => {
-            args.Set("toolBarName", targetName);
-            args.Set("docSN", doc.RuntimeSerialNumber);
-            at.Iter(point => args.Set("location", point));
-        },
-            NamedCallback.Handled);
-
-    private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, Action<NamedParametersEventArgs> enter, object subject)
-        => callback.Call(args => {
-            args.Set("rhino_doc_sn", doc.RuntimeSerialNumber);
-            enter(args);
-        }, static args => args.TryGetBool("result", out bool result) ? Some(result) : None)
-            .Bind(result => IO.lift(Fault.Unless(result, RhinoReason.Declined, (callback.Name, subject))));
 
     private static Action<NamedParametersEventArgs> Docked(Guid dockBar, Option<RhinoDoc> doc, Action<NamedParametersEventArgs> enter)
         => args => {

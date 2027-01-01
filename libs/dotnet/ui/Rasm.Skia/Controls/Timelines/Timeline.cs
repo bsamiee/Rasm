@@ -27,12 +27,10 @@ public closed record Cue {
         public StyleRole Role { get; init; } = StyleRole.Needle;
     }
 
-    internal Option<SKRect> Bounds
-        => this switch {
-            Clip clip => Some(new SKRect(clip.Span.Low, 0f, clip.Span.High, 0f)),
-            Point { At: > float.NegativeInfinity and < float.PositiveInfinity } point => Some(new SKRect(point.At, 0f, point.At, 0f)),
-            Point => None,
-        };
+    internal SKRect Bounds => this switch {
+        Clip clip => new(clip.Span.Low, 0f, clip.Span.High, 0f),
+        Point point => new(point.At, 0f, point.At, 0f),
+    };
 
     internal Seq<float> Handles(AxisRange display)
         => this switch {
@@ -40,32 +38,30 @@ public closed record Cue {
             Point point => [point.At],
         };
 
-    internal Cue Moved(HashMap<int, double> targets, AxisRange display, SequenceDomain domain, Option<AxisRange> bounds, bool snap) {
-        float Placed(double at) => domain.Quantize(at, display, bounds, snap);
+    internal Cue Moved(HashMap<int, double> targets, TimelineFrame frame, bool snap) {
+        float Placed(double at) => frame.Domain.Quantize(at, frame.Display, frame.Limits, snap);
         return this switch {
             Point point => targets.Find(0).Map(at => point with { At = Placed(at) }).IfNone(point),
             Clip { Span: var span } clip => targets.Find(0).Match(
                     Some: at => {
-                        double delta = (double)Placed(span.From + (at - Pivot(span, display))) - span.From;
-                        (double low, double high) = domain.EditingLimits(bounds);
-                        double least = low - span.Low;
-                        double most = high - span.High;
+                        double delta = (double)Placed(span.From + (at - Pivot(span, frame.Display))) - span.From;
+                        double least = frame.Limits.Low - span.Low;
+                        double most = frame.Limits.High - span.High;
                         double shift = least <= most ? double.Clamp(delta, least, most) : 0d;
                         return AxisRange.Validated((float)(span.From + shift), (float)(span.To + shift)).ToOption();
                     },
                     None: () => AxisRange.Validated(Edge(1, 2, span.From, span.To), Edge(2, 1, span.To, span.From))
-                        .ToOption().Filter(range => domain.Fits(range) || double.Abs(range.Span) >= double.Abs(span.Span)))
+                        .ToOption().Filter(range => frame.Domain.Fits(range) || double.Abs(range.Span) >= double.Abs(span.Span)))
                 .Filter(range => float.Sign(range.Span) == float.Sign(span.Span))
                 .Map<Cue>(static range => new Clip(range)).IfNone(clip),
         };
 
         float Edge(int slot, int opposite, float at, float across) {
-            (double low, double high) = domain.EditingLimits(bounds);
-            double least = double.Min(domain.MinimumSpan, double.Abs((double)at - across));
+            double least = double.Min(frame.Domain.MinimumSpan, double.Abs((double)at - across));
             return targets.Find(slot).Map(Placed).Map(to => targets.ContainsKey(opposite) ? to
                 : at > across ? float.Max(to, float.Max(float.BitIncrement(across), (float)(across + least)))
                 : float.Min(to, float.Min(float.BitDecrement(across), (float)(across - least))))
-                .Filter(to => to >= (float)low && to <= (float)high).IfNone(at);
+                .Filter(to => to >= (float)frame.Limits.Low && to <= (float)frame.Limits.High).IfNone(at);
         }
     }
 
@@ -119,38 +115,39 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public override View Build(BuildContext context) {
         PhysicalAxis along = Plane.Along;
         PhysicalAxis across = along.Cross;
-        Seq<Lane<T>> lanes = Lanes.Value.IfNone([]);
-        Seq<OutlineRow<Lane<T>>> rows = OutlineRow<Lane<T>>.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static (lane, _) => !lane.Collapsed).Strict();
-        TimelineFrame frame = Framed(rows);
+        Seq<OutlineRow<Lane<T>>> rows = OutlineRow<Lane<T>>.Flatten(Lanes.Value.IfNone([]), static lane => lane.Children, static lane => lane.Key, static (lane, _) => !lane.Collapsed).Strict();
+        TimelineFrame viewport = Framed();
+        Func<KeyedIndex<(T Item, Cue Cue)>, Seq<KeyedEntry<(T Item, Cue Cue)>>> visible = index => Visible(index, viewport);
+        Func<KeyedIndex<(T Item, Cue Cue)>, Seq<KeyedEntry<(T Item, Cue Cue)>>> shown = SnapToCues ? memo(visible) : visible;
+        TimelineFrame frame = !SnapToCues ? viewport : viewport with {
+            Detents = rows.Bind(row => shown(Indexed(row.Item)).Bind(entry => entry.Item.Cue.Handles(viewport.Display)).Map(at => (row.Path, at))).Strict(),
+        };
+        View ruler = Ruler(frame, context.Format);
+        if (!Lanes.Settable && Corner.IsEmpty && rows is [{ Item: { Name.Length: 0, Children.IsEmpty: true } } single])
+            return ScrollAlong(new Flex(across, ruler, Track(single)));
+
         StyleLength extent = TrackHeight.IfNone(static () => new StyleLength { Controls = 1f });
         Tracks columns = new(Sizing.Content, Sizing.Fill) { Shared = Key.Map(s_tracks.Under).IfNone(s_tracks) };
-        Seq<(Key Key, OutlineRow<Lane<T>> Row)> addressed = toSeq(rows.Map(static row => (Key: (Key)new Key.Path(row.Path), Row: row))
-            .DistinctBy(static held => held.Key)).Strict();
-        HashMap<Key, OutlineRow<Lane<T>>> byKey = toHashMap(addressed);
-        View ruler = Ruler(frame, context.Format);
+        Seq<Key> paths = rows.Map(static Key (row) => new Key.Path(row.Path)).Strict();
+        HashMap<Key, OutlineRow<Lane<T>>> byKey = Keyed.Index(paths.Zip(rows));
         View header = Section(new Flex(along, Corner) { Wraps = along == PhysicalAxis.Horizontal }, ruler);
+        return new Flex(across,
+            header with { BoxSizing = header.BoxSizing with { Sticks = across } },
+            new Scroll(across, new List(across, paths.Distinct(), key =>
+                byKey.Find(key).Map(row => Section(Header(row, context.Format.Culture), Track(row)) with { Key = key }).IfNone(Empty)) {
+                Extent = extent,
+                Accessibility = new() { Role = AccessibilityRole.Tree, Orientation = across },
+            }.Stretched(along)).Grown()).Grown();
 
         View ScrollAlong(View view) => new Scroll(along, view.Stretched(along)) { Follows = Follows, BoxSizing = view.BoxSizing }.Stretched(along);
-        View Track(OutlineRow<Lane<T>> row) => new LaneTrack<T>(this, row, frame, context.Format.Culture).Drawn().Stretched(along);
+        View Track(OutlineRow<Lane<T>> row) => new LaneTrack<T>(this, row, frame, context.Format.Culture).Drawn(shown).Stretched(along);
 
         View Section(View caption, View track) => along == PhysicalAxis.Horizontal
             ? new Grid(columns, Seq(caption, ScrollAlong(track))).Stretched(along)
             : new Flex(along, caption with { BoxSizing = caption.BoxSizing with { Height = new Sizing.Fixed(extent) } }, ScrollAlong(track)).Stretched(along);
-
-        return (Lanes.Settable, Corner, rows) switch {
-            (false, [], [{ Item: { Name.Length: 0, Children.IsEmpty: true } } row])
-                => ScrollAlong(new Flex(across, ruler, Track(row))),
-            _ => new Flex(across,
-                header with { BoxSizing = header.BoxSizing with { Sticks = across } },
-                new Scroll(across, new List(across, addressed.Map(static held => held.Key), key =>
-                    byKey.Find(key).Map(row => Section(Header(row, context.Format.Culture), Track(row)) with { Key = key }).IfNone(Empty)) {
-                    Extent = extent,
-                    Accessibility = new() { Role = AccessibilityRole.Tree, Orientation = across },
-                }.Stretched(along)).Grown()).Grown(),
-        };
     }
 
-    private TimelineFrame Framed(Seq<OutlineRow<Lane<T>>> rows) {
+    private TimelineFrame Framed() {
         PhysicalAxis along = Plane.Along;
         Option<Interaction.Navigate> navigate = Navigation.Filter(navigation => navigation.Plane.Value.ForAll(plane => plane.Dimension(along).IsSome)).Map(navigation => {
             Bound<PlotPlane> plane = navigation.Plane.Focused(
@@ -164,16 +161,13 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             };
         });
         Option<AxisRange> authored = Navigation.Bind(static part => part.Bounds).Bind(plane => plane.Dimension(along)).Map(static axis => axis.Domain);
-        TimelineFrame frame = new(
-            new PlotPlane.Track(along, navigate.Bind(static part => part.Plane.Value).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis)),
-            navigate, Domain.IfNone(Scale.Free), authored,
-            (authored || Domain.Bind(static domain => domain.DisplayRange))
-                .IfNone(navigate.Bind(static part => part.Plane.Default).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis).Domain));
-        TimelineFrame windowed = frame with { Window = frame.Display.Widened(Overscan), Selected = toHashSet(Selection.Of(Chosen).Ordered) };
-        return windowed with {
-            Detents = SnapToCues
-                ? rows.Bind(row => Visible(Indexed(row.Item), windowed).Bind(entry => entry.Item.Cue.Handles(frame.Display)).Map(at => (row.Path, at))).Strict() : [],
-        };
+        Axis axis = navigate.Bind(static part => part.Plane.Value).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis);
+        AxisRange total = (authored || Domain.Bind(static domain => domain.DisplayRange))
+            .IfNone(navigate.Bind(static part => part.Plane.Default).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis).Domain);
+        (float low, float high) = axis.Domain.Widened(Overscan);
+        SequenceDomain sequence = Domain.IfNone(Scale.Free);
+        return new(new PlotPlane.Track(along, axis), navigate, sequence, sequence.EditingLimits(authored), total,
+            new SKRect(low, 0f, high, 0f), toHashSet(Selection.Of(Chosen).Ordered));
     }
 
     private Flex Ruler(TimelineFrame frame, QuantityFormat format) {
@@ -185,7 +179,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Domain = Domain, Bounds = frame.Total, Navigation = frame.Navigate, Ground = marked,
                 Detents = frame.Detents.Map(static held => held.At).Distinct().Strict(), Guides = guides,
             },
-            None: () => frame.Strip(marked) with { Guides = guides, Behavior = Behavior.None with { Interaction = frame.Navigate.Map<Interaction>(static part => part) } });
+            None: () => frame.Strip(marked) with { Guides = guides });
         return new Flex(along.Cross,
             frame.Navigate.Map(part => part.Overview(marked + Scrubber.Needle(Playhead, along)) with { Style = StyleRole.Lane }).ToSeq()
             + (guides.IsEmpty && marked.IsEmpty && Playhead.IsNone && frame.Navigate.IsNone ? [] : Seq(strip.Stretched(along)))
@@ -195,7 +189,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Bound<PlotPlane> region = preview.Focused(span => frame.Plane.WithDomain(along, span),
                     (_, plane) => plane.Dimension(along).Bind(axis => frame.Domain.Window(axis.Domain.From, axis.Domain.To, frame.Display, frame.Total))
                         .ToFin(Fault.Of(SkiaReason.Range, preview.Key)));
-                return frame.Strip(new Brush(region with { Value = region.Value || Some<PlotPlane>(frame.Plane) }).Drawn(frame.Plane)).Stretched(along);
+                return new Plotted(frame.Plane, new Brush(region with { Value = region.Value || Some<PlotPlane>(frame.Plane) }).Drawn(frame.Plane)) { Style = StyleRole.Lane }.Stretched(along);
             }).ToSeq());
     }
 
@@ -206,10 +200,14 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     internal KeyedIndex<(T Item, Cue Cue)> Indexed(Seq<T> items)
         => new(items.Map(item => (Item: item, Cue: Timed.Get(item))), held => Identity(held.Item), static held => held.Cue.Bounds);
 
-    internal Seq<KeyedEntry<(T Item, Cue Cue)>> Visible(KeyedIndex<(T Item, Cue Cue)> index, TimelineFrame frame)
-        => index.Query(new SKRect(frame.Window.Low, 0f, frame.Window.High, 0f), frame.Selected)
-            .Filter(entry => entry.Item.Cue.Bounds.Exists(box => frame.Selected.Contains(entry.Key) || (entry.Item.Cue is Cue.Point || IncludeTouchingClips
-                ? box.Right >= frame.Window.Low && box.Left <= frame.Window.High : box.Right > frame.Window.Low && box.Left < frame.Window.High))).Strict();
+    internal Seq<KeyedEntry<(T Item, Cue Cue)>> Visible(KeyedIndex<(T Item, Cue Cue)> index, TimelineFrame frame) {
+        bool indexed = Figure.Placeable(frame.Window);
+        return index.Query(frame.Window, frame.Selected).Filter(entry => entry.Item.Cue switch {
+            Cue.Point point => float.IsFinite(point.At) && (indexed || frame.Selected.Contains(entry.Key) || frame.Window.IntersectsWithInclusive(point.Bounds)),
+            Cue.Clip clip => (IncludeTouchingClips && indexed) || frame.Selected.Contains(entry.Key) || (IncludeTouchingClips
+                ? frame.Window.IntersectsWithInclusive(clip.Bounds) : clip.Span.High > frame.Window.Left && clip.Span.Low < frame.Window.Right),
+        }).Strict();
+    }
 
     // --- [LANES]
 
@@ -259,9 +257,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         => path.Head.Bind(key => lanes.Find(lane => lane.Key == key)).Bind(lane => path.Count is 1 ? Some(lane) : Found(lane.Children, path.Tail));
 }
 
-internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.Navigate> Navigate, SequenceDomain Domain, Option<AxisRange> Authored, AxisRange Total) {
-    internal (float Low, float High) Window { get; init; }
-    internal HashSet<Key> Selected { get; init; }
+internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.Navigate> Navigate, SequenceDomain Domain, (double Low, double High) Limits, AxisRange Total,
+    SKRect Window, HashSet<Key> Selected) {
     internal Seq<(Seq<Key> Path, float At)> Detents { get; init; }
 
     internal PhysicalAxis Along => Plane.Along;
@@ -269,7 +266,10 @@ internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.N
 
     internal Vector2 At(float value) => Along.With(Plane.Center, value);
     internal View Spanned(AxisRange span, ElementStyle style) => new View.Mark(Figure.Region.Across(Along, span)) { Inspect = false, Style = style };
-    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) { Style = StyleRole.Lane };
+    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) {
+        Style = StyleRole.Lane,
+        Behavior = Behavior.None with { Interaction = Navigate.Map<Interaction>(static part => part) },
+    };
 }
 
 internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Row, TimelineFrame Frame, CultureInfo Culture) where T : notnull {
@@ -283,22 +283,29 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     private readonly KeyedIndex<(T Item, Cue Cue)> _index = Timeline.Indexed(Row.Item);
     private readonly HashSet<StyleState> _states = Row.Item.Muted ? [StyleState.Muted] : [];
 
-    internal View Drawn() {
-        Seq<KeyedEntry<(T Item, Cue Cue)>> shown = Timeline.Visible(_index, Frame);
+    internal View Drawn(Func<KeyedIndex<(T Item, Cue Cue)>, Seq<KeyedEntry<(T Item, Cue Cue)>>> visible) {
+        Seq<KeyedEntry<(T Item, Cue Cue)>> shown = visible(_index);
         Seq<View> ground = shown.Choose(entry => entry.Item.Cue is Cue.Clip clip
             ? Some(Frame.Spanned(clip.Span, new ElementStyle(StyleRole.Card) { States = States(entry.Key) }))
             : None) + Scrubber.Needle(Timeline.Playhead, Frame.Along);
-        View content = (_lane.Locked || !Timeline.Lanes.Settable, Timeline.Chosen) switch {
-            (false, _) => Editable(shown, ground),
-            (true, { IsSome: true }) => new Interaction.Choose(shown.Map(entry => Occurrence(_index, entry)), Timeline.Chosen).Drawn(member => Faces(shown, ground, member)),
-            _ => Faces(shown, ground, static (face, key) => face with { Key = key }),
-        };
+        View content = _lane.Locked || !Timeline.Lanes.Settable ? ReadOnly() : Editable(shown, ground);
         Sizing extent = Timeline.TrackHeight.Map<Sizing>(static height => new Sizing.Fixed(height)).IfNone(Sizing.Content);
         return Frame.Strip(content) with {
             BoxSizing = Frame.Along.Map(horizontal: new BoxSizing(Sizing.Fill, extent), vertical: new BoxSizing(extent, Sizing.Fill)),
-            Behavior = Behavior.None with { Interaction = Frame.Navigate.Map<Interaction>(static part => part) },
             Accessibility = new() { Role = AccessibilityRole.Group, Label = _lane.Name.Length is 0 ? Timeline.Lanes.Name : _lane.Name },
         };
+
+        View ReadOnly() {
+            Seq<(Key Key, int Order)> members = shown.Map(entry => (Occurrence(_index, entry), entry.Order)).Strict();
+            return Selecting(members).Map(chosen => new Interaction.Choose(members.Map(static held => held.Key), chosen).Drawn(Faces))
+                .IfNone(() => Faces(static (face, key) => face with { Key = key }));
+
+            View Faces(Func<View, Key, View> member) => new View.Plotted(Frame.Plane, ground.Map<Positioned>(static view => view) + members.Map(held => {
+                KeyedEntry<(T Item, Cue Cue)> entry = _index.Entries[held.Order];
+                float at = entry.Item.Cue switch { Cue.Point point => point.At, Cue.Clip clip => clip.Span.Mid };
+                return new Positioned(Frame.At(at), member(Faced(entry), held.Key)) { Align = UnitPoint.Center };
+            })).Grown();
+        }
     }
 
     // --- [FACES]
@@ -317,19 +324,20 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         };
     }
 
-    private View Faces(Seq<KeyedEntry<(T Item, Cue Cue)>> shown, Seq<View> ground, Func<View, Key, View> member)
-        => new View.Plotted(Frame.Plane, ground.Map<Positioned>(static view => view) + shown.Map(entry => new Positioned(
-            Frame.At(entry.Item.Cue is Cue.Clip clip ? clip.Span.Mid : entry.Item.Cue.Handles(Frame.Display)[0]),
-            member(Faced(entry), Occurrence(_index, entry))) { Align = UnitPoint.Center })).Grown();
-
     private static Key Occurrence(KeyedIndex<(T Item, Cue Cue)> index, KeyedEntry<(T Item, Cue Cue)> entry)
         => index.OrdersOf(entry.Key).Head.Exists(first => first != entry.Order) ? new Key.Position((uint)entry.Order).Under(entry.Key) : entry.Key;
+
+    private Option<Bound<Selection>> Selecting(Seq<(Key Key, int Order)> members)
+        => Timeline.Chosen.Map(chosen => {
+            HashMap<Key, Option<Key>> owners = toHashMap(from member in members
+                                                         let owner = _index.Entries[member.Order].Key where owner != member.Key select (member.Key, Some(owner)));
+            return owners.IsEmpty ? chosen : chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners));
+        });
 
     // --- [EDITING]
 
     private View Editable(Seq<KeyedEntry<(T Item, Cue Cue)>> visible, Seq<View> ground) {
         CueGrips shown = Gripped(_index, visible);
-        HashMap<Key, Option<Key>> owners = toHashMap(shown.Handles.Map(held => (held.Grip.Key, Some(_index.Entries[held.Order].Key))));
         Bound<Seq<T>> items = Timeline.Focused(Row, new Key.Path(Row.Path), _lane.Name, static held => held.Items, Reconciled);
         return new Interaction.Drag<Seq<T>>(items, new Grips<Seq<T>>(
             current => Read(current).Handles.Map(static held => held.Grip),
@@ -340,7 +348,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             Removed = Some(Removed).Filter(_ => Timeline.Removable),
             Adjusted = Some(Adjusted),
         }) {
-            Chosen = Timeline.Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
+            Chosen = Selecting(shown.Handles.Map(static held => (held.Grip.Key, held.Order))),
             Marquee = Marquee.Box,
             Detents = (Frame.Detents.Filter(held => held.Path != Row.Path).Map(static held => held.At)
                 + Timeline.Playhead.Filter(_ => Timeline.SnapToCues).Bind(static head => head.Value).ToSeq()).Distinct().Map(Frame.At).Strict(),
@@ -348,10 +356,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
                 .Map(held => Faced(_index.Entries[held.Order])).IfNone(static () => new View.Layers { Style = StyleRole.Grip }),
         }.Drawn(Frame.Plane, ground).Grown();
 
-        CueGrips Read(Seq<T> current) {
-            KeyedIndex<(T Item, Cue Cue)> source = Keyed.Same(current, _lane.Items) ? _index : Timeline.Indexed(current);
-            return ReferenceEquals(source, _index) ? shown : Gripped(source, Timeline.Visible(source, Frame));
-        }
+        CueGrips Read(Seq<T> current) => Keyed.Same(current, _lane.Items) ? shown : Gripped(Timeline.Indexed(current));
 
         Option<Seq<T>> Adjusted(Seq<T> current, Key key, Adjustment change) {
             CueGrips read = Read(current);
@@ -369,14 +374,14 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             CueGrips read = Read(current);
             HashSet<int> orders = toHashSet(keys.Choose(read.Find).Map(static held => held.Order));
             return orders.IsEmpty ? None : Some(new GripEdit<Seq<T>>(
-                current.Map((item, order) => orders.Contains(order) ? Option<T>.None : Some(item)).Somes().Strict(),
+                current.Choose((order, item) => orders.Contains(order) ? Option<T>.None : Some(item)).Strict(),
                 toHashMap(toSeq(orders).Map(order => read.Index.Entries[order].Key).Distinct()
                     .Filter(key => read.Index.OrdersOf(key).ForAll(orders.Contains)).Map(static key => (key, Option<Key>.None)))));
         }
     }
 
-    private CueGrips Gripped(KeyedIndex<(T Item, Cue Cue)> source, Seq<KeyedEntry<(T Item, Cue Cue)>> visible)
-        => new(source, visible.Bind(entry => {
+    private CueGrips Gripped(KeyedIndex<(T Item, Cue Cue)> source, Option<Seq<KeyedEntry<(T Item, Cue Cue)>>> visible = default)
+        => new(source, visible.IfNone(() => Timeline.Visible(source, Frame)).Bind(entry => {
             Key owner = Occurrence(source, entry);
             return entry.Item.Cue.Handles(Frame.Display).Map((position, handle) =>
                 (Grip: new Grip(handle is 0 ? owner : Grips.Keyed(handle).Under(owner), Frame.At(position)), entry.Order, Slot: handle));
@@ -387,7 +392,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             .Fold(HashMap<int, HashMap<int, double>>(), static (edits, held) =>
                 edits.AddOrUpdate(held.Order, positions => positions.AddOrUpdate(held.Slot, held.At), HashMap((held.Slot, held.At))));
         return changes.IsEmpty ? current : current.Map((item, order) => changes.Find(order).Map(positions =>
-            Timeline.Timed.Set(read.Index.Entries[order].Item.Cue.Moved(positions, Frame.Display, Frame.Domain, Frame.Authored, snap), item)).IfNone(item)).Strict();
+            Timeline.Timed.Set(read.Index.Entries[order].Item.Cue.Moved(positions, Frame, snap), item)).IfNone(item)).Strict();
     }
 
     private Fin<Lane<T>> Reconciled(Lane<T> current, Seq<T> next) {

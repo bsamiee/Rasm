@@ -14,7 +14,6 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="IconPacks.Lucide" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
@@ -44,6 +43,7 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />

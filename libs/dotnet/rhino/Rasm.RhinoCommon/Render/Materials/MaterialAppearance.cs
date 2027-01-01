@@ -64,32 +64,34 @@ public sealed record StoredMaterial(RenderMaterial Content) : MaterialAppearance
 
 public sealed record PhysicalMaterial : MaterialAppearance {
     private sealed record Snapshot(Guid Id, uint? Document, LengthUnit Units, ContentSource.Xml Content, PhysicalMaterial Surface);
-    private sealed record Parameter(TextureType Role, string Name, Func<PhysicalMaterial, object> Read, Func<PhysicalMaterial, object, PhysicalMaterial> Write);
+    private sealed record Parameter(TextureType Role, Func<PhysicalMaterial, object> Read, Func<PhysicalMaterial, object, PhysicalMaterial> Write) {
+        internal string Name { get; } = Rhino.Render.ChildSlotNames.PhysicallyBased.FromTextureType(Role);
+    }
 
     internal const string Multiplier = "emission-multiplier";
     private const string BaseAlpha = "pbr-use-base-color-texture-alpha";
     private const double Reflectance = 0.08d;
 
     private static readonly Seq<Parameter> s_parameters = [
-        new(TextureType.PBR_BaseColor, PhysicallyBased.BaseColor, static held => held.BaseColor, static (held, value) => held with { BaseColor = (Color4f)value }),
-        new(TextureType.PBR_Metallic, PhysicallyBased.Metallic, static held => held.Metallic, static (held, value) => held with { Metallic = (double)value }),
-        new(TextureType.PBR_Roughness, PhysicallyBased.Roughness, static held => held.Roughness, static (held, value) => held with { Roughness = (double)value }),
-        new(TextureType.PBR_Specular, PhysicallyBased.Specular, static held => held.Specular, static (held, value) => held with { Specular = (double)value }),
-        new(TextureType.PBR_SpecularTint, PhysicallyBased.SpecularTint, static held => held.SpecularTint, static (held, value) => held with { SpecularTint = (double)value }),
-        new(TextureType.PBR_Anisotropic, PhysicallyBased.Anisotropic, static held => held.Anisotropic, static (held, value) => held with { Anisotropic = (double)value }),
-        new(TextureType.PBR_Anisotropic_Rotation, PhysicallyBased.AnisotropicRotation, static held => held.AnisotropicRotation, static (held, value) => held with { AnisotropicRotation = (UnitsNet.Angle)value }),
-        new(TextureType.PBR_Subsurface, PhysicallyBased.Subsurface, static held => held.Subsurface, static (held, value) => held with { Subsurface = (double)value }),
-        new(TextureType.PBR_SubsurfaceScattering, PhysicallyBased.SubsurfaceScatteringColor, static held => held.SubsurfaceScatteringColor, static (held, value) => held with { SubsurfaceScatteringColor = (Color4f)value }),
-        new(TextureType.PBR_SubsurfaceScatteringRadius, PhysicallyBased.SubsurfaceScatteringRadius, static held => held.SubsurfaceScatteringRadius, static (held, value) => held with { SubsurfaceScatteringRadius = (UnitsNet.Length)value }),
-        new(TextureType.PBR_Sheen, PhysicallyBased.Sheen, static held => held.Sheen, static (held, value) => held with { Sheen = (double)value }),
-        new(TextureType.PBR_SheenTint, PhysicallyBased.SheenTint, static held => held.SheenTint, static (held, value) => held with { SheenTint = (double)value }),
-        new(TextureType.PBR_Clearcoat, PhysicallyBased.Clearcoat, static held => held.Clearcoat, static (held, value) => held with { Clearcoat = (double)value }),
-        new(TextureType.PBR_ClearcoatRoughness, PhysicallyBased.ClearcoatRoughness, static held => held.ClearcoatRoughness, static (held, value) => held with { ClearcoatRoughness = (double)value }),
-        new(TextureType.Opacity, PhysicallyBased.Opacity, static held => held.Opacity, static (held, value) => held with { Opacity = (double)value }),
-        new(TextureType.PBR_OpacityIor, PhysicallyBased.OpacityIor, static held => held.OpacityIOR, static (held, value) => held with { OpacityIOR = (double)value }),
-        new(TextureType.PBR_OpacityRoughness, PhysicallyBased.OpacityRoughness, static held => held.OpacityRoughness, static (held, value) => held with { OpacityRoughness = (double)value }),
-        new(TextureType.PBR_Alpha, PhysicallyBased.Alpha, static held => held.Alpha, static (held, value) => held with { Alpha = (double)value }),
-        new(TextureType.PBR_Emission, PhysicallyBased.Emission, static held => held.Emission, static (held, value) => held with { Emission = (Color4f)value }),
+        new(TextureType.PBR_BaseColor, static held => held.BaseColor, static (held, value) => held with { BaseColor = (Color4f)value }),
+        new(TextureType.PBR_Metallic, static held => held.Metallic, static (held, value) => held with { Metallic = (double)value }),
+        new(TextureType.PBR_Roughness, static held => held.Roughness, static (held, value) => held with { Roughness = (double)value }),
+        new(TextureType.PBR_Specular, static held => held.Specular, static (held, value) => held with { Specular = (double)value }),
+        new(TextureType.PBR_SpecularTint, static held => held.SpecularTint, static (held, value) => held with { SpecularTint = (double)value }),
+        new(TextureType.PBR_Anisotropic, static held => held.Anisotropic, static (held, value) => held with { Anisotropic = (double)value }),
+        new(TextureType.PBR_Anisotropic_Rotation, static held => held.AnisotropicRotation, static (held, value) => held with { AnisotropicRotation = (UnitsNet.Angle)value }),
+        new(TextureType.PBR_Subsurface, static held => held.Subsurface, static (held, value) => held with { Subsurface = (double)value }),
+        new(TextureType.PBR_SubsurfaceScattering, static held => held.SubsurfaceScatteringColor, static (held, value) => held with { SubsurfaceScatteringColor = (Color4f)value }),
+        new(TextureType.PBR_SubsurfaceScatteringRadius, static held => held.SubsurfaceScatteringRadius, static (held, value) => held with { SubsurfaceScatteringRadius = (UnitsNet.Length)value }),
+        new(TextureType.PBR_Sheen, static held => held.Sheen, static (held, value) => held with { Sheen = (double)value }),
+        new(TextureType.PBR_SheenTint, static held => held.SheenTint, static (held, value) => held with { SheenTint = (double)value }),
+        new(TextureType.PBR_Clearcoat, static held => held.Clearcoat, static (held, value) => held with { Clearcoat = (double)value }),
+        new(TextureType.PBR_ClearcoatRoughness, static held => held.ClearcoatRoughness, static (held, value) => held with { ClearcoatRoughness = (double)value }),
+        new(TextureType.Opacity, static held => held.Opacity, static (held, value) => held with { Opacity = (double)value }),
+        new(TextureType.PBR_OpacityIor, static held => held.OpacityIOR, static (held, value) => held with { OpacityIOR = (double)value }),
+        new(TextureType.PBR_OpacityRoughness, static held => held.OpacityRoughness, static (held, value) => held with { OpacityRoughness = (double)value }),
+        new(TextureType.PBR_Alpha, static held => held.Alpha, static (held, value) => held with { Alpha = (double)value }),
+        new(TextureType.PBR_Emission, static held => held.Emission, static (held, value) => held with { Emission = (Color4f)value }),
     ];
 
     private static readonly Lazy<PhysicalMaterial> s_default = new(static () => {
@@ -241,11 +243,10 @@ public sealed record PhysicalMaterial : MaterialAppearance {
     }
 
     public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
-        => Scopes.Transfer(IO.lift(() => Source.Map<ContentSource>(source =>
+        => IO.lift(() => Source.Map<ContentSource>(source =>
                 source.Document == doc.RuntimeSerialNumber && doc.RenderMaterials.Find(source.Id) is { } live && live.TypeId == ContentUuids.PhysicallyBasedMaterialType
                     ? new ContentSource.Copy(live) : source.Content).IfNone(static () => new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType)))
-            .Bind(source => Contents.Create(doc, source, name || Some(Title))), content =>
-            IO.lift(() => Conversions.Cast<RenderMaterial>(content, content.TypeId)).Bind(material => Write(material, Source))).OnMainThread;
+            .Bind(source => Contents.Create<RenderMaterial>(doc, source, name || Some(Title), material => Write(material, Source))).OnMainThread;
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)
         => this with {
@@ -257,9 +258,9 @@ public sealed record PhysicalMaterial : MaterialAppearance {
     public override IO<Unit> Write(RenderMaterial material)
         => IO.lift(() => Source.Filter(source => source.Id == material.Id && source.Document == material.DocumentAssoc?.RuntimeSerialNumber
                 && material.TypeId == ContentUuids.PhysicallyBasedMaterialType))
-            .Bind(source => Write(material, source)).Map(static _ => unit).OnMainThread;
+            .Bind(source => Write(material, source)).OnMainThread;
 
-    private IO<RenderMaterial> Write(RenderMaterial material, Option<Snapshot> source)
+    private IO<Unit> Write(RenderMaterial material, Option<Snapshot> source)
         => from current in source.Match(Some: static saved => IO.pure(saved.Surface), None: () => ReadSurface(material))
            let units = material.ModelUnits
            let previous = source.Map(static saved => saved.Units).IfNone(units)
@@ -275,7 +276,7 @@ public sealed record PhysicalMaterial : MaterialAppearance {
                return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
            })
            from edited in Contents.Edit(material, (parameters + textures + removed).Strict())
-           select material;
+           select unit;
 
     private Seq<(string Name, object Value)> Parameters(LengthUnit units) => [
         (PhysicallyBased.BRDF, BRDF switch {

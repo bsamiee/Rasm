@@ -3,6 +3,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Rasm.S3;
 using Rasm.Storage.Files;
+using Rasm.Storage.Tests.Contracts;
 using Rasm.Testing;
 using Rasm.Testing.Containers;
 using Xunit;
@@ -27,9 +28,7 @@ file static class Buckets {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection<RustFsFixture>]
-public sealed class ObjectBlobTests(RustFs server) : BlobTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => await server.BucketAsync();
-
+public sealed class ObjectBlobTests(RustFs server) : BlobTests(async _ => await server.BucketAsync()) {
     protected override async Task<(StorageReason Replace, StorageReason Delete)> StaleConditionsAsync(StoreAddress address) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address bucket = Assert.IsType<S3Address>(address);
@@ -57,8 +56,8 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
 public sealed class ObjectStageTests(RustFs server) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
         S3Address address = await server.BucketAsync();
-        return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
-            .RunAsync(TestContext.Current.CancellationToken).AsTask());
+        return (address, (key, bytes) => address.Use(StoreTests.FixedTime, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
+            .RunTestAsync().AsTask());
     }
 
     public static TheoryData<Precondition> UnsupportedConditions
@@ -71,11 +70,10 @@ public sealed class ObjectStageTests(RustFs server) : StageTests {
     [Theory]
     [MemberData(nameof(UnsupportedConditions), DisableDiscoveryEnumeration = true)]
     public async Task ObjectPublicationAndRecoveryRefuseConditionsTheyCannotEnforceEvenBeforeASealExists(Precondition condition) {
-        CancellationToken token = TestContext.Current.CancellationToken;
         (StoreAddress address, _) = await WorkspaceAsync();
-        await using Store store = await address.Open(Now).RunAsync(token);
+        await using Store store = await address.Open(StoreTests.FixedTime).RunTestAsync();
         _ = Expect.FailedReason(store.Check(StagedSet.Recover("jobs", NodaTime.Duration.Zero, condition)), StorageReason.Unsupported);
-        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunTestAsync();
         _ = Expect.FailedReason(store.Check(stage.Commit(condition)), StorageReason.Unsupported);
     }
 }

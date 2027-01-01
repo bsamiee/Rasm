@@ -9,6 +9,18 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Documents;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal static class ModelFiles {
+    internal static async ValueTask<FilePath> ModelAsync(this Fixtures fixtures, string name, Action<File3dm>? populate = null) {
+        FilePath path = await fixtures.FileAsync(name);
+        using File3dm model = new();
+        populate?.Invoke(model);
+        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        return path;
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DocumentSourceTests(Fixtures fixtures) {
@@ -33,7 +45,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ARegisteredDwgImporterSuppliesTheModelAndARefusedConsumerStillReleasesIt() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("fixture.dwg")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("fixture.dwg");
         BoundingBox bounds = new(Point3d.Origin, new Point3d(2, 3, 5));
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from mesh in use(() => Mesh.CreateFromBox(bounds, 1, 1, 1))
@@ -56,7 +68,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AFileThatExistsButHasNoImporterIsUnsupported() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("fixture.unknownformat")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("fixture.unknownformat");
         await File.WriteAllTextAsync(path, "unrecognized model", TestContext.Current.CancellationToken);
         Fault<RhinoReason> refused = await Expect.FailReasonAsync(new DocumentSource.Read(path).Use(static _ => unitIO), RhinoReason.Unsupported);
         Assert.Equal(path, Assert.IsType<FilePath>(refused.Subject));
@@ -68,11 +80,10 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
     public async Task AModelThatIsNewerOrCutShortIsRefusedWithItsReasonAndNeverOpensInPart(bool newer) {
         const int VersionStart = 24;
         const int VersionEnd = 32;
-        FilePath path = FilePath.From(await fixtures.PathAsync("received.3dm")).ThrowIfFail();
-        using File3dm model = new();
-        using PointCloud cloud = new([.. Enumerable.Range(0, 1000).Select(static at => new Point3d(at, 0, 0))]);
-        model.Objects.AddPointCloud(cloud);
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        FilePath path = await fixtures.ModelAsync("received.3dm", static model => {
+            using PointCloud cloud = new([.. Enumerable.Range(0, 1000).Select(static at => new Point3d(at, 0, 0))]);
+            model.Objects.AddPointCloud(cloud);
+        });
         byte[] whole = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         byte[] received = newer ? [.. whole[..VersionStart], .. System.Text.Encoding.ASCII.GetBytes($"{990,VersionEnd - VersionStart}"), .. whole[VersionEnd..]] : whole[..(whole.Length / 2)];
         await File.WriteAllBytesAsync(path, received, TestContext.Current.CancellationToken);
@@ -84,10 +95,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task DwgOptionsCannotBeSilentlyIgnoredWhenOpeningA3dm() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("existing.3dm")).ThrowIfFail();
-        using File3dm model = new();
-        model.Objects.AddPoint(Point3d.Origin);
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        FilePath path = await fixtures.ModelAsync("existing.3dm", static model => model.Objects.AddPoint(Point3d.Origin));
         ReadFormat format = new FileDwgReadOptions { ImportUnreferencedLayers = false };
 
         Fault<RhinoReason> refused = await Expect.FailReasonAsync(
@@ -101,15 +109,11 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.OSX))]
     public async Task AWindowThatOnlyMacOSCanCloseAgainIsRefusedElsewhereAndLeavesTheActiveDocument() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("unopened.3dm")).ThrowIfFail();
-        using File3dm model = new();
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
-        _ = await fixtures.TakeAsync(RhinoHost.Document);
-        DocumentSource.Window window = new(path) { Close = true };
-        (uint? active, Fin<Unit> result, uint? after) = await RhinoHost.RunAsync((
+        DocumentSource.Window window = new(await fixtures.ModelAsync("unopened.3dm")) { Close = true };
+        (uint? active, Fin<Unit> result, uint? after) = await RhinoHost.InDocumentAsync(fixtures, _ =>
             from before in IO.lift(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber)
             from attempt in window.Use(static _ => unitIO).Try().Run().As()
-            select (before, attempt, RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).OnMainThread);
+            select (before, attempt, RhinoDoc.ActiveDoc?.RuntimeSerialNumber));
 
         Assert.Equal(window, Expect.FailedReason(result, RhinoReason.Unsupported).Subject);
         Assert.Equal(active, after);

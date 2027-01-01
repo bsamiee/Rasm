@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using MathNet.Numerics;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -11,7 +12,9 @@ using Rasm.Imaging.Depth;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Video;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
@@ -27,32 +30,30 @@ public static partial class ShaderTypes {
 
     // --- [CODES]
 
+    private static readonly HashMap<Gamut, shading_color_primaries> s_primaries = [
+        (Gamut.StandardRgb, shading_color_primaries.rec709), (Gamut.DisplayP3, shading_color_primaries.display_p3),
+        (Gamut.Rec2020, shading_color_primaries.rec2020), (Gamut.Acescg, shading_color_primaries.acescg),
+    ];
+
     extension(bool value) {
         public uint Flag => value ? 1u : 0u;
     }
 
     extension(ColorEncoding encoding) {
+        internal Option<shading_color_encoding> Supported
+            => encoding.Transfer is Transfer.Linear || encoding.Transfer == Transfer.Gamma.Srgb
+                ? s_primaries.Find(encoding.Gamut).Map(encoding.StoredWith) : None;
+
         internal shading_color_encoding Stored
-            => new() {
-                primaries = encoding.Gamut == Gamut.DisplayP3 ? shading_color_primaries.display_p3
-                    : encoding.Gamut == Gamut.Rec2020 ? shading_color_primaries.rec2020 : shading_color_primaries.rec709,
-                transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb,
-            };
+            => encoding.StoredWith(s_primaries.Find(encoding.Gamut).IfNone(shading_color_primaries.rec709));
+
+        private shading_color_encoding StoredWith(shading_color_primaries primaries)
+            => new() { primaries = primaries, transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb };
     }
 
     extension(Gamut gamut) {
         internal imaging_light_weights Weights => new() { rgb = gamut.Luminance };
     }
-
-    internal static shading_blend_mode Code(this BlendingMode item)
-        => item.Map(
-            normal: shading_blend_mode.normal, multiply: shading_blend_mode.multiply, screen: shading_blend_mode.screen, overlay: shading_blend_mode.overlay,
-            darken: shading_blend_mode.darken, lighten: shading_blend_mode.lighten, colorDodge: shading_blend_mode.color_dodge, colorBurn: shading_blend_mode.color_burn,
-            hardLight: shading_blend_mode.hard_light, softLight: shading_blend_mode.soft_light, difference: shading_blend_mode.difference, exclusion: shading_blend_mode.exclusion,
-            hue: shading_blend_mode.hue, saturation: shading_blend_mode.saturation, color: shading_blend_mode.color, luminosity: shading_blend_mode.luminosity,
-            add: shading_blend_mode.add, subtract: shading_blend_mode.subtract, divide: shading_blend_mode.divide, linearLight: shading_blend_mode.linear_light,
-            dissolve: shading_blend_mode.dissolve, linearBurn: shading_blend_mode.linear_burn, darkerColor: shading_blend_mode.darker_color, lighterColor: shading_blend_mode.lighter_color,
-            vividLight: shading_blend_mode.vivid_light, pinLight: shading_blend_mode.pin_light, hardMix: shading_blend_mode.hard_mix);
 
     internal static shading_blend_settings Parameters(this BlendingSpace space, BlendingMode mode)
         => space switch {
@@ -60,7 +61,7 @@ public static partial class ShaderTypes {
             BlendingSpace.Logarithmic log => new shading_blend_settings { space = shading_blend_space.logarithmic, grey = log.Grey, latitude = log.Latitude },
             BlendingSpace.Display => new shading_blend_settings { space = shading_blend_space.display },
             BlendingSpace.Signal => new shading_blend_settings { space = shading_blend_space.signal },
-        } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
+        } with { mode = mode.Mode, white = space.White, luminance = space.Working.Luminance };
 
     internal static imaging_channel_source Code(this ChannelSource item) => (imaging_channel_source)item.Key;
 
@@ -87,13 +88,14 @@ public static partial class ShaderTypes {
             stated, lens.Parameters(default, lens.Pupil.Iris.Circumradius, new HashSeed(lens.Glass.Seed, 0u, 0u).Parameters()), (float)frame.Height / frame.ShortSide)).IfNone(stated);
     }
 
-    extension(GamutCompression compression) {
-        internal Vector3 Scale {
-            get {
-                Vector3 headroom = Vector3.One - compression.Threshold;
-                return headroom / Vector3.Exp(
-                    Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power);
-            }
+    internal static imaging_gamut_compression Parameters(this ColorTransform.GamutCompression transform) {
+        GamutCompression compression = transform.Compression;
+        return new() { threshold = compression.Threshold, scale = new Vector3(Scale(0), Scale(1), Scale(2)), power = compression.Power, inverted = transform.Inverted.Flag };
+
+        float Scale(int channel) {
+            double threshold = compression.Threshold[channel];
+            double headroom = 1d - threshold;
+            return (float)(headroom / double.Pow(-SpecialFunctions.Expm1(compression.Power * double.Log(headroom / (compression.Limit[channel] - threshold))), 1d / compression.Power));
         }
     }
 
@@ -143,6 +145,19 @@ public static partial class ShaderTypes {
 
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
     internal static partial viewport_tone Code(this SurfaceTone value);
+
+    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
+    internal static partial reconstruction_color_mode Code(this UpscaleColorMode value);
+
+    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
+    [MapEnumValue(DenoiseKind.DirectionalLightmap, denoising_kind.directional_lightmap)]
+    internal static partial denoising_kind Code(this DenoiseKind value);
+
+    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
+    internal static partial denoising_quality Code(this DenoiseQuality value);
+
+    [MapEnum(EnumMappingStrategy.ByValueCheckDefined)]
+    internal static partial denoising_encoding Code(this DenoiseColorEncoding value);
 
     public static partial shading_random_seed Parameters(this HashSeed source);
 

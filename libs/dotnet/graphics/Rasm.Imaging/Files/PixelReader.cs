@@ -53,15 +53,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         }
     }
 
-    private sealed class LightMeter {
-        internal Atom<(float Most, double Sum)> Levels { get; } = Atom((Most: 0f, Sum: 0d));
-
-        internal IO<PixelFrame> Measured(PixelFrame frame, Rectangle region) {
-            (float most, double sum) = frame.Light(region.Top, region.Bottom);
-            return Levels.SwapIO(held => (Most: float.Max(held.Most, most), Sum: held.Sum + sum)).Map(_ => frame);
-        }
-    }
-
     private const long HeldBytes = 1L << 28;
 
     public bool Integers { get; init; }
@@ -109,40 +100,52 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
             })),
         };
 
-    public static Seq<PixelReader> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, Func<Rectangle, IO<Seq<PixelFrame>>> read) {
+    public static Seq<PixelReader> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, Func<Rectangle, IO<Seq<PixelFrame>>> read)
+        => Together(extent, window, contents, 0, read);
+
+    internal static Seq<PixelReader> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, int ahead, Func<Rectangle, IO<Seq<PixelFrame>>> read) {
         Atom<Option<(Rectangle Region, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Region, Seq<PixelFrame> Frames)>.None);
-        return contents.Map((content, index) => new PixelReader(extent, window, content, region =>
-            from held in IO.lift(() => latest.Value.Filter(row => row.Region == region))
-            from frames in held.Match(Some: static row => IO.pure(row.Frames), None: () => read(region).Map(rendered => {
-                _ = latest.Swap(_ => Some((region, rendered)));
-                return rendered;
-            }))
-            from frame in IO.lift(Fault.Unless(frames.Count == contents.Count, ImagingReason.Miscounted, (frames.Count, contents.Count)).Map(_ => frames[index]))
-            select frame)).Strict();
+        return contents.Map((content, index) => new PixelReader(extent, window, content, region => Cached(region).Map(frames => frames[index]))).Strict();
+
+        IO<Seq<PixelFrame>> Cached(Rectangle region)
+            => latest.ValueIO.Bind(held => held.Filter(row => ahead > 0 ? row.Region.Contains(region) : row.Region == region).Match(
+                Some: static row => IO.pure(row.Frames),
+                None: () => Loaded(ahead > 0 ? region with { Height = int.Clamp(ahead, region.Height, window.Bottom - region.Y) } : region)));
+
+        IO<Seq<PixelFrame>> Loaded(Rectangle region)
+            => from frames in read(region)
+               from matched in IO.lift(Fault.Unless(frames.Count == contents.Count, ImagingReason.Miscounted, (frames.Count, contents.Count)))
+               from stored in latest.SwapIO(_ => Some((region, frames)))
+               select frames;
     }
 
     internal PixelReader As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
 
     internal static PixelReader Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
-        Atom<Option<PixelFrame>> kept = Atom(Option<PixelFrame>.None);
-        return new(extent, window, content, _ => kept.ValueIO.Bind(held => held.Match(
-            Some: IO.pure, None: () => read.Bind(frame => kept.SwapIO(_ => Some(frame)).Map(_ => frame)))));
+        Atom<Either<IO<PixelFrame>, PixelFrame>> kept = Atom(Left<IO<PixelFrame>, PixelFrame>(read));
+        IO<PixelFrame> loaded = kept.ValueIO.Bind(held => held.Match(
+            Left: open => open.Bind(frame => kept.SwapIO(_ => frame).Map(_ => frame)), Right: IO.pure));
+        return new(extent, window, content, _ => loaded);
     }
 
     internal PixelReader Turned(int orientation) {
         PixelExtent upright = orientation >= 5 ? Extent.Transposed : Extent;
         return orientation is < 2 or > 8 ? this
-            : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation)));
+            : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation))) with { Integers = Integers };
     }
 
     public PixelReader Converted(ColorEncoding target)
-        => Content.Encoding == Some(target) ? this : this with { Content = Content.Converted(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
+        => Content.Encoding == Some(target) ? this : this with {
+            Content = Content.Converted(target),
+            Integers = false,
+            Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))),
+        };
 
     // --- [REGIONS]
 
     public IO<PixelFrame> Cut(Option<Rectangle> region = default)
         => region.Map(asked => Rectangle.Intersect(Window, asked)).IfNone(Window) switch {
-            { Width: > 0, Height: > 0 } held => Read(held).Bind(frame => IO.lift(frame.Cut(held))),
+            { Width: > 0, Height: > 0 } held => Covering(held).Bind(frame => IO.lift(frame.Cut(held))),
             _ => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)),
         };
 
@@ -167,16 +170,12 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
             return pixels => Enumerable.Sequence(0, region.Height - 1, rows).IterM(top => {
                 Rectangle strip = new(region.X, region.Y + top, region.Width, int.Min(rows, region.Height - top));
                 Memory2D<Vector4> target = pixels[top..(top + strip.Height), ..];
-                return Covering(Source(strip)).Bind(read => IO.lift(() => {
+                return Covering(size.Scaled(strip, Extent)).Bind(read => IO.lift(() => {
                     if (averaged) ParallelHelper.For(0, strip.Height, new Averaging(read, size, strip, target));
                     else ParallelHelper.For(0, strip.Height, new Picking(read, size, strip, target));
                 }));
             });
         }
-
-        Rectangle Source(Rectangle strip)
-            => Rectangle.FromLTRB((int)((long)strip.Left * Extent.Width / size.Width), (int)((long)strip.Top * Extent.Height / size.Height),
-                (int)(((long)strip.Right * Extent.Width + size.Width - 1L) / size.Width), (int)(((long)strip.Bottom * Extent.Height + size.Height - 1L) / size.Height));
     }
 
     public IO<PixelFrame> Sampled(int side, int most) {
@@ -192,17 +191,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                select drawn;
     }
 
-    internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) => Content.Encoding.Map(static encoding => encoding.Transfer)
-            .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
-            .Map(static transfer => transfer.Range.WhiteLuminance).Match(
-                Some: white => {
-                    LightMeter light = new();
-                    return (this with { Read = region => Read(region).Bind(frame => light.Measured(frame, region)) },
-                        light.Levels.ValueIO.Map(level => stated.Levelled(
-                            UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height)))));
-                },
-                None: () => (this, IO.pure(stated)));
-
     // --- [BANDS]
 
     public IO<Unit> ReadRows(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default)
@@ -216,16 +204,26 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
     internal static int Rows(int width, int streams, int multiple)
         => multiple * (int)long.Max(1, HeldBytes / ((long)Unsafe.SizeOf<Vector4>() * width * int.Max(1, streams) * multiple));
 
-    internal static IO<Unit> Bands(Seq<PixelReader> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step) {
+    internal static IO<Unit> Bands(Seq<PixelReader> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step)
+        => Bands(streams, multiple, unit, (_, index, band, frame) => step(index, band, frame));
+
+    internal IO<FileMetadata> Metered(FileMetadata stated, Option<double> white, Func<(int Top, int Bottom), PixelFrame, IO<Unit>> step)
+        => Bands([this], 1, (Most: 0f, Sum: 0d), (light, _, band, frame) => {
+            (float most, double sum) = white.IsSome ? frame.Light(band.Top, band.Bottom) : default;
+            return step(band, frame).Map(_ => (Most: float.Max(light.Most, most), Sum: light.Sum + sum));
+        }).Map(light => white.Fold(stated, (metadata, nits) => metadata.Levelled(
+            UnitsNet.Luminance.FromNits(light.Most * nits), UnitsNet.Luminance.FromNits(light.Sum * nits / Extent.Count))));
+
+    private static IO<T> Bands<T>(Seq<PixelReader> streams, int multiple, T initial, Func<T, int, (int Top, int Bottom), PixelFrame, IO<T>> step) {
         PixelExtent extent = streams[0].Extent;
         int rows = Rows(extent.Width, streams.Count, multiple);
-        return Enumerable.Sequence(0, extent.Height - 1, rows).SelectMany(top => Enumerable.Range(0, streams.Count).Select(index => (Top: top, Index: index))).IterM(row => {
+        return Enumerable.Sequence(0, extent.Height - 1, rows).SelectMany(top => Enumerable.Range(0, streams.Count).Select(index => (Top: top, Index: index))).FoldM(initial, (state, row) => {
             int bottom = (int)long.Min(extent.Height, (long)row.Top + rows);
             PixelReader stream = streams[row.Index];
             return (Rectangle.Intersect(stream.Window, Rectangle.FromLTRB(0, row.Top, extent.Width, bottom)) switch {
                 { Width: > 0, Height: > 0 } region => stream.Covering(region),
                 _ => IO.lift(() => new PixelFrame(new Point(-1, -1), PixelExtent.Single, extent, stream.Content, static block => block.Clear())),
-            }).Bind(frame => step(row.Index, (row.Top, bottom), frame));
+            }).Bind(frame => step(state, row.Index, (row.Top, bottom), frame));
         });
     }
 

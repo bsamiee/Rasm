@@ -51,7 +51,7 @@ struct Scale {
             .range = low && high ? range
                      : low       ? ON_Interval{range[0], range[0] + 1.0}
                      : high      ? ON_Interval{range[1] - 1.0, range[1]}
-                                 : ON_Interval{0.0, 1.0},
+                                 : ON_Interval::ZeroToOne,
             .curve = curve,
             .mirrored = mirrored
         };
@@ -136,11 +136,7 @@ inline auto scale_of(const rhino_component& component) -> Scale {
     return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
 }
 
-auto sample(const Reader& reader, std::uint32_t row, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
-
 auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&>;
-
-auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint>;
 
 inline auto axes_of(const ON_Plane& plane) { return std::array{plane.xaxis, plane.yaxis, plane.zaxis}; }
 

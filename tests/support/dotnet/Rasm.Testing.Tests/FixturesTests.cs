@@ -29,22 +29,48 @@ public sealed class FixturesTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AFolderAcquiredAfterItsTestFinishedIsDeletedBeforeTheCallerCanUseIt() {
+        Fixtures own = await StartedAsync();
+        CancellationToken runner = TestContext.Current.CancellationToken;
+        (Task<DirectoryInfo> taking, Action<Fixture<DirectoryInfo>> open) = Pending<DirectoryInfo>(own, runner);
+
+        await own.OnTestFinishedAsync(Current);
+        Fixture<DirectoryInfo> folder = await Fixtures.Folder.RunTestAsync();
+        open(folder);
+
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => taking.WaitAsync(runner));
+        Assert.False(Directory.Exists(folder.Value.FullName));
+    }
+
+    [Fact]
+    public async Task AFailedLateReleaseReachesItsCallerWhileEarlierFixturesAreStillSettling() {
+        Fixtures own = await StartedAsync();
+        IOException failure = new(nameof(AFailedLateReleaseReachesItsCallerWhileEarlierFixturesAreStillSettling));
+        CancellationToken runner = TestContext.Current.CancellationToken;
+        (Task<Unit> taking, Action<Fixture<Unit>> open) = Pending<Unit>(own, runner);
+        _ = await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.liftAsync(async () => {
+            open(new(unit, _ => IO.lift(Unit () => throw failure)));
+            Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() => taking.WaitAsync(runner)));
+            return unit;
+        }))));
+
+        await own.OnTestFinishedAsync(Current);
+        Assert.True(taking.IsFaulted);
+    }
+
+    [Fact]
     public async Task AFixtureOpenedAfterItsTestWasCancelledAndFinishedIsStillSettled() {
         IXunitTest test = Current;
         CancellationToken runner = TestContext.Current.CancellationToken;
         TestContext.SetForTest(test, TestEngineStatus.Running, runner);
         using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
-        TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Atom<Option<bool>> settlementCancelled = Atom(Option<bool>.None);
         Fixtures own = await StartedAsync();
-        Task<Unit> taking = own.TakeAsync(async _ => {
-            await opened.Task.WaitAsync(runner);
-            return new Fixture<Unit>(unit, _ => IO.lift(environment => ignore(settlementCancelled.Swap(_ => Some(environment.Token.IsCancellationRequested)))));
-        }).AsTask();
+        (Task<Unit> taking, Action<Fixture<Unit>> open) = Pending<Unit>(own, runner);
 
         cancelled.CancelCurrentTest();
         await own.OnTestFinishedAsync(test);
-        opened.SetResult();
+        open(new(unit, _ => IO.lift(environment => ignore(settlementCancelled.Swap(_ => Some(environment.Token.IsCancellationRequested))))));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taking.WaitAsync(runner));
         Assert.Equal(Some(value: false), settlementCancelled.Value);
@@ -54,5 +80,10 @@ public sealed class FixturesTests(Fixtures fixtures) {
         Fixtures own = new();
         await own.OnTestStartingAsync(Current);
         return own;
+    }
+
+    private static (Task<T> Taking, Action<Fixture<T>> Open) Pending<T>(Fixtures own, CancellationToken runner) {
+        TaskCompletionSource<Fixture<T>> opening = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        return (own.TakeAsync<T>(_ => new(opening.Task.WaitAsync(runner))).AsTask(), opening.SetResult);
     }
 }

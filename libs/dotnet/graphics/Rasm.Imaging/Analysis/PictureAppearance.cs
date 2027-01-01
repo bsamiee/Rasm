@@ -141,42 +141,47 @@ public sealed record AppearanceSearch {
     public Seq<(T Item, AppearanceDifference Difference)> Rank<T>(PictureAppearance query, Seq<T> candidates, Func<T, PictureAppearance> appearance) {
         imaging_appearance_measurement first = query.Measurement;
         imaging_appearance_measurement[] looks = [.. candidates.Map(candidate => appearance(candidate).Measurement)];
-        imaging_appearance_difference[] found = new imaging_appearance_difference[looks.Length];
+        imaging_appearance_difference[] differences = new imaging_appearance_difference[looks.Length];
         imaging_appearance_comparison settings = new() { stops = Stops, tint = Tint, unmatched = float.Clamp(Unmatched, 0f, 0.9f), turning = Upright ? 0u : 1u };
-        ParallelHelper.For(0, looks.Length, new Comparing(first, looks, settings, found), 16);
-        return toSeq(candidates.Map((candidate, index) => (Item: candidate, Difference: Explained(first, looks[index], found[index]))).OrderBy(static row => row.Difference.Distance)).Strict();
-    }
+        ParallelHelper.For(0, looks.Length, new Comparing(first, looks, settings, differences), 16);
+        return toSeq(candidates.Map((candidate, index) => (Item: candidate, Difference: Explained(index))).OrderBy(static row => row.Difference.Distance)).Strict();
 
-    private AppearanceDifference Explained(imaging_appearance_measurement first, imaging_appearance_measurement second, imaging_appearance_difference found) {
-        (bool compared, bool sized, bool known) = (found.texture.compared > 0u, first.width > 0f, second.width > 0f);
-        float texture = first.octave_count > 0u ? Texture : 0f;
-        float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : 1f)) / (Color + texture);
-        float stops = Vector3.Sum(found.color.light) / 3f;
-        float[] matches = ((ReadOnlySpan<float>)found.color.matches).ToArray();
-        return new AppearanceDifference {
-            Distance = float.IsNaN(distance) ? float.PositiveInfinity : distance,
-            Color = new ColorDifference {
-                Distance = found.color.distance,
-                Stops = stops,
-                Tint = found.color.light - new Vector3(stops),
-                Matches = toSeq(matches.Index().Where(static match => match.Item > 0f).OrderByDescending(static match => match.Item).Select(match =>
-                    (First: Stated(first.colors[match.Index / imaging_appearance_most_colors]), Second: Stated(second.colors[match.Index % imaging_appearance_most_colors]), Share: match.Item))).Strict(),
-            },
-            Texture = compared
-                ? Some(new TextureDifference {
-                    Distance = found.texture.distance,
-                    Coarseness = sized && known ? Some(float.Exp2(found.texture.octaves)) : None,
-                    ImpliedWidth = !sized && known ? Some(UnitsNet.Length.FromMeters((double)float.Exp2(found.texture.octaves))) : None,
-                    Turn = Angle.FromRadians((double)found.texture.turn),
-                    Contrast = float.Exp2(found.texture.contrast),
-                    Chroma = float.Exp2(found.texture.chroma),
-                    Edges = found.texture.edges,
-                    Direction = found.texture.direction,
-                    Regularity = found.texture.regularity,
-                })
-                : None,
-        };
+        AppearanceDifference Explained(int index) {
+            ref readonly imaging_appearance_measurement second = ref looks[index];
+            ref readonly imaging_appearance_difference found = ref differences[index];
+            (bool compared, bool sized, bool known) = (found.texture.compared > 0u, first.width > 0f, second.width > 0f);
+            float texture = first.octave_count > 0u ? Texture : 0f;
+            float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : 1f)) / (Color + texture);
+            float stops = Vector3.Sum(found.color.light) / 3f;
+            int columns = (int)second.color_count;
+            return new AppearanceDifference {
+                Distance = float.IsNaN(distance) ? float.PositiveInfinity : distance,
+                Color = new ColorDifference {
+                    Distance = found.color.distance,
+                    Stops = stops,
+                    Tint = found.color.light - new Vector3(stops),
+                    Matches = toSeq(Enumerable.Range(0, (int)first.color_count * columns).Select(pair => {
+                        (int row, int column) = int.DivRem(pair, columns);
+                        return (Row: row, Column: column, Share: differences[index].color.matches[row * imaging_appearance_most_colors + column]);
+                    }).Where(static match => match.Share > 0f).OrderByDescending(static match => match.Share)
+                        .Select(match => (First: Stated(first.colors[match.Row]), Second: Stated(looks[index].colors[match.Column]), match.Share))).Strict(),
+                },
+                Texture = compared
+                    ? Some(new TextureDifference {
+                        Distance = found.texture.distance,
+                        Coarseness = sized && known ? Some(float.Exp2(found.texture.octaves)) : None,
+                        ImpliedWidth = !sized && known ? Some(UnitsNet.Length.FromMeters((double)float.Exp2(found.texture.octaves))) : None,
+                        Turn = Angle.FromRadians((double)found.texture.turn),
+                        Contrast = float.Exp2(found.texture.contrast),
+                        Chroma = float.Exp2(found.texture.chroma),
+                        Edges = found.texture.edges,
+                        Direction = found.texture.direction,
+                        Regularity = found.texture.regularity,
+                    })
+                    : None,
+            };
 
-        static PaletteColor Stated(imaging_appearance_color color) => new(color.lab, color.share);
+            static PaletteColor Stated(imaging_appearance_color color) => new(color.lab, color.share);
+        }
     }
 }

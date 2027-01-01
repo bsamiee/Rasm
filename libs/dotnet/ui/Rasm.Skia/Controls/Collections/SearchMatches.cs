@@ -22,14 +22,16 @@ internal static class SearchMatches {
 
     extension(Search search) {
         internal Search With(Option<Bound<string>> query)
-            => query.Bind(static held => held.Value).Map(text => new Search(search.Terms + Search.Of(text).Terms)).IfNone(search);
+            => query.Bind(static held => held.Value).Map(search.With).IfNone(search);
+
+        internal Search With(string text) => new(search.Terms + Search.Of(text).Terms);
     }
 
     extension(Option<Bound<string>> query) {
         internal Option<TextField> Field => query.Map(static asked => new TextField(asked) { Key = Slots.Search.Under(asked.Key), Kind = ControlKind.Search });
 
-        internal View Above(View listed, Option<IO<Unit>> first = default)
-            => query.Field.Map<View>(entry => new View.Flex(PhysicalAxis.Vertical, entry with { Submitted = first.Map<Func<string, IO<Unit>>>(static run => _ => run) }, listed) {
+        internal View Above(View listed, Option<Func<string, IO<Unit>>> submitted = default)
+            => query.Field.Map<View>(entry => new View.Flex(PhysicalAxis.Vertical, entry with { Submitted = submitted }, listed) {
                 Gap = Gap.Row,
                 BoxSizing = listed.BoxSizing,
             }).IfNone(listed);

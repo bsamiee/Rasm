@@ -19,7 +19,7 @@ internal static class Backdrops {
     private static readonly SKSamplingOptions s_linear = new(SKFilterMode.Linear);
     private static readonly SKBlender s_multiply = SKBlender.CreateBlendMode(SKBlendMode.Multiply);
 
-    private static readonly SKRuntimeEffect s_slope = SKRuntimeEffect.CreateShader("""
+    private static readonly SKRuntimeShaderBuilder s_slope = SKRuntimeEffect.BuildShader("""
         uniform shader coverage;
         uniform float reach;
         uniform float steepest;
@@ -29,17 +29,17 @@ internal static class Backdrops {
                 coverage.eval(p + float2(0.0, reach)).a - coverage.eval(p - float2(0.0, reach)).a);
             return half4(half2(0.5 + (rise * 0.5 / steepest)), 0.5, 1.0);
         }
-        """, out _);
+        """);
 
-    private static readonly SKRuntimeEffect s_rim = SKRuntimeEffect.CreateShader("""
+    private static readonly SKRuntimeShaderBuilder s_rim = SKRuntimeEffect.BuildShader("""
         uniform shader slope;
         half4 main(float2 p) {
             float2 rise = float2(slope.eval(p).rg) - 0.5;
             return half4(half(rise.y * rise.y / max(dot(rise, rise), 1e-6)), 0.0, 0.0, 1.0);
         }
-        """, out _);
+        """);
 
-    private static readonly SKRuntimeEffect s_lamp = SKRuntimeEffect.CreateShader("""
+    private static readonly SKRuntimeShaderBuilder s_lamp = SKRuntimeEffect.BuildShader("""
         uniform shader slope;
         uniform float3 lamp;
         uniform float steepness;
@@ -52,11 +52,12 @@ internal static class Backdrops {
             half light = tone.a * half(pow(max(dot(normal, halfway), 0.0), gloss));
             return half4(tone.rgb * light, light);
         }
-        """, out _);
+        """);
 
-    private static readonly SKRuntimeEffect s_lightness = SKRuntimeEffect.CreateBlender("""
+    private static readonly SKRuntimeBlenderBuilder s_lightness = SKRuntimeEffect.BuildBlender("""
         uniform float2 side;
         uniform float2 end;
+        uniform float room;
         half4 main(half4 src, half4 dst) {
             if (dst.a <= 0.0) return half4(0.0);
             float3 c = float3(toLinearSrgb(dst.rgb / dst.a));
@@ -69,46 +70,41 @@ internal static class Backdrops {
             if (L <= 0.0) return half4(0.0, 0.0, 0.0, dst.a);
             float2 curve = mix(side, end, float(src.r));
             float gain = curve.x * pow(L, curve.y - 1.0);
-            return half4(fromLinearSrgb(half3(c * (gain * gain * gain))) * dst.a, dst.a);
+            return half4(mix(dst.rgb, fromLinearSrgb(half3(c * (gain * gain * gain))) * dst.a, half(room)), dst.a);
         }
-        """, out _);
+        """);
 
     // --- [SAMPLING]
 
     internal static Unit Drawn(SKCanvas canvas, PaintPass pass, LayoutNode node, PaintContext context, SKRect frame)
-        => (from source in pass.Backdrop
-            from placed in pass.Painting.Backed.Find(node.Path)
-            where frame is { Width: > 0f, Height: > 0f }
+        => (from placed in pass.Painting.Backed.Find(node.Path)
+            where !pass.Backdrop.Native && frame is { Width: > 0f, Height: > 0f }
             from backdrop in node.Style.Backdrop
             from shape in pass.Outlined(node, frame, 0f)
-            select (source, placed, backdrop, shape)).Iter(held => {
-                using SKShader? finished = pass.Finished(held.placed)
-                    .Bind(drawn => Mapped(pass, drawn.Picture, drawn.Frame, held.source.Device, context.Device)).ValueUnsafe();
-                if (finished is not null) {
-                    using CanvasScope outlined = new(canvas);
-                    canvas.ClipPath(held.shape.Path, antialias: true);
-                    _ = Sampled(canvas, finished, None);
-                    return;
-                }
-
-                SKPaint ground = pass.Cache.Solid(pass.Resources, node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f));
-                using SKShader? behind = held.backdrop is Backdrop.Solid
-                    ? null
-                    : held.source.Image.Bind(image => Mapped(pass, image, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
+            select (placed, backdrop, shape)).Iter(held => {
+                Option<SKShader> finished = pass.Backdrop.Drawn(held.placed, pass.Behind).Bind(drawn => Mapped(pass, drawn, context.Device));
+                using SKShader? behind = (finished || pass.Behind.Filter(_ => held.backdrop is not Backdrop.Solid)
+                    .Bind(source => Mapped(pass, source, context.Device))).ValueUnsafe();
                 if (behind is null) {
-                    canvas.DrawPath(held.shape.Path, ground);
+                    canvas.DrawPath(held.shape.Path, Ground());
                     return;
                 }
 
                 using CanvasScope clipped = new(canvas);
                 canvas.ClipPath(held.shape.Path, antialias: true);
-                if (!FullyCovered(held.source.Frame, held.source.Device, context.Device, frame)) {
+                if (finished.IsSome) {
+                    _ = Sampled(canvas, behind, None);
+                    return;
+                }
+
+                SKRect coverage = pass.Behind.ValueUnsafe().Frame;
+                if (!FullyCovered(coverage, pass.Pane, context.Device, frame)) {
                     pass.Cache.Enter(canvas, frame, paint: null, filtered: false);
-                    canvas.DrawPaint(ground);
-                    SKMatrix coverage = held.source.Device;
+                    canvas.DrawPaint(Ground());
+                    SKMatrix pane = pass.Pane;
                     SKMatrix44 current = canvas.TotalMatrix44;
-                    canvas.SetMatrix(in coverage);
-                    canvas.ClipRect(held.source.Frame, antialias: true);
+                    canvas.SetMatrix(in pane);
+                    canvas.ClipRect(coverage, antialias: true);
                     canvas.SetMatrix(in current);
                     pass.Cache.Enter(canvas, frame, PaintCache.SourcePaint, filtered: false);
                 }
@@ -116,12 +112,14 @@ internal static class Backdrops {
                 if (canvas.IsClipEmpty)
                     return;
 
-                FillContext fill = new(pass, node, context, frame, 0);
+                FillContext fill = new(pass, node, context, frame);
                 _ = held.backdrop switch {
                     Backdrop.Blur blur => Sampled(canvas, behind, Filtered(fill, blur, None)),
                     Backdrop.Glass glass => Glazed(canvas, fill, held.shape, behind, glass),
                     Backdrop.Solid => unit,
                 };
+
+                SKPaint Ground() => pass.Cache.Solid(pass.Resources, node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f));
             });
 
     private static bool FullyCovered(SKRect coverage, SKMatrix pane, SKMatrix node, SKRect local)
@@ -130,12 +128,13 @@ internal static class Backdrops {
             && map.MapRect(local) is { Width: > 0f, Height: > 0f } mapped
             && coverage.Contains(mapped);
 
-    private static Option<SKShader> Mapped(PaintPass pass, SKImage image, SKRect frame, SKMatrix pane, SKMatrix node) {
+    private static Option<SKShader> Mapped(PaintPass pass, (SKImage Picture, SKRect Frame) source, SKMatrix node) {
+        (SKImage image, SKRect frame) = source;
         if (image is not { Width: > 0, Height: > 0 } || !Figure.HasArea(frame) || !node.TryInvert(out SKMatrix inverse))
             return None;
 
         SKRect pixels = image.Info.Rect;
-        SKMatrix toDevice = pane.PreConcat(ImageFit.Mapping(pixels, frame));
+        SKMatrix toDevice = pass.Pane.PreConcat(ImageFit.Mapping(pixels, frame));
         (SKImage prepared, _, SKSamplingOptions sampling) = pass.Cache.PrepareImage(pass.Resources, image, pixels, toDevice, ImageRendering.Auto);
         return Optional(prepared.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, inverse.PreConcat(toDevice)));
     }
@@ -172,22 +171,26 @@ internal static class Backdrops {
         float corner = held.Layout.Corners.Largest;
         float sigma = float.Max(1f, glass.Sheet.Map(sheet => sheet.Rim(corner)).IfNone(corner)) / FilterFunction.Blur.Reach;
         float density = float.Min(PaintCache.Tier(scale), Detail / sigma);
-        Option<Paint.Image> slope = density > 0f
+        Option<Paint.Image> slope = density > 0f && glass.Sheet.ForAll(sheet => sheet.Mirrors || !sheet.Lamps.IsEmpty || sheet.Bend(corner) > 0f)
             ? held.Pass.Cache.Slopes.GetOrAdd(held.Pass.Resources, (OutlineKey.Of(held.Layout.Style.Shape, held.Layout, held.Frame, 0f), density, sigma), () => Sloped(held, shape, sigma, density))
             : None;
         _ = Sampled(canvas, behind, Filtered(held, glass, slope));
         _ = glass.Sheet.Bind(static sheet => sheet.Tint).Bind(held.Color)
             .Iter(tint => canvas.DrawPaint(held.Pass.Cache.Solid(held.Pass.Resources, tint, Some(s_multiply))));
-        _ = (from sheet in glass.Sheet from map in slope from normals in map.Shader(held.Target) select (Sheet: sheet, Normals: normals))
-            .Iter(lit => lit.Normals.Using(normals => lit.Sheet.Lamps.Iter(lamp => Lit(canvas, held.Frame, lamp, lit.Sheet.Slope(corner), normals))));
-        return slope.Filter(_ => glass.Sheet.ForAll(static sheet => sheet.Mirrors)).Bind(map => map.Shader(held.Target)).Iter(normals => {
-            (Vector2 side, Vector2 end) = held.Layout.Cascade.Theme.Dark ? glass.Style.Dark : glass.Style.Light;
+        return slope.Bind(map => map.Shader(held.Target)).Iter(normals => {
             using SKShader lit = normals;
-            using SKRuntimeEffectUniforms plain = new(s_rim);
-            using SKRuntimeEffectChildren children = new(s_rim) { ["slope"] = lit };
-            using SKShader rim = s_rim.ToShader(plain, children);
-            using SKRuntimeEffectUniforms curves = new(s_lightness) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
-            using SKBlender lightness = s_lightness.ToBlender(curves);
+            glass.Sheet.Iter(sheet => sheet.Lamps.Iter(lamp => Lit(canvas, held.Frame, lamp, sheet.Slope(corner), lit)));
+            if (glass.Sheet.Exists(static sheet => !sheet.Mirrors))
+                return;
+
+            (Vector2 side, Vector2 end) = held.Layout.Cascade.Theme.Dark ? glass.Style.Dark : glass.Style.Light;
+            using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
+            using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = lit };
+            using SKShader rim = s_rim.Effect.ToShader(plain, children);
+            using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) {
+                [nameof(side)] = (SKPoint)side, [nameof(end)] = (SKPoint)end, ["room"] = glass.Sheet.Map(static sheet => (float)sheet.Room).IfNone(1f),
+            };
+            using SKBlender lightness = s_lightness.Effect.ToBlender(curves);
             using SKPaint paint = new() { IsAntialias = true, Shader = rim, Blender = lightness };
             using CanvasScope clipped = new(canvas);
             held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => canvas.ClipPath(inset.Path, SKClipOperation.Difference, antialias: true));
@@ -197,14 +200,14 @@ internal static class Backdrops {
 
     private static void Lit(SKCanvas canvas, SKRect frame, GlassLamp lamp, float steepness, SKShader normals) {
         float spread = float.Max(MinimumSpread, lamp.Reach / float.Max(1f, lamp.Height));
-        using SKRuntimeEffectUniforms uniforms = new(s_lamp) {
+        using SKRuntimeEffectUniforms uniforms = new(s_lamp.Effect) {
             ["lamp"] = new SKPoint3(float.Lerp(frame.Left, frame.Right, (float)lamp.At.X), float.Lerp(frame.Top, frame.Bottom, (float)lamp.At.Y), lamp.Height),
             [nameof(steepness)] = steepness,
             ["gloss"] = 2f / (spread * spread),
             ["tone"] = lamp.Color.ToSKColorF().WithAlpha(float.Min(1f, lamp.Strength)),
         };
-        using SKRuntimeEffectChildren children = new(s_lamp) { ["slope"] = normals };
-        using SKShader shader = s_lamp.ToShader(uniforms, children);
+        using SKRuntimeEffectChildren children = new(s_lamp.Effect) { ["slope"] = normals };
+        using SKShader shader = s_lamp.Effect.ToShader(uniforms, children);
         using SKPaint paint = new() { Shader = shader, BlendMode = SKBlendMode.Screen };
         canvas.DrawPaint(paint);
     }
@@ -220,9 +223,9 @@ internal static class Backdrops {
         }, raw: true)
             .Bind(coverage => coverage.Using(source => held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
                 using SKShader sampled = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, s_linear, SKMatrix.CreateScale(1f / density, 1f / density));
-                using SKRuntimeEffectUniforms uniforms = new(s_slope) { ["reach"] = sigma * Spread, ["steepest"] = s_steepest };
-                using SKRuntimeEffectChildren children = new(s_slope) { ["coverage"] = sampled };
-                using SKShader shader = s_slope.ToShader(uniforms, children);
+                using SKRuntimeEffectUniforms uniforms = new(s_slope.Effect) { ["reach"] = sigma * Spread, ["steepest"] = s_steepest };
+                using SKRuntimeEffectChildren children = new(s_slope.Effect) { ["coverage"] = sampled };
+                using SKShader shader = s_slope.Effect.ToShader(uniforms, children);
                 using SKPaint paint = new() { Shader = shader };
                 canvas.DrawRect(SKRect.Create(size), paint);
             }, raw: true)))

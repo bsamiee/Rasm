@@ -50,7 +50,7 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
     private static readonly PlacedRecord<HashMap<Guid, Option<string>>> s_states = PlacedRecord.Of(DictionaryCodec.Json<HashMap<Guid, Option<string>>>("MaterialStates", 1), static _ => HashMap<Guid, Option<string>>());
     private static readonly PlacedRecord<Seq<LayoutChoice>> s_units = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutChoice>>("KeptUnits", 1), static _ => Seq<LayoutChoice>());
     private static readonly PlacedRecord<Seq<LayoutLot>> s_lots = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutLot>>("WeighedLots", 1), static _ => Seq<LayoutLot>());
-    private static readonly PlacedRecord<Seq<Placed<PieceDrawing>>> s_drawings = PlacedRecord.Of(DictionaryCodec.Placed<PieceDrawing>("PieceDrawings", 1), static _ => Seq<Placed<PieceDrawing>>());
+    private static readonly PlacedRecord<Seq<Placed<PieceDrawing>>> s_drawings = PlacedRecord.Of(DictionaryCodec.Placements<PieceDrawing>("PieceDrawings", 1), static _ => Seq<Placed<PieceDrawing>>());
 
     private static readonly PlacedRecord<Seq<PaintedStroke>> s_strokes = PlacedRecord.Of(DictionaryCodec.Json<Seq<PaintedStroke>>("PaintedStrokes", 1) with {
         Transformed = Some<Func<Seq<PaintedStroke>, Transform, Fin<Seq<PaintedStroke>>>>(static (rows, move) => rows

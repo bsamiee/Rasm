@@ -1,11 +1,9 @@
-using System.Collections.Generic;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
-using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
@@ -14,7 +12,6 @@ using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Events;
-using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -30,7 +27,8 @@ internal static class ViewportPreview {
 
     private sealed record PreviewOwner(
         IDocumentObject Owner, ObjectSolutionState? State, DisplayCache? Cache, ObjectDisplayStyle Style, Grasshopper2.Types.Colour.Colour? ColourOverride,
-        bool Selected, Seq<PreviewOwner> Parameters, HashMap<Guid, Color> Overrides, HashMap<string, Option<HashMap<Key, WidgetPresentation>>> Receipts) {
+        bool Selected, Seq<PreviewOwner> Parameters,
+        HashMap<Guid, Color> Overrides, HashMap<string, Option<WidgetFrame>> Widgets) {
         internal bool Ready => Parameters.ForAll(static parameter => parameter.Ready) && ((State?.Data, Cache) switch {
             (null, _) => true,
             ( { } data, _) when Owner is IDeclaredHost && data.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) && !accepted => false,
@@ -42,22 +40,20 @@ internal static class ViewportPreview {
         internal static PreviewOwner Of(IDocumentObject owner)
             => new(owner, owner.State is { Data.Id.IsValid: true } state ? state : null, (owner as ActiveObject)?.DisplayCache,
                 owner.DisplayStyle, (owner as IParameter)?.ColourOverride, owner.Selected,
-                owner is Component component ? toSeq(DisplayParameters(component)).Map(Of).Strict() : [],
+                owner is Component component ? toSeq(component.DisplayParameters).Map(Of).Strict() : [],
                 owner is IDeclaredHost { Host.Widgets.IsEmpty: false } host ? WidgetPreview.ColoursOf(host.Host.Owner) : [],
-                owner is IDeclaredHost declared ? declared.Host.Widgets.Map(static widget => widget.Receipts) : []);
+                owner is IDeclaredHost declared ? declared.Host.Widgets.Map(static widget => widget.Frame) : []);
     }
 
-    private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
+    private sealed record PreviewFrame(long Signature, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
     // --- [DRAWING]
 
     internal static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()
             .Where(owner => IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
-            .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is Component component and IDeclaredHost declared
-                ? declared.Host.Widgets.Values.FoldM(
-                    toSeq(DisplayParameters(component)).Fold(component.DisplayCache?.Clipping ?? BoundingBox.Empty,
-                        static (box, parameter) => BoundingBox.Union(box, parameter.DisplayBounds())),
+            .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is IDeclaredHost declared
+                ? declared.Host.Widgets.Values.FoldM(BoundingBox.Union(declared.ParameterBounds, declared.Host.Owner.DisplayCache?.Clipping ?? BoundingBox.Empty),
                     (current, widget) => widget.BoundsIn(model, viewport).Map(next => BoundingBox.Union(current, next)))
                 : IO.pure(owner.DisplayBounds())).Map(next => BoundingBox.Union(bounds, next)))).Flatten().OnMainThread;
 
@@ -65,7 +61,6 @@ internal static class ViewportPreview {
         => (from visible in IO.lift(() => Active(document, solution, model)).OnMainThread
             from reached in IO.lift(static () => new TaskCompletionSource<Fin<Unit>>(TaskCreationOptions.RunContinuationsAsynchronously))
             let viewport = view.Id
-            let viewSerial = view.View.RuntimeSerialNumber
             let serial = model.RuntimeSerialNumber
             from pending in atomIO(new Observation())
             from notify in MainLoop.Mailbox<Unit, Unit>(_ => Observed(document, solution, model, view, pending, reached))
@@ -78,11 +73,7 @@ internal static class ViewportPreview {
                 .Choose(args => Serving(args, serial, view, reached))
                 .Choose(pass => Conversions.Present(Advanced(document, pending, pass, entering: false).Drawn, unit))
                 .Within(_ => notify(unit, unit))
-            from retired in (DocumentEvents.Closing.In(model).Signal()
-                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
-                        .Choose(args => Conversions.Present(args.View.RuntimeSerialNumber == viewSerial, unit))
-                    + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
-                        .Choose(args => Conversions.Present(args.NewState is not DocumentState.Active, unit)))
+            from retired in (DocumentEvents.Closing.In(model).Signal() + Unavailable(document, Some(view.View.RuntimeSerialNumber), active: true))
                 .Subscribe(_ => ignore(reached.TrySetResult(Fault.Of(RhinoReason.Unavailable, (solution, serial, viewport)))))
             from queued in MainLoop.Idle.Within(_ => pending.SwapIO(static held => held.Entered is null ? held : new(held.Ready)).Map(unit)
                 >> notify(unit, unit))
@@ -132,9 +123,11 @@ internal static class ViewportPreview {
 
     private static PreviewFrame Sampled(Document document) {
         DocumentDisplay display = document.Display;
-        return new(display.Guises ?? Defaults.UserDefault, display.CurrentRuleSet, display.DrawWires, display.DrawMeshes, display.OnlySelected,
-            toSeq(document.Objects.DisplayableObjects().Where(owner => IsDrawn(owner, display)))
-                .Map(PreviewOwner.Of).Strict());
+        IDocumentObject[] owners = document.Objects.DisplayableObjects();
+        Guises guises = display.Guises ?? Defaults.UserDefault;
+        long signature = display.ComputeContentSignature(owners, display.OnlySelected ? DocumentDisplay.WithoutSelectedLayer(guises) : guises);
+        return new(signature, display.CurrentRuleSet, display.DrawWires, display.DrawMeshes, display.OnlySelected,
+            toSeq(owners).Filter(owner => IsDrawn(owner, display)).Map(PreviewOwner.Of).Strict());
     }
 
     private static IO<Unit> Observed(Document document, SolutionId solution, RhinoDoc model, ViewportRef view, Atom<Observation> pending,
@@ -167,22 +160,17 @@ internal static class ViewportPreview {
 
     // --- [VISIBILITY]
 
+    internal static HostEvent<Unit> Unavailable(Document document, Option<uint> view, bool active)
+        => HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
+            .Choose(args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed || (active && args.NewState is not DocumentState.Active), unit))
+            + view.Match(Some: serial => HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
+                .Choose(args => Conversions.Present(args.View.RuntimeSerialNumber == serial, unit)), None: HostEvent.Empty<Unit>);
+
     private static bool Enabled(DocumentDisplay display)
         => display.Document.State is DocumentState.Active && display.Enabled && (display.DrawWires || display.DrawMeshes);
 
     internal static bool Visible(Document document, RhinoDoc model) => !model.IsClosing && !model.IsHeadless && Enabled(document.Display);
 
     internal static bool IsDrawn(IDocumentObject owner, DocumentDisplay display)
-        => ReferenceEquals(owner.Document, display.Document) && Enabled(display) && owner.Activity is ObjectActivity.Enabled
-            && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-
-    internal static IEnumerable<IParameter> DisplayParameters(Component component) {
-        (IEnumerable<IParameter> inputs, IEnumerable<IParameter> outputs) = component switch {
-            ModularComponent { ModularInputs: null } => ([], []),
-            ModularComponent modular => (modular.ModularInputs.VisibleParameters, modular.ModularOutputs.VisibleParameters),
-            _ => (component.Parameters.Inputs, component.Parameters.Outputs),
-        };
-        return inputs.Where(static parameter => parameter.Inputs.Count is 0).Concat(outputs)
-            .Where(static parameter => parameter is { Activity: ObjectActivity.Enabled, Display: ObjectDisplay.Visible });
-    }
+        => ReferenceEquals(owner.Document, display.Document) && Enabled(display) && display.IsDrawn(owner);
 }

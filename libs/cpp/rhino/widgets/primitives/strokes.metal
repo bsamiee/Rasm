@@ -70,8 +70,12 @@ auto stroke_coverage(const Stroke_fragment sample, constant rhino::widgets::Stro
         const float2 extent = radius + pad;
         const float2 dot = metal::sqrt(metal::max(extent * extent - local.y * local.y, 0.0F));
         const float window = (metal::abs(sample.axis.x) + metal::abs(sample.axis.y)) / uniforms.dash_cycle;
-        const float2 blocked = fold(Steps<rhino::widgets::stroke_most_gaps>(uniforms.dash_count), float2(0.0F), [&](const uint index, const float2 held) {
-            const rhino::widgets::Dash_gap gap = gaps[index];
+        const float2 extent_px = (phase + float2(-0.5F, 0.5F) * window) * uniforms.dash_cycle;
+        const bool wraps = extent_px.x <= 0.0F || extent_px.y >= uniforms.dash_cycle;
+        const uint first = wraps ? 0U : partition_point(0U, uniforms.dash_count, [&](const uint index) { return gaps[index].ends.y < extent_px.x; });
+        const uint last = wraps ? uniforms.dash_count : partition_point(first, uniforms.dash_count, [&](const uint index) { return gaps[index].ends.x <= extent_px.y; });
+        const float2 blocked = fold(Steps<~0U>(last - first), float2(0.0F), [&](const uint index, const float2 held) {
+            const rhino::widgets::Dash_gap gap = gaps[first + index];
             const float2 from = gap.ends.x + metal::mix(pad, dot, gap.dots.x);
             const float2 to = gap.ends.y - metal::mix(pad, dot, gap.dots.y);
             return held + periodic_area(from / uniforms.dash_cycle, metal::max(to - from, 0.0F) / uniforms.dash_cycle, phase, window);

@@ -215,6 +215,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             OffSurface { Surface: var surface, Reach: Point3d point } off =>
                 Calls.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), (U: u, V: v)))
                     .Bind(at => Raised(off, (point - surface.PointAt(at.U, at.V)) * surface.NormalAt(at.U, at.V))),
+            Ribbon ribbon when ribbon.Surfaces is not RibbonOffsetSurfaceMethod.Sweep2 && ribbon.SweepSections.Exists(static sections => !sections.IsEmpty) =>
+                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, ribbon)),
             Ribbon ribbon =>
                 IO.lift(() => ribbon.Reach.Side(tolerances, curve, ribbon.Normal)).Bind(side => Scopes.Transfer(IO.lift(() => {
                     (_, int points, double accuracy) = CurveRebuild.Settings(ribbon.Fit);
@@ -231,12 +233,13 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                         SweepCrossSections = ribbon.SweepSections.IfNone([]),
                         AutomaticSweepCrossSections = ribbon.SweepSections.IsNone,
                     }, out Curve[] rails, out Curve[] sections, out Brep[] surfaces);
-                    return new OffsetCurves(offset is null ? [] : [offset]) { Rails = [.. rails ?? []], Sections = [.. sections ?? []], Ribbons = [.. surfaces ?? []] };
+                    return new OffsetCurves(Optional(offset).ToSeq()) { Rails = [.. rails ?? []], Sections = [.. sections ?? []], Ribbons = [.. surfaces ?? []] };
                 }), made => IO.lift(() => Assembled(made, ribbon)))),
         });
 
         static Fin<OffsetCurves> Assembled(OffsetCurves made, Ribbon ribbon)
             => from offset in made.Values.Head.ToFin(Fault.Of(RhinoReason.Missing, ribbon, 0))
+               from surfaced in Fault.Unless(ribbon.Surfaces is RibbonOffsetSurfaceMethod.None || !made.Ribbons.IsEmpty, RhinoReason.Declined, ribbon.Surfaces)
                from valid in Calls.Each(made.Geometry, (piece, index) => Calls.Validated<GeometryBase>(piece, ribbon, index))
                select made;
     }

@@ -25,9 +25,12 @@ public readonly record struct CornerValues<T>(ReadOnlyMemory<T> Values, ReadOnly
 }
 
 public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Triangles) {
-    private sealed record Corner(int Triangle, Vector3 Position, Vector3 Normal, Vector2 Coordinate) {
-        internal Corner Toward(Corner other, float share)
-            => new(Triangle, Vector3.Lerp(Position, other.Position, share), Vector3.Lerp(Normal, other.Normal, share), Vector2.Lerp(Coordinate, other.Coordinate, share));
+    private readonly record struct Corner(int Triangle, Vector3 Position, Vector3 Normal, Vector2 Coordinate) {
+        internal Corner Toward(Corner other, float share) {
+            Vector3 blend = Vector3.Lerp(Normal, other.Normal, share);
+            Vector3 normal = blend == Vector3.Zero ? Normal : blend;
+            return new(Triangle, Vector3.Lerp(Position, other.Position, share), normal == Vector3.Zero ? normal : Direction(normal), Vector2.Lerp(Coordinate, other.Coordinate, share));
+        }
     }
 
     public (double X, double Y, double Z) Origin { get; init; }
@@ -98,12 +101,11 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
 
         Corner[] Side(int from, int to) {
             (float here, float next) = (heights[triangles.Span[from]], heights[triangles.Span[to]]);
-            Corner corner = At(from);
-            return (here <= 0f, next <= 0f) switch {
-                (true, true) => [corner],
-                (false, false) => [],
-                (true, false) => [corner, corner.Toward(At(to), here / (here - next))],
-                (false, true) => [corner.Toward(At(to), here / (here - next))],
+            return (here, next) switch {
+                ( < 0f, > 0f) => [At(from), At(from).Toward(At(to), (float)(here / ((double)here - next)))],
+                ( > 0f, < 0f) => [At(to).Toward(At(from), (float)(next / ((double)next - here)))],
+                ( <= 0f, _) => [At(from)],
+                _ => [],
             };
         }
 
@@ -153,7 +155,7 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
 
     private (MeshBody Mesh, ReadOnlyMemory<Vector4> Tangents) Oriented() {
         Vector4[] gradients = [.. Enumerable.Range(0, Triangles.Length / 3).Select(Gradient)];
-        bool mirrored = MemoryMarshal.ToEnumerable(Triangles).Select((vertex, corner) => (Vertex: vertex, Hand: gradients[corner / 3].W)).Distinct()
+        bool mirrored = MemoryMarshal.ToEnumerable(Triangles).Select((vertex, corner) => (Vertex: vertex, Hand: gradients[corner / 3].W)).Where(static row => row.Hand is not 0f).Distinct()
             .CountBy(static corner => corner.Vertex).Any(static vertex => vertex.Value > 1);
         MeshBody mesh = mirrored ? Split(corner => gradients[corner / 3].W) : this;
         Vector4[] sums = new Vector4[mesh.Positions.Length];
@@ -171,9 +173,9 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         ReadOnlySpan<Vector2> coordinates = Coordinates.Values.Span;
         (int start, int next, int last) = ((int)corners[0], (int)corners[1], (int)corners[2]);
         (Vector2 near, Vector2 far) = (coordinates[next] - coordinates[start], coordinates[last] - coordinates[start]);
-        float turn = near.X * far.Y - far.X * near.Y;
-        float hand = float.IsFinite(turn) ? turn < 0f ? -1f : 1f : float.NaN;
-        return new(turn is 0f ? Vector3.Zero : hand * ((positions[next] - positions[start]) * far.Y - (positions[last] - positions[start]) * near.Y), hand);
+        double turn = (double)near.X * far.Y - (double)far.X * near.Y;
+        float hand = double.IsFinite(turn) ? double.Sign(turn) : float.NaN;
+        return hand is 0f ? Vector4.Zero : new(hand * ((positions[next] - positions[start]) * far.Y - (positions[last] - positions[start]) * near.Y), hand);
     }
 
     public Fin<PinnedMesh> Pin() => Validated().Map(static body => new PinnedMesh(body));

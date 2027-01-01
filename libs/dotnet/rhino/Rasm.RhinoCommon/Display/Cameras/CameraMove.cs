@@ -65,7 +65,7 @@ public sealed class MotionHandle {
 
             (double Share, bool Ended) Shared() {
                 (double at, bool ended) = Steps.Match(
-                    Some: steps => Folded(Whole(double.Round(position * steps.Rate, 6, MidpointRounding.AwayFromZero)), steps.Count - 1, steps.Count),
+                    Some: steps => Folded(Whole(CameraSequence.Position(position * steps.Rate)), steps.Count - 1, steps.Count),
                     None: () => Folded(position / Track.Length.TotalSeconds, last: 1d, period: 1d));
                 return (Steps.Map(steps => steps.Share((int)at)).IfNone(at), ended);
             }
@@ -194,7 +194,7 @@ public sealed class MotionHandle {
     private IO<Unit> NextStep(double rate, NodaTime.Duration now)
         => Held.Bind(state => {
             const double Watching = 0.1d;
-            double step = double.Round(state.Position * rate, 6, MidpointRounding.AwayFromZero);
+            double step = CameraSequence.Position(state.Position * rate);
             double left = (state.Speed > 0d ? double.Floor(step) + 1d - step : step - double.Ceiling(step) + 1d) / (rate * double.Abs(state.Speed));
             double spent = state.Last.Map(last => (now - last).TotalSeconds).IfNone(left);
             return Session.Waited(token => Task.Delay(TimeSpan.FromSeconds(double.Clamp(left - spent, 0d, Watching)), _move.Clock, token).ToUnit());

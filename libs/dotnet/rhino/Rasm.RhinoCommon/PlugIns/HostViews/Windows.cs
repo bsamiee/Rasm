@@ -19,7 +19,7 @@ internal sealed class HostedWindow(HostView.Window view, RhinoDoc document) : Fo
     private Type Identity { get; } = view.Identity;
 
     internal static IO<Unit> Present(HostView.Window view, RhinoDoc doc)
-        => StockDialog.Attended >> IO.lift(() => toSeq(EtoExtensions.WindowsFromDocument<HostedWindow>(doc)).Find(open => open.Identity == view.Identity))
+        => RhinoProcess.Interactive >> IO.lift(() => toSeq(EtoExtensions.WindowsFromDocument<HostedWindow>(doc)).Find(open => open.Identity == view.Identity))
             .Bind(open => open.Match(
                 Some: static found => IO.lift(found.BringToFront),
                 None: () => Scopes.Transfer(() => new HostedWindow(view, doc), window => window.Opened(view, doc).Scoped(window._frame.Hosted.Scope))))
@@ -65,7 +65,7 @@ internal static class Windows {
                 IO<Unit> apply = dialog.Redraw.Match(
                     Some: redraw => Commits.Commit(doc, dialog.Title.Local, held.Accept, redraw).Map(unit),
                     None: () => held.Accept);
-                return (StockDialog.Attended >> Commanded(Some(doc), dialog.Title.Local, dialog.Open(new RowScope(dialog.Identity, Some(doc)) { Mode = dialog.Commit, Held = held }),
+                return (RhinoProcess.Interactive >> Commanded(Some(doc), dialog.Title.Local, dialog.Open(new RowScope(dialog.Identity, Some(doc)) { Mode = dialog.Commit, Held = held }),
                         box, buttons, shown => Configure(dialog, shown)) >> apply)
                     .Ensuring(outcome => outcome.IsFail ? held.Discard : unitIO);
             })).OnMainThread;
@@ -97,7 +97,7 @@ internal static class Windows {
     // --- [POPOVERS]
 
     internal static IO<Unit> Popped(HostView.Popover popover, Control owner, Option<RectangleF> frame, Option<RhinoDoc> document = default)
-        => (StockDialog.Attended >> Scopes.Owned(
+        => (RhinoProcess.Interactive >> Scopes.Owned(
             from doc in IO.lift(() => document || Optional(owner.ParentWindow).Bind(static window => window is Form form ? Optional(form.GetRhinoDoc()) : None))
             from mounted in popover.Open(doc).Bind(static opened => opened.Styled)
             from made in use(() => new Popover { Content = mounted.Content, Behavior = popover.Behavior })

@@ -18,13 +18,16 @@ public closed record TerminatorShape {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class Terminator {
-    public static readonly Terminator ClosedArrow = new(1, Arrow(Angle.FromDegrees(30), closed: true, filled: true), Iso("5.3"));
-    public static readonly Terminator HollowArrow = new(1, Arrow(Angle.FromDegrees(30), closed: true, filled: false), Iso("5.3"));
-    public static readonly Terminator OpenArrow = new(1, Arrow(Angle.FromDegrees(30), closed: false, filled: false), Iso("5.3"));
-    public static readonly Terminator RightAngleArrow = new(QuantityValue.FromTerms(1, 2), Arrow(Angle.FromDegrees(90), closed: false, filled: false), Iso("5.3"));
-    public static readonly Terminator Oblique = new(1, new TerminatorShape.Path([(-0.5d, -0.5d), (0.5d, 0.5d)], Filled: false), Iso("5.3"));
-    public static readonly Terminator Dot = new(QuantityValue.FromTerms(1, 2), new TerminatorShape.Circle(0.5d), Iso("5.3"));
-    public static readonly Terminator Origin = new(1, new TerminatorShape.Circle(0.5d, Filled: false), Iso("5.3.3"));
+    private static readonly Clause s_iso = Publication.Iso129.At("5.3");
+    private static readonly TerminatorShape.Path s_arrow = Arrow(Angle.FromDegrees(30));
+
+    public static readonly Terminator ClosedArrow = new(1, s_arrow with { Filled = true }, s_iso);
+    public static readonly Terminator HollowArrow = new(1, s_arrow with { Vertices = s_arrow.Vertices.Add(s_arrow.Vertices[0]) }, s_iso);
+    public static readonly Terminator OpenArrow = new(1, s_arrow, s_iso);
+    public static readonly Terminator RightAngleArrow = new(QuantityValue.FromTerms(1, 2), Arrow(Angle.FromDegrees(90)), s_iso);
+    public static readonly Terminator Oblique = new(1, new TerminatorShape.Path([(-0.5d, -0.5d), (0.5d, 0.5d)], Filled: false), s_iso);
+    public static readonly Terminator Dot = new(QuantityValue.FromTerms(1, 2), new TerminatorShape.Circle(0.5d), s_iso);
+    public static readonly Terminator Origin = new(1, new TerminatorShape.Circle(0.5d, Filled: false), Publication.Iso129.At("5.3.3"));
 
     public static readonly Terminator SlenderArrow = new(1, new TerminatorShape.Path([(1d, -1d / 6d), (0d, 0d), (1d, 1d / 6d)], Filled: true), Publication.AsmeY14Part2.At("3"));
 
@@ -36,12 +39,9 @@ public sealed partial class Terminator {
 
     public UnitsNet.Length Length(UnitsNet.Length letteringHeight) => letteringHeight * Proportion;
 
-    private static Clause Iso(string number) => Publication.Iso129.At(number);
-
-    private static TerminatorShape.Path Arrow(Angle included, bool closed, bool filled) {
+    private static TerminatorShape.Path Arrow(Angle included) {
         double half = double.Tan(included.Radians.ToDouble() / 2d);
-        Seq<(double Along, double Across)> barbs = [(1d, -half), (0d, 0d), (1d, half)];
-        return new(closed && !filled ? barbs.Add(barbs[0]) : barbs, filled);
+        return new([(1d, -half), (0d, 0d), (1d, half)], Filled: false);
     }
 }
 

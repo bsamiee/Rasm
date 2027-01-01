@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
@@ -125,7 +126,7 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
             let sheets = faces.Map(static row => (Brep)row.Value).Strict()
             from joined in sheets.Count is 1
                 ? IO.pure(Shapes<Brep>.Corresponding(sheets))
-                : Scopes.Acquired(Join(tolerances, sheets))
+                : Scopes.Acquired(Scopes.Acquired(IO.pure(sheets)).Bind(held => BrepCombination.Joined.Combined(tolerances, held)).Bracket())
             let bySheet = joined.Sources.Map((sources, output) => sources.Bind(source => faces.At(source).Map(row => (Group: row.Face, Output: output)).ToSeq()))
                 .Flatten().ToLookup(static row => row.Group, static row => row.Output)
             let byMark = followed.Map(static (row, index) => (row.Face, Index: index)).ToLookup(static row => row.Face, static row => row.Index)
@@ -135,10 +136,6 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
             }
             from complete in token.Active
             select result).BracketFail();
-
-    private static IO<Shapes<Brep>> Join(Tolerances tolerances, Seq<Brep> pieces)
-        => Scopes.Acquired(IO.pure(pieces)).Bind(sheets => Shapes<Brep>.Mapped(
-            () => (Brep.JoinBreps(sheets, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1)).Bracket();
 
     private static IO<Seq<Brep>> Rejoined(Tolerances tolerances, Brep[] laid)
         => (from flat in Scopes.Acquired(Calls.Many(() => laid))

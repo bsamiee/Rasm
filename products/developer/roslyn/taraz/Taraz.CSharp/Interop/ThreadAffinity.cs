@@ -52,7 +52,7 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
         if (setApartment.IsEmpty) return [];
 
         INamedTypeSymbol? import = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
-        ISymbol? entryPoint = host.Members("P:System.Runtime.InteropServices.LibraryImportAttribute.EntryPoint").FirstOrDefault();
+        ISymbol? entryPoint = host.Member("P:System.Runtime.InteropServices.LibraryImportAttribute.EntryPoint");
 
         static bool IsUser32(string? module)
             => string.Equals(module, "user32", StringComparison.OrdinalIgnoreCase) || string.Equals(module, "user32.dll", StringComparison.OrdinalIgnoreCase);
@@ -75,7 +75,7 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
         return [
             new AnalyzerAction.MemberReference(setApartment, (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } thread, Arguments: [{ Value.ConstantValue.Value: (int)ApartmentState.STA }] } call
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && (ReferencedSymbol(thread) is IFieldSymbol or IPropertySymbol
                         ? ContainingBody(call).Descendants(InSameFunction)
                             .OfType<IObjectCreationOperation>()

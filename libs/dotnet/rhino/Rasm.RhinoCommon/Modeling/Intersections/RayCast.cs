@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.RhinoCommon.Units;
@@ -27,12 +28,12 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
         Fault.Unless(ray.Position.IsValid && ray.Direction.IsValid && !ray.Direction.IsZero, RhinoReason.Invalid, ray, index).Map(_ => ray));
 
     public IO<Seq<Option<double>>> Distances(Mesh mesh)
-        => Calls.OnGeometry([mesh], IO.lift(() => Validated.Bind(rays => Parameters(mesh, rays)
+        => Calls.OnGeometry([mesh], IO.lift(() => Validated.Bind(rays => Parameters(mesh, [.. rays])
             .Map(values => rays.Map((ray, index) => Conversions.Present(values[index] >= 0d, values[index] * ray.Direction.Length)).Strict()))));
 
-    private Fin<double[]> Parameters(Mesh mesh, Seq<Ray3d> rays, Option<int> index = default)
+    private Fin<double[]> Parameters(Mesh mesh, Ray3d[] rays, Option<int> index = default)
         => Conversions.Required(Intersection.MeshRays(mesh, rays, Threaded), index)
-            .Bind(values => Fault.Unless(values.Length == rays.Count, RhinoReason.Mismatched, (values.Length, rays.Count), index).Map(_ => values));
+            .Bind(values => Fault.Unless(values.Length == rays.Length, RhinoReason.Mismatched, (values.Length, rays.Length), index).Map(_ => values));
 
     public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
         => Calls.OnGeometry(targets,
@@ -55,18 +56,18 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     private Fin<Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>> Bounced(
         double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<GeometryBase> shootable, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)> paths) {
-        Seq<Ray3d> live = paths.Choose(static path => path.Ray).Strict();
+        Ray3d[] live = meshes.IsEmpty ? [] : [.. paths.Choose(static path => path.Ray)];
         return meshes.TraverseM(mesh => Parameters(mesh.Mesh, live, mesh.Index)).As().Bind(parameters => Calls.Each(
             paths.Zip(paths.Scan(0, static (at, path) => path.Ray.IsSome ? at + 1 : at)), (row, _) => row.First.Ray.Match(
-                Some: ray => Struck(ray, parameters.Map(values => values[row.Second]), row.First.Hits).Map(hit => (
+                Some: ray => Struck(ray, parameters, row.Second, row.First.Hits).Map(hit => (
                     Ray: hit.Bind(found => found.Normal.Map(normal => Transform.Mirror(found.Point, normal) * ray.Direction)
                         .Filter(static direction => direction.IsValid && !direction.IsZero)
                         .Map(direction => new Ray3d(found.Point + direction * (tolerance / direction.Length), direction))),
                     Hits: row.First.Hits + hit.ToSeq())),
                 None: () => row.First)));
 
-        Fin<Option<RayHit>> Struck(Ray3d ray, Seq<double> parameters, Seq<RayHit> hits) {
-            Option<(double Parameter, int Row)> nearest = parameters.Map(static (parameter, index) => (Parameter: parameter, Row: index))
+        Fin<Option<RayHit>> Struck(Ray3d ray, Seq<double[]> parameters, int at, Seq<RayHit> hits) {
+            Option<(double Parameter, int Row)> nearest = parameters.Map((values, index) => (Parameter: values[at], Row: index))
                 .Filter(static candidate => candidate.Parameter >= 0d).Min<Seq, (double, int)>();
             Option<RayShootEvent> shot = (shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, 1, HonorTrims))).Head
                 .Filter(found => nearest.ForAll(mesh => ray.Position.DistanceTo(found.Point) < mesh.Parameter * ray.Direction.Length));
@@ -78,13 +79,21 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     private Fin<RayHit> MeshHit((int Index, Mesh Mesh) target, Ray3d ray, Seq<RayHit> hits) {
         Mesh mesh = target.Mesh;
         double parameter = Intersection.MeshRay(mesh, ray, out int[] faces);
-        Option<Vector3d> Normal(int a, int b, int c)
-            => Conversions.Present(new Plane(mesh.Vertices.Point3dAt(a), mesh.Vertices.Point3dAt(b), mesh.Vertices.Point3dAt(c)).ZAxis).Filter(static normal => !normal.IsZero);
+        static Option<Vector3d> Normal(Mesh source, int a, int b, int c)
+            => Conversions.Present(new Plane(source.Vertices.Point3dAt(a), source.Vertices.Point3dAt(b), source.Vertices.Point3dAt(c)).ZAxis).Filter(static normal => !normal.IsZero);
 
         Option<Vector3d> At(int index, Point3d point) {
             MeshFace face = mesh.Faces[index];
-            return face.IsTriangle ? Normal(face.A, face.B, face.C) : Optional(mesh.ClosestMeshPoint(point, 0d))
-                .Filter(witness => witness.FaceIndex == index).Bind(witness => witness.GetTriangle(out int a, out int b, out int c) ? Normal(a, b, c) : None);
+            return face.IsTriangle ? Normal(mesh, face.A, face.B, face.C) : Triangle(mesh, index) || Selected();
+
+            Option<Vector3d> Triangle(Mesh source, int at)
+                => Optional(source.ClosestMeshPoint(point, 0d)).Filter(witness => witness.FaceIndex == at)
+                    .Bind(witness => witness.GetTriangle(out int a, out int b, out int c) ? Normal(source, a, b, c) : None);
+
+            Option<Vector3d> Selected() {
+                using Mesh? single = Mesh.CreateFromFilteredFaceList(mesh, MeshEdit.Mask(mesh.Faces.Count, [index]));
+                return single is null ? None : Triangle(single, 0);
+            }
         }
 
         return from found in Fault.Unless(parameter is >= 0d and < double.PositiveInfinity, RhinoReason.Declined, ray, target.Index)

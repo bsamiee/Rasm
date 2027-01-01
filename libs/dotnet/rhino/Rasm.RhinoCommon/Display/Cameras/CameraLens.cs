@@ -52,10 +52,14 @@ public closed record CameraLens {
             (Parallel, Perspective) or (Perspective, Parallel) => false,
         };
 
-    internal static CameraLens Of(ViewportInfo camera, FrustumWindow window)
-        => (camera.IsParallelProjection && camera.GetViewScale() is [var x, var y, var z]
-            ? (CameraLens)new Parallel(0d) { Scale = new Vector3d(x, y, z) }
-            : new Perspective(0d) { TwoPoint = camera.IsTwoPointPerspectiveProjection || (camera.IsCameraUpLocked && !camera.IsFrustumTopBottomSymmetric) }).Framing(window);
+    internal static Fin<CameraLens> Of(ViewportInfo camera, FrustumWindow window)
+        => camera.IsParallelProjection
+            ? camera.GetViewScale() is [var x, var y, var z]
+                ? new Parallel(window.ShorterHalf) { Scale = new Vector3d(x, y, z) }
+                : Fault.Of(RhinoReason.Missing, nameof(camera.GetViewScale))
+            : new Perspective(double.Atan2(window.ShorterHalf, window.Near)) {
+                TwoPoint = camera.IsTwoPointPerspectiveProjection || (camera.IsCameraUpLocked && !camera.IsFrustumTopBottomSymmetric),
+            };
 
     internal Fin<Unit> Project(ViewportInfo camera, double distance, Vector3d up)
         => this switch {

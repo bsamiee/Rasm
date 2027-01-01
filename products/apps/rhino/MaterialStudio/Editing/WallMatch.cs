@@ -89,19 +89,17 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
         }
     }
 
-    internal Fin<MaterialDesign> Applied(MaterialDesign design, Blend blend, Seq<string> clays) {
+    internal Fin<MaterialDesign> Applied(MaterialDesign design, MaterialControl<material_units> units, MaterialRows clays, Seq<string> names) {
         string fresh = Named("New");
         string standing = Named(Cleaned ? "As it stands" : "As it stands (weathered face)");
         string pointing = design.Unused("Pointing");
         string deposit = design.Unused("Dust");
-        MaterialControl<material_units> units = blend.Units;
-        return from kiln in blend.Kiln.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_clay)))
-               let textured = clays.Fold(MaterialEdit.Empty, (edit, name) => {
-                   MaterialControl<material_matrix> matrix = kiln.Clays.Row<material_clay>(name).Control(static (ref clay) => ref clay.body.matrix);
-                   return edit + matrix.Control(static (ref held) => ref held.pitch).Set((float)Grain)
-                       + matrix.Control(static (ref held) => ref held.speckle).Set((float)Contrast);
-               })
-               from laid in design.Edit(textured + units.Control(static (ref held) => ref held.bond).Set(Bond)
+        MaterialEdit textured = names.Fold(MaterialEdit.Empty, (edit, name) => {
+            MaterialControl<material_matrix> matrix = clays.Row<material_clay>(name).Control(static (ref clay) => ref clay.body.matrix);
+            return edit + matrix.Control(static (ref held) => ref held.pitch).Set((float)Grain)
+                + matrix.Control(static (ref held) => ref held.speckle).Set((float)Contrast);
+        });
+        return from laid in design.Edit(textured + units.Control(static (ref held) => ref held.bond).Set(Bond)
                    + units.Control(static (ref held) => ref held.size).Set(Vector64.Create((float)Length, (float)Height))
                    + units.Control(static (ref held) => ref held.joint).Set(Vector64.Create((float)Upright, (float)Bed))
                    + (design.Controls<material_pointing>().IsEmpty ? MaterialEdit.Add(pointing, MaterialPresets.material_pointing_lime) : MaterialEdit.Empty))

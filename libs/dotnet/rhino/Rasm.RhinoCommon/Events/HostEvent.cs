@@ -64,12 +64,17 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
         IO<Unit> Started(object token, Action<TArgs> deliver)
             => IO.lift(static () => EnvIO.New(token: CancellationToken.None)).Transferring(scope =>
-                from subscribed in Subscribe(args => open.Value.Iter(held => toSeq(held.Listeners.Values).Iter(listener => listener(args)))).Scoped(Some(scope))
+                from subscribed in Subscribe(args => open.Value.Filter(held => ReferenceEquals(held.Scope, scope))
+                    .Iter(held => toSeq(held.Listeners.Keys).Iter(key => Notify(scope, key, args)))).Scoped(Some(scope))
                 from raced in open.Exchange(held => held.Match(
                     Some: shared => (shared.Scope, shared.Listeners.Add(token, deliver)),
                     None: () => (scope, HashMap((token, deliver)))))
                 from dropped in when(raced.IsSome, IO.lift(scope.Dispose)).As()
                 select unit, static scope => IO.lift(scope.Dispose));
+
+        void Notify(EnvIO scope, object key, TArgs args)
+            => ignore(Try.lift(() => open.Value.Filter(current => ReferenceEquals(current.Scope, scope))
+                .Bind(current => current.Listeners.Find(key)).Iter(listener => listener(args))).Run().IfFail(error => Session.Failed(error, Label)));
 
         IO<Unit> Left(object token)
             => open.Exchange(held => held.Map(shared => (shared.Scope, Listeners: shared.Listeners.Remove(token))).Filter(static shared => !shared.Listeners.IsEmpty))
@@ -114,12 +119,24 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     public Source<TArgs> Feed => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed()).Bind(static source => source.runSource));
 }
 
-public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch, Func<TArgs, Option<uint>> Document)
-    : HostEvent<TArgs>(Label, deliver => Watch(HeadlessSources.Application, None, deliver)) {
-    public Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch { get; } = Watch;
+public sealed record DocumentEvent<TArgs> : HostEvent<TArgs> {
+    public Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch { get; }
+    public Func<TArgs, Option<uint>> Document { get; }
+
+    public DocumentEvent(string label, Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> watch, Func<TArgs, Option<uint>> document,
+        HeadlessSources sources = HeadlessSources.Application)
+        : base(label, deliver => watch(sources, None, deliver)) => (Watch, Document) = (watch, document);
 
     public DocumentEvent(string label, Func<Action<TArgs>, IO<Unit>> subscribe, Func<TArgs, Option<uint>> document)
-        : this(label, (_, wanted, deliver) => subscribe(args => Conversions.Present(wanted.IsNone || document(args) == wanted, args).Iter(deliver)), document) { }
+        : this(label, (sources, wanted, deliver) => Listen(sources, wanted, subscribe, document, deliver), document) { }
+
+    internal static IO<Unit> Listen(HeadlessSources sources, Option<uint> wanted, Func<Action<TArgs>, IO<Unit>> subscribe,
+        Func<TArgs, Option<uint>> document, Action<TArgs> deliver)
+        => unitIO.Bind(_ => wanted.IsSome ? subscribe(args => Conversions.Present(document(args) == wanted, args).Iter(deliver))
+            : !sources.HasFlag(HeadlessSources.Application) && RhinoApp.IsRunningHeadless ? unitIO
+            : sources.HasFlag(HeadlessSources.Documents) ? subscribe(deliver)
+            : subscribe(args => Conversions.Present(document(args).ForAll(static serial =>
+                RhinoApp.IsOnMainThread && RhinoDoc.FromRuntimeSerialNumber(serial) is { IsHeadless: false }), args).Iter(deliver)));
 
     public static DocumentEvent<TArgs> operator |(DocumentEvent<TArgs> first, DocumentEvent<TArgs> other)
         => new(first.Label, (headless, wanted, deliver) => Scopes.Attached(first.Watch(headless, wanted, deliver))
@@ -130,7 +147,7 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Op
         return new(Label, (_, _, deliver) => Watch(HeadlessSources.All, Some(serial), deliver), _ => Some(serial));
     }
 
-    public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, (_, wanted, deliver) => Watch(sources, wanted, deliver), Document);
+    public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, Watch, Document, sources);
 
     public HostEvent<uint> Marks() => Choose(Document);
 }

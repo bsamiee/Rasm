@@ -72,13 +72,12 @@ internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeVal
             Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 
-    internal static HashMap<ModeKey, ModeValue> Overlaid(HashMap<ModeKey, ModeValue> earlier, HashMap<ModeKey, ModeValue> later)
-        => later.AsIterable().Fold(earlier, static (rows, row) => rows.AddOrUpdate(row.Key, row.Value is Bits bits
-            ? rows.Find(row.Key).Map<ModeValue>(held => held switch {
-                Bits prior => new Bits(bits.Apply(prior.Set), prior.Mask | bits.Mask),
-                int whole => bits.Apply(whole),
-                bool or float or Color or Guid or string or Packaged or null => bits,
-            }).IfNone(row.Value) : row.Value));
+    internal HashMap<ModeKey, ModeValue> Over(HashMap<ModeKey, ModeValue> rows, ModeKey key)
+        => rows.AddOrUpdate(key, this is Bits bits ? rows.Find(key).Map<ModeValue>(held => held switch {
+            Bits prior => new Bits(bits.Apply(prior.Set), prior.Mask | bits.Mask),
+            int whole => bits.Apply(whole),
+            bool or float or Color or Guid or string or Packaged or null => bits,
+        }).IfNone(this) : this);
 
     internal static HashMap<ModeKey, ModeValue> Stated(HashMap<ModeKey, string> rows) => rows.Map(static text => (ModeValue)text);
     internal static Option<bool> ReadFlag(string text) => text switch { Yes => Some(value: true), No => Some(value: false), _ => None };
@@ -164,11 +163,6 @@ internal sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 }
 
 internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {
-    internal static ModePatch Empty { get; } = new(ModeTable.Unconfigured, []);
-
-    internal ModePatch WithoutRegistration
-        => new(Table.Unregistered, Keys.Filter(static (key, _) => !key.IsRegistration));
-
     internal ModePatch With(ModePatch later)
         => new(Table.With(later.Table), Keys.AddOrUpdateRange(later.Keys.AsIterable()));
 

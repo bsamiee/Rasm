@@ -263,7 +263,9 @@
           "NodaTime": "[3.3.9, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )"
+          "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
+          "System.IO.Hashing": "[11.0.1, )"
         }
       },
       "rasm.storage": {

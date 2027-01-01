@@ -48,6 +48,7 @@ using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
+using data::outcomes::each;
 using data::outcomes::Overloaded;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -60,12 +61,11 @@ struct rhino_prior_frame {
     CRhinoDisplayPipeline* pipeline;
     rhino::viewport::Frame_pass pass;
     rhino_prior_frame* outer{};
-    bool saves_back{};
-    bool saves_depth{};
+    rhino_frame_push_flags flags;
     std::vector<std::function<std::expected<void, rhino::values::Rhino_error>()>> actions{};
 
-    explicit rhino_prior_frame(CRhinoDisplayPipeline& target)
-        : pipeline{&target}, pass{target} {}
+    rhino_prior_frame(CRhinoDisplayPipeline& target, rhino_frame_push_flags requested)
+        : pipeline{&target}, pass{target}, flags{requested} {}
 
     auto remember(auto reverse) -> void {
         actions.emplace_back([undo = std::move(reverse)] { return build_from<rhino::values::Rhino_error>(std::cref(undo)); });
@@ -77,11 +77,9 @@ struct rhino_prior_frame {
         return build_from<rhino::values::Rhino_error>(std::move(operation)).transform([&] { unclaimed.set_active(false); });
     }
 
-    static auto saved(const CRhinoDisplayEngine& engine, bool rhino_prior_frame::* member) noexcept -> bool {
-        const auto contains = [&](this const auto& self, std::optional<const rhino_prior_frame&> scope) -> bool {
-            return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(borrowed<const rhino_prior_frame>(scope->outer)));
-        };
-        return contains(borrowed<const rhino_prior_frame>(current));
+    static auto saved(const CRhinoDisplayEngine& engine, rhino_frame_push_flags flag) noexcept -> bool {
+        return std::ranges::any_of(rhino::values::linked(borrowed(current), &rhino_prior_frame::outer),
+            [&](const rhino_prior_frame& scope) { return scope.pass.engine == &engine && magic_enum::enum_flags_test(scope.flags, flag); });
     }
 
     auto restore() noexcept -> std::expected<void, rhino::values::Rhino_error> {
@@ -100,26 +98,29 @@ struct Layout {
     ON_2iSize full;
     ON_4iRect tile;
 
-    static auto of(const CRhinoDisplayPipeline& pipeline) -> Layout {
-        const auto tiled = [&pipeline](Layout layout) {
+    static auto tiled(const CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::optional<Layout> {
+        const auto read = [&] {
+            Layout layout{.full = size, .tile = ON_4iRect::Zero};
             pipeline.GetTiledFrameInfo(layout.full, layout.tile);
             return layout;
         };
-        const Layout whole{.full = pipeline.GetFrameSize(), .tile = ON_4iRect::Zero};
-        return pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
+        return pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? std::optional{read()} : std::nullopt;
     }
 };
 
 struct Scale {
-    static constexpr double pixels_per_inch = 96.0;
     double density;
-    std::optional<const CRhinoPrintInfo&> print{borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo())};
-    double dpi{print.transform(&CRhinoPrintInfo::ScaledDPI).value_or(pixels_per_inch * density)};
+    double dpi;
+    double pixels;
+    std::optional<double> print_width;
 
-    explicit Scale(float factor)
-        : density{factor > 0.0F ? static_cast<double>(factor) : 1.0} {}
-
-    auto pixels() const -> double { return dpi / (pixels_per_inch * density); }
+    static auto of(float factor) -> Scale {
+        const double density = factor > 0.0F ? static_cast<double>(factor) : 1.0;
+        const double screen = 96.0 * density;
+        const auto print = borrowed(CRhinoPrintInfo::GetActiveDrawPrintInfo());
+        const double dpi = print.transform(&CRhinoPrintInfo::ScaledDPI).value_or(screen);
+        return {.density = density, .dpi = dpi, .pixels = dpi / screen, .print_width = print.transform([](const CRhinoPrintInfo& info) static { return info.m_print_width_scale; })};
+    }
 };
 
 }
@@ -157,16 +158,20 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
 }
 
 auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect {
-    const auto [full, tile] = Layout::of(pipeline);
-    const bool tiled = pipeline.InDetailViewDraw() == nullptr && pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0;
-    return tiled ? ON_4iRect{-tile.left, -tile.top, full.cx - tile.left, full.cy - tile.top} : port;
+    const auto tiled = pipeline.InDetailViewDraw() == nullptr ? Layout::tiled(pipeline, pipeline.GetFrameSize()) : std::nullopt;
+    return tiled
+        .transform([](const Layout& layout) static {
+            const auto& [full, tile] = layout;
+            return ON_4iRect{-tile.left, -tile.top, full.cx - tile.left, full.cy - tile.top};
+        })
+        .value_or(port);
 }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
     const auto size = pipeline.GetFrameSize();
     const auto& view = pipeline.VP();
     const auto port = screen_port_of(view);
-    const auto [full, tile] = Layout::of(pipeline);
+    const auto [full, tile] = Layout::tiled(pipeline, size).value_or(Layout{.full = size, .tile = ON_4iRect::Zero});
     ON_Xform world_to_clip;
     const bool projected = view.GetXform(ON::world_cs, ON::clip_cs, world_to_clip);
     return {
@@ -213,7 +218,7 @@ auto dots_per_millimeter(const CRhinoDisplayPipeline& pipeline) -> std::optional
 
 }
 
-auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double { return Scale{pipeline.DpiScale()}.pixels(); }
+auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double { return Scale::of(pipeline.DpiScale()).pixels; }
 
 namespace {
 
@@ -222,19 +227,18 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_
         double scale = 0.0;
         return viewport.IsThickDisplayActive(&scale) ? std::optional{scale} : std::nullopt;
     });
-    const Scale scale{pipeline.DpiScale()};
+    const auto scale = Scale::of(pipeline.DpiScale());
     const double physical = scale.dpi * ON::UnitScale(ON::LengthUnitSystem::Millimeters, ON::LengthUnitSystem::Inches);
     const double paper = dots_per_millimeter(pipeline).value_or(physical);
-    const double width = scale.print ? physical * scale.print->m_print_width_scale : thickness.value_or(paper);
+    const double width = scale.print_width ? physical * *scale.print_width : thickness.value_or(paper);
     const auto channel = borrowed(pipeline.ChannelAttrs());
     const bool auxiliary = pipeline.InQuickDrawSurface();
     const bool overlay = channel && !channel->m_bFramebufferCleared;
     return {
         .thickness_scale = thickness.value_or(0.0),
-        .pixel_scale = scale.pixels(),
+        .pixel_scale = scale.pixels,
         .paper_scale = paper / scale.density,
         .width_scale = width / scale.density,
-        .print_info = nullptr,
         .device = nullptr,
         .command_queue = nullptr,
         .render_encoder = nullptr,
@@ -251,25 +255,18 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_
             values::Row{.encoded = rhino_frame_flags_requires_complete_draw, .decoded = pipeline.RequiresCompleteDraw()},
             values::Row{.encoded = rhino_frame_flags_auxiliary_pass, .decoded = auxiliary},
             values::Row{.encoded = rhino_frame_flags_overlay_redraw, .decoded = !auxiliary && overlay},
-            values::Row{.encoded = rhino_frame_flags_printing, .decoded = scale.print.has_value()},
+            values::Row{.encoded = rhino_frame_flags_printing, .decoded = scale.print_width.has_value()},
             values::Row{.encoded = rhino_frame_flags_view_capture, .decoded = pipeline.InViewCapture()}
         }),
         .reserved = 0U
     };
 }
 
-constexpr auto color_format(CRhinoDisplayEngine::EDynamicRange range) noexcept -> MTLPixelFormat {
-    using enum CRhinoDisplayEngine::EDynamicRange;
-    switch (range) {
-    case DR_STANDARD:
-        return MTLPixelFormatRGBA8Unorm;
-    case DR_MEDIUM:
-        return MTLPixelFormatRGBA16Float;
-    case DR_HIGH:
-        return MTLPixelFormatRGBA32Float;
-    }
-    return MTLPixelFormatInvalid;
-}
+constexpr values::Correspondence color_formats{
+    values::Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .decoded = MTLPixelFormatRGBA8Unorm},
+    values::Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, .decoded = MTLPixelFormatRGBA16Float},
+    values::Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .decoded = MTLPixelFormatRGBA32Float}
+};
 
 auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std::expected<rhino_frame, values::Rhino_error> {
     auto frame = frame_of(pipeline, tolerance);
@@ -281,21 +278,20 @@ auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std:
     constexpr auto after = CSupportChannels::SC_POSTPROCESSFRAMEBUFFER | CSupportChannels::SC_DRAWOVERLAY;
     constexpr auto drawn = objects | CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND | after;
     const auto lend = [&](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes) {
-        const auto color = color_format(engine.DynamicRangeQuality());
+        const auto color = color_formats.decode(engine.DynamicRangeQuality());
         const bool resolved = !overlay && channel.Supports(after) && std::is_neq(engine.LinearWorkflow().GammaAdjustmentForPostProcessingFrameBuffer() <=> 1.0F);
         const bool technical = (overlay || channel.Supports(objects)) && CRhinoDisplayAttrsMgr::IsTechnicalMode(&attributes);
         const __unsafe_unretained id<MTLCommandQueue> queue = pipeline.GetMetalCommandQueue();
         const __unsafe_unretained id<MTLDevice> device = queue.device;
         const std::array counts{resolved ? 1U : static_cast<std::uint32_t>(std::max(0, RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)), 4U, 2U, 1U};
         const auto samples = std::ranges::find_if(counts, [device](std::uint32_t count) { return static_cast<bool>([device supportsTextureSampleCount:count]); });
-        return require(color != MTLPixelFormatInvalid && samples != counts.end(), values::Rhino_error::unsupported).and_then([&] {
+        return require(color && samples != counts.end(), values::Rhino_error::unsupported).and_then([&] {
             const __unsafe_unretained id<MTLRenderCommandEncoder> encoder = pipeline.GetMetalRenderCommandEncoder();
             return require(encoder != nil && encoder.device == device, values::Rhino_error::unsupported).transform([&] {
-                frame.print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo();
                 frame.device = (__bridge void*)device;
                 frame.command_queue = (__bridge void*)queue;
                 frame.render_encoder = (__bridge void*)encoder;
-                frame.color_pixel_formats[0] = static_cast<std::uint32_t>(color);
+                frame.color_pixel_formats[0] = static_cast<std::uint32_t>(*color);
                 frame.color_pixel_formats[1] = technical ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid;
                 frame.depth_pixel_format = MTLPixelFormatDepth32Float_Stencil8;
                 frame.stencil_pixel_format = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8;
@@ -307,12 +303,6 @@ auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std:
     return require(!auxiliary && size.cx > 0 && size.cy > 0 && channel.Supports(overlay ? CSupportChannels::SC_DRAWOVERLAY : drawn), values::Rhino_error::unsupported).and_then([&] {
         return build_from(lend, present(pipeline.Engine(), values::Rhino_error::unsupported), present(pipeline.DisplayAttrs(), values::Rhino_error::unsupported));
     });
-}
-
-auto clip_planes_of(const CRhinoDisplayPipeline& pipeline) -> std::vector<rhino_frame_plane> {
-    return clip_planes(pipeline)
-           | std::views::transform([](const ON_PlaneEquation& plane) static { return rhino_frame_plane{.x = plane.x, .y = plane.y, .z = plane.z, .w = plane.d}; })
-           | std::ranges::to<std::vector>();
 }
 
 auto attributes_in(const CRhinoDisplayPipeline& pipeline, std::optional<const rhino_uuid&> mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, values::Rhino_error> {
@@ -361,10 +351,23 @@ extern "C" rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double
         borrowed(frame),
         [=](CRhinoDisplayPipeline& target) {
             return read_frame(target, tolerance, draws, borrowed(pass)).and_then([&](const rhino_frame& read) {
-                return values::answer(clip_planes, clip_planes_of(target)).transform([&read] { return read; });
+                return each(values::receiver_of(clip_planes), [&target](const rhino_rows& receiver) {
+                    const auto record = [](const ON_PlaneEquation& plane) static { return std::bit_cast<rhino_frame_plane>(plane); };
+                    return values::answer(receiver, viewport::clip_planes(target) | std::views::transform(record) | std::ranges::to<std::vector>());
+                }).transform([&read] { return read; });
             });
         },
         borrowed(pipeline));
+}
+
+extern "C" rhino_status rhino_frame_print_read(uint32_t serial, rhino_rows settings) noexcept {
+    return values::boundary(values::main_thread_only([serial](const rhino_rows& receiver) {
+        return require(serial == CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(), values::Rhino_error::mismatched).and_then([&] {
+            const auto* const print = CRhinoPrintInfo::GetActiveDrawPrintInfo();
+            return require(print != nullptr, values::Rhino_error::missing).and_then([&] { return values::answer(receiver, std::bit_cast<std::uintptr_t>(print)); });
+        });
+    }),
+        values::receiver_of(settings));
 }
 
 extern "C" rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels) noexcept {
@@ -402,16 +405,6 @@ extern "C" rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipelin
 
 // --- [CLIPPING]
 
-namespace {
-
-auto only(const Clipping& clipping, std::predicate<const ON_ClippingPlaneInfo&> auto kept) -> Clipping {
-    Clipping next{.enabled = clipping.enabled};
-    std::ranges::for_each(clipping.planes | std::views::filter(kept), [&next](const ON_ClippingPlaneInfo& plane) { next.planes.Append(plane); });
-    return next;
-}
-
-}
-
 auto Clipping::of(const CRhinoDisplayPipeline& pipeline) -> Clipping {
     return borrowed(pipeline.Engine())
         .transform([](const CRhinoDisplayEngine& engine) static { return Clipping{.planes = engine.ClippingPlanes(), .enabled = engine.UseClipPlanes() || engine.ClipPlaneCount() == 0}; })
@@ -423,23 +416,23 @@ auto Clipping::with(const ON_UUID& id, const ON_PlaneEquation& removed) const ->
     added.m_plane_equation = removed;
     added.m_plane_id = id;
     added.m_bEnabled = true;
-    Clipping next{.enabled = true};
+    Clipping next{.planes = ON_SimpleArray<ON_ClippingPlaneInfo>{planes.UnsignedCount() + 1UZ}};
     next.planes.Append(added);
-    std::ranges::for_each(planes, [&](ON_ClippingPlaneInfo plane) {
-        plane.m_bEnabled = plane.m_bEnabled && enabled;
-        next.planes.Append(plane);
-    });
+    next.planes.Append(planes.Count(), planes.Array());
+    const auto disabled = enabled ? std::span<ON_ClippingPlaneInfo>{} : std::span{next.planes}.subspan(1UZ);
+    std::ranges::for_each(disabled, [](ON_ClippingPlaneInfo& plane) static { plane.m_bEnabled = false; });
     return next;
 }
 
 auto Clipping::reaching(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box) const -> Clipping {
-    const auto reaches = [&box](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_equation.MaximumValueAt(box) > 0.0; };
+    const auto reaches = [&box](const ON_ClippingPlaneInfo& plane) {
+        return plane.m_bEnabled && plane.m_plane_equation.MaximumValueAt(box) > 0.0 && plane.m_plane_equation.MinimumValueAt(box) < depth_of(plane);
+    };
     const auto rows = std::ranges::fold_left(planes, 0, [](int held, const ON_ClippingPlaneInfo& plane) static { return held + (!plane.m_bEnabled ? 0 : plane.DepthEnabled() ? 2 : 1); });
     const auto limit = borrowed(pipeline.Engine()).transform([](const CRhinoDisplayEngine& engine) static { return engine.MaxClipPlanesSupported(); }).value_or(0);
     const auto ordered = [&] {
-        auto next = only(*this, reaches);
-        const auto rest = only(*this, [&reaches](const ON_ClippingPlaneInfo& plane) { return !reaches(plane); });
-        next.planes.Append(rest.planes.Count(), rest.planes.Array());
+        auto next = *this;
+        const auto _ = std::ranges::stable_partition(next.planes, reaches);
         return next;
     };
     return rows < limit ? *this : ordered();
@@ -455,37 +448,44 @@ auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
 }
 
 auto Object_clipping::of(const Clipping& clipping, const CRhinoObject& object) -> Object_clipping {
-    const auto stated = [document = object.DocumentRuntimeSerialNumber()](
-                            const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, plane.m_plane_id))); };
-    const auto cuts = [&](const ON_ClippingPlaneInfo& plane) {
-        return stated(plane).transform([&object](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&object); }).value_or(true);
+    const auto participating = [&object, document = object.DocumentRuntimeSerialNumber()](const ON_ClippingPlaneInfo& plane) {
+        const auto held = borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, plane.m_plane_id)));
+        return !held || held->ObjectParticipatesWithClippingPlane(&object) ? std::optional{std::pair{std::cref(plane), held}} : std::nullopt;
     };
     const auto spares = [](const CRhinoClippingPlaneObject& held) static {
         const auto plane = held.ClippingPlane();
         return plane.ParticipationListsEnabled() && plane.ClipParticipationListsAreExclusionLists();
     };
-    auto cutting = only(clipping, cuts);
-    auto sparing = cutting.planes | std::views::transform(stated) | std::views::join | std::views::filter(spares) | std::views::transform([](const CRhinoClippingPlaneObject& held) static {
-        return std::cref(held);
-    }) | std::ranges::to<std::vector>();
-    return {.clipping = std::move(cutting), .sparing = std::move(sparing)};
+    Object_clipping result{.clipping = {.enabled = clipping.enabled}, .sparing = {}};
+    std::ranges::for_each(clipping.planes | std::views::transform(participating) | std::views::join, [&](const auto& entry) {
+        result.clipping.planes.Append(entry.first.get());
+        result.sparing.append_range(entry.second | std::views::filter(spares));
+    });
+    return result;
 }
 
 auto Object_clipping::within(const CRhinoObject& member) const -> Object_clipping {
     const auto cuts = [&member](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&member); };
     auto kept = sparing | std::views::filter(cuts) | std::ranges::to<std::vector>();
-    const auto listed = [](const auto& objects, const ON_UUID& id) static { return std::ranges::any_of(objects, [&id](const CRhinoObject& held) { return held.ModelObjectId() == id; }); };
-    auto cutting = only(clipping, [&](const ON_ClippingPlaneInfo& plane) { return listed(kept, plane.m_plane_id) || !listed(sparing, plane.m_plane_id); });
-    return {.clipping = std::move(cutting), .sparing = std::move(kept)};
+    const auto subset = [&] {
+        const auto id = [](const CRhinoObject& held) static { return held.ModelObjectId(); };
+        const auto participates = [&](const ON_ClippingPlaneInfo& plane) { return std::ranges::contains(kept, plane.m_plane_id, id) || !std::ranges::contains(sparing, plane.m_plane_id, id); };
+        Clipping cutting{.enabled = clipping.enabled};
+        std::ranges::for_each(clipping.planes | std::views::filter(participates), [&cutting](const ON_ClippingPlaneInfo& plane) { cutting.planes.Append(plane); });
+        return cutting;
+    };
+    return {.clipping = kept.size() == sparing.size() ? clipping : subset(), .sparing = std::move(kept)};
 }
 
 auto Object_clipping::divisions(const CRhinoObject& object) const -> std::vector<Clipping> {
-    const bool divides = !sparing.empty() && CRhinoInstanceObject::Cast(&object) != nullptr;
-    auto found = divides ? std::vector<Clipping>{} : std::vector{clipping};
-    const auto fresh = [&found](const Clipping& next) { return std::ranges::none_of(found, [&next](const Clipping& prior) { return prior.same_planes(next); }); };
-    const auto visit = [&](const CRhinoObject& member) { found.append_range(within(member).divisions(member) | std::views::filter(fresh) | std::ranges::to<std::vector>()); };
-    const auto block = borrowed(divides ? &object : nullptr);
-    std::ranges::for_each(block, [&visit](const CRhinoObject& held) { for_each_member(held, visit); });
+    std::vector<Clipping> found;
+    const auto visit = [&found](this const auto& self, const Object_clipping& region, const CRhinoObject& item) -> void {
+        const bool divides = !region.sparing.empty() && CRhinoInstanceObject::Cast(&item) != nullptr;
+        const auto same = [&](const Clipping& prior) { return prior.same_planes(region.clipping); };
+        const auto descend = [&](const CRhinoObject& member) { self(region.within(member), member); };
+        divides ? for_each_member(item, descend) : found.append_range(borrowed(std::ranges::any_of(found, same) ? nullptr : &region.clipping));
+    };
+    visit(*this, object);
     return found;
 }
 
@@ -538,16 +538,14 @@ auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline,
 
 auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> void {
     const auto document = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& held) static { return held.RuntimeSerialNumber(); }).value_or(CRhinoDoc::NullRuntimeSerialNumber);
-    const auto objects = path
-                         | std::views::transform([document](const rhino_uuid& id) { return borrowed(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id))); })
-                         | std::views::join
-                         | std::views::transform([](const CRhinoObject& held) static { return std::cref(held); })
-                         | std::ranges::to<std::vector>();
-    const auto standing = borrowed(objects.empty() || objects.size() != path.size() ? nullptr : &objects);
-    std::ranges::for_each(standing, [&](const auto& found) {
-        replace_clipping(frame, pipeline, [&found](const Clipping& prior) {
-            const auto inner = [](const Object_clipping& held, const CRhinoObject& member) static { return held.within(member); };
-            return std::ranges::fold_left(found | std::views::drop(1), Object_clipping::of(prior, found.front()), inner).clipping;
+    const auto resolve = [document](const rhino_uuid& id) { return borrowed(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id))); };
+    std::ranges::for_each(resolve(path.front()), [&](const CRhinoObject& outer) {
+        replace_clipping(frame, pipeline, [&](const Clipping& prior) {
+            const auto descend = [&](const Object_clipping& held, const rhino_uuid& id) {
+                return present(resolve(id), values::Rhino_error::missing).transform([&](const CRhinoObject& member) { return held.within(member); });
+            };
+            auto nested = data::outcomes::fold(path.subspan(1UZ), Object_clipping::of(prior, outer), descend);
+            return nested ? nested->clipping : prior;
         });
     });
 }
@@ -562,31 +560,18 @@ auto set_clipping(CRhinoDisplayPipeline& pipeline, const CRhinoDisplayEngine& en
     return require(engine.UseClipPlanes() == enabled || engine.ClipPlaneCount() == 0, values::Rhino_error::declined);
 }
 
-template <std::invocable Action>
-auto apply_when(bool active, Action action) noexcept -> std::expected<void, values::Rhino_error> {
-    return active ? values::unpooled_catch(values::outcome_of, [&] { return build_from<values::Rhino_error>(std::move(action)); }) : std::expected<void, values::Rhino_error>{};
-}
-
-template <typename Value, std::invocable<const Value&> Action>
-auto apply_when(const std::optional<Value>& held, Action action) noexcept -> std::expected<void, values::Rhino_error> {
-    return apply_when(held.has_value(), [&] { return std::invoke(action, *held); });
-}
-
 auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& change) -> std::expected<std::unique_ptr<rhino_prior_frame>, values::Rhino_error> {
-    const auto projection = borrowed(change.projection);
+    const auto apply_when = [](bool active, auto action) static { return active ? build_from<values::Rhino_error>(std::move(action)) : all<values::Rhino_error>(); };
     const auto set = [&change](rhino_frame_push_flags flag) { return magic_enum::enum_flags_test(change.flags, flag); };
     const bool saves_back = set(rhino_frame_push_flags_saves_back_buffer);
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
     const bool clears_in_place = set(rhino_frame_push_flags_clears_depth_in_place);
     return build_from(
         [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side, std::span<const rhino_uuid> path) {
-            auto frame = std::make_unique<rhino_prior_frame>(pipeline);
-            frame->saves_back = saves_back;
-            frame->saves_depth = saves_depth;
-            auto rollback = boost::scope::make_scope_exit([&frame] noexcept { values::contain([&] { return frame->restore(); }); });
+            auto frame = std::make_unique<rhino_prior_frame>(pipeline, change.flags);
             const bool metal = CRhinoDisplayPipeline::EngineTechnology(&engine) == CRhinoDisplayPipeline::DisplayTechnologies::Metal;
-            const bool nested_back = metal && saves_back && rhino_prior_frame::saved(engine, &rhino_prior_frame::saves_back);
-            const bool nested_depth = metal && saves_depth && rhino_prior_frame::saved(engine, &rhino_prior_frame::saves_depth);
+            const bool nested_back = metal && saves_back && rhino_prior_frame::saved(engine, rhino_frame_push_flags_saves_back_buffer);
+            const bool nested_depth = metal && saves_depth && rhino_prior_frame::saved(engine, rhino_frame_push_flags_clears_depth);
             const auto save = [&](bool requested, auto acquire, auto restore) {
                 return apply_when(requested, [&] {
                     return frame->acquire([&] { return require(std::invoke(acquire, pipeline), values::Rhino_error::unsupported); },
@@ -603,52 +588,55 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
             };
             const bool matches_dib =
                 !nested_back || (engine.DynamicRangeQuality() == CRhinoDisplayEngine::EDynamicRange::DR_STANDARD && RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount <= 1);
-            return require(!nested_depth && matches_dib, values::Rhino_error::unsupported)
-                .and_then([&] {
-                    return apply_when(set(rhino_frame_push_flags_saves_attributes), [&] {
-                        return present(pipeline.DisplayAttrs(), values::Rhino_error::declined).transform([&](const CDisplayPipelineAttributes& attributes) {
-                            frame->remember([&pipeline, saved = std::make_shared<const CDisplayPipelineAttributes>(attributes)] {
-                                return present(pipeline.m_pDisplayAttrs, values::Rhino_error::declined).transform([&](CDisplayPipelineAttributes& target) { target = *saved; });
+            return values::unpooled_catch(values::outcome_of, [&] {
+                return require(!nested_depth && matches_dib, values::Rhino_error::unsupported)
+                    .and_then([&] {
+                        return apply_when(set(rhino_frame_push_flags_saves_attributes), [&] {
+                            return present(pipeline.DisplayAttrs(), values::Rhino_error::declined).transform([&](const CDisplayPipelineAttributes& attributes) {
+                                frame->remember([&pipeline, saved = std::make_shared<const CDisplayPipelineAttributes>(attributes)] {
+                                    return present(pipeline.m_pDisplayAttrs, values::Rhino_error::declined).transform([&](CDisplayPipelineAttributes& target) { target = *saved; });
+                                });
                             });
                         });
-                    });
-                })
-                .and_then(save_back)
-                .and_then([&] { return save(saves_depth, &CRhinoDisplayPipeline::SaveDepthBuffer, &CRhinoDisplayPipeline::RestoreDepthBuffer); })
-                .and_then([&] {
-                    return apply_when(projection, [&](const ON_Viewport& viewport) { return frame->acquire([&] { pipeline.PushProjection(viewport); }, [&pipeline] { pipeline.PopProjection(); }); });
-                })
-                .and_then([&] {
-                    return apply_when(replacement, [&](const auto& held) {
-                        const int limit = engine.MaxLightsSupported();
-                        const auto prior = [&engine](int index) { return present(engine.GetLight(index), values::Rhino_error::missing).transform([](const ON_Light& light) static { return light; }); };
-                        return require(limit <= 0 || std::cmp_less_equal(held.size(), limit), values::Rhino_error::unsupported)
-                            .and_then([&] { return traverse(std::views::indices(engine.LightCount()), prior); })
-                            .and_then([&](std::vector<ON_Light> original) {
-                                frame->remember([&engine, saved = std::move(original)] { return replace_lights(engine, saved); });
-                                return replace_lights(engine, held);
-                            });
-                    });
-                })
-                .and_then([&] {
-                    return apply_when(borrowed(change.clipping), [&](bool enabled) {
-                        frame->remember([&pipeline, &engine, prior = engine.UseClipPlanes()] { return set_clipping(pipeline, engine, prior); });
-                        return set_clipping(pipeline, engine, enabled);
-                    });
-                })
-                .and_then([&] { return apply_when(!path.empty(), [&] { clip_as(*frame, pipeline, path); }); })
-                .and_then([&] { return apply_when(side, [&](const Side& stated) { keep_side(*frame, pipeline, stated); }); })
-                .and_then([&] {
-                    return apply_when(
-                        set(rhino_frame_push_flags_disables_color_write), [&] { return frame->acquire([&engine] { engine.PushColorWriting(false); }, [&engine] { engine.PopColorWriting(); }); });
-                })
-                .and_then([&] { return apply_when(saves_depth || clears_in_place, [&] { engine.ClearDepthBuffer(); }); })
-                .or_else([&](values::Rhino_error reason) { return frame->restore().and_then([reason] -> std::expected<void, values::Rhino_error> { return std::unexpected{reason}; }); })
-                .transform([&] {
-                    rollback.set_active(false);
-                    frame->outer = std::exchange(rhino_prior_frame::current, frame.get());
-                    return std::move(frame);
-                });
+                    })
+                    .and_then(save_back)
+                    .and_then([&] { return save(saves_depth, &CRhinoDisplayPipeline::SaveDepthBuffer, &CRhinoDisplayPipeline::RestoreDepthBuffer); })
+                    .and_then([&] {
+                        return each(borrowed(change.projection),
+                            [&](const ON_Viewport& viewport) { return frame->acquire([&] { pipeline.PushProjection(viewport); }, [&pipeline] { pipeline.PopProjection(); }); });
+                    })
+                    .and_then([&] {
+                        return each(replacement, [&](const auto& held) {
+                            const int limit = engine.MaxLightsSupported();
+                            const auto prior = [&engine](
+                                                   int index) { return present(engine.GetLight(index), values::Rhino_error::missing).transform([](const ON_Light& light) static { return light; }); };
+                            return require(limit <= 0 || std::cmp_less_equal(held.size(), limit), values::Rhino_error::unsupported)
+                                .and_then([&] { return traverse(std::views::indices(engine.LightCount()), prior); })
+                                .and_then([&](std::vector<ON_Light> original) {
+                                    frame->remember([&engine, saved = std::move(original)] { return replace_lights(engine, saved); });
+                                    return replace_lights(engine, held);
+                                });
+                        });
+                    })
+                    .and_then([&] {
+                        return each(borrowed(change.clipping), [&](bool enabled) {
+                            frame->remember([&pipeline, &engine, prior = engine.UseClipPlanes()] { return set_clipping(pipeline, engine, prior); });
+                            return set_clipping(pipeline, engine, enabled);
+                        });
+                    })
+                    .and_then([&] { return apply_when(!path.empty(), [&] { clip_as(*frame, pipeline, path); }); })
+                    .transform([&] { std::ranges::for_each(side, [&](const Side& stated) { keep_side(*frame, pipeline, stated); }); })
+                    .and_then([&] {
+                        return apply_when(
+                            set(rhino_frame_push_flags_disables_color_write), [&] { return frame->acquire([&engine] { engine.PushColorWriting(false); }, [&engine] { engine.PopColorWriting(); }); });
+                    })
+                    .and_then([&] { return apply_when(saves_depth || clears_in_place, [&] { engine.ClearDepthBuffer(); }); });
+            }).or_else([&](values::Rhino_error reason) {
+                  return frame->restore().and_then([reason] -> std::expected<void, values::Rhino_error> { return std::unexpected{reason}; });
+              }).transform([&] {
+                frame->outer = std::exchange(rhino_prior_frame::current, frame.get());
+                return std::move(frame);
+            });
         },
         all(values::flag_set_of(change.flags), require(!saves_depth || !clears_in_place, values::Rhino_error::invalid))
             .and_then([&] { return require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })

@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ArchivePartTests : CodeFixVerifier<ArchiveRule, RhinoCodeFix, CSharpCodeFixTest<ArchiveRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class ArchivePartTests : RhinoRuleTest<ArchiveRule> {
     [Fact]
     public Task ReadingMetadataThroughANullGuardStillLeavesAnOpenModel()
         => VerifyAnalyzerAsync("""

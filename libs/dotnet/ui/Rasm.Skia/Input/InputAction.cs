@@ -61,17 +61,18 @@ public sealed partial class InputAction {
 
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
+    internal bool RequiresVisibleText => this == Copy || this == Cut || this == SelectAll;
     internal bool Activates { get; }
     public bool Repeats { get; }
     public string Name { get; }
 
     private InputAction(PhysicalAxis along, int sign, Granularity granularity, (KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed) chord,
         [CallerMemberName] string name = "")
-        : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, repeats: true, name: name, keys: [chord]) { }
+        : this(keys: [chord], toward: Some(new Bearing(along, sign, granularity)), offered: false, activates: false, repeats: true, name: name) { }
 
     private InputAction(Seq<(KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed)> keys = default, bool offered = true, bool activates = false, bool repeats = false,
         [CallerMemberName] string name = "")
-        : this(None, offered, activates, repeats, name: name, keys: keys) { }
+        : this(keys: keys, toward: None, offered: offered, activates: activates, repeats: repeats, name: name) { }
 
     public string Label(CultureInfo culture) => Messages.Of(typeof(InputAction).Assembly).Localized(culture, $"{nameof(InputAction)}.{Name}", Name);
 

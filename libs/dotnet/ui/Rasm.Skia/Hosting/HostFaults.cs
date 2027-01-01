@@ -9,9 +9,11 @@ public static class HostFaults {
 
     public static Unit Recorded(string operation, Error error, Option<Action<Error>> log) {
         if (!error.IsCancellation) {
-            using Activity? span = s_activities.StartActivity(operation);
-            _ = span.Failed(error);
-            log.Iter(write => write(error));
+            _ = Try.lift(() => {
+                using Activity? span = s_activities.StartActivity(operation);
+                _ = span.Failed(error);
+            }).Run();
+            log.Iter(write => { _ = Try.lift(() => write(error)).Run(); });
         }
 
         return unit;

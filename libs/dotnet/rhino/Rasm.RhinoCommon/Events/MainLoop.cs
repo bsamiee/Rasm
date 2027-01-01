@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Events;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MainLoop {
-    private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
+    private static readonly Ref<(Seq<IO<Unit>> Rows, bool Scheduled)> s_posted = Ref((Seq<IO<Unit>>(), false));
 
     public static HostEvent<Unit> Idle { get; } =
         HostEvent.Of(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h);
@@ -26,43 +26,72 @@ public static class MainLoop {
     public static IO<Unit> Post(IO<Unit> work)
         => (from owner in Session.Owner
             let owned = Session.With(owner, work | @catch(static error => IO.lift(() => Session.Failed(error, nameof(Post)))))
-            from prior in s_posted.Exchange(batch => batch.Add(owned))
-            from scheduled in prior.IsEmpty ? ScheduleDrain() : unitIO
+            from prior in s_posted.Exchange(batch => (batch.Rows.Add(owned), true))
+            from scheduled in prior.Scheduled ? unitIO : ScheduleDrain()
             select unit).Uninterrupted;
 
     private static IO<Unit> ScheduleDrain()
-        => RhinoApp.IsRunningHeadless switch {
-            true when Application.Instance is { } app => IO.lift(() => app.AsyncInvoke(DrainPosted)),
-            true => IO.lift(static () => ignore(ThreadPool.UnsafeQueueUserWorkItem(static _ => DrainPosted(), state: null))),
-            false => IO.lift(static () => RhinoApp.Idle += Drained) >> (OperatingSystem.IsMacOS()
-                ? IO.lift(DispatchDrain)
-                : Application.Instance is { } app ? IO.lift(() => app.AsyncInvoke(DrainPosted)) : IO.lift(static () => RhinoApp.InvokeOnUiThread(DrainPosted))),
+        => IO.lift(static () => new Batch()).Bind(static batch => batch.Schedule)
+            | @catch(error => s_posted.Exchange(static held => (held.Rows, false)).Bind(_ => IO.fail<Unit>(error)));
+
+    private sealed class Batch {
+        private readonly bool _idle = !RhinoApp.IsRunningHeadless && RhinoApp.IsOnMainThread;
+        private bool _claimed;
+
+        internal IO<Unit> Schedule => _idle
+            ? IO.lift(() => RhinoApp.Idle += OnIdle) >> (Dispatch | @catch(static error => IO.lift(() => Session.Failed(error, nameof(Post)))))
+            : Dispatch;
+
+        private IO<Unit> Dispatch => (RhinoApp.IsRunningHeadless, Application.Instance) switch {
+            (false, _) when OperatingSystem.IsMacOS() => IO.lift(DispatchOnMac),
+            (_, { } app) => IO.lift(() => app.AsyncInvoke(Drain)),
+            (true, _) => IO.lift(() => ignore(ThreadPool.UnsafeQueueUserWorkItem(static batch => batch.Drain(), this, preferLocal: false))),
+            _ when _idle => unitIO,
+            _ => IO.lift(() => RhinoApp.InvokeOnUiThread(Drain)),
         };
 
-    [SupportedOSPlatform("macos")]
-    private static void DispatchDrain() => DispatchQueue.MainQueue.DispatchAsync(DrainPosted);
+        [SupportedOSPlatform("macos")]
+        private void DispatchOnMac() => DispatchQueue.MainQueue.DispatchAsync(Drain);
 
-    private static void Drained(object? sender, EventArgs args) => DrainPosted();
+        private void OnIdle(object? sender, EventArgs args) => Drain();
 
-    private static void DrainPosted()
-        => ignore(Session.Joined(
-            (RhinoApp.IsRunningHeadless ? unitIO : IO.lift(static () => RhinoApp.Idle -= Drained))
-                >> s_posted.Exchange(static _ => []).Bind(static batch => Calls.Each(batch).Map(unit)))
-            .IfFail(static error => Session.Failed(error, nameof(Post))));
+        private void Drain() {
+            if (Interlocked.Exchange(ref _claimed, value: true)) return;
+            IO<Unit> next = s_posted.Exchange(static held => (held.Rows, !held.Rows.IsEmpty))
+                .Bind(static held => held.Rows.IsEmpty ? unitIO : ScheduleDrain());
+            ignore(Session.Joined((when(_idle, IO.lift(() => RhinoApp.Idle -= OnIdle)).As()
+                    >> s_posted.Exchange(static _ => ([], true)).Bind(static batch => batch.Rows.RunEvery()))
+                .OnMainThread.Ensuring(next)).IfFail(static error => Session.Failed(error, nameof(Post))));
+        }
+    }
 
     // --- [MAILBOXES]
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Mailbox<TKey, TValue>(
         Func<HashMap<TKey, TValue>, IO<Unit>> drain, [CallerArgumentExpression(nameof(drain))] string label = "") where TKey : notnull
         => Scopes.Attached(
-            from latest in IO.lift(static () => Atom(unitIO))
-            from drained in Scopes.Released(latest.ValueIO.Bind(static completion => completion))
+            from latest in IO.lift(static () => new DeliveryQueue())
+            from drained in Scopes.Released(latest.Close)
             from post in Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value),
-                rows => IO.lift(() => {
-                    IO<Unit> completion = Session.StartJoined(unitIO.Bind(_ => drain(rows)), latest.Value, label);
-                    return ignore(latest.Swap(_ => completion));
-                }))
+                rows => IO.lift(() => latest.Start(unitIO.Bind(_ => drain(rows)), label)))
             select fun((TKey key, TValue value) => post((key, value))));
+
+    private sealed class DeliveryQueue {
+        private readonly Lock _gate = new();
+        private IO<Unit>? _last = unitIO;
+
+        internal void Start(IO<Unit> work, string label) {
+            lock (_gate) _last = _last is { } previous ? Session.StartJoined(work, previous, label) : null;
+        }
+
+        internal IO<Unit> Close => IO.lift(() => {
+            lock (_gate) {
+                IO<Unit>? pending = _last;
+                _last = null;
+                return pending ?? unitIO;
+            }
+        }).Flatten();
+    }
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)
         => from pending in IO.lift(static () => Ref((Rows: Option<TBatch>.None, Live: true)))

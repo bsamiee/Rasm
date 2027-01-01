@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -34,7 +35,6 @@
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
-using data::outcomes::decode_optional;
 using data::outcomes::each;
 using data::outcomes::fold;
 using data::outcomes::iterate;
@@ -57,12 +57,6 @@ struct Offset_pass {
     std::unique_ptr<ON_NurbsCurve> curve;
     std::vector<double> splits{};
     double deviation{};
-};
-
-struct Surface_path {
-    ON_SimpleArray<ON_2dPoint> uv{};
-    ON_SimpleArray<double> parameters{};
-    ON_SimpleArray<int> anchors{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -144,32 +138,26 @@ auto offset_pass(const ON_Surface& surface, const ON_NurbsCurve& path, const ON_
         .and_then(measure);
 }
 
-auto offset_within(const ON_Surface& surface,
-    ON_NurbsCurve& path,
-    const ON_NurbsCurve& spline,
-    std::span<const rhino_height> heights,
-    double tolerance,
-    const rhino_curve_offset& limits,
-    values::Cancellation& cancellation,
-    rhino_curve_offset_report& report) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+auto offset_within(ON_NurbsCurve& path, const rhino_curve_offset& limits, rhino_curve_offset_report& report, values::Cancellation& cancellation, std::invocable<const ON_NurbsCurve&> auto measure)
+    -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto capacity = limits.max_control_points == 0U ? sdk_count_limit : std::min(limits.max_control_points, sdk_count_limit);
     std::unique_ptr<ON_NurbsCurve> nearest;
     const auto refine = [&](std::span<const double> splits, std::uint32_t refinements) {
         const auto count = path.CVCount();
-        return each(splits, [&](double middle) { return require(path.InsertKnot(middle, 1), values::Rhino_error::declined); }).transform([&] {
+        return each(splits, [&](double middle) { return require(!cancellation.requested() && path.InsertKnot(middle, 1), values::Rhino_error::declined); }).transform([&] {
             const bool grew = path.CVCount() > count;
             report.stop = grew ? report.stop : rhino_curve_offset_stop_stalled;
             return grew ? std::optional{refinements + 1U} : std::nullopt;
         });
     };
     const auto step = [&](std::uint32_t refinements) -> std::expected<std::optional<std::uint32_t>, values::Rhino_error> {
-        return offset_pass(surface, path, spline, heights, tolerance, cancellation).and_then([&](Offset_pass pass) {
+        return std::invoke(measure, std::as_const(path)).and_then([&](Offset_pass pass) {
             const auto closer = !nearest || pass.deviation < report.sampled_deviation ? std::optional<Offset_pass&>{pass} : std::nullopt;
             std::ranges::for_each(closer, [&](Offset_pass& nearer) {
                 nearest = std::move(nearer.curve);
                 report = {.sampled_deviation = nearer.deviation, .spine_control_points = path.CVCount(), .refinements = refinements, .stop = report.stop, .reserved = 0U};
             });
-            const auto stop = pass.deviation <= tolerance                                                ? std::optional{rhino_curve_offset_stop_converged}
+            const auto stop = pass.deviation <= limits.tolerance                                         ? std::optional{rhino_curve_offset_stop_converged}
                               : !closer || pass.splits.empty()                                           ? std::optional{rhino_curve_offset_stop_stalled}
                               : refinements == limits.max_refinements                                    ? std::optional{rhino_curve_offset_stop_refinement_limit}
                               : static_cast<std::size_t>(path.CVCount()) + pass.splits.size() > capacity ? std::optional{rhino_curve_offset_stop_control_point_limit}
@@ -191,7 +179,9 @@ auto offset_normal(const ON_NurbsCurve& curve, const rhino_curve_offset& offset,
                 ON_NurbsCurve path{curve};
                 return require(spline->Domain() == path.Domain(), values::Rhino_error::mismatched)
                     .and_then([&] { return require(path.Degree() >= spline->Degree() || path.IncreaseDegree(spline->Degree()), values::Rhino_error::failed); })
-                    .and_then([&] { return offset_within(surface, path, *spline, heights, tolerance, offset, cancellation, report); });
+                    .and_then([&] {
+                        return offset_within(path, offset, report, cancellation, [&](const ON_NurbsCurve& spine) { return offset_pass(surface, spine, *spline, heights, tolerance, cancellation); });
+                    });
             });
         },
         values::as<ON_Surface>(offset.surface),
@@ -256,27 +246,24 @@ extern "C" rhino_status rhino_curve_symmetries_read(const ON_Geometry* curve, do
 namespace {
 
 auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    const auto replace = [](const CRhinoOverlapFate& fate) static {
-        const auto replacement = borrowed(fate.Replacement());
-        std::unique_ptr<ON_Geometry> owned{replacement ? replacement->DuplicateCurve() : nullptr};
-        return require(!replacement || owned != nullptr, values::Rhino_error::out_of_memory).transform([&] { return std::move(owned); });
-    };
-    return traverse(fates, replace).and_then([&](std::vector<std::unique_ptr<ON_Geometry>> replacements) {
-        const auto segments = fates
-                              | std::views::transform([](const CRhinoOverlapFate& fate) static -> const auto& { return fate.m_dead_segments; })
-                              | std::views::join
-                              | std::views::transform([](const ON_COMPONENT_INDEX& index) static { return std::bit_cast<rhino_component_index>(index); })
-                              | std::ranges::to<std::vector>();
-        std::vector<rhino_overlap_fate> rows;
-        rows.reserve(replacements.size());
-        std::span rest{segments};
-        std::ranges::for_each(fates, [&](const CRhinoOverlapFate& fate) {
+    Geometry_output<ON_Geometry*> replacements;
+    std::vector<rhino_component_index> segments;
+    segments.reserve(std::ranges::fold_left(fates, 0UZ, [](std::size_t count, const CRhinoOverlapFate& fate) static { return count + fate.m_dead_segments.UnsignedCount(); }));
+    const auto row = [&](const CRhinoOverlapFate& fate) {
+        const auto* const replacement = fate.Replacement();
+        auto* const copy = replacement ? replacement->DuplicateCurve() : nullptr;
+        replacements.items.Append(copy);
+        return require(!replacement || copy, values::Rhino_error::out_of_memory).transform([&] {
             const auto count = fate.m_dead_segments.UnsignedCount();
-            rows.push_back({.segments = count == 0U ? nullptr : rest.data(), .segment_count = count, .object = fate.m_object_index, .entire = fate.m_entire, .reserved = {}});
-            rest = rest.subspan(count);
+            segments.append_range(fate.m_dead_segments | std::views::transform([](const ON_COMPONENT_INDEX& index) static { return std::bit_cast<rhino_component_index>(index); }));
+            return rhino_overlap_fate{
+                .segments = count == 0U ? nullptr : std::span{segments}.last(count).data(), .segment_count = count, .object = fate.m_object_index, .entire = fate.m_entire, .reserved = {}
+            };
         });
-        return values::answer(receiver, values::Geometry_rows<rhino_overlap_fate>{.rows = std::move(rows), .geometry = std::move(replacements)});
-    });
+    };
+    return require(fates.Count() == 0 || replacements.items.Reserve(fates.UnsignedCount()) != nullptr, values::Rhino_error::out_of_memory)
+        .and_then([&] { return traverse(fates, row); })
+        .and_then([&](const auto& rows) { return replacements.send(receiver, rows); });
 }
 
 auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_overlap& options, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
@@ -301,9 +288,7 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_over
 extern "C" rhino_status rhino_overlaps_read(const ON_Geometry* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates) noexcept {
     return values::boundary(
         [geometries, count](const rhino_overlap& stated, const rhino_rows& receiver) {
-            return values::elements_of(geometries, count).and_then(pieces_of<ON_Geometry>).and_then([&](const ON_SimpleArray<const ON_Geometry*>& pieces) {
-                return overlaps(pieces, stated, receiver);
-            });
+            return values::elements_of(geometries, count).and_then(pieces_of<ON_Geometry>).and_then(std::bind_back(overlaps, std::cref(stated), std::cref(receiver)));
         },
         borrowed(options),
         values::receiver_of(fates));
@@ -313,59 +298,14 @@ extern "C" rhino_status rhino_overlaps_read(const ON_Geometry* _Nonnull const* _
 
 namespace {
 
-auto level_tolerances(const rhino_surface_curve_options& options) -> std::expected<ON_SimpleArray<double>, values::Rhino_error> {
-    const auto stated = [&options] {
-        return values::elements_of(options.tolerances, static_cast<std::size_t>(options.levels)).and_then([](std::span<const double> rows) static {
-            return require(std::ranges::all_of(rows, [](double tolerance) static { return ON_IsValid(tolerance); }), values::Rhino_error::invalid).and_then([rows] {
-                return values::simple_array_of(rows);
-            });
-        });
-    };
-    return require(options.levels >= 1 && options.levels < std::numeric_limits<int>::digits, values::Rhino_error::out_of_range).and_then([&] {
-        return options.tolerances == nullptr ? values::simple_array_of(std::views::repeat(0.0, options.levels)) : stated();
-    });
-}
-
-auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes, ON_SimpleArray<double> tolerances, const rhino_surface_curve_options& options)
-    -> std::expected<Surface_path, values::Rhino_error> {
-    const auto usable = [](const rhino_surface_node& node) static { return ON_IsValid(node.uv.x) && ON_IsValid(node.uv.y) && ON_IsValid(node.parameter); };
-    const auto capacity = options.max_samples == 0U ? sdk_count_limit : std::min(sdk_count_limit, options.max_samples);
-    return require(nodes.size() >= 2U && nodes.front().fixed && nodes.back().fixed && std::ranges::all_of(nodes, usable)
-                       && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == nodes.end(),
-        values::Rhino_error::invalid)
-        .and_then([&] { return values::product_of(std::array{nodes.size() - 1UZ, 1UZ << static_cast<unsigned>(options.levels - 1)}); })
-        .and_then([&](std::size_t segments) { return require(segments < capacity, values::Rhino_error::out_of_range).transform([segments] { return segments + 1UZ; }); })
-        .and_then([&](std::size_t count) {
-            Surface_path path;
-            auto& [points, parameters, anchors] = path;
-            return require(points.Reserve(count) && parameters.Reserve(count) && anchors.Reserve(nodes.size()), values::Rhino_error::out_of_memory)
-                .and_then([&] {
-                    std::ranges::for_each(std::views::enumerate(nodes), [&](const auto& row) {
-                        const auto& [index, node] = row;
-                        points.Append(ON_2dPoint{node.uv.x, node.uv.y});
-                        parameters.Append(node.parameter);
-                        const auto anchor = static_cast<int>(index);
-                        anchors.Append(node.fixed ? 1 : 0, &anchor);
-                    });
-                    const auto fixed = anchors.Count();
-                    return require(RhinoCurveOnSurfaceSolver(surface, points, anchors, parameters, tolerances, options.periodic, options.levels), values::Rhino_error::declined).and_then([&] {
-                        return require(points.UnsignedCount() == count && parameters.UnsignedCount() == count && anchors.Count() == fixed
-                                           && std::ranges::all_of(anchors, [count](int anchor) { return anchor >= 0 && std::cmp_less(anchor, count); })
-                                           && std::ranges::all_of(points, &ON_2dPoint::IsValid),
-                            values::Rhino_error::failed);
-                    });
-                })
-                .transform([&path] { return std::move(path); });
-        });
-}
-
-auto solved_nodes(const Surface_path& path, std::span<const rhino_surface_node> nodes) -> std::vector<rhino_surface_node> {
+auto solved_nodes(std::span<const rhino_surface_node> nodes, const ON_SimpleArray<ON_2dPoint>& points, const ON_SimpleArray<double>& parameters, const ON_SimpleArray<int>& anchors)
+    -> std::vector<rhino_surface_node> {
     const auto solved = [](const ON_2dPoint& uv, double parameter) static {
         return rhino_surface_node{.uv = {.x = uv.x, .y = uv.y}, .parameter = parameter, .node = -1, .fixed = false, .reserved = {}};
     };
-    auto rows = std::views::zip_transform(solved, path.uv, path.parameters) | std::ranges::to<std::vector>();
+    auto rows = std::views::zip_transform(solved, points, parameters) | std::ranges::to<std::vector>();
     const auto fixed = [nodes](int node) { return nodes[static_cast<std::size_t>(node)].fixed; };
-    std::ranges::for_each(std::views::zip(std::views::indices(static_cast<int>(nodes.size())) | std::views::filter(fixed), path.anchors), [&rows](const auto& pair) {
+    std::ranges::for_each(std::views::zip(std::views::indices(static_cast<int>(nodes.size())) | std::views::filter(fixed), anchors), [&rows](const auto& pair) {
         const auto& [node, anchor] = pair;
         auto& row = rows[static_cast<std::size_t>(anchor)];
         row.node = node;
@@ -376,17 +316,51 @@ auto solved_nodes(const Surface_path& path, std::span<const rhino_surface_node> 
 
 auto solve_curve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes, const rhino_surface_curve_options& options, const rhino_rows& solved, std::optional<ON_Geometry*&> curve)
     -> std::expected<void, values::Rhino_error> {
-    return require(!curve || ON_IsValidPositiveNumber(options.fitting_tolerance), values::Rhino_error::invalid)
-        .and_then([&options] { return level_tolerances(options); })
-        .and_then([&](ON_SimpleArray<double> tolerances) { return solve(surface, nodes, std::move(tolerances), options); })
-        .and_then([&](const Surface_path& path) {
-            return decode_optional(curve, [&](ON_Geometry*&) {
-                return values::adopt(std::unique_ptr<ON_NurbsCurve>{RhinoFitPointsOnSurface(surface, path.uv, options.fitting_tolerance, options.periodic)});
-            }).and_then([&](std::optional<std::unique_ptr<ON_Geometry>> fitted) {
-                return values::answer(solved, solved_nodes(path, nodes)).transform([&] {
-                    std::ranges::for_each(fitted, [&curve](std::unique_ptr<ON_Geometry>& geometry) { *curve = geometry.release(); });
+    const auto usable = [](const rhino_surface_node& node) static { return ON_IsValid(node.uv.x) && ON_IsValid(node.uv.y) && ON_IsValid(node.parameter); };
+    const auto capacity = options.max_samples == 0U ? sdk_count_limit : std::min(sdk_count_limit, options.max_samples);
+    ON_SimpleArray<ON_2dPoint> points;
+    ON_SimpleArray<double> parameters;
+    ON_SimpleArray<int> anchors;
+    const auto solve = [&](ON_SimpleArray<double> tolerances) {
+        const auto append = [&](const auto& row) {
+            const auto& [index, node] = row;
+            points.Append(ON_2dPoint{node.uv.x, node.uv.y});
+            parameters.Append(node.parameter);
+            const auto anchor = static_cast<int>(index);
+            anchors.Append(node.fixed ? 1 : 0, &anchor);
+        };
+        return require(nodes.size() >= 2U && nodes.front().fixed && nodes.back().fixed && std::ranges::all_of(nodes, usable)
+                           && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == nodes.end(),
+            values::Rhino_error::invalid)
+            .and_then([&] { return values::product_of(std::array{nodes.size() - 1UZ, 1UZ << static_cast<unsigned>(options.levels - 1)}); })
+            .and_then([&](std::size_t segments) { return require(segments < capacity, values::Rhino_error::out_of_range).transform([segments] { return segments + 1UZ; }); })
+            .and_then([&](std::size_t count) {
+                return require(points.Reserve(count) && parameters.Reserve(count) && anchors.Reserve(nodes.size()), values::Rhino_error::out_of_memory).and_then([&] {
+                    std::ranges::for_each(std::views::enumerate(nodes), append);
+                    const auto fixed = anchors.Count();
+                    return require(RhinoCurveOnSurfaceSolver(surface, points, anchors, parameters, tolerances, options.periodic, options.levels), values::Rhino_error::declined).and_then([&] {
+                        return require(points.UnsignedCount() == count && parameters.UnsignedCount() == count && anchors.Count() == fixed
+                                           && std::ranges::all_of(anchors, [count](int anchor) { return anchor >= 0 && std::cmp_less(anchor, count); })
+                                           && std::ranges::all_of(points, &ON_2dPoint::IsValid),
+                            values::Rhino_error::failed);
+                    });
                 });
             });
+    };
+    return require(!curve || ON_IsValidPositiveNumber(options.fitting_tolerance), values::Rhino_error::invalid)
+        .and_then([&] { return require(options.levels >= 1 && options.levels < std::numeric_limits<int>::digits, values::Rhino_error::out_of_range); })
+        .and_then([&] {
+            return options.tolerances == nullptr ? values::simple_array_of(std::views::repeat(0.0, options.levels))
+                                                 : values::elements_of(options.tolerances, static_cast<std::size_t>(options.levels)).and_then([](std::span<const double> rows) static {
+                                                       return values::simple_array_of(rows, values::valid);
+                                                   });
+        })
+        .and_then(solve)
+        .and_then([&] {
+            std::unique_ptr<ON_NurbsCurve> fitted{curve ? RhinoFitPointsOnSurface(surface, points, options.fitting_tolerance, options.periodic) : nullptr};
+            return require(!curve || fitted != nullptr, values::Rhino_error::declined)
+                .and_then([&] { return values::answer(solved, solved_nodes(nodes, points, parameters, anchors)); })
+                .transform([&] { std::ranges::for_each(curve, [&](ON_Geometry*& output) { output = fitted.release(); }); });
         });
 }
 
@@ -401,9 +375,7 @@ extern "C" rhino_status rhino_surface_curve_solve(const ON_Geometry* surface,
     const auto fitted = values::cleared(curve);
     return values::boundary(
         [&](const rhino_surface_curve_options& request) {
-            return build_from([&](const ON_Surface& base, std::span<const rhino_surface_node> rough) { return solve_curve(base, rough, request, solved, fitted); },
-                values::as<ON_Surface>(surface),
-                values::elements_of(nodes, count));
+            return build_from(std::bind_back(solve_curve, std::cref(request), std::cref(solved), fitted), values::as<ON_Surface>(surface), values::elements_of(nodes, count));
         },
         borrowed(options));
 }

@@ -134,16 +134,24 @@ internal static class EffectRows {
 
     // --- [LIST]
 
-    internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
+    internal static Func<Effect, bool> Listed(EffectChain stack, Seq<Guid> open) {
+        HashSet<Guid> hidden = stack.BaseIds.Except(open);
+        return effect => !hidden.Contains(effect.Id);
+    }
 
     internal static Items<Workspace, Effect> List(Snapshot<Workspace> snapshot, Func<Effect, View>? detail = null) {
         CultureInfo culture = snapshot.Format.Culture;
         Property<Workspace, Seq<Key>> opened = Property.Of(static (Workspace workspace) => workspace.View.Open)
             .Mapped(static open => open.Map(static value => Item.KeyOf(value)), static keys => keys.Traverse(PanelInterface.IdOf).As());
         return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
-            static workspace => Some(Visible(workspace))) {
-            Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, effects) =>
-                workspace.Stack.Edited(effect => Listed(workspace, effect), effects.Rev()).Map(stack => workspace with { Stack = stack })),
+            static workspace => {
+                EffectChain stack = workspace.Stack;
+                return Some(stack.Effects.Filter(Listed(stack, workspace.View.Open)).Rev());
+            }) {
+            Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, effects) => {
+                EffectChain stack = workspace.Stack;
+                return stack.Edited(Listed(stack, workspace.View.Open), effects.Rev()).Map(next => workspace with { Stack = next });
+            }),
         }) {
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => Item.KeyOf(effect.Id)),
@@ -233,8 +241,6 @@ internal static class EffectRows {
             >> Workspace.Write(workspace.Document, view => Disclosed(view, held.Id, open: false))).Styled(icon: Overlays.IconFor("Remove")) with {
             Emphasis = Emphasis.Destructive,
         };
-
-    private static bool Listed(Workspace workspace, Effect effect) => !workspace.Stack.IsBase(effect) || workspace.View.Open.Exists(id => id == effect.Id);
 
     private static WorkspaceView Disclosed(WorkspaceView view, Guid effect, bool open)
         => view with {

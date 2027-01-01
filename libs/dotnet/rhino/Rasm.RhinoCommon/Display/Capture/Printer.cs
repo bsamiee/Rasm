@@ -23,12 +23,14 @@ public sealed record Printer(string Name) {
     public static IO<Seq<Printer>> Installed => IO.lift(static () => Conversions.Rows(HostUtils.GetPrinterNames()).Map(static name => new Printer(name)).Strict());
 
     public IO<Seq<PrintPaper>> Papers
-        => IO.lift(() => Conversions.Rows(HostUtils.GetPrinterFormNames(Name)).Bind(form => toSeq(SheetOrientation.Items).Choose(turned =>
-            HostUtils.GetPrinterFormSize(Name, form, out double width, out double height)
-                && HostUtils.GetPrinterFormMargins(Name, form, turned.Map(portrait: true, landscape: false), out double left, out double top, out double right, out double bottom)
-                ? Some(Reached(turned.Map(portrait: new PrintPaper(Millimeters(width), Millimeters(height)), landscape: new PrintPaper(Millimeters(height), Millimeters(width))) with { Form = form },
-                    Millimeters(left), Millimeters(top), Millimeters(right), Millimeters(bottom)))
-                : None)).Strict());
+        => IO.lift(() => Conversions.Rows(HostUtils.GetPrinterFormNames(Name)).Bind(form =>
+            HostUtils.GetPrinterFormSize(Name, form, out double width, out double height) ? toSeq(SheetOrientation.Items).Choose(turned => {
+                (double across, double up) = turned.Map(portrait: (width, height), landscape: (height, width));
+                return HostUtils.GetPrinterFormMargins(Name, form, turned.Map(portrait: true, landscape: false), out double left, out double top, out double right, out double bottom)
+                    ? Some(new PrintPaper(Millimeters(across), Millimeters(up)) {
+                        Form = form, Printable = new SheetBounds(Millimeters(left), Millimeters(bottom), Millimeters(across) - Millimeters(right), Millimeters(up) - Millimeters(top)),
+                    }) : None;
+            }) : []).Strict());
 
     public IO<(double Across, double Up)> Resolution
         => IO.lift(() => {
@@ -70,8 +72,8 @@ public sealed record Printer(string Name) {
 
     private IO<Unit> Sent(Seq<PrintedPage> sheets, Seq<ViewCaptureSettings> ready, int copies)
         => sheets.Head.Match(
-            Some: sheet => IO.lift(sheet.Settings.ToFin(Fault.Of(RhinoReason.Missing, nameof(ViewCaptureSettings))))
-                .Bind(stated => sheet.Drawn(stated, settings => Sent(sheets.Tail, ready.Add(settings), copies))),
+            Some: sheet => sheet.Drawn(settings => Sent(sheets.Tail, ready.Add(settings), copies),
+                static () => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(ViewCaptureSettings)))),
             None: () => Calls.Accepted(() => ViewCapture.SendToPrinter(Name, [.. ready], copies)).OnMainThread);
 
     internal static IO<Unit> Collated<T>(Seq<T> runs, int copies, Func<T, int, IO<Unit>> job)
@@ -79,9 +81,6 @@ public sealed record Printer(string Name) {
 
     private static (string Description, double Width, double Height, UnitSystem Units) Stated(PrintedPageDefinition page)
         => (Conversions.Unset(Optional(page.Description)), page.Width, page.Height, page.Units);
-
-    private static PrintPaper Reached(PrintPaper paper, UnitsNet.Length left, UnitsNet.Length top, UnitsNet.Length right, UnitsNet.Length bottom)
-        => paper with { Printable = new SheetBounds(left, bottom, paper.Width - right, paper.Height - top) };
 
     private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
 }

@@ -43,7 +43,7 @@ public sealed record SheetSize {
     public static Seq<SheetSize> Published { get; } = Iso + Ansi + Architectural;
 
     public string Name { get; }
-    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; private init; }
+    public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; }
     public Option<Clause> Source { get; }
     public Option<(UnitsNet.Length Width, UnitsNet.Length Least, UnitsNet.Length Greatest)> Roll { get; private init; }
 
@@ -74,7 +74,7 @@ public sealed record SheetSize {
 
     public Fin<SheetSize> Cut(UnitsNet.Length length)
         => Roll.ToFin(Fault.Of(DraftingReason.Missing, nameof(Roll))).Bind(roll => Fault.Unless(length >= roll.Least && length <= roll.Greatest, DraftingReason.Range, length)
-            .Map(_ => this with { Sides = length <= roll.Width ? (length, roll.Width) : (roll.Width, length) }));
+            .Map(_ => new SheetSize(Name, length, roll.Width, Source) { Roll = Roll }));
 
     public Fin<SheetSize> Elongated(SheetSize wide)
         => Fault.Unless(Iso.Exists(Equals) && Iso.Exists(wide.Equals) && wide.Sides.Long > Sides.Long, DraftingReason.Order, (Name, wide.Name))

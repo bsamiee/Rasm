@@ -148,16 +148,14 @@ public sealed unsafe class MaterialCatalog : IDisposable {
 
     public static Fin<MaterialCatalog> Of(MaterialLibrary library, Seq<ListedMaterial> own = default) {
         using PinnedMemory pins = new();
-        nint entries = (nint)pins.Of<material_search_entry>(own.Map(material => new material_search_entry {
+        material_search_entry* entries = pins.Of<material_search_entry>(own.Map(material => new material_search_entry {
             name = pins.Text(material.Title),
             terms = (sbyte**)pins.Of<nint>(material.Terms.Map(term => (nint)pins.Text(term)).ToArray()),
             term_count = (nuint)material.Terms.Count,
             text = (sbyte*)material.Design.Map(text => (nint)pins.Text(text)).IfNone(0),
         }).ToArray());
-        return library.Created((native, error) => {
-            material_search* made = null;
-            return (library.Table->search_create(native, (material_search_entry*)entries, (nuint)own.Count, &made, error), (nint)made);
-        }, nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
+        return library.Created<material_search, MaterialCatalog>((native, made, error) =>
+            library.Table->search_create(native, entries, (nuint)own.Count, made, error), nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
     }
 
     public Fin<Seq<MaterialMatch>> Find(
@@ -174,10 +172,8 @@ public sealed unsafe class MaterialCatalog : IDisposable {
             _ when _asked.TryGet(text, out MaterialAnswers? cached) => cached,
             _ => _search.Retained(search => {
                 using PinnedMemory pins = new();
-                return _library.Created((_, error) => {
-                    material_matches* found = null;
-                    return (_library.Table->search_find((material_search*)search, pins.Text(text), (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
-                }, text, Read);
+                return _library.Created<material_matches, MaterialAnswers>((_, found, error) =>
+                    _library.Table->search_find((material_search*)search, pins.Text(text), (nuint)Encoding.UTF8.GetByteCount(text), 0f, found, error), text, Read);
             }).Map(found => {
                 _asked.AddOrUpdate(text, found);
                 return found;

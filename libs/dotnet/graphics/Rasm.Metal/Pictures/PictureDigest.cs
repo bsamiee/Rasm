@@ -16,6 +16,9 @@ namespace Rasm.Metal.Pictures;
 internal sealed record PictureDigest(
     object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<PixelSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
+        private static readonly Func<Type, bool> s_plain = memoUnsafe<Type, bool>(static type =>
+            type.IsPointer || (type.IsValueType && !Specialized(RuntimeHelpers.IsReferenceOrContainsReferences<int>, type)()));
+
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
 
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
@@ -26,24 +29,18 @@ internal sealed record PictureDigest(
             || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
 
         internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
-        internal bool Referenceless { get; } = Unreferenced(type);
-
         internal Option<Func<XxHash128, object, XxHash128>> Packed { get; } = type.IsSZArray
-            ? Optional(type.GetElementType()).Filter(static element => element.IsValueType && Unreferenced(element)).Map(static element => Written(Rows<int>, element))
-            : type.IsValueType && Unreferenced(type) ? Some(Written(Raw<int>, type)) : None;
+            ? Optional(type.GetElementType()).Filter(static element => element.IsValueType && Nullable.GetUnderlyingType(element) is null && s_plain(element))
+                .Map(static element => Specialized(Rows<int>, element))
+            : type.IsValueType && s_plain(type) ? Some(Specialized(Raw<int>, type)) : None;
 
-        internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
+        internal bool Plain { get; } = s_plain(type) || (Element(type) is { } element && s_plain(element));
 
-        private static Func<XxHash128, object, XxHash128> Written(Func<XxHash128, object, XxHash128> packed, Type type)
-            => packed.Method.GetGenericMethodDefinition().MakeGenericMethod(type).CreateDelegate<Func<XxHash128, object, XxHash128>>();
+        private static T Specialized<T>(T operation, Type type) where T : Delegate => operation.Method.GetGenericMethodDefinition().MakeGenericMethod(type).CreateDelegate<T>();
 
         private static XxHash128 Raw<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in Unsafe.Unbox<T>(value))));
 
         private static XxHash128 Rows<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes((T[])value));
-
-        private static bool Unreferenced(Type type)
-            => type.IsPrimitive || type.IsEnum || type.IsPointer
-                || (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).All(static field => Unreferenced(field.FieldType)));
 
         private static Type? Element(Type type)
             => type.IsArray
@@ -68,7 +65,7 @@ internal sealed record PictureDigest(
             KernelResource resource when !ReferenceEquals(resource, self) => [resource],
             PixelSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
-            _ => s_shapes(value.GetType()) switch { { Referenceless: true } or { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
+            _ => s_shapes(value.GetType()) switch { { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
                 toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
                 var shape => Within(self, value, shape),
             },

@@ -10,18 +10,18 @@ namespace Taraz.Rhino.Eto;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ModifiedKeyRule() : CompilationStartAnalyzer(Descriptors.ModifiedKey) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        if (host.Members("F:Eto.Forms.Keys.KeyMask") is not [IFieldSymbol { ConstantValue: int mask }]) return [];
+        if (host.Member("F:Eto.Forms.Keys.KeyMask") is not IFieldSymbol { ConstantValue: int mask }) return [];
 
         ImmutableArray<ISymbol> equalities = host.Table(static host => new RhinoCommonSymbols(host)).Equalities;
         return [
             new AnalyzerAction.MemberReference(host.Members("P:Eto.Forms.KeyEventArgs.Key", "P:Eto.Forms.KeyMonitorEventArgs.Key"), (operation, analysis)
-                => operation is IPropertyReferenceOperation { Property: var property } && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                => operation is IPropertyReferenceOperation { Property: var property } && host.Flow(analysis) is var flow
                     ? ModifiedKeys(flow.Copies(operation).Where(key => key == operation || (flow.ReachingDefinitions(key) is [var origin] && origin.Syntax == operation.Syntax))
                         .SelectMany(key => ComparedValues(key, equalities)).Distinct(), property, flow, mask)
                     : []),
             new AnalyzerAction.MemberReference(host.Members("O:Eto.Forms.KeyEventArgs.IsKeyDown", "O:Eto.Forms.KeyEventArgs.IsKeyUp"), (operation, analysis)
                 => operation is IInvocationOperation { TargetMethod: var method } call && Argument(call, 0) is { } key
-                    ? ModifiedKeys([key], method, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken), mask)
+                    ? ModifiedKeys([key], method, host.Flow(analysis), mask)
                     : []),
         ];
     }

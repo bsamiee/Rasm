@@ -38,7 +38,7 @@ internal static class ProofImages {
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
         => new((print.Identity, stack, print.Output, layer, difference, exposure, detail), size => {
             return detail.Match(
-                Some: place => KeptFrames.Reading(doc, print.Source, KeptSize.Print, kept =>
+                Some: place => KeptFrames.Reading(doc, print.Source, kept =>
                     Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(default, kept.Camera.Pixels)), place.At, size, place.Scale) })),
                 None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
 
@@ -81,7 +81,10 @@ internal static class ProofImages {
         string path = file.Path.To();
         return ImageFormat.Of(path) == Some(ImageFormat.Exr)
             ? PictureFile.Exr.Open(path, static source => IO.pure(source.Planes.Strict())).Bind(planes =>
-                IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, file.Path)).Map(_ => planes.Map(plane => Channels(plane, planes.Exists(other => other.Part != plane.Part))).Strict()))
+                IO.lift(planes.Head.ToFin(Fault.Of(ImagingReason.NoSamples, file.Path))).Map(first => {
+                    bool multipart = planes.Exists(other => other.Part != first.Part);
+                    return planes.Map(plane => Channels(plane, multipart)).Strict();
+                }))
             : PictureFile.Open(path, static image => image.Document).Map(static found => found.ToSeq().Bind(static document => document.Layers).Bind(static layer => layer.Rasters()).Strict()).Map(layers => Sheet(new Key.Named(nameof(Picture)),
                     Word(layers.IsEmpty ? "Files.Layer.AllInFile" : "Files.Layer.Composite"), _ => PictureFile.Read(path))
                 .Cons(layers.Map((layer, index) => Layer(layer, new Key.Ordinal((uint)index))).Flatten()).Strict());

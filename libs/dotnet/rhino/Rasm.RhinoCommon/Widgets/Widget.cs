@@ -97,7 +97,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
         static WidgetPart Inert(WidgetPart part, bool shared) {
             Option<WidgetPart> group = part.Group.Map(owner => Inert(owner, shared));
-            bool enabled = Settable(part) && group.ForAll(static owner => owner.Enabled);
+            bool enabled = part.EnabledForInput;
             bool selected = enabled && Selected(part);
             WidgetStyleSheet sheet = WidgetStyleSheet.Base.Combine(part.StyleScope);
             WidgetStyle readout = part.Input is PartInput.Hold ? Handles.Engaged.Combine(part.ReadoutStyle) : part.ReadoutStyle;
@@ -124,12 +124,6 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
         static Option<WidgetPaint> Resolved(Option<WidgetPaint> paint, Option<WidgetPaint> prior)
             => paint.Bind(held => held is WidgetPaint.Shifted { By: var by }
                 ? prior.Bind(under => by.FoldM(under, static (current, modifier) => current.Modified(modifier)).As().ToOption()) : Some(held));
-        static bool Settable(WidgetPart part) => part.Enabled && part.Input switch {
-            PartInput.Choose { Of: var bound } => bound.Settable,
-            PartInput.Hold { Drag.Motions: var motions } => motions.ForAll(static motion => motion.By.Settable),
-            PartInput.Enclose { Members: var members } => members.ForAll(static member => member.Flag.Settable),
-            PartInput.Passive or PartInput.Press or PartInput.Carry => true,
-        };
         static bool Selected(WidgetPart part)
             => (part.Input is PartInput.Choose { Of: var bound, Value: var value } && bound.Number().Is(value).Value(ScalarScope.Still) > 0d) || part.Group.Exists(Selected);
         static Readout Written(Readout readout) => new(readout.Runs.Map(static run => run switch {

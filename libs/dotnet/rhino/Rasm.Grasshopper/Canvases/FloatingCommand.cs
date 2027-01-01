@@ -33,51 +33,51 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
     public Option<FloatingButtonHandler> MouseUp { get; init; }
     public HostEvent<Unit> Changed { get; init; } = HostEvent.Empty<Unit>();
 
-    internal static IO<Unit> Attached(Canvas canvas, FloatingCommand item)
+    internal IO<Unit> Attached(Canvas canvas)
         => from buttons in IO.lift(() => canvas.FloatingButtons)
-           from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
-               && (item.Command.Action is CanvasAction.Run or CanvasAction.Toggle or CanvasAction.Number
-                   || (item.Command.Action is CanvasAction.Picked && item.Placement is ObjectQuery))
-               && (item.Placement switch {
+           from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Id)
+               && (Command.Action is CanvasAction.Run or CanvasAction.Toggle or CanvasAction.Number
+                   || (Command.Action is CanvasAction.Picked && Placement is ObjectQuery))
+               && (Placement switch {
                    FloatingPosition corner => Enum.IsDefined(corner) && corner is not FloatingPosition.Anchored,
                    PointF point => Finite(point),
                    Func<Document, Option<PointF>> or ObjectQuery => true,
                    null => false,
-               }), RhinoReason.Invalid, item.Id))
+               }), RhinoReason.Invalid, Id))
            from created in Scopes.Acquired(IO.lift(() =>
-               from unused in Fault.Unless(!buttons.IsDefined(item.Id), RhinoReason.Taken, item.Id)
-               select Added(canvas, item, buttons)),
-               held => IO.lift(() => Optional(buttons.FindByName(item.Id)).Filter(current => ReferenceEquals(current, held)).Iter(current => {
+               from unused in Fault.Unless(!buttons.IsDefined(Id), RhinoReason.Taken, Id)
+               select Added(canvas, buttons)),
+               held => IO.lift(() => Optional(buttons.FindByName(Id)).Filter(current => ReferenceEquals(current, held)).Iter(current => {
                    current.Enabled = false;
-                   buttons.Close(item.Id);
+                   buttons.Close(Id);
                })).OnMainThread)
            let normal = created.Colour
            let redraw = IO.lift(canvas.ScheduleRedraw)
-           let refresh = Refreshed(canvas, item, created) >> redraw
+           let refresh = Refreshed(canvas, created) >> redraw
            let colour = fun((bool active) => IO.lift(() => created.ModifyColour(active
-               ? item.CheckedColour.IfNone(() => canvas.Skin.Shades[ShadeKind.NormalSelected].Apex) : normal)) >> redraw)
-           from followed in item.Command.Action switch {
-               CanvasAction.Number number => Numeric(canvas, item, created, number),
+               ? CheckedColour.IfNone(() => canvas.Skin.Shades[ShadeKind.NormalSelected].Apex) : normal)) >> redraw)
+           from followed in Command.Action switch {
+               CanvasAction.Number number => Numeric(canvas, created, number),
                CanvasAction.Toggle toggle => toggle.State.Read.Bind(colour) >> toggle.State.Changed(colour)
                    >> CanvasAppearance.Watch(canvas).Within(_ => toggle.State.Read.Bind(colour)),
                CanvasAction.Picked or CanvasAction.Run or CanvasAction.Choice or CanvasAction.Group => unitIO,
            }
-           from refreshed in refresh >> CanvasOperations.Follow(canvas, refresh)
-               >> (item.Changed + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler,
-                   handler => canvas.ProjectionChanged -= handler).Signal()).Signal(perTurn: true).Within(_ => refresh)
+           from refreshed in refresh >> (CanvasOperations.Changed(canvas) + (Changed
+               + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
+                   .Signal()).Signal(perTurn: true)).Within(_ => refresh)
            select unit;
 
-    private static IO<Unit> Numeric(Canvas canvas, FloatingCommand item, FloatingButton button, CanvasAction.Number number) {
+    private IO<Unit> Numeric(Canvas canvas, FloatingButton button, CanvasAction.Number number) {
         IO<Unit> Show(UiNumber value) => IO.lift(() => button.MakeNumeric(value, number.IconState.ValueUnsafe())).OnMainThread;
         return number.State.Read.Bind(Show) >> number.State.Changed(Show)
             >> HostEvent.Of<FloatingButtonEventArgs<UiNumber>>(handler => button.ValueChanged += handler, handler => button.ValueChanged -= handler)
                 .Within(args => number.State.Read.Bind(current => current.EqualsFull(args.NewValue) ? unitIO
-                    : Current(canvas, item).Exists(target => item.Command.Available(canvas, target.Pick))
+                    : Current(canvas).Exists(target => Command.Available(canvas, target.Pick))
                         ? number.State.Write(args.NewValue).Ensuring(number.State.Read.Bind(Show)) : Show(current)));
     }
 
-    private static Option<FloatingTarget> Current(Canvas canvas, FloatingCommand item)
-        => item.Placement switch {
+    private Option<FloatingTarget> Current(Canvas canvas)
+        => Placement switch {
             FloatingPosition or PointF or null => new FloatingTarget(canvas.Document),
             Func<Document, Option<PointF>> resolve =>
                 from document in Optional(canvas.Document)
@@ -87,42 +87,40 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
             ObjectQuery query =>
                 from document in Optional(canvas.Document)
                 from owner in query.Find(document) is [var only] ? Some(only) : None
-                let anchor = item.Locate(owner.Attributes)
+                let anchor = Locate(owner.Attributes)
                 where Finite(anchor)
                 select new FloatingTarget(document, owner, Some(anchor)),
         };
 
-    private static FloatingButton Added(Canvas canvas, FloatingCommand item, FloatingButtonCollection buttons) {
+    private FloatingButton Added(Canvas canvas, FloatingButtonCollection buttons) {
         FloatingTarget? pressed = null;
         Option<FloatingTarget> Target(FloatingButton button)
-            => button.Enabled ? Current(canvas, item).Filter(target => item.Command.Available(canvas, target.Pick)) : None;
+            => button.Enabled ? Current(canvas).Filter(target => Command.Available(canvas, target.Pick)) : None;
         Response Down(FloatingButton button, MouseEventArgs args) {
             pressed = args.Buttons is MouseButtons.Primary ? Target(button).ValueUnsafe() : null;
-            return pressed is null ? Response.Ignored : item.MouseDown.Map(relay => relay(button, args)).IfNone(Response.Ignored);
+            return pressed is null ? Response.Ignored : MouseDown.Map(relay => relay(button, args)).IfNone(Response.Ignored);
         }
 
         Response Up(FloatingButton button, MouseEventArgs args)
-            => Target(button).Exists(target => target.Matches(pressed)) ? item.MouseUp.Map(relay => relay(button, args)).IfNone(Response.Ignored) : Response.Ignored;
+            => Target(button).Exists(target => target.Matches(pressed)) ? MouseUp.Map(relay => relay(button, args)).IfNone(Response.Ignored) : Response.Ignored;
         Response Click(FloatingButton button, MouseEventArgs _) {
             FloatingTarget? prior = Interlocked.Exchange(ref pressed, value: null);
-            return Target(button).Filter(target => target.Matches(prior)).Map(target => item.Command.Execute(canvas, target.Pick).Return(Response.Handled))
+            return Target(button).Filter(target => target.Matches(prior)).Map(target => Command.Execute(canvas, target.Pick).Return(Response.Handled))
                 .IfNone(Response.Ignored);
         }
 
-        string info = item.Command.Nomen.Info;
-        IIcon? icon = item.Command.Icon.ValueUnsafe();
-        Color? colour = item.Colour.ToNullable();
-        _ = item.Placement switch {
-            FloatingPosition corner => fun(() => buttons.Add(corner, item.Id, info, colour, icon, Click, Down, Up))(),
-            var placement => fun(() => buttons.AddAnchored(placement is PointF point ? point : PointF.Empty, item.Id, info, colour, icon, Click, Down, Up))(),
-        };
-        return buttons[item.Id];
+        string info = Command.Nomen.Info;
+        IIcon? icon = Command.Icon.ValueUnsafe();
+        Color? colour = Colour.ToNullable();
+        if (Placement is FloatingPosition corner) buttons.Add(corner, Id, info, colour, icon, Click, Down, Up);
+        else buttons.AddAnchored(Placement is PointF point ? point : PointF.Empty, Id, info, colour, icon, Click, Down, Up);
+        return buttons[Id];
     }
 
-    private static IO<Unit> Refreshed(Canvas canvas, FloatingCommand item, FloatingButton button)
+    private IO<Unit> Refreshed(Canvas canvas, FloatingButton button)
         => IO.lift(() => {
-            Option<FloatingTarget> current = Current(canvas, item);
-            button.Enabled = current.Exists(target => item.Command.Available(canvas, target.Pick));
+            Option<FloatingTarget> current = Current(canvas);
+            button.Enabled = current.Exists(target => Command.Available(canvas, target.Pick));
             _ = current.Match(Some: target => target.Anchor.Iter(point => {
                 button.ModifyAnchor(point, immediate: true);
                 button.Show();

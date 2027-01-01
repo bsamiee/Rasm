@@ -62,7 +62,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
             1 2 3
             """, cancellation);
 
-        ColorTransform transform = await LutFormat.Read(path).RunAsync(cancellation);
+        ColorTransform transform = await LutFormat.Read(path).RunTestAsync();
 
         Assert.Collection(transform.Steps,
             static step => {
@@ -222,13 +222,12 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     [MemberData(nameof(Volumes), DisableDiscoveryEnumeration = true)]
     public async Task AVolumeReadsAndWritesInTheValueOrderAndScaleOfItsFormat(LutFormat format, string head, string rows) {
         ColorTransform decoded = format.Decode(Encoding.UTF8.GetBytes(head + rows)).ThrowIfFail();
-        await using MemoryStream stream = new();
-        await format.Encode(ColorTransform.Cube.From(2, s_volume, Vector3.Zero, Vector3.One).ThrowIfFail(), "look", FileMetadata.Empty)
-            .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+        ColorTransform cube = ColorTransform.Cube.From(2, s_volume, Vector3.Zero, Vector3.One).ThrowIfFail();
+        byte[] written = await ImageFiles.EncodedAsync(format.Encode(cube, "look", FileMetadata.Empty).ThrowIfFail());
 
         Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(Assert.Single(decoded.Steps)).Lattice.Data, 1e-6f);
-        Assert.StartsWith(head, Encoding.UTF8.GetString(stream.ToArray()), StringComparison.Ordinal);
-        ColorTransform reopened = format.Decode(stream.ToArray()).ThrowIfFail();
+        Assert.StartsWith(head, Encoding.UTF8.GetString(written), StringComparison.Ordinal);
+        ColorTransform reopened = format.Decode(written).ThrowIfFail();
         Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(Assert.Single(reopened.Steps)).Lattice.Data, 1e-6f);
     }
 
@@ -273,8 +272,8 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         await File.WriteAllTextAsync(houdini, "Version\t1\nFormat\tany\nType\tC\nFrom\t-1 3\nTo\t0 1\nBlack\t0\nWhite\t1\nLength\t3\nLUT:\nRGB {\n\t0\n\t0.25 1\n}\n", cancellation);
         await File.WriteAllTextAsync(discreet, "# film to video\nLUT: 3 2 256\n\n0\n255\n51\n204\n102\n153\n", cancellation);
 
-        Lut1D curve = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(houdini).RunAsync(cancellation)).Table;
-        Lut1D table = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(discreet).RunAsync(cancellation)).Table;
+        Lut1D curve = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(houdini).RunTestAsync()).Table;
+        Lut1D table = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(discreet).RunTestAsync()).Table;
 
         Assert.Equal((new Vector3(-1f), new Vector3(3f)), (curve.DomainMinimum, curve.DomainMaximum));
         Expect.Close([0f, 0f, 0f, 0.25f, 0.25f, 0.25f, 1f, 1f, 1f], curve.Data, 0f);
@@ -311,11 +310,10 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     [Fact]
     public async Task ADiscreetTableWritesLightAboveWhiteAsHalfCodes() {
         float[] rows = [.. Enumerable.Range(0, 256).SelectMany(static row => new[] { row / 255f, row / 51f, 0f })];
-        await using MemoryStream stream = new();
-        await LutFormat.Discreet.Encode(new ColorTransform.ChannelCurve(Lut1D.From(rows, Vector3.Zero, Vector3.One).ThrowIfFail(), HueAdjust: false), "scene", FileMetadata.Empty)
-            .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+        ColorTransform.ChannelCurve curve = new(Lut1D.From(rows, Vector3.Zero, Vector3.One).ThrowIfFail(), HueAdjust: false);
+        byte[] written = await ImageFiles.EncodedAsync(LutFormat.Discreet.Encode(curve, "scene", FileMetadata.Empty).ThrowIfFail());
 
-        string[] lines = Encoding.UTF8.GetString(stream.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] lines = Encoding.UTF8.GetString(written).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("LUT: 3 256 65536f", lines[0]);
         Assert.Equal(["15360", "17664", "0"], [lines[256], lines[512], lines[768]], StringComparer.Ordinal);
     }
@@ -325,14 +323,12 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     [Fact]
     public async Task ASharedExponentVolumeReadsWithoutClippingHdrAndIsWrittenBackByteForByte() {
         ColorTransform decoded = LutFormat.DirectDrawSurface.Decode(VolumeDds()).ThrowIfFail();
-        await using MemoryStream stream = new();
-        await LutFormat.DirectDrawSurface.Encode(decoded, nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty)
-            .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+        byte[] written = await ImageFiles.EncodedAsync(LutFormat.DirectDrawSurface.Encode(decoded, nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty).ThrowIfFail());
 
         Lut3D lattice = Assert.IsType<ColorTransform.Cube>(decoded).Lattice;
         Expect.Close([2f, 1f, 0.5f], lattice.Data[..3], 0f);
         Expect.Close([0.125f, 0.25f, 0.5f], lattice.Data[^3..], 0f);
-        Assert.Equal(VolumeDds(), stream.ToArray());
+        Assert.Equal(VolumeDds(), written);
     }
 
     // --- [REFUSALS]

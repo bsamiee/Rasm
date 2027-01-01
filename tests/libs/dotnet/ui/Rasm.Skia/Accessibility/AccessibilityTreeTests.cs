@@ -145,8 +145,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
             Height = RasterFixture.Fixed(20f),
         };
 
-        Mount shown = RasterFixture.Show(raster.Over(new Stage(SKRect.Create(300f, 100f), 1f), (raster.Host with { Format = german }).Solved().ThrowIfFail()),
-            new View.Layers(slider), NodaTime.Duration.Zero);
+        Mount shown = raster.Open(new View.Layers(slider), new SKSize(300f, 100f), (raster.Host with { Format = german }).Solved().ThrowIfFail());
 
         Assert.Equal(Some("25,5 mm"), Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider).Properties.Value);
         Assert.Equal("0,50; 0,25", new PlotPlane.Cartesian(share, share).Spoken(new Vector2(0.5f, 0.25f), german));

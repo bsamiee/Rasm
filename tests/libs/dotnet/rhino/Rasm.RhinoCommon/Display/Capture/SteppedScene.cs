@@ -21,7 +21,7 @@ internal static class SteppedScene {
     internal static IO<RhinoView> Shown(RhinoDoc doc, Size size)
         => from solids in Solids
            from clay in use(static () => new Material { DiffuseColor = Color.FromArgb(110, 110, 110) })
-           from view in RhinoHost.View(doc, nameof(SteppedScene), DefinedViewportProjection.Top, size)
+           from view in RhinoProcess.Floating(doc, nameof(SteppedScene), DefinedViewportProjection.Top, size)
            let port = view.ActiveViewport
            from shaded in use(Calls.Of(static () => DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId)))
            from drawn in IO.lift(() => {

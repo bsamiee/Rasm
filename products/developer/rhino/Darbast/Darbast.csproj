@@ -19,20 +19,13 @@
         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
         <PackageType>MSBuildSdk</PackageType>
         <DefaultItemExcludes>$(DefaultItemExcludes);Sdk/**</DefaultItemExcludes>
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackSdk</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup>
+        <Compile Include="Sdk/AssemblyMetadata.cs" />
         <None Include="Sdk/**" Pack="true" PackagePath="Sdk/%(RecursiveDir)%(Filename)%(Extension)" />
+        <None Include="$(TargetPath);$(ProjectRuntimeConfigFilePath)" Pack="true" PackagePath="tools/" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="PackSdk">
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectRuntimeConfigFilePath)" PackagePath="tools/" />
-        </ItemGroup>
-    </Target>
 </Project>

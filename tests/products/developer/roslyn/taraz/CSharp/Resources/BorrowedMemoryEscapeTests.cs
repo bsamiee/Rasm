@@ -154,6 +154,39 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
         """);
 
     [Fact]
+    public Task DisposingOneDeconstructedValueInvalidatesItsAliasesButLeavesItsSiblingsLive()
+        => VerifyAnalyzerAsync(
+            """
+        using System;
+        using System.Buffers;
+
+        internal static class Frames {
+            internal static bool Continues(Func<(IDisposable, bool)> begin) {
+                (IDisposable state, bool continues) = begin();
+                using (state) return continues;
+            }
+
+            internal static IMemoryOwner<byte> Next(Func<(IMemoryOwner<byte>, IMemoryOwner<byte>)> open) {
+                var (previous, next) = open();
+                using (previous) return next;
+            }
+
+            internal static IMemoryOwner<byte> Released(Func<(IMemoryOwner<byte>, IMemoryOwner<byte>)> open) {
+                var (previous, next) = open();
+                IMemoryOwner<byte> alias = previous;
+                using (next)
+                using (previous) return {|TNET0401:alias|};
+            }
+
+            internal static Memory<byte> First((IMemoryOwner<byte>, IMemoryOwner<byte>)[] frames) {
+                foreach (var (previous, next) in frames)
+                    using (previous) return next.Memory;
+                return Memory<byte>.Empty;
+            }
+        }
+        """);
+
+    [Fact]
     public Task DisposingOneParameterDoesNotInvalidateTheOtherParametersSlice()
         => VerifyAnalyzerAsync(
             """

@@ -8,11 +8,9 @@
 #include <optional>
 #include <random>
 #include <ranges>
-#include <utility>
 
 #include <benchmark/state.h>
 #include <benchmark/types.h>
-#include <boost/scope/scope_exit.hpp>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
@@ -69,12 +67,7 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
         viewport.SetScreenSize(viewport_width, viewport_height, true);
         CDisplayPipelineAttributes attributes;
         attributes.m_nPointSize = 1;
-        CRhinoDisplayPipeline pipeline{viewport};
-        pipeline.VP() = viewport.VP();
-        pipeline.SetDpiScale(1.0F);
-        auto* const prior = std::exchange(pipeline.m_pDisplayAttrs, &attributes);
-        const auto restore = boost::scope::make_scope_exit([&] noexcept { pipeline.m_pDisplayAttrs = prior; });
-        return viewport.VP().IsValid() ? rhino::widgets::view_of(pipeline) : std::nullopt;
+        return test::pipeline_view(viewport, attributes);
     };
     return configured ? capture() : std::nullopt;
 }
@@ -84,8 +77,7 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    std::mt19937 engine{widget_seed ^ count};
+    auto [count, engine] = Workload{state};
     auto fixture =
         display_list_of(count, 1U, engine, [](std::uint32_t part) static { return part % 4U == 0U ? test::Placed_primitive::point_at() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) { fixture.parts[part].origin = test::Placed_primitive::place(part_origin(part)); });

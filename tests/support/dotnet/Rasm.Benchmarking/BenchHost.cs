@@ -24,6 +24,8 @@ namespace Rasm.Benchmarking;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record BenchHost {
+    public const string ProcessCounters = nameof(ProcessCounters);
+
     public sealed record Headless : BenchHost;
     public sealed record Metal(TimeProvider Clock, TimeSpan CompletionTimeout) : BenchHost;
     public sealed record Rhino : BenchHost;
@@ -54,14 +56,14 @@ public closed record BenchHost {
         _ = Optional(additions).Iter(config.Add);
 
         Summary[] Cases() => BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
-        Summary[] summaries = this is Metal metal ? MetalGpuDiagnoser.Measured(metal, Cases) : Cases();
+        Summary[] summaries = this is Metal metal ? MetalGpuDiagnoser.Measured(metal, config, Cases) : Cases();
         bool listed = ConfigParser.Parse(args, NullLogger.Instance).options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
         return listed || (summaries.Length > 0 && summaries.All(static summary => !summary.Reports.IsEmpty && summary.Reports.All(static report => report.Success))) ? 0 : 1;
     }
 
     private IDiagnoser[] Diagnosers(Profile profile) {
-        CaseDiagnoser<CpuCounterHandler> counters = new(benchmark => this is Rhino || benchmark.Descriptor.HasCategory(CpuCounterDiagnoser.ProcessCounters)
-            || benchmark.Descriptor.WorkloadMethod.ReturnType.GetMethod(nameof(Task.GetAwaiter)) is not null ? CpuCounterDiagnoser.ProcessCounters : null);
+        CaseDiagnoser<CpuCounterHandler> counters = new(benchmark => this is Rhino || benchmark.Descriptor.HasCategory(ProcessCounters)
+            || benchmark.Descriptor.WorkloadMethod.ReturnType.GetMethod(nameof(Task.GetAwaiter)) is not null ? ProcessCounters : null);
         return (profile, this) switch {
             (Profile.Default, _) => [
                 MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,

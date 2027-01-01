@@ -93,7 +93,7 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
                          "ones cost nothing. What only some measures need, as the tree rays are traced in, is prepared by the first call that needs it. Refused gives the index of the mesh whose "
                          "rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of it is done, from 0 to 1, both as "
                          "atomic values") mesh_status
-mesh_shapes_create(const mesh_body* _Nullable COUNTED_BY(count) bodies [[clang::noescape]],
+mesh_shapes_create(const mesh_body* _Nullable COUNTED_BY(count) bodies __attribute__((noescape)),
     size_t count,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
@@ -112,7 +112,7 @@ mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancell
 // --- [SCENES]
 
 [[gnu::nothrow]] MEANING("Places a measured body among those that shelter it, shed water onto it or touch it. Moving one body needs only a new scene of the same shapes") mesh_status mesh_scene_create(
-    const mesh_placement* _Nullable COUNTED_BY(count) placements [[clang::noescape]],
+    const mesh_placement* _Nullable COUNTED_BY(count) placements __attribute__((noescape)),
     size_t count,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
@@ -126,7 +126,7 @@ mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancell
 [[gnu::nothrow]]
 MEANING("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach. The greatest index stands for any body and for no exception") mesh_status
 mesh_sites_find(const mesh_scene* scene,
-    const packed_float3* _Nullable COUNTED_BY(count) points [[clang::noescape]],
+    const packed_float3* _Nullable COUNTED_BY(count) points __attribute__((noescape)),
     size_t count,
     uint32_t body,
     uint32_t except,

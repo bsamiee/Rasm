@@ -43,7 +43,7 @@ struct Edit_sample {
     std::vector<std::uint32_t> components;
     std::vector<double> requested;
     std::vector<double> values;
-    rhino_display_contact contact;
+    rhino_display_contact contact{};
 
     static auto capture(const List& list, std::vector<std::uint32_t> columns, rhino_display_contact pointer) -> std::shared_ptr<const Edit_sample>;
 
@@ -63,7 +63,14 @@ public:
     auto stop() noexcept -> void;
 
 private:
-    struct Loop;
+    struct Feedback {
+        std::shared_ptr<const Edit_sample> sample;
+        std::shared_ptr<Authority> capture;
+        std::uint64_t version;
+        Clock::time_point at;
+
+        auto deliver() const -> void;
+    };
 
     struct Cancel_source {
         auto operator()(dispatch_source_t source) const noexcept -> void { dispatch_source_cancel(source); }
@@ -72,7 +79,7 @@ private:
     std::span<const std::uint32_t> components_;
     std::optional<std::uint64_t> part_;
     std::shared_ptr<Active_edit> edit_;
-    std::shared_ptr<Loop> loop_;
+    std::shared_ptr<std::optional<Feedback>> pending_;
     boost::scope::unique_resource<dispatch_source_t, Cancel_source> source_;
 };
 
@@ -83,6 +90,7 @@ struct Authority final {
     std::uint64_t sample_version{};
     std::uint64_t editing{};
     std::weak_ptr<List> list;
+    std::shared_ptr<Authority> primary{};
     std::vector<std::uint32_t> claimed{};
     std::flat_set<std::uint32_t> superseded_columns{};
     std::vector<Snap_track> snap_tracks{};
@@ -93,7 +101,12 @@ struct Authority final {
     bool announced{};
     bool superseded_press{};
 
-    auto active() const -> bool;
+    auto target() const -> std::shared_ptr<List>;
+    auto part(const List& source) const -> std::optional<std::uint32_t>;
+
+    auto active() const -> bool { return target() != nullptr; }
+
+    auto canceled(const List& source) const -> void;
     auto retarget(std::uint32_t part) -> void;
     auto announce() -> void;
     auto claim(std::span<const std::uint32_t> columns) -> void;
@@ -103,7 +116,7 @@ struct Authority final {
 
 struct Unbind_getter {
     std::shared_ptr<Authority> authority;
-    std::reference_wrapper<CRhinoGet> getter;
+    std::uint64_t generation;
 
     auto operator()() const noexcept -> void;
 };
@@ -140,6 +153,14 @@ struct Event {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CAPTURES]
+
+inline auto contact_of(std::uint64_t definition, std::optional<std::uint32_t> part, const rhino_display_pointer& origin, std::uint64_t hold = {}) -> rhino_display_contact {
+    return {.hold = hold, .definition = definition, .origin = origin, .sampled = origin, .part = part.value_or(no_part), .reserved = 0U};
+}
+
+inline auto can_acquire(const std::shared_ptr<Authority>& authority, const std::shared_ptr<List>& list, std::uint32_t document) -> bool {
+    return !authority || (authority->document == document && authority->target() == list);
+}
 
 auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> part, std::uint32_t document, Clock::time_point now, rhino_display_pointer origin) -> std::shared_ptr<Authority>;
 

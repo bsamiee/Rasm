@@ -423,18 +423,18 @@ public closed record ScalarField {
                 return from window in BoundsAt().Match(
                            Some: box => box.Slab(origin, heading, range),
                            None: () => Some((Enter: range.Start, Exit: range.End)))
-                       from distance in Range(0, maxSteps).FoldWhile((At: Some(window.Enter), Hit: false),
-                           (state, _) => state.At.Match(
-                               Some: at => Distance(origin + at * heading) switch {
-                                   var d when double.Abs(d) <= tolerance => (Some(at), true),
-                                   var d when double.IsFinite(d) && at < window.Exit =>
-                                       (Some(double.Min(window.Exit, at + double.Max(double.Abs(d) * scale, tolerance / 2d))), false),
-                                   _ => (None, false),
-                               },
-                               None: static () => (None, false)),
-                           static pair => pair.State.At.IsSome && !pair.State.Hit) is { Hit: true } found ? found.At : None
-                       let point = origin + distance * heading
-                       select (distance, point, Normal(point, gradientStep).IfNone(-heading));
+                       let found = Range(0, maxSteps - 1).FoldWhile(
+                           (At: window.Enter, Value: Distance(origin + window.Enter * heading), Limit: window.Exit, Bracketed: false),
+                           (state, _) => {
+                               double next = state.Bracketed ? double.Lerp(state.At, state.Limit, 0.5d)
+                                   : double.Min(state.Limit, state.At + double.Max(double.Abs(state.Value) * scale, tolerance / 2d));
+                               double value = Distance(origin + next * heading);
+                               bool crossed = (state.Value < 0d) != (value < 0d);
+                               return (next, value, crossed || next == state.At ? state.At : state.Limit, state.Bracketed || crossed);
+                           }, pair => double.IsFinite(pair.State.Value) && double.Abs(pair.State.Value) > tolerance && pair.State.At != pair.State.Limit)
+                       where double.Abs(found.Value) <= tolerance
+                       let point = origin + found.At * heading
+                       select (found.At, point, Normal(point, gradientStep).IfNone(-heading));
             }).As();
 
     public Fin<Vector3D<double>> Project(Vector3D<double> point, double tolerance = 1e-9d, int maxSteps = 32, double gradientStep = GradientStep)

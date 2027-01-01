@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Geometry;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Geometry;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UnsetSentinelTests : CodeFixVerifier<UnsetSentinelRule, RhinoCodeFix, CSharpCodeFixTest<UnsetSentinelRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnsetSentinelTests : RhinoRuleTest<UnsetSentinelRule> {
     [Fact]
     public Task FiniteNumbersCanStillRepresentMissingParameters()
         => VerifyAnalyzerAsync("""

@@ -14,6 +14,12 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy\u002BiRVM5AW0vXyVWp\u002BBRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
+      "HyperJet": {
+        "type": "Direct",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
+      },
       "LanguageExt.Core": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
@@ -104,6 +110,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -129,12 +136,6 @@
         "requested": "[1.16.1, )",
         "resolved": "1.16.1",
         "contentHash": "hWK\u002BSqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
-      },
-      "HyperJet": {
-        "type": "CentralTransitive",
-        "requested": "[0.4.0, )",
-        "resolved": "0.4.0",
-        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA\u002BpgfWLpSfNhDs8CY1r\u002BN484V/Wi0zXoQcQmPi\u002BJs0h3DQ=="
       },
       "Microsoft.Extensions.Compliance.Abstractions": {
         "type": "CentralTransitive",

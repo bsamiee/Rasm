@@ -24,7 +24,7 @@ internal static class Surfaces {
             AmbientOcclusion search => Occluded(search, viewport_occlusion_role.picture, (viewport_occlusion_role.scene, drawn.Scene)),
             SurfaceReading.Openness open => Occluded(open.Search, viewport_occlusion_role.open),
             SurfaceReading.Bounce bounce => Occluded(bounce.Search, viewport_occlusion_role.bounced, (viewport_occlusion_role.light, bounce.Light)),
-            SurfaceReading.Shade shade => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
+            SurfaceReading.Shade shade => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared, pins),
                 imaging_relighting_role.light, [(imaging_relighting_role.scene, shade.Scene), (imaging_relighting_role.depth, view.Points)]),
             SurfaceReading.Fitted fit => PlannedOperation.Of(nameof(Planners.viewport_normal_plan),
                 new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples }, viewport_normal_role.picture, Seen<viewport_normal_role>(view)),
@@ -45,7 +45,7 @@ internal static class Surfaces {
             }, viewport_relief_role.picture, [.. Seen<viewport_relief_role>(view), (viewport_relief_role.color, drawn.Scene)]),
             SurfaceTones tones =>
                 from table in drawn.Table.Match(Some: static held => held, None: () => RampTable.Of(tones.Colors, view.Working)
-                    .Bind(ramp => PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(view.Working)))).Map(Picture.Of))
+                    .Bind(ramp => PixelFrame.From(ramp.Samples, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(view.Working)))).Map(Picture.Of))
                 select PlannedOperation.Of(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
                     table = Toned(view, tones), colors = pins.Of<Vector4>(tones.Materials.Map(view.Working.Linear).ToArray()),
                 }, viewport_tone_role.picture, [
@@ -54,8 +54,8 @@ internal static class Surfaces {
                 ]),
             TriplanarTexture texture => textures(texture.Picture).Map(texels => PlannedOperation.Of(nameof(Planners.viewport_texture_plan), Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
                 viewport_texture_role.result, [.. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene)])),
-            DepthRelight relight => relight.Lamps.Traverse(lamp => lamp.Place.From(view.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))).As()
-                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), imaging_relighting_role.picture, [
+            DepthRelight relight => relight.Lamps.Traverse(lamp => Shining(view, lamp)).As().Map(static lamps => lamps.ToArray())
+                .Map(lamps => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins, lamps), imaging_relighting_role.picture, [
                     (imaging_relighting_role.scene, drawn.Scene), (imaging_relighting_role.depth, view.Points), (imaging_relighting_role.normals, view.Normals), (imaging_relighting_role.albedo, view.Albedo),
                     (imaging_relighting_role.light, view.Light), (imaging_relighting_role.hidden, view.Hidden), (imaging_relighting_role.open, view.Open), (imaging_relighting_role.bounced, view.Bounced),
                 ])),
@@ -90,7 +90,7 @@ internal static class Surfaces {
     internal static viewport_plane Placed(ScenePlane plane, (double X, double Y, double Z) origin)
         => new() { origin = Apart(plane.Origin, origin), across = plane.Axes.Across, up = plane.Axes.Up };
 
-    private static double[] Place((double X, double Y, double Z) place) => [place.X, place.Y, place.Z];
+    private static void Place(Span<double> destination, (double X, double Y, double Z) place) => (destination[0], destination[1], destination[2]) = place;
 
     private static Vector3 Apart((double X, double Y, double Z) place, (double X, double Y, double Z) from)
         => new((float)(place.X - from.X), (float)(place.Y - from.Y), (float)(place.Z - from.Z));
@@ -140,26 +140,26 @@ internal static class Surfaces {
             reflectance = mirror.Reflectance, roughness = mirror.Roughness, edge_fade = mirror.EdgeFade, distance_fade = mirror.DistanceFade,
         };
 
-    private static unsafe imaging_relit_scene Relit(ViewSurface view, DepthRelight relight, PinnedMemory pins) {
-        imaging_relighting_lamp[] lamps = [.. relight.Lamps.Choose(lamp => Shining(view, lamp).Map(light => new imaging_relighting_lamp {
-            light = light, range = (float)lamp.Range.Meters, shadow_distance = (float)lamp.ShadowDistance.Meters, rim = lamp.Rim,
-        }))];
-        return new() {
+    private static unsafe imaging_relit_scene Relit(ViewSurface view, DepthRelight relight, PinnedMemory pins, ReadOnlyMemory<imaging_relighting_lamp> lamps = default)
+        => new() {
             relighting = new imaging_relighting {
                 view = view.Camera.Metric(), level = relight.Level(view.Working), retained = relight.Retained, bounce = relight.Bounce,
                 ambient = view.Working.Linear(relight.AmbientColor).AsVector3() * relight.Ambient, sky = relight.Sky / float.Max(1f, relight.Sky.Length()),
                 discontinuity = (float)relight.Discontinuity.Meters, shadow_bias = (float)relight.ShadowBias.Meters, roughness = relight.Roughness, lamps = (uint)lamps.Length, rays = (uint)relight.ShadowRays,
             },
             present = new imaging_present_light { reach = relight.Compared, likeness = relight.Likeness, taps = (uint)relight.Comparisons },
-            lamps = pins.Of<imaging_relighting_lamp>(lamps),
+            lamps = pins.Of(lamps),
         };
-    }
 
-    private static Option<shading_light> Shining(ViewSurface view, RelightLamp lamp) {
-        Vector3 light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity;
-        return lamp.Place is LampPlace.Shaped { Lamp: var shaped }
-            ? Some(shaped.Parameters()).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
-            : lamp.Place.From(view.Camera).Map(place => EffectLamp.Facing(place, light, lamp.AngularRadius).Parameters());
+    private static Fin<imaging_relighting_lamp> Shining(ViewSurface view, RelightLamp lamp) {
+        return from place in lamp.Place.From(view.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))
+               let light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity
+               select new imaging_relighting_lamp {
+                   light = lamp.Place is LampPlace.Shaped { Lamp: var shaped } ? Tinted(shaped.Parameters(), light) : EffectLamp.Facing(place, light, lamp.AngularRadius).Parameters(),
+                   range = (float)lamp.Range.Meters, shadow_distance = (float)lamp.ShadowDistance.Meters, rim = lamp.Rim,
+               };
+
+        shading_light Tinted(shading_light source, Vector3 tint) => source with { radiance = Vector3.Transform(source.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * tint };
     }
 
     // --- [TONES]
@@ -186,7 +186,7 @@ internal static class Surfaces {
             },
             sheet = Sheet(texture.Plane), columns = columns, rows = rows,
         };
-        Place(view.Origin).CopyTo(laid.scene);
+        Place(laid.scene, view.Origin);
         return laid;
     }
 
@@ -232,31 +232,29 @@ internal static class Surfaces {
         PixelExtent canvas = Canvas(view);
         float pixel = view.PrintWidth.Map(width => Points(width) / canvas.Width).IfNone(1f);
         float apart = pixel * float.Max(1f, (float)print.Spacing.Pixels(canvas));
-        (viewport_paper kind, Seq<ScenePlane> planes, float sharpness) = print.Sheet switch {
-            MarkSheet.Model model => (model.Cuts.IsEmpty ? viewport_paper.model : viewport_paper.cut, model.Plane.Cons(model.Cuts), model.Sharpness),
-            MarkSheet.Flat flat => (flat.Grounded ? viewport_paper.ground : viewport_paper.plane, Seq(flat.Plane), 0f),
-            MarkSheet.Surface => (viewport_paper.surface, Seq(ScenePlane.Level), 0f),
-            MarkSheet.Screen => (viewport_paper.screen, Seq(ScenePlane.Level), 0f),
-        };
-        bool shown = print.Sheet is MarkSheet.Screen;
-        MarkSheet.Surface? surface = print.Sheet as MarkSheet.Surface;
         Vector4 ink = view.Working.Linear(print.Ink);
+        viewport_marks settings = new() {
+            camera = view.Camera.Metric(), pixel = pixel, unit = print.Pitch.Map(static pitch => (float)pitch.Meters).IfNone(1e-6f), least = apart,
+            frame = Placed(ScenePlane.Level, view.Origin), growth = print.Growth, steps = print.Pitch.Bind(_ => print.Steps).Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
+            aspect = print.Aspect, softness = print.Softness, weights = print.Weights.IfNone(view.Working.Luminance),
+            tone = new Vector2(print.Tone.Low, print.Tone.High), gamma = print.ToneGamma, ground = view.Working.Linear(print.Paper),
+            outline = print.OutlineInk.Map(view.Working.Linear).IfNone(ink), outline_width = Points(print.Outline),
+            reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
+        };
+        (viewport_marks marks, Seq<ScenePlane> planes) = print.Sheet switch {
+            MarkSheet.Model model => (settings with { paper = model.Cuts.IsEmpty ? viewport_paper.model : viewport_paper.cut, sharpness = model.Sharpness }, model.Plane.Cons(model.Cuts)),
+            MarkSheet.Flat flat => (settings with { paper = flat.Grounded ? viewport_paper.ground : viewport_paper.plane }, Seq(flat.Plane)),
+            MarkSheet.Surface surface => (settings with { paper = viewport_paper.surface, axis = surface.Axis.IfNone(Vector3.Zero), neighborhood = (float)surface.Neighborhood.Meters }, Seq(ScenePlane.Level)),
+            MarkSheet.Screen => (settings with { paper = viewport_paper.screen, unit = apart, least = 0f }, Seq(ScenePlane.Level)),
+        };
         ScenePlane[] sheets = [.. planes, .. print.Marks.Bind(static mark => mark.Plane.ToSeq()).Distinct()];
         viewport_marking marking = new() {
-            marks = new viewport_marks {
-                camera = view.Camera.Metric(), frame = Placed(ScenePlane.Level, view.Origin), paper = kind, pixel = pixel, unit = shown ? apart : print.Pitch.Map(static pitch => (float)pitch.Meters).IfNone(1e-6f),
-                axis = surface?.Axis.IfNone(Vector3.Zero) ?? Vector3.Zero, neighborhood = surface is null ? 0f : (float)surface.Neighborhood.Meters,
-                least = shown ? 0f : apart, growth = print.Growth, steps = print.Pitch.Bind(_ => print.Steps).Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
-                aspect = print.Aspect, sharpness = sharpness, softness = print.Softness, weights = print.Weights.IfNone(view.Working.Luminance),
-                tone = new Vector2(print.Tone.Low, print.Tone.High), gamma = print.ToneGamma, ground = view.Working.Linear(print.Paper),
-                outline = print.OutlineInk.Map(view.Working.Linear).IfNone(ink), outline_width = Points(print.Outline),
-                reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
-            },
+            marks = marks,
             rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, sheets, print.Angle, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
-            sheets = pins.Of<viewport_sheet>(System.Array.ConvertAll(sheets, Sheet)), sheet_count = (uint)sheets.Length, whole = view.Window.Whole(view.Camera.Metric()),
+            sheets = pins.Of<viewport_sheet>(System.Array.ConvertAll(sheets, Sheet)), sheet_count = (uint)sheets.Length, whole = view.Window.Whole(marks.camera),
             visible = view.Height.Map(static height => (double)height.Meters).IfNone(0d),
         };
-        Place(view.Origin).CopyTo(marking.scene);
+        Place(marking.scene, view.Origin);
         return marking;
     }
 
@@ -270,9 +268,9 @@ internal static class Surfaces {
     private static viewport_sheet Sheet(ScenePlane plane) {
         (Vector3 across, Vector3 up) = plane.Axes;
         viewport_sheet row = default;
-        Place(plane.Origin).CopyTo(row.origin);
-        Place((across.X, across.Y, across.Z)).CopyTo(row.across);
-        Place((up.X, up.Y, up.Z)).CopyTo(row.up);
+        Place(row.origin, plane.Origin);
+        Place(row.across, (across.X, across.Y, across.Z));
+        Place(row.up, (up.X, up.Y, up.Z));
         return row;
     }
 

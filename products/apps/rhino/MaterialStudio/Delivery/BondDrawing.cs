@@ -46,7 +46,7 @@ internal static class BondDrawing {
         Row.Run<StudioState>("Draw True Joints", static state => MaterialFiles.OnTarget(state, Joints)) with {
             Help = "The joints of this wall as it is laid, cut at corners and openings, on the layer Joints. Drawing again replaces them.",
         },
-        Row.Run<StudioState>("Make a Hatch", static state => MaterialFiles.Formed(state, finish => Pattern(state, finish))) with {
+        Row.Run<StudioState>("Make a Hatch", static state => state.RequiredFinish.Map(finish => Pattern(state, finish))) with {
             Help = "One repeat of the bond at true size, in the model and in every detail. Rhino’s Hatch command uses it next.",
         }) { Name = "Drawing", Shown = static state => state.Finish.IsSome };
 
@@ -62,13 +62,13 @@ internal static class BondDrawing {
                 }
                 from drawn in IO.lift(() => run.Drawn(middles)).OffMainThread
                 from walls in drawn.MapM(face => from sides in Scopes.Acquired(IO.lift(() => face.Lines.Map<Curve>(static line => new PolylineCurve(line)).Strict()))
-                                                 from joined in face.Meshed ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(sides, doc.ModelAbsoluteTolerance), minimum: 0)) : IO.pure(sides)
+                                                 from joined in face.Meshed ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(sides, state.Units.Tolerances.Absolute), minimum: 0)) : IO.pure(sides)
                                                  select joined.Map(curve => new WallPart(face.Wall.ToString(), curve)).Strict())
                 from written in Commits.Commit(doc, $"Joints at {scale}", s_lines.Replace(doc, reached.Map(static row => row.Placed.Owner.Id.ToString()), walls.Flatten().Strict()))
                 from told in Notice.Tell(LocalText.Write(middles ? "{count, number} joint lines are on the layer Joints, one down the middle of each joint at {scale}."
                         : "{count, number} joint lines are on the layer Joints, both edges of each joint at {scale}.", ("count", written), ("scale", DeliverySettings.Named(state.Units, scale)))
                     + (run.LacksShapes ? " Pieces shaped by a picture are drawn as rectangles." : "")
-                    + LaidSurface.Told(run.Left, "nothing says how the bond runs over it"))
+                    + run.Omitted)
                 select unit).Bracket();
     }
 

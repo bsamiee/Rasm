@@ -1,8 +1,10 @@
 using System.Runtime.CompilerServices;
 using Grasshopper2;
+using Grasshopper2.Doc;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.Storage.Documents;
 
@@ -11,10 +13,8 @@ namespace Rasm.Grasshopper.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StoredValueKey<T>(string Name) where T : notnull {
-    private sealed record Reading(StoredForm<T> Form, Fin<Envelope<T, StoredValue>> Opened);
-
     private static readonly GrasshopperIO.Name s_value = new(nameof(Value));
-    private static readonly ConditionalWeakTable<string, Reading> s_readings = [];
+    private static readonly ConditionalWeakTable<StoredValueKey<T>, ConditionalWeakTable<string, Fin<Envelope<T, StoredValue>>>> s_readings = [];
 
     public StoredForm<T> Form { get; init; } = StoredForm.Of<T>();
     public Seq<string> Formerly { get; init; }
@@ -41,19 +41,35 @@ public sealed record StoredValueKey<T>(string Name) where T : notnull {
 
     // --- [TEXT]
 
-    internal Fin<Envelope<T, StoredValue>> Read(string text)
-        => s_readings.TryGetValue(text, out Reading? held) && ReferenceEquals(held.Form, Form) ? held.Opened : Kept(text, Parse(text).Bind(Open));
+    internal Fin<Envelope<T, StoredValue>> Read(KeyedValues values)
+        => s_readings.GetOrCreateValue(this).GetOrAdd(Text(values), static (text, key) => key.Parse(text).Bind(key.Open), this);
 
-    private Fin<Envelope<T, StoredValue>> Kept(string text, Fin<Envelope<T, StoredValue>> opened) {
-        s_readings.AddOrUpdate(text, new(Form, opened));
-        return opened;
-    }
+    private string Text(KeyedValues values) => Conversions.Unset(Names.Choose(name => Conversions.Present(values.Get(name, ""))).Head);
 
-    internal Fin<Option<Node>> Parse(string text)
+    private Fin<Option<Node>> Parse(string text)
         => Conversions.Present(text).Traverse(encoded => Try.lift(() => Conversions.Cast<Node>(GrasshopperIO.IO.ReadNodeFromByteArray(Convert.FromBase64String(encoded), pathHint: null), Name)).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error))).As();
 
-    internal Fin<string> Print(T value) => Encode(s_value, value).Map(static node => Convert.ToBase64String(GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null)));
+    internal Fin<string> Print(T value)
+        => Encode(s_value, value).Bind(node => Try.lift(() => Convert.ToBase64String(GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null))).Run()
+            .MapFail(error => Fault.Of(RhinoReason.Unwritable, Name, inner: error)));
+
+    // --- [CUSTOM_VALUES]
+
+    internal Fin<Unit> Replaceable(KeyedValues values) => Parse(Text(values)).Bind(Replaceable);
+
+    internal Fin<Option<string>> Written(KeyedValues values, T value) => Replaceable(values).Bind(_ => Print(value)).Map(Some);
+
+    internal Fin<Option<string>> Edited(KeyedValues values, Func<Option<T>, Fin<Option<T>>> edit)
+        => Parse(Text(values)).Bind(stored => Edited(stored, edit)).Bind(next => next.Traverse(Print).As());
+
+    internal Unit Apply(KeyedValues values, Option<string> next)
+        => next.Match(Some: text => fun(() => values.Set(Name, text))(), None: () => Names.Filter(values.IsDefined).Iter(values.Delete));
+
+    internal HostEvent<Unit> Changes(KeyedValues values)
+        => (HostEvent.Of<KeyValueEventArgs>(handler => values.ValueChanged += handler, handler => values.ValueChanged -= handler)
+            + HostEvent.Of<KeyValueEventArgs>(handler => values.ValueDeleted += handler, handler => values.ValueDeleted -= handler))
+            .Choose(args => Conversions.Present(Names.Exists(name => StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, name)), unit));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -76,7 +92,7 @@ public static class SettingsValues {
             => Serialized(file, () => {
                 Node prior = file.Node;
                 return Fault.Unless(file.TryLoadSettingsFromFile() || !File.Exists(file.File), RhinoReason.Unreadable, file.File)
-                    .MapFail(error => Restored(prior, file.Node).Return(error));
+                    .MapFail(error => StoredForm.Added(file.Node, prior).Return(error));
             });
 
         public IO<Unit> ReloadOnUpdate(string? name = null)
@@ -106,7 +122,4 @@ public static class SettingsValues {
 
     private static Unit Put(Node node, Seq<string> names, Seq<Node> values)
         => names.Iter(name => node.RemoveNode(Address(name))).Return(values).Iter(node.AddNode);
-
-    private static Unit Restored(Node prior, Node current)
-        => toSeq(prior.Items).Iter(current.AddItem).Return(toSeq(prior.Nodes)).Iter(current.AddNode);
 }

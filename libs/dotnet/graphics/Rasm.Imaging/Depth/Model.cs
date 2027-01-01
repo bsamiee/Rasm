@@ -5,6 +5,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
+using Rasm.Traversals;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -67,10 +68,7 @@ public sealed record Model(params Seq<ModelBody> Bodies) {
     public bool Tinted => Bodies.Exists(static body => !body.Colors.Values.IsEmpty);
 
     public Seq<(ModelBody Body, uint Object)> Numbered
-        => Bodies.Fold((Rows: Seq<(ModelBody Body, uint Object)>(), Next: 1u), static (held, body) => {
-            uint first = body.Object.IfNone(held.Next);
-            return (held.Rows.Add((body, first)), uint.Max(held.Next, first + body.Parts));
-        }).Rows.Strict();
+        => Bodies.Offsets(1u, static (next, body) => uint.Max(next, body.Object.IfNone(next) + body.Parts), static (body, next) => (body, body.Object.IfNone(next))).Strict();
 
     public Option<(Vector3 Least, Vector3 Most)> Bounds
         => Bodies.Filter(static body => !body.Mesh.Positions.IsEmpty).Bind(body => {

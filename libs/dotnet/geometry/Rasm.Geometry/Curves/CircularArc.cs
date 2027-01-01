@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
+using NetTopologySuite.Geometries;
 
 namespace Rasm.Geometry.Curves;
 
@@ -92,7 +93,9 @@ public sealed record CircularArc {
     public double Bulge { get; }
 
     public CircularArc(Complex center, Complex start, double sweep)
-        : this(center, start, start + Turned(start - center, sweep), sweep, double.Tan(sweep / 4d)) { }
+        : this(center, start, start + Turned(start - center, sweep), sweep) { }
+
+    private CircularArc(Complex center, Complex start, Complex end, double sweep) : this(center, start, end, sweep, double.Tan(sweep / 4d)) { }
 
     private CircularArc(Complex center, Complex start, Complex end, double sweep, double bulge) => (Center, Start, End, Sweep, Bulge) = (center, start, end, sweep, bulge);
 
@@ -103,24 +106,32 @@ public sealed record CircularArc {
     public double Curvature => Radius is > 0d and < double.PositiveInfinity && !IsLine ? double.Sign(Sweep) / Radius : 0d;
     public double Sagitta => IsLine ? 0d : 2d * Radius * double.Pow(double.Sin(Sweep / 4d), 2d);
 
-    public double SignedSegmentArea
-        => IsLine ? 0d : 0.5d * Radius * Radius * (double.Abs(Sweep) < 1e-4d
-            ? Sweep * Sweep * Sweep / 6d * (1d - Sweep * Sweep / 20d)
-            : Sweep - double.Sin(Sweep));
+    public double SignedSegmentArea {
+        get {
+            double squared = Sweep * Sweep;
+            return double.Abs(Sweep) switch {
+                0d => 0d,
+                <= 0.5d => Length * (Length * (Sweep / 12d)) * (1d - squared / 20d * (1d - squared / 42d * (1d - squared / 72d * (1d - squared / 110d * (1d - squared / 156d))))),
+                _ => 0.5d * Radius * Radius * (Sweep - double.Sin(Sweep)),
+            };
+        }
+    }
 
-    internal double AreaFromOrigin => Start.Cross(End) / 2d + SignedSegmentArea;
+    internal double AreaFrom(Complex origin) => (Start - origin).Cross(End - origin) / 2d + SignedSegmentArea;
 
     public Bounds Bounds
         => Bounds.FiniteExtent((Seq(Start, End) + s_cardinals
             .Filter(direction => !IsLine && Euclid.Modulus((direction / (Start - Center)).Phase * double.Sign(Sweep), double.Tau) <= double.Abs(Sweep))
             .Map(direction => Center + direction * Radius)).Map(static at => at.Raised).Strict());
 
-    internal Seq<CircularArc> Pieces {
-        get {
-            double halves = double.Abs(Sweep) / double.Pi;
-            int count = halves <= 1.5d ? 1 : (int)double.Ceiling(halves);
-            return toSeq(Range(0, count)).Map(piece => Part((double)piece / count, (piece + 1d) / count)).Strict();
-        }
+    internal Envelope Envelope(double padding = 0d) {
+        Bounds box = Bounds;
+        return new(box.Min.X - padding, box.Max.X + padding, box.Min.Y - padding, box.Max.Y + padding);
+    }
+
+    internal Seq<CircularArc> Pieces(double maximumSweep) {
+        int count = int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / maximumSweep));
+        return toSeq(Range(0, count)).Map(piece => Part((double)piece / count, (piece + 1d) / count)).Strict();
     }
 
     public static CircularArc Between(Complex start, Complex end, double bulge = 0d)
@@ -135,20 +146,28 @@ public sealed record CircularArc {
 
     public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance, double angularTolerance = 1e-3d) {
         (Seq<CircularArc> straight, Seq<CircularArc> others) = lines.Partition(static line => line is { IsLine: true, Length: > 0d });
-        return (Neighbors(straight.Map(line => line.Tangent(0d).Phase + angularTolerance is >= 0d and < double.Pi ? line : line.Reversed()), static line => line.Tangent(0d).Phase, angularTolerance)
+        Seq<double> angles = toSeq(straight.Map(static line => Euclid.Modulus((line.End - line.Start).Phase, double.Pi)).Order()).Strict();
+        (double before, double after) = angles.Zip(angles.Tail + angles.Take(1).Map(static at => at + double.Pi)).DefaultIfEmpty().MaxBy(static gap => gap.Second - gap.First);
+        double seam = (before + after) / 2d;
+        return (Neighbors(straight, line => Euclid.Modulus((line.End - line.Start).Phase - seam, double.Pi), angularTolerance)
             .Bind(alike => {
-                Complex way = alike.Reduce(static (longest, line) => line.Length > longest.Length ? line : longest).Tangent(0d);
-                return Neighbors(alike.Map(line => (Across: way.Cross((line.Start + line.End) / 2d), From: way.Dot(line.Start), To: way.Dot(line.End))), static line => line.Across, tolerance).Bind(row => {
+                CircularArc longest = alike.Reduce(static (prior, line) => line.Length > prior.Length ? line : prior);
+                (Complex origin, Complex way) = (longest.Start, longest.Tangent(0d));
+                return Neighbors(alike.Map(line => {
+                    (Complex start, Complex end) = (line.Start - origin, line.End - origin);
+                    (double first, double last) = (way.Dot(start), way.Dot(end));
+                    return (Across: way.Cross((start + end) / 2d), From: double.Min(first, last), To: double.Max(first, last));
+                }), static line => line.Across, tolerance).Bind(row => {
                     double across = row.Sum(static line => line.Across * (line.To - line.From)) / row.Sum(static line => line.To - line.From);
                     return toSeq(row.OrderBy(static line => line.From)).Fold(Seq<(double From, double To)>(), (held, line) => held.Last.Filter(last => line.From <= last.To + tolerance).Match(
                             Some: last => held.Init.Add((last.From, double.Max(last.To, line.To))), None: () => held.Add((line.From, line.To))))
-                        .Map(span => Between(new Complex(span.From, across) * way, new Complex(span.To, across) * way));
+                        .Map(span => Between(origin + new Complex(span.From, across) * way, origin + new Complex(span.To, across) * way));
                 });
             }) + others).Strict();
 
         static Seq<Seq<T>> Neighbors<T>(Seq<T> rows, Func<T, double> place, double gap)
-            => toSeq(rows.OrderBy(place)).Fold(Seq<Seq<T>>(), (held, row) => held.Last.Filter(near => place(row) - place(near[^1]) <= gap).Match(
-                Some: near => held.Init.Add(near.Add(row)), None: () => held.Add([row])));
+            => toSeq(rows.OrderBy(place)).Fold(Seq<Seq<T>>(), (held, row) => held.Last.Filter(near => place(row) - place(near[0]) <= gap)
+                .Match(Some: near => held.Init.Add(near.Add(row)), None: () => held.Add([row])));
     }
 
     private static Complex Turned(Complex radial, double angle) {
@@ -167,11 +186,14 @@ public sealed record CircularArc {
 
     public Option<double> Parameter(Complex at, double tolerance) {
         double length = Length;
-        if (length is not (> 0d and < double.PositiveInfinity) || !(Distance(at) <= tolerance)) return None;
-        double travel = Travel(Start, at);
-        double ahead = Ahead(travel);
-        return double.Abs(travel) <= tolerance ? 0d : double.Abs(ahead - length) <= tolerance ? 1d
-            : ahead > 0d && ahead < length ? ahead / length : None;
+        return length switch {
+            not (> 0d and < double.PositiveInfinity) => None,
+            _ when Complex.Abs(at - Start) <= tolerance => 0d,
+            _ when double.Abs(Sweep) < double.Tau && Complex.Abs(at - End) <= tolerance => 1d,
+            _ when Distance(at) <= tolerance && Travel(Start, at) is var travel && Ahead(travel) is var ahead =>
+                double.Abs(travel) <= tolerance ? 0d : double.Abs(ahead - length) <= tolerance ? 1d : ahead > 0d && ahead < length ? ahead / length : None,
+            _ => None,
+        };
     }
 
     internal Seq<double> ParametersAt(Complex at, double tolerance) {
@@ -193,10 +215,15 @@ public sealed record CircularArc {
     // --- [CROSSINGS]
 
     public Seq<(double First, double Second, Complex Point)> Crossings(CircularArc other, double tolerance)
-        => (from at in Meets(other, tolerance)
+        => (from at in Coincident(other, tolerance) ? Seq(Start, End, other.Start, other.End).Distinct() : Meets(other, tolerance)
             from first in ParametersAt(at, tolerance)
             from second in other.ParametersAt(at, tolerance)
             select (First: first, Second: second, Point: at)).Strict();
+
+    internal bool Coincident(CircularArc other, double tolerance)
+        => IsLine && other.IsLine
+            ? double.Abs(Tangent(0d).Cross(other.Tangent(0d))) <= Flat && Distance(other.Start) <= tolerance
+            : !IsLine && !other.IsLine && Complex.Abs(Center - other.Center) + double.Abs(Radius - other.Radius) <= tolerance;
 
     internal Seq<Complex> Meets(CircularArc other, double tolerance)
         => other.IsLine ? Meets(other.Start, other.End - other.Start, tolerance)
@@ -223,19 +250,17 @@ public sealed record CircularArc {
             .Map(_ => Part(from, to));
 
     internal CircularArc Part(double from, double to)
-        => (from, to) is (0d, 1d) ? this : new(Center, At(from), At(to), Sweep * (to - from), double.Tan(Sweep * (to - from) / 4d));
+        => (from, to) is (0d, 1d) ? this : new(Center, At(from), At(to), Sweep * (to - from));
 
     public Seq<Complex> Flattened(double tolerance, bool includeEnd = true) {
         int count = IsLine ? 1 : int.Max(1, (int)double.Ceiling(double.Abs(Sweep) / (4d * double.Asin(double.Sqrt(double.Min(1d, tolerance / Radius) / 2d)))));
         return toSeq(Range(0, includeEnd ? count + 1 : count)).Map(index => At((double)index / count));
     }
 
-    internal CircularArc Spanning(Complex from, Complex to) {
-        double sweep = IsLine ? 0d : Sweep + double.Ieee754Remainder(((to - Center) / (from - Center)).Phase - Sweep, double.Tau);
-        return new(Center, from, to, sweep, double.Tan(sweep / 4d));
-    }
+    internal CircularArc Spanning(Complex from, Complex to)
+        => new(Center, from, to, IsLine ? 0d : Sweep + double.Ieee754Remainder(((to - Center) / (from - Center)).Phase - Sweep, double.Tau));
 
-    internal CircularArc Followed(CircularArc next) => new(Center, Start, next.End, Sweep + next.Sweep, double.Tan((Sweep + next.Sweep) / 4d));
+    internal CircularArc Followed(CircularArc next) => new(Center, Start, next.End, Sweep + next.Sweep);
 
     internal CircularArc Placed(Func<Complex, Complex> place, bool mirrored = false)
         => new(IsLine ? Center : place(Center), place(Start), place(End), mirrored ? -Sweep : Sweep, mirrored ? -Bulge : Bulge);

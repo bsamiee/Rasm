@@ -24,7 +24,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
     public async Task ColorsReadBackByRegionAndKeepTheirTransparencyOnlyWhereItIsAsked() {
         Vector4[] colors = PixelSamples.Create(s_size.Width, s_size.Height, static at => new((at.X + 1) / 8f, at.Y / 8f, 0.875f, at.Index / 32f));
-        using FrameFile file = await SavedAsync(await fixtures.PathAsync("colored.rimage"), window =>
+        using FrameFile file = await SavedAsync(await fixtures.FileAsync("colored.rimage"), window =>
             window.SetRGBAChannelColors(s_size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]));
 
         Assert.Equal(Samples(colors, s_region).ToArray(), (await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA, s_region).OnMainThread)).ToArray());
@@ -36,7 +36,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     public async Task DepthWidensToAnOpaqueGrayAndLinesKeepATransparencyOfTheirOwn() {
         float[] depth = [.. Enumerable.Range(0, s_size.Width * s_size.Height).Select(static index => 1f + index * index / 8f)];
         Vector4[] lines = PixelSamples.Create(s_size.Width, s_size.Height, static at => new(at.X / 8f, at.Y / 8f, at.Index / 32f, at.Index % 3 / 2f));
-        using FrameFile file = await SavedAsync(await fixtures.PathAsync("planes.rimage"), window => {
+        using FrameFile file = await SavedAsync(await fixtures.FileAsync("planes.rimage"), window => {
             Assert.True(window.AddChannel(Depth) && window.AddChannel(Lines));
             using RenderWindow.Channel distances = Assert.IsType<RenderWindow.Channel>(window.OpenChannel(Depth), exactMatch: false);
             using RenderWindow.Channel strokes = Assert.IsType<RenderWindow.Channel>(window.OpenChannel(Lines), exactMatch: false);
@@ -53,7 +53,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ARegionOutsideTheFrameAndAFileCutShortAreRefused() {
-        string path = await fixtures.PathAsync("interrupted.rimage");
+        FilePath path = await fixtures.FileAsync("interrupted.rimage");
         using FrameFile file = await SavedAsync(path, static window => Assert.True(window.AddChannel(Depth)));
 
         _ = await Expect.FailReasonAsync(file.Read(Depth, new Rectangle(new System.Drawing.Point(1, 0), s_size)).OnMainThread, RhinoReason.OutOfRange);
@@ -61,12 +61,12 @@ public sealed class FrameFileTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(file.Read(Depth).OnMainThread, RhinoReason.Unreadable);
     }
 
-    private static Task<FrameFile> SavedAsync(string path, Action<RenderWindow> draw)
+    private static Task<FrameFile> SavedAsync(FilePath path, Action<RenderWindow> draw)
         => RhinoHost.RunAsync(IO.lift(() => {
             using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(s_size));
             draw(window);
             window.SaveRenderImageAs(path, saveAlpha: true);
-        }).OnMainThread >> IO.lift(FilePath.From(path)).Bind(FrameFile.Open));
+        }).OnMainThread >> FrameFile.Open(path));
 
     private static Memory2D<float> Samples(Vector4[] pixels, Rectangle region)
         => pixels.AsMemory().Cast<Vector4, float>().AsMemory2D(s_size.Height, 4 * s_size.Width).Slice(region.Y, 4 * region.X, region.Height, 4 * region.Width);

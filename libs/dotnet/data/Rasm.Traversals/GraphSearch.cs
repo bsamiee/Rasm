@@ -12,18 +12,17 @@ namespace Rasm.Traversals;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GraphSearch {
-    private readonly record struct Frontier<TVertex, TRead>(Seq<TVertex> Pending, Seq<Seq<TVertex>> Layers, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
+    private readonly record struct Frontier<TVertex, TRead>(Seq<TVertex> Pending, Seq<TVertex> Vertices, int Depth, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
 
-    private static Seq<Seq<TVertex>> Partitioned<TVertex>(IEnumerable<TVertex> vertices, Func<TVertex, int> label) {
-        ILookup<int, TVertex> groups = vertices.ToLookup(label);
-        return toSeq(Enumerable.Range(0, groups.Count).Select(index => toSeq(groups[index]).Strict())).Strict();
-    }
+    private static IEnumerable<T> Cancellable<T>(IEnumerable<T> items, CancellationToken cancellationToken)
+        => !cancellationToken.CanBeCanceled ? items : items.Select(item => {
+            cancellationToken.ThrowIfCancellationRequested();
+            return item;
+        });
 
-    private static Option<TResult> WithinEndpoints<TVertex, TResult>(
-        IImplicitVertexSet<TVertex> vertices, TVertex source, TVertex target, TResult trivial, Func<Option<TResult>> search, CancellationToken cancellationToken) where TVertex : notnull {
-        cancellationToken.ThrowIfCancellationRequested();
-        return !vertices.ContainsVertex(source) || !vertices.ContainsVertex(target) ? None
-            : EqualityComparer<TVertex>.Default.Equals(source, target) ? Some(trivial) : search();
+    private static Seq<Seq<TVertex>> Partitioned<TVertex>(IEnumerable<TVertex> vertices, Func<TVertex, int> label, CancellationToken cancellationToken) {
+        ILookup<int, TVertex> groups = Cancellable(vertices, cancellationToken).ToLookup(label);
+        return [.. Enumerable.Range(0, groups.Count).Select(index => toSeq(groups[index]).Strict())];
     }
 
     private static TSearch StopAt<TSearch, TVertex>(TSearch search, TVertex target, Action<TSearch, VertexAction<TVertex>> onVisit) where TSearch : class, IComputation {
@@ -34,137 +33,142 @@ public static class GraphSearch {
         return search;
     }
 
-    private static void Compute(IComputation search, Action run, CancellationToken cancellationToken) {
+    private static void Compute(IComputation search, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         using CancellationTokenRegistration registration = cancellationToken.Register(search.Abort);
-        search.Started += (_, _) => {
-            if (cancellationToken.IsCancellationRequested)
-                search.Abort();
-        };
-        run();
+        search.Started += (_, _) => cancellationToken.ThrowIfCancellationRequested();
+        search.Compute();
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private static Option<Seq<TEdge>> RunPath<TVertex, TEdge>(
-        IComputation search, Action run, IDisposable observation, TVertex target, TryFunc<TVertex, IEnumerable<TEdge>> path, CancellationToken cancellationToken) {
-        using (observation) {
-            Compute(search, run, cancellationToken);
-            return path(target, out IEnumerable<TEdge> edges) ? Some(toSeq(edges).Strict()) : None;
+    private static Option<(Seq<TEdge> Path, double Distance)> Route<TVertex, TEdge, TGraph, TSearch>(
+        TGraph graph, TVertex source, TVertex target, Func<TSearch> create,
+        Func<IDictionary<TVertex, TEdge>, QuikGraph.Algorithms.Observers.IObserver<TSearch>> recorder, CancellationToken cancellationToken)
+        where TVertex : notnull where TEdge : IEdge<TVertex> where TGraph : IVertexSet<TVertex> where TSearch : RootedAlgorithmBase<TVertex, TGraph> {
+        cancellationToken.ThrowIfCancellationRequested();
+        Option<(Seq<TEdge> Path, double Distance)> result = !graph.ContainsVertex(source) || !graph.ContainsVertex(target) ? None
+            : EqualityComparer<TVertex>.Default.Equals(source, target) ? Some((Seq<TEdge>(), 0d)) : Find(create());
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+
+        Option<(Seq<TEdge> Path, double Distance)> Find(TSearch search) {
+            Dictionary<TVertex, TEdge> predecessors = [];
+            using IDisposable observation = recorder(predecessors).Attach(search);
+            search.SetRootVertex(source);
+            Compute(search, cancellationToken);
+            return !predecessors.TryGetPath(target, out IEnumerable<TEdge> edges) ? None : search switch {
+                IDistancesCollection<TVertex> distances when distances.TryGetDistance(target, out double total) && double.IsFinite(total) => Some((toSeq(edges), total)),
+                IDistancesCollection<TVertex> => None,
+                _ => Some((toSeq(edges), (double)edges.Count())),
+            };
         }
     }
-
-    private static Option<(Seq<TEdge> Path, double Distance)> WeightedPath<TVertex, TEdge>(TVertex target, IDistancesCollection<TVertex> distances, Seq<TEdge> path)
-        => distances.TryGetDistance(target, out double total) && double.IsFinite(total) ? Some((Path: path, Distance: total)) : None;
 
     // --- [DIRECTED]
 
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
-        public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components {
-            get {
-                Seq<Seq<TVertex>> groups = graph.Decompose(CancellationToken.None).Groups;
-                return (groups, groups.Filter(component => component.Count > 1 || component.Head.Exists(vertex => graph.ContainsEdge(vertex, vertex))).Strict());
-            }
+        public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components => graph.Decompose(CancellationToken.None).Groups;
+
+        public Fin<Seq<TVertex>> SourceFirst(Func<Seq<TVertex>, Error> cyclic, CancellationToken cancellationToken = default) {
+            Fin<Seq<TVertex>> order = Try.lift(() => graph.Decompose(cancellationToken).Groups).Run().Bind<Seq<TVertex>>(groups => groups.Cyclic.IsEmpty
+                ? groups.All.Map(static group => group[0]).Strict()
+                : Error.Many(toSeq(Cancellable(groups.Cyclic, cancellationToken).Select(cyclic)).Strict()));
+            cancellationToken.ThrowIfCancellationRequested();
+            return order;
         }
 
-        public Fin<Seq<TVertex>> SourceFirst(Func<Seq<TVertex>, Error> cyclic)
-            => Try.lift(() => toSeq(graph.TopologicalSort()).Strict()).Run()
-                .MapFail(error => error.HasException<NonAcyclicGraphException>() ? Error.Many(graph.Components.Cyclic.Map(cyclic)) : error);
-
-        public Fin<Seq<Seq<TVertex>>> Layers(Func<Seq<TVertex>, Error> cyclic)
-            => graph.SourceFirst(cyclic).Map(ordered => {
+        public Fin<Seq<Seq<TVertex>>> Layers(Func<Seq<TVertex>, Error> cyclic, CancellationToken cancellationToken = default)
+            => graph.SourceFirst(cyclic, cancellationToken).Map(ordered => {
                 HashMap<TVertex, int> ranks = ordered.Fold(HashMap<TVertex, int>(), (known, vertex) => {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int next = known.Find(vertex).IfNone(0) + 1;
-                    return graph.OutEdges(vertex).Aggregate(known, (held, edge) => held.AddOrUpdate(edge.Target, rank => int.Max(rank, next), next));
+                    return Cancellable(graph.OutEdges(vertex), cancellationToken).Aggregate(known, (held, edge) => held.AddOrUpdate(edge.Target, rank => int.Max(rank, next), next));
                 });
-                return Partitioned(ordered, vertex => ranks.Find(vertex).IfNone(0));
+                return Partitioned(ordered, vertex => ranks.Find(vertex).IfNone(0), cancellationToken);
             });
 
-        public Seq<Seq<TEdge>> CycleWitnesses(CancellationToken cancellationToken = default) {
-            cancellationToken.ThrowIfCancellationRequested();
-            (Seq<Seq<TVertex>> groups, Dictionary<TVertex, int> labels) = graph.Decompose(cancellationToken);
-            Seq<Seq<TEdge>> witnesses = groups.Choose(component => {
-                cancellationToken.ThrowIfCancellationRequested();
-                TVertex origin = component[0];
-                int label = labels[origin];
-                return graph.TryGetEdge(origin, origin, out TEdge loop) switch {
-                    true => Some(Seq(loop)),
-                    false when component.Count > 1 => component.ToAdjacencyGraph(
-                        vertex => graph.OutEdges(vertex).Where(edge => InComponent(edge, label)), graph.AllowParallelEdges).CycleFrom(origin, cancellationToken),
-                    false => None,
-                };
-            }).Strict();
-            cancellationToken.ThrowIfCancellationRequested();
-            return witnesses;
-
-            bool InComponent(TEdge edge, int label) {
-                cancellationToken.ThrowIfCancellationRequested();
-                return labels[edge.Target] == label;
-            }
-        }
+        public Seq<Seq<TEdge>> CycleWitnesses(CancellationToken cancellationToken = default)
+            => graph.Decompose(cancellationToken) switch {
+                var ((_, cyclic), labels) when !cyclic.IsEmpty => graph.Cycles(cyclic.Map(static group => group[0]).Strict(),
+                    edge => labels[edge.Source] == labels[edge.Target], cancellationToken),
+                _ => [],
+            };
 
         public Option<Seq<TEdge>> ShortestCycle(TVertex origin, CancellationToken cancellationToken = default) {
             cancellationToken.ThrowIfCancellationRequested();
-            return graph.ContainsVertex(origin) switch {
+            Option<Seq<TEdge>> result = graph.ContainsVertex(origin) switch {
                 false => None,
                 true when graph.TryGetEdge(origin, origin, out TEdge loop) => Some(Seq(loop)),
-                true => graph.CycleFrom(origin, cancellationToken),
+                true => graph.Cycles([origin], edgeFilter: null, cancellationToken).Head,
             };
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
 
         public Option<Seq<TEdge>> ShortestPath(TVertex source, TVertex target, Func<TEdge, bool>? edgeFilter = null, CancellationToken cancellationToken = default)
-            => WithinEndpoints(graph, source, target, Seq<TEdge>(), () => {
-                BreadthFirstSearchAlgorithm<TVertex, TEdge> search = edgeFilter is null
-                    ? new(graph)
-                    : new(host: null, graph, new QuikGraph.Collections.Queue<TVertex>(), new Dictionary<TVertex, GraphColor>(graph.VertexCount), edges => edges.Where(edgeFilter));
-                _ = StopAt(search, target, static (run, stop) => run.DiscoverVertex += stop);
-                VertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
-                return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken);
-            }, cancellationToken);
+            => Route(graph, source, target, BreadthFirstSearchAlgorithm<TVertex, TEdge> () =>
+                StopAt(graph.BreadthFirst([], edgeFilter, cancellationToken), target, static (run, stop) => run.DiscoverVertex += stop),
+                static (IDictionary<TVertex, TEdge> path) => new VertexPredecessorRecorderObserver<TVertex, TEdge>(path), cancellationToken).Map(static route => route.Path);
 
         public Option<(Seq<TEdge> Path, double Distance)> ShortestPath(
             TVertex source, TVertex target, Func<TEdge, double> weight, Func<TVertex, double>? heuristic = null, CancellationToken cancellationToken = default)
-            => WithinEndpoints(graph, source, target, (Path: Seq<TEdge>(), Distance: 0d), () => {
-                ShortestPathAlgorithmBase<TVertex, TEdge, IVertexListGraph<TVertex, TEdge>> search = heuristic is null
-                    ? StopAt(new DijkstraShortestPathAlgorithm<TVertex, TEdge>(graph, weight), target, static (run, stop) => run.ExamineVertex += stop)
-                    : StopAt(new AStarShortestPathAlgorithm<TVertex, TEdge>(graph, weight, heuristic), target, static (run, stop) => run.ExamineVertex += stop);
-                VertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
-                return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken)
-                    .Bind(path => WeightedPath(target, search, path));
-            }, cancellationToken);
+            => Route(graph, source, target, ShortestPathAlgorithmBase<TVertex, TEdge, IVertexListGraph<TVertex, TEdge>> () => heuristic is null
+                ? StopAt(new DijkstraShortestPathAlgorithm<TVertex, TEdge>(graph, weight), target, static (run, stop) => run.ExamineVertex += stop)
+                : StopAt(new AStarShortestPathAlgorithm<TVertex, TEdge>(graph, weight, heuristic), target, static (run, stop) => run.ExamineVertex += stop),
+                static (IDictionary<TVertex, TEdge> path) => new VertexPredecessorRecorderObserver<TVertex, TEdge>(path), cancellationToken);
 
-        public Seq<TVertex> Reachable(Seq<TVertex> roots, Func<TEdge, bool>? edgeFilter = null) {
-            ImmutableHashSet<TVertex> first = [.. roots.Filter(graph.ContainsVertex)];
-            ImmutableHashSet<TVertex> reached = LanguageExt.List.unfold((Pending: first, Seen: first), state => {
-                ImmutableHashSet<TVertex> next = [.. state.Pending.SelectMany(graph.OutEdges)
-                    .Where(edge => (edgeFilter is null || edgeFilter(edge)) && !state.Seen.Contains(edge.Target))
-                    .Select(static edge => edge.Target)];
-                return next.IsEmpty ? None : Some((Pending: next, Seen: state.Seen.Union(next)));
-            }).Last().Seen;
-            return toSeq(graph.Vertices).Filter(reached.Contains).Strict();
+        public Seq<TVertex> Reachable(Seq<TVertex> roots, Func<TEdge, bool>? edgeFilter = null, CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            Seq<TVertex> starts = [.. Cancellable(roots, cancellationToken).Where(graph.ContainsVertex).Distinct()];
+            return starts.IsEmpty ? [] : Visited(graph.BreadthFirst(starts.Init, edgeFilter, cancellationToken));
+
+            Seq<TVertex> Visited(BreadthFirstSearchAlgorithm<TVertex, TEdge> search) {
+                search.SetRootVertex(starts[^1]);
+                Compute(search, cancellationToken);
+                return [.. Cancellable(graph.Vertices, cancellationToken).Where(vertex => search.GetVertexColor(vertex) is GraphColor.Black)];
+            }
         }
 
-        private (Seq<Seq<TVertex>> Groups, Dictionary<TVertex, int> Labels) Decompose(CancellationToken cancellationToken) {
+        private ((Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Groups, Dictionary<TVertex, int> Labels) Decompose(CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
             Dictionary<TVertex, int> labels = [with(graph.VertexCount)];
             StronglyConnectedComponentsAlgorithm<TVertex, TEdge> search = new(graph, labels);
-            Compute(search, search.Compute, cancellationToken);
-            return (Partitioned(graph.Vertices, vertex => search.ComponentCount - 1 - labels[vertex]), labels);
+            Compute(search, cancellationToken);
+            Seq<Seq<TVertex>> groups = Partitioned(graph.Vertices, vertex => search.ComponentCount - 1 - labels[vertex], cancellationToken);
+            Seq<Seq<TVertex>> cyclic = [.. Cancellable(groups, cancellationToken).Where(group => group.Count > 1 || graph.ContainsEdge(group[0], group[0]))];
+            return ((groups, cyclic), labels);
         }
 
-        private Option<Seq<TEdge>> CycleFrom(TVertex origin, CancellationToken cancellationToken) {
-            BreadthFirstSearchAlgorithm<TVertex, TEdge> search = new(graph);
+        private BreadthFirstSearchAlgorithm<TVertex, TEdge> BreadthFirst(Seq<TVertex> additional, Func<TEdge, bool>? edgeFilter, CancellationToken cancellationToken) {
+            QuikGraph.Collections.Queue<TVertex> queue = new();
+            Dictionary<TVertex, GraphColor> colors = [with(graph.VertexCount)];
+            BreadthFirstSearchAlgorithm<TVertex, TEdge> search = new(host: null, graph, queue, colors,
+                edges => edgeFilter is null ? Cancellable(edges, cancellationToken) : Cancellable(edges, cancellationToken).Where(edgeFilter));
+            search.StartVertex += _ => additional.Iter(vertex => {
+                cancellationToken.ThrowIfCancellationRequested();
+                colors[vertex] = GraphColor.Gray;
+                queue.Enqueue(vertex);
+            });
+            return search;
+        }
+
+        private Seq<Seq<TEdge>> Cycles(Seq<TVertex> origins, Func<TEdge, bool>? edgeFilter, CancellationToken cancellationToken) {
+            BreadthFirstSearchAlgorithm<TVertex, TEdge> search = graph.BreadthFirst(origins.Init, edgeFilter, cancellationToken);
+            search.SetRootVertex(origins[^1]);
             VertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
             using IDisposable observation = predecessors.Attach(search);
-            Option<TEdge> closing = None;
-            search.ExamineEdge += edge => {
-                if (closing.IsNone && EqualityComparer<TVertex>.Default.Equals(edge.Target, origin)) {
-                    closing = Some(edge);
+            Dictionary<TVertex, TEdge> closing = [with(origins.Count)];
+            search.NonTreeEdge += edge => {
+                if (!predecessors.VerticesPredecessors.ContainsKey(edge.Target) && closing.TryAdd(edge.Target, edge) && closing.Count == origins.Count)
                     search.Abort();
-                }
             };
-            Compute(search, () => search.Compute(origin), cancellationToken);
-            return closing.Bind(edge => predecessors.TryGetPath(edge.Source, out IEnumerable<TEdge> prefix)
-                ? Some(toSeq(prefix.Append(edge)).Strict())
-                : None);
+            Compute(search, cancellationToken);
+            return origins.Choose(origin => {
+                cancellationToken.ThrowIfCancellationRequested();
+                return closing.TryGetValue(origin, out TEdge? edge)
+                    ? Some(predecessors.TryGetPath(edge.Source, out IEnumerable<TEdge> prefix) ? toSeq(prefix).Add(edge) : Seq(edge))
+                    : Option<Seq<TEdge>>.None;
+            }).Strict();
         }
     }
 
@@ -175,52 +179,53 @@ public static class GraphSearch {
             get {
                 Dictionary<TVertex, int> labels = [with(graph.VertexCount)];
                 graph.ConnectedComponents(labels);
-                return Partitioned(graph.Vertices, vertex => labels[vertex]);
+                return Partitioned(graph.Vertices, vertex => labels[vertex], CancellationToken.None);
             }
         }
 
         public Option<Seq<TEdge>> ShortestPath(TVertex source, TVertex target, CancellationToken cancellationToken = default)
-            => WithinEndpoints(graph, source, target, Seq<TEdge>(), () => {
-                UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge> search = StopAt(new UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge>(graph),
-                    target, static (run, stop) => run.DiscoverVertex += stop);
-                UndirectedVertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
-                return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken);
-            }, cancellationToken);
+            => Route(graph, source, target, UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge> () =>
+                StopAt(new UndirectedBreadthFirstSearchAlgorithm<TVertex, TEdge>(graph), target, static (run, stop) => run.DiscoverVertex += stop),
+                static (IDictionary<TVertex, TEdge> path) => new UndirectedVertexPredecessorRecorderObserver<TVertex, TEdge>(path), cancellationToken).Map(static route => route.Path);
 
         public Option<(Seq<TEdge> Path, double Distance)> ShortestPath(TVertex source, TVertex target, Func<TEdge, double> weight, CancellationToken cancellationToken = default)
-            => WithinEndpoints(graph, source, target, (Path: Seq<TEdge>(), Distance: 0d), () => {
-                UndirectedDijkstraShortestPathAlgorithm<TVertex, TEdge> search =
-                    StopAt(new UndirectedDijkstraShortestPathAlgorithm<TVertex, TEdge>(graph, weight), target, static (run, stop) => run.ExamineVertex += stop);
-                UndirectedVertexPredecessorRecorderObserver<TVertex, TEdge> predecessors = new();
-                return RunPath<TVertex, TEdge>(search, () => search.Compute(source), predecessors.Attach(search), target, predecessors.TryGetPath, cancellationToken)
-                    .Bind(path => WeightedPath(target, search, path));
-            }, cancellationToken);
+            => Route(graph, source, target, UndirectedDijkstraShortestPathAlgorithm<TVertex, TEdge> () =>
+                StopAt(new UndirectedDijkstraShortestPathAlgorithm<TVertex, TEdge>(graph, weight), target, static (run, stop) => run.ExamineVertex += stop),
+                static (IDictionary<TVertex, TEdge> path) => new UndirectedVertexPredecessorRecorderObserver<TVertex, TEdge>(path), cancellationToken);
     }
 
     // --- [IMPLICIT]
+
+    public static Seq<T> Reach<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
+        => depth <= 0 || roots.IsEmpty ? [] : toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (layer, seen) => {
+            Seq<T> found = next(layer).Filter(vertex => !seen.Contains(vertex)).Distinct<EqDefault<T>, T>().Strict();
+            return found.IsEmpty ? None : Some((found, found, seen.TryAddRange(found)));
+        }).Take(depth).SelectMany(static layer => layer));
 
     public static IO<(Seq<TVertex> Vertices, HashMap<TVertex, Fin<TRead>> Readings)> Reach<TVertex, TRead>(
         Seq<TVertex> roots, Func<TVertex, IO<TRead>> read, Func<TVertex, TRead, Seq<TVertex>> neighbors,
         Option<int> maxDepth = default, Func<TVertex, int, Error, bool>? retainFailure = null) where TVertex : notnull {
         Func<TVertex, int, Error, bool> retain = retainFailure ?? (static (_, depth, error) => depth > 0 && error.IsExpected);
-        return IO.lift(() => maxDepth.Exists(static limit => limit < 0) ? Seq<TVertex>() : roots.Distinct<EqDefault<TVertex>, TVertex>().Strict())
-            .Bind(first => Monad.recur<IO, Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>(new(first, [], HashMap<TVertex, Fin<TRead>>()), Advance))
-            .Map(static state => (Vertices: state.Layers.Flatten().Strict(), state.Readings));
+        IEqualityComparer<TVertex> equality = Eq.Comparer<EqDefault<TVertex>, TVertex>();
+        return IO.token.Bind(token => Monad.recur(new Frontier<TVertex, TRead>(
+                maxDepth.Exists(static limit => limit < 0) ? [] : [.. Cancellable(roots, token).Distinct(equality)], [], Depth: 0, HashMap<TVertex, Fin<TRead>>()), state => Advance(state, token)))
+            .Map(static state => (state.Vertices, state.Readings));
 
-        K<IO, Next<Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>> Advance(Frontier<TVertex, TRead> state)
+        K<IO, Next<Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>> Advance(Frontier<TVertex, TRead> state, CancellationToken token)
             => state.Pending.IsEmpty
                 ? IO.pure(Next.Done<Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>(state))
-                : state.Pending.FoldM(state.Readings, (readings, vertex) => ReadAt(vertex, state.Layers.Count).Map(value => readings.Add(vertex, value)))
+                : state.Pending.FoldM(state.Readings, (readings, vertex) => ReadAt(vertex, state.Depth).Map(value => readings.Add(vertex, value)))
                     .Map(readings => {
-                        Seq<TVertex> pending = maxDepth.Exists(limit => state.Layers.Count == limit)
+                        Seq<TVertex> pending = maxDepth.Exists(limit => state.Depth == limit)
                             ? []
-                            : state.Pending.Bind(vertex => readings[vertex].ToSeq().Bind(value => neighbors(vertex, value)))
-                                .Filter(vertex => !readings.ContainsKey(vertex)).Distinct<EqDefault<TVertex>, TVertex>().Strict();
-                        return Next.Loop<Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>(new(pending, state.Layers.Add(state.Pending), readings));
+                            : [.. Cancellable(state.Pending, token).SelectMany(vertex => readings[vertex].ToSeq().AsEnumerable()
+                                    .SelectMany(value => Cancellable(neighbors(vertex, value), token)))
+                                .Where(vertex => !readings.ContainsKey(vertex)).Distinct(equality)];
+                        return Next.Loop<Frontier<TVertex, TRead>, Frontier<TVertex, TRead>>(new(pending, state.Vertices + state.Pending, state.Depth + 1, readings));
                     });
 
         IO<Fin<TRead>> ReadAt(TVertex vertex, int depth)
-            => IO.liftVAsync(scope => read(vertex).RunAsync(scope)).Map(Fin.Succ)
-                | @catch(error => !error.Is(Errors.Cancelled) && retain(vertex, depth, error), static error => IO.pure(Fin.Fail<TRead>(error)));
+            => IO.lift(() => read(vertex)).Flatten().Map(Fin.Succ)
+                | @catch(error => !error.Is(Errors.Cancelled) && !error.HasException<OperationCanceledException>() && retain(vertex, depth, error), static error => IO.pure(Fin.Fail<TRead>(error)));
     }
 }

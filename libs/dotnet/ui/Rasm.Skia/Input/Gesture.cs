@@ -6,29 +6,11 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
-using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal closed record TextEditCommand {
-    internal sealed record Move(CaretDirection Direction, TextGranularity By, bool Extend) : TextEditCommand;
-
-    internal sealed record Select(TextSelection Wanted) : TextEditCommand {
-        internal bool Fits(TextSelection text) => string.Equals(Wanted.Text, text.Text, StringComparison.Ordinal);
-        internal TextSelection Within(TextSelection text, Option<TextLayout> layout) => text.WithGraphemeRange(Wanted.Anchor, Wanted.Focus, Wanted.Affinity, layout);
-    }
-
-    internal sealed record Delete(CaretDirection Direction, TextGranularity By) : TextEditCommand;
-    internal sealed record Paste(string Text) : TextEditCommand;
-    internal sealed record Assign(string Text) : TextEditCommand;
-    internal sealed record Undo : TextEditCommand;
-    internal sealed record Redo : TextEditCommand;
-    internal sealed record Settle(bool Commit) : TextEditCommand;
-    internal sealed record Suggest(string Text) : TextEditCommand;
-}
 
 internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
@@ -71,6 +53,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
 
     internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
         public Vector2 Delta { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Delta);
+        internal bool Coasting { get; init; }
         internal bool Precise { get; init; }
         internal bool IsDirectionInvertedFromDevice { get; init; }
         internal Option<Vector2> AccumulatedDevice { get; init; }
@@ -99,10 +82,12 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
 
     internal sealed record Perform(InputAction Action) : Gesture;
     internal sealed record Text(InputEvent.TextInput Input) : Gesture(Input.Modifiers);
-    internal sealed record EditText(TextEditCommand Command) : Gesture;
 
     internal ModifierConvention Convention { get; init; } = ModifierConvention.Current;
     internal Option<PaneTree> Tree { get; init; }
+
+    internal KeyModifiers SelectionModifiers => Convention.IsCommand(Modifiers) ? KeyModifiers.Primary
+        : Convention.ExtendsSelection(Modifiers) ? KeyModifiers.Shift : KeyModifiers.None;
 
     internal Option<Scroll> Scrolling => this is Scroll scroll ? Some(scroll) : None;
 
@@ -112,6 +97,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
                 Delta = InputCoordinates.Added(held.Delta, next.Delta),
                 AccumulatedDevice = Some(InputCoordinates.Added(held.DeviceDelta, next.DeviceDelta)),
                 Precise = held.Precise || next.Precise,
+                Coasting = next.Coasting,
             },
             (Magnify held, Magnify next) => held with { LogScale = held.LogScale + next.LogScale },
             (Rotate held, Rotate next) => held with { Rotation = InputCoordinates.Added(held.Rotation, next.Rotation) },
@@ -119,30 +105,30 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         };
 }
 
-internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track) {
-    internal bool ClearedEntering { get; init; }
+internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track = default) {
+    internal Option<IO<DataTransfer>> Copied { get; init; }
+    internal Option<TextSession> Entering { get; init; }
+    internal Option<Key> FinishedEditing { get; init; }
 }
 
-internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Unit>>> Released, Func<Seq<IO<Unit>>> Cancelled) {
+internal sealed record Track {
+    internal Func<Gesture, Option<Reply>> Step { get; init; } = static _ => None;
+    internal Func<Gesture, Seq<IO<Unit>>> Released { get; init; } = static _ => [];
+    internal Func<Seq<IO<Unit>>> Cancelled { get; init; } = static () => [];
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
     internal Option<Vector2> Detent { get; init; }
     internal Option<Figure> Preview { get; init; }
-    internal Option<(Seq<Key> Keys, IO<DataTransfer> Transfer)> Lifted { get; init; }
-    internal Option<TextSession> Entering { get; init; }
+    internal Option<(Seq<Key> Keys, Lift Source)> Lifted { get; init; }
+
+    internal Reply Moved(Gesture gesture) => Step(gesture).IfNone(() => new Reply([], Some(this)));
 }
 
-internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key> Hit) {
+internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key> Hit, Option<TextSession> Editing = default) {
     internal Option<PlotFrame> Frame
         => from placed in Tree.At(Owner.Path)
            from frame in placed.Layout.Plotted(placed.Frame.Location)
                || (Owner.Interaction is Interaction.Drag ? Some(PlotPlane.Cartesian.Unit.In(placed.Frame)) : None)
            select placed.Place.Transform.IsIdentity ? frame : frame with { Matrix = frame.Matrix.PostConcat(placed.Place.Transform) };
-
-    internal bool Hits(SKPoint at)
-        => Figure.Placeable(at)
-            && HitMap.Unclipped(Tree, Owner.Path, at)
-            && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(static point => Figure.Placeable(point))
-                .Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).Exists(path => path.StartsWith(Owner.Path))));
 
     internal Option<CursorShape> Cursor(SKPoint at) => Figure.Placeable(at) ? Owner.Interaction.Cursor(this, at) : None;
 }

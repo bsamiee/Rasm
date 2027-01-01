@@ -23,7 +23,7 @@ public sealed class DrawStateTests(Fixtures fixtures) {
         Size initial = new(240, 180);
         BoundingBox bounds = new(-5, -5, -1, 5, 5, 3);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, nameof(DrawStateTests), DefinedViewportProjection.Top, initial)
+            from view in RhinoProcess.Floating(doc, nameof(DrawStateTests), DefinedViewportProjection.Top, initial)
             from near in use(static () => Colored(new Interval(0, 4), 2, Color.Red))
             from far in use(static () => Colored(new Interval(-4, 4), 0, Color.Blue))
             from zoomed in Calls.Accepted(() => view.MainViewport.ZoomBoundingBox(bounds))

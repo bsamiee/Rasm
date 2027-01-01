@@ -21,7 +21,7 @@ public sealed class EffectTests {
     public void ADitheredPictureLandsOnTheCodesItsOutputCanStore() {
         const float Most = 1023f;
         PixelExtent extent = PixelExtent.Validated(64, 8).ThrowIfFail();
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Depth = Some(OutputDepth.UInt10) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Depth = Some(OutputDepth.UInt10) };
         Vector4[] ramp = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3(0.1f + p.X / 640f), 1f));
 
         float[] codes = [.. Drawn(ramp, context, ImageFormation.Default, OutputDither.Default).Select(static pixel => pixel.Y * Most)];
@@ -46,10 +46,10 @@ public sealed class EffectTests {
     [Theory]
     [MemberData(nameof(Pins), DisableDiscoveryEnumeration = true)]
     public void APinnedPictureShowsEachPlaceWhereItsPerspectivePutsIt(CornerPin pin, ((int X, int Y) At, Vector2 Seen)[] seen) {
-        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        PixelExtent extent = EffectSamples.Context.Extent;
         Vector4[] places = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4((p.X + 0.5f) / 320f, (p.Y + 0.5f) / 180f, 0f, 1f));
 
-        Vector4[] shown = Drawn(places, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), pin);
+        Vector4[] shown = Drawn(places, EffectSamples.Context, pin);
 
         Assert.All(seen, place => Expect.Close(place.Seen, shown[place.At.Y * extent.Width + place.At.X].AsVector2(), 0.004d));
     }

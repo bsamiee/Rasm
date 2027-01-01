@@ -34,11 +34,11 @@ public abstract class SurfaceTexture : IDisposable {
 }
 
 public sealed unsafe class MemoryTexture : SurfaceTexture {
-    private readonly Array? _own;
+    private readonly Vector4[]? _own;
 
     public shading_texture_memory Memory { get; }
 
-    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, Array? own) : base(extent) => (Memory, _own) = (memory, own);
+    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, Vector4[]? own) : base(extent) => (Memory, _own) = (memory, own);
 
     private static int Bytes(TextureScalar scalar) => scalar switch {
         TextureScalar.Float32 or TextureScalar.Uint32 or TextureScalar.Int32 => sizeof(float),
@@ -53,22 +53,30 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
            from extent in PixelExtent.Validated(checked((int)texels.width), checked((int)texels.height))
            select new MemoryTexture(extent, texels with { row = texels.row > 0 ? texels.row : (ulong)texels.width * texels.lanes * (ulong)Bytes(texels.scalar) }, own: null);
 
-    internal static Fin<MemoryTexture> Of(PixelExtent extent, int lanes, TextureScalar scalar) {
-        long across = ((long)extent.Width * lanes * Bytes(scalar) + sizeof(Vector4) - 1) / sizeof(Vector4);
-        return Fault.Unless(across * extent.Height <= System.Array.MaxLength, MaterialReason.OutOfMemory, (extent, lanes, scalar)).Map(_ => {
+    internal static long RowBytes(int width, int lanes, TextureScalar scalar)
+        => ((long)width * lanes * Bytes(scalar) + sizeof(Vector4) - 1) / sizeof(Vector4) * sizeof(Vector4);
+
+    internal static Fin<SurfaceTexture> Of(PixelExtent extent, int lanes, TextureScalar scalar, Func<MemoryTexture, Fin<Unit>>? fill = null) {
+        long row = RowBytes(extent.Width, lanes, scalar);
+        long across = row / sizeof(Vector4);
+        return Fault.Unless(across <= System.Array.MaxLength / extent.Height, MaterialReason.OutOfMemory, (extent, lanes, scalar)).Bind(_ => {
             Vector4[] own = GC.AllocateUninitializedArray<Vector4>((int)across * extent.Height, pinned: true);
-            return new MemoryTexture(extent, new shading_texture_memory {
-                first = Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(own)), row = (ulong)across * (ulong)sizeof(Vector4),
+            MemoryTexture texture = new(extent, new shading_texture_memory {
+                first = Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(own)), row = (ulong)row,
                 width = (uint)extent.Width, height = (uint)extent.Height, lanes = (uint)lanes, scalar = scalar,
             }, own);
+            return fill is null ? texture : Try.lift(() => fill(texture)).Run()
+                .Map<SurfaceTexture>(_ => texture).MapFail(error => fun(texture.Dispose)().Return(error));
         });
     }
 
     // --- [TEXELS]
 
     public override Span2D<T> Texels<T>() {
-        int width = Extent.Width * (int)Memory.lanes * Bytes(Memory.scalar) / sizeof(T);
-        return new(Memory.first, Extent.Height, width, (int)Memory.row / sizeof(T) - width);
+        int width = int.CreateChecked(Extent.Width * Memory.lanes * Bytes(Memory.scalar) / sizeof(T));
+        int pitch = int.CreateChecked(Memory.row / (ulong)sizeof(T)) - width;
+        return _own is null ? new(Memory.first, Extent.Height, width, pitch)
+            : Span2D<T>.DangerousCreate(ref Unsafe.As<Vector4, T>(ref MemoryMarshal.GetArrayDataReference(_own)), Extent.Height, width, pitch);
     }
 
     public override Option<SurfaceTexture> Retain() => Some<SurfaceTexture>(this);

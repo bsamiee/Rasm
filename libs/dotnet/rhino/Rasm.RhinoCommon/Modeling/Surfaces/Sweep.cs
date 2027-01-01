@@ -25,6 +25,7 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
         public SweepBlend Blend { get; init; } = SweepBlend.Local;
         public SweepMiter Miter { get; init; } = SweepMiter.None;
         public bool RefitRail { get; init; } = true;
+        public bool AutoAdjust { get; init; } = true;
     }
 
     public sealed record OnRails(BoundaryCurve First, BoundaryCurve Second) : Sweep {
@@ -41,7 +42,9 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
     public Option<CurveRebuild> Fit { get; init; }
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections) {
-        Option<double> cap = Conversions.Present(Cap && this is not Revolved { Rail.IsNone: true }, conditions.Tolerances.Absolute);
+        double tolerance = conditions.Tolerances.Absolute;
+        Option<double> cap = Conversions.Present(Cap && this is not Revolved { Rail.IsNone: true }, tolerance);
+        (SweepRebuild mode, int points, double accuracy) = CurveRebuild.Settings(Fit);
         Seq<GeometryBase> guides = this switch {
             Revolved revolution => [.. revolution.Rail.ToSeq()],
             OnRail one => one.Rail.Guides,
@@ -56,7 +59,7 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                 from drawn in IO.lift(Fault.Unless(order.Start.IsNone && order.End.IsNone, RhinoReason.Mismatched, (order.Start, order.End)))
                 from profiles in order.Plain
                 from pieces in Scopes.Transfer(profiles.Map(profile => BrepEdit.Outward(Turned(revolved, profile), cap)))
-                select Shapes<Brep>.Sourced(pieces, static made => new Shapes<Brep>(made)),
+                select Shapes<Brep>.Sourced(pieces),
         }).Bracket());
 
         IO<Seq<Brep>> Along(OnRail one)
@@ -65,25 +68,27 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                from order in IO.lift(() => SectionOrder.Of(laid, one.Rail.Path))
                from shapes in order.Plain
                let stations = order.Between.Bind(static row => row.At)
-               let fit = CurveRebuild.Settings(Fit)
+               let start = Conversions.Unset(order.Start)
+               let end = Conversions.Unset(order.End)
                from made in stations switch {
-                   [] => Calls.Many(() => Brep.CreateFromSweep(rail.Path, shapes, Conversions.Unset(order.Start), Conversions.Unset(order.End), rail.Frame, rail.Up,
-                       Closed, one.Blend, one.Miter, conditions.Tolerances.Absolute, fit.Mode, fit.Points, fit.Accuracy, one.RefitRail)),
-                   _ when !one.RefitRail || rail.Frame is SweepFrame.AlignWithSurface || order.Start.IsSome || order.End.IsSome =>
-                       IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (stations, one.RefitRail, one.Rail))),
-                   _ => from sweeper in IO.lift(() => new SweepOneRail {
-                       SweepTolerance = conditions.Tolerances.Absolute,
-                       AngleToleranceRadians = conditions.Tolerances.Angle,
-                       ClosedSweep = Closed,
-                       GlobalShapeBlending = one.Blend is SweepBlend.Global,
-                       MiterType = (int)one.Miter,
-                   })
-                        from aligned in when(rail.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(rail.Up))).As()
-                        from swept in Calls.Many(() => CurveRebuild.Applied(Fit,
-                            () => sweeper.PerformSweep(rail.Path, shapes, stations),
-                            count => sweeper.PerformSweepRebuild(rail.Path, shapes, stations, count),
-                            accuracy => sweeper.PerformSweepRefit(rail.Path, shapes, stations, accuracy)))
-                        select swept,
+                   [] when one.AutoAdjust => Calls.Many(() => Brep.CreateFromSweep(rail.Path, shapes, start, end, rail.Frame, rail.Up,
+                       Closed, one.Blend, one.Miter, tolerance, mode, points, accuracy, one.RefitRail)),
+                   [] when rail.Frame is not SweepFrame.AlignWithSurface => Calls.Many(() => one.RefitRail
+                       ? Brep.CreateFromSweep(rail.Path, shapes, start, end, rail.Frame, rail.Up, Closed, one.Blend, one.Miter, tolerance, mode, points, accuracy)
+                       : Brep.CreateFromSweepSegmented(rail.Path, shapes, start, end, rail.Frame, rail.Up, Closed, one.Blend, one.Miter, tolerance, mode, points, accuracy)),
+                   _ when !one.AutoAdjust || !one.RefitRail || rail.Frame is SweepFrame.AlignWithSurface || order.Start.IsSome || order.End.IsSome =>
+                       IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (stations, one))),
+                   _ => Calls.Many(() => {
+                       SweepOneRail sweeper = new() {
+                           SweepTolerance = tolerance, AngleToleranceRadians = conditions.Tolerances.Angle, ClosedSweep = Closed,
+                           GlobalShapeBlending = one.Blend is SweepBlend.Global, MiterType = (int)one.Miter,
+                       };
+                       sweeper.SetRoadlikeUpDirection(rail.Up);
+                       return CurveRebuild.Applied(Fit,
+                           () => sweeper.PerformSweep(rail.Path, shapes, stations),
+                           count => sweeper.PerformSweepRebuild(rail.Path, shapes, stations, count),
+                           accuracy => sweeper.PerformSweepRefit(rail.Path, shapes, stations, accuracy));
+                   }),
                }
                select made;
 
@@ -98,29 +103,25 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                let stationed = !order.Between[0].At.IsEmpty
                let pointed = order.Start.IsSome || order.End.IsSome
                let constrained = two.First.Continues || two.Second.Continues || !two.Slashes.IsEmpty || two.PreserveFirstShape || two.PreserveLastShape
-               let fit = CurveRebuild.Settings(Fit)
                from made in (stationed, two.InParts, constrained) switch {
                    (false, true, false) when !pointed && Fit.IsNone && !two.MaintainHeight && two.AutoAdjust =>
-                       Calls.Many(() => Brep.CreateFromSweepInParts(first, second, shapes, [], Closed, conditions.Tolerances.Absolute)),
-                   (false, false, false) => Calls.Many(() => Brep.CreateFromSweep(first, second, shapes, ends.Start, ends.End, Closed, conditions.Tolerances.Absolute,
-                       fit.Mode, fit.Points, fit.Accuracy, two.MaintainHeight, two.AutoAdjust)),
+                       Calls.Many(() => Brep.CreateFromSweepInParts(first, second, shapes, [], Closed, tolerance)),
+                   (false, false, false) => Calls.Many(() => Brep.CreateFromSweep(first, second, shapes, ends.Start, ends.End, Closed, tolerance,
+                       mode, points, accuracy, two.MaintainHeight, two.AutoAdjust)),
                    (false, false, true) when two.AutoAdjust => Calls.Many(() => Brep.CreateFromSweep(first, second, shapes, two.Slashes, ends.Start, ends.End, Closed,
-                       conditions.Tolerances.Absolute, fit.Mode, fit.Points, fit.Accuracy, two.MaintainHeight, two.First.Continuity.IfNone(BlendContinuity.Position),
+                       tolerance, mode, points, accuracy, two.MaintainHeight, two.First.Continuity.IfNone(BlendContinuity.Position),
                        two.Second.Continuity.IfNone(BlendContinuity.Position), two.PreserveFirstShape, two.PreserveLastShape)),
                    (true, false, false) when !pointed && two.AutoAdjust =>
                        from sweeper in IO.lift(() => new SweepTwoRail {
-                           SweepTolerance = conditions.Tolerances.Absolute,
-                           AngleToleranceRadians = conditions.Tolerances.Angle,
-                           ClosedSweep = Closed,
-                           MaintainHeight = two.MaintainHeight,
-                           UseLegacySweeper = true,
+                           SweepTolerance = tolerance, AngleToleranceRadians = conditions.Tolerances.Angle, ClosedSweep = Closed,
+                           MaintainHeight = two.MaintainHeight, UseLegacySweeper = true,
                        })
                        let firsts = order.Between.Map(static row => row.At[0])
                        let seconds = order.Between.Map(static row => row.At[1])
                        from swept in Calls.Many(() => CurveRebuild.Applied(Fit,
                            () => sweeper.PerformSweep(first, second, shapes, firsts, seconds),
                            count => sweeper.PerformSweepRebuild(first, second, shapes, firsts, seconds, count),
-                           accuracy => sweeper.PerformSweepRefit(first, second, shapes, firsts, seconds, accuracy)))
+                           fit => sweeper.PerformSweepRefit(first, second, shapes, firsts, seconds, fit)))
                        select swept,
                    _ => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, two)),
                }

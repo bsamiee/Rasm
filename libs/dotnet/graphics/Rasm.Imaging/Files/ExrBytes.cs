@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
+using CommunityToolkit.HighPerformance.Buffers;
 using Egami;
 using Egami.Formats.Exr;
 using Egami.Pixels;
-using Microsoft.Win32.SafeHandles;
 using TinyEXR;
 using TinyEXR.IO;
 
@@ -15,23 +15,6 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
-    private sealed class Survey(ExrBytes bytes) : IExactDataSource {
-        internal long End { get; private set; }
-
-        internal ExrReader Reader => field ??= ExrReader.OpenSource(this, s_options);
-        public bool HasKnownLength => false;
-        public long Length => bytes.Length;
-
-        public bool TryGetLength(out long length) => bytes.TryGetLength(out length);
-
-        public DataTransferResult ReadExactly(long offset, Span<byte> destination) {
-            End = offset + destination.Length;
-            if (Reader.State is not ReaderState.ReadingOffsetTables) return bytes.ReadExactly(offset, destination);
-            destination.Clear();
-            return DataTransferResult.Success(destination.Length);
-        }
-    }
-
     private const int ExactFloats = 1 << 24;
 
     private static readonly ReaderOptions s_options = new(new ReaderLimits(maximumReadRequestByteCount: System.Array.MaxLength,
@@ -39,22 +22,25 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
 
     private readonly ImageBytes _bytes;
     private ReadOnlyMemory<byte> _start;
+    private ExrReader? _survey;
+    private long _end;
 
     private ExrBytes(ImageBytes bytes) {
         _bytes = bytes;
         byte[] start = new byte[1 << 16];
-        _start = start.AsMemory(0, Fill(0L, start));
+        _start = start.AsMemory(0, _bytes.Fill(0L, start));
     }
 
     public bool HasKnownLength => false;
-    public long Length => _bytes switch { FileStream file => RandomAccess.GetLength(file.SafeFileHandle), ReadOnlyMemory<byte> data => data.Length };
+    public long Length => _bytes.Length;
 
     internal static Fin<ExrBytes> Opened(ImageBytes bytes) {
         ExrBytes held = new(bytes);
-        Survey survey = new(held);
-        using ExrReader reader = survey.Reader;
+        using ExrReader reader = ExrReader.OpenSource(held, s_options);
+        held._survey = reader;
         return Succeeded(reader.ParseHeader()).Map(_ => {
-            held._start = held.Mended(reader, survey.End);
+            held._survey = null;
+            held._start = held.Mended(reader);
             return held;
         });
     }
@@ -72,12 +58,18 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
     }
 
     public DataTransferResult ReadExactly(long offset, Span<byte> destination) {
+        if (_survey?.State is ReaderState.ReadingOffsetTables) {
+            _end = offset + destination.Length;
+            destination.Clear();
+            return DataTransferResult.Success(destination.Length);
+        }
+
         if (offset + destination.Length <= _start.Length) {
             _start.Span.Slice((int)offset, destination.Length).CopyTo(destination);
             return DataTransferResult.Success(destination.Length);
         }
 
-        int count = Fill(offset, destination);
+        int count = _bytes.Fill(offset, destination);
         return count == destination.Length ? DataTransferResult.Success(count) : DataTransferResult.EndOfSource(count);
     }
 
@@ -86,35 +78,15 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         return new(ReadExactly(offset, destination.Span));
     }
 
-    private int Fill(long offset, Span<byte> destination) {
-        return _bytes switch {
-            ReadOnlyMemory<byte> data => Copied(data.Span[(int)long.Min(offset, data.Length)..], destination),
-            FileStream file => Read(file.SafeFileHandle, offset, destination),
-        };
-
-        static int Copied(ReadOnlySpan<byte> held, Span<byte> destination) {
-            int count = int.Min(held.Length, destination.Length);
-            held[..count].CopyTo(destination);
-            return count;
-        }
-
-        static int Read(SafeFileHandle file, long offset, Span<byte> destination) {
-            int count = 0;
-            while (count < destination.Length && RandomAccess.Read(file, destination[count..], offset + count) is > 0 and var read)
-                count += read;
-            return count;
-        }
-    }
-
     // --- [RECOVERY]
 
-    private byte[] Mended(ExrReader reader, long end) {
-        byte[] start = new byte[end];
-        _ = Fill(0L, start);
+    private byte[] Mended(ExrReader reader) {
+        byte[] start = new byte[_end];
+        _ = _bytes.Fill(0L, start);
         Span<long> table = MemoryMarshal.Cast<byte, long>(start.AsSpan(^(sizeof(long) * Enumerable.Range(0, reader.NumParts).Sum(reader.GetNumBlocks))..));
         long length = Length;
         foreach (ref long offset in table)
-            offset = offset >= end && offset < length ? offset : 0L;
+            offset = offset >= _end && offset < length ? offset : 0L;
         if (table.Contains(0L)) Walk(reader, start, table, length);
         return start;
     }
@@ -133,7 +105,7 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
         Span<int> words = stackalloc int[11];
         for (long at = start.Length, next; at < length; at = next) {
             words.Clear();
-            _ = Fill(at, MemoryMarshal.AsBytes(words));
+            _ = _bytes.Fill(at, MemoryMarshal.AsBytes(words));
             int part = lead is 0 ? 0 : words[0];
             if (part < 0 || part >= reader.NumParts) break;
 
@@ -151,77 +123,76 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
 
     // --- [DECODING]
 
-    internal Fin<Unit> Decode(ExrReader reader, BlockInfo block, Func<Channel, bool> wanted, Memory<byte> samples)
-        => (block.IsMissing, reader.GetHeader(block.PartIndex)) switch {
+    internal Fin<Unit> Decode(ExrReader reader, Header header, BlockInfo block, Func<Option<Channel>, bool> wanted, Memory<byte> samples)
+        => (block.IsMissing, header.Compression) switch {
             (true, _) => Fault.Of(ImagingReason.Missing, block.Region),
-            (_, { Compression: TinyEXR.Compression.DWAA or TinyEXR.Compression.DWAB } header) => Single(header, block).Bind(file => Try.lift(() => Unpacked(header, block, file, wanted, samples.Span)).Run()),
+            (_, TinyEXR.Compression.DWAA or TinyEXR.Compression.DWAB) => Unpacked(header, block, wanted, samples),
             _ => Try.lift(() => reader.DecodeBlock(block.PartIndex, block.BlockIndex, samples.Span)).Run().Bind(Succeeded),
         };
 
-    private Fin<MemoryStream> Single(Header header, BlockInfo block) {
-        byte[] lead = new byte[block.ChunkHeaderByteCount];
-        _ = Fill(block.FileOffset, lead);
-        int size = BinaryPrimitives.ReadInt32LittleEndian(lead.AsSpan(^sizeof(int)..));
-        int[] place = block.IsTiled ? [block.TileX, block.TileY, block.LevelX, block.LevelY] : [block.Region.MinY];
-        return from placed in Fault.Unless(size > 0 && (ulong)size <= block.UncompressedByteCount
-                   && MemoryMarshal.Cast<byte, int>(lead)[..^1].EndsWith(place), ImagingReason.Malformed, block.Region)
-               let packed = new byte[size]
-               from filled in Fault.Unless(Fill(block.FileOffset + lead.Length, packed) == size, ImagingReason.Malformed, block.Region)
-               select Written(packed);
+    private Fin<Unit> Unpacked(Header header, BlockInfo block, Func<Option<Channel>, bool> wanted, Memory<byte> samples) {
+        const int Tiled = 1 << 9;
+        const int LongNames = 1 << 10;
+        Box2i region = block.Region;
+        Span<byte> lead = stackalloc byte[block.ChunkHeaderByteCount];
+        int length = _bytes.Fill(block.FileOffset, lead);
+        ReadOnlySpan<int> words = MemoryMarshal.Cast<byte, int>(lead);
+        ReadOnlySpan<int> place = block.IsTiled ? [block.TileX, block.TileY, block.LevelX, block.LevelY] : [region.MinY];
+        int size = length == lead.Length ? words[^1] : -1;
+        if (size < 0 || block.UncompressedByteCount is not { } limit || (ulong)size > limit || (size is 0 && limit > 0)
+            || !words[..^1].EndsWith(place) || (words.Length > place.Length + 1 && words[0] != block.PartIndex))
+            return Fault.Of(ImagingReason.Malformed, region);
 
-        MemoryStream Written(byte[] packed) {
-            const int Magic = 20_000_630;
-            const int Version = 2;
-            const int Tiled = 1 << 9;
-            const int LongNames = 1 << 10;
-            Box2i region = block.Region;
-            int[] corner = block.IsTiled ? [0, 0, 0, 0] : [region.MinY];
-            MemoryStream file = new();
-            using BinaryWriter writer = new(file, Encoding.UTF8, leaveOpen: true);
-            writer.Write(Magic);
-            writer.Write(Version | LongNames | (block.IsTiled ? Tiled : 0));
-            Attribute("channels", "chlist", [.. header.Channels.SelectMany(static channel => (byte[])[
-                .. Encoding.UTF8.GetBytes(channel.Name), 0, .. MemoryMarshal.AsBytes([(int)channel.PixelType, channel.PerceptuallyLinear ? 1 : 0, channel.XSampling, channel.YSampling])]), 0]);
-            Attribute("compression", "compression", [(byte)header.Compression]);
-            foreach (string window in (string[])["dataWindow", "displayWindow"])
-                Attribute(window, "box2i", MemoryMarshal.AsBytes([region.MinX, region.MinY, region.MaxX, region.MaxY]));
-            if (block.IsTiled) Attribute("tiles", "tiledesc", [.. MemoryMarshal.AsBytes([(int)region.Width, (int)region.Height]), 0]);
-            writer.Write((byte)0);
-            writer.Write(file.Position + sizeof(long));
-            writer.Write(MemoryMarshal.AsBytes(corner.AsSpan()));
-            writer.Write(packed.Length);
-            writer.Write(packed);
-            return file;
+        if ((ulong)size == limit) return Fault.Unless(_bytes.Fill(block.FileOffset + length, samples.Span[..size]) == size, ImagingReason.Malformed, region);
 
-            void Attribute(string name, string type, ReadOnlySpan<byte> value) {
-                writer.Write(Encoding.UTF8.GetBytes($"{name}\0{type}\0"));
-                writer.Write(value.Length);
-                writer.Write(value);
-            }
+        using MemoryStream file = new();
+        using BinaryWriter writer = new(file, Encoding.UTF8, leaveOpen: true);
+        writer.Write(_start.Span[..sizeof(int)]);
+        writer.Write(_start.Span[sizeof(int)] | LongNames | (block.IsTiled ? Tiled : 0));
+        Attribute("channels", "chlist", [.. header.Channels.SelectMany(static channel => (byte[])[
+            .. Encoding.UTF8.GetBytes(channel.Name), 0, .. MemoryMarshal.AsBytes([(int)channel.PixelType, channel.PerceptuallyLinear ? 1 : 0, channel.XSampling, channel.YSampling])]), 0]);
+        Attribute("compression", "compression", [(byte)header.Compression]);
+        foreach (string window in (string[])["dataWindow", "displayWindow"])
+            Attribute(window, "box2i", MemoryMarshal.AsBytes([region.MinX, region.MinY, region.MaxX, region.MaxY]));
+        if (block.IsTiled) Attribute("tiles", "tiledesc", [.. MemoryMarshal.AsBytes([(int)region.Width, (int)region.Height]), 0]);
+        writer.Write((byte)0);
+        writer.Write(file.Position + sizeof(long));
+        ReadOnlySpan<int> corner = block.IsTiled ? [0, 0, 0, 0] : [region.MinY];
+        writer.Write(MemoryMarshal.AsBytes(corner));
+        writer.Write(size);
+        file.SetLength(file.Position + size);
+        return Fault.Unless(_bytes.Fill(block.FileOffset + length, file.GetBuffer().AsSpan((int)file.Position, size)) == size, ImagingReason.Malformed, region)
+            .Bind(_ => Try.lift(Decoded).Run());
+
+        void Attribute(string name, string type, ReadOnlySpan<byte> value) {
+            writer.Write(Encoding.UTF8.GetBytes($"{name}\0{type}\0"));
+            writer.Write(value.Length);
+            writer.Write(value);
         }
-    }
 
-    private static Unit Unpacked(Header header, BlockInfo block, MemoryStream file, Func<Channel, bool> wanted, Span<byte> samples) {
-        Raster<GrayF32>?[] planes = [.. header.Channels.Select(channel => {
-            file.Position = 0L;
-            return wanted(channel) ? ExrImage.ReadChannel(file, channel.Name, new ExrReaderOptions { Recovery = Egami.Formats.RecoveryMode.Strict }) : null;
-        })];
-        try {
-            for (int y = block.Region.MinY; y <= block.Region.MaxY; y++) {
-                for (int index = 0; index < planes.Length; index++) {
-                    Channel channel = header.Channels[index];
-                    if (y % channel.YSampling is not 0) continue;
-                    Span<byte> row = samples[..((int)block.Region.Width / channel.XSampling * (channel.PixelType is PixelType.Half ? 2 : 4))];
-                    samples = samples[row.Length..];
-                    if (planes[index] is { } plane) Stored(channel.PixelType, MemoryMarshal.Cast<GrayF32, float>(plane.Row((y - block.Region.MinY) / channel.YSampling)), row);
+        Unit Decoded() {
+            using SpanOwner<int> rows = SpanOwner<int>.Allocate((int)region.Height);
+            int offset = 0;
+            for (int line = 0; line < rows.Length; line++) {
+                rows.Span[line] = offset;
+                foreach (Channel channel in header.Channels)
+                    if ((region.MinY + line) % channel.YSampling is 0) offset += channel.RowBytes(region.Width);
+            }
+
+            foreach (Channel channel in header.Channels) {
+                file.Position = 0;
+                int bytes = channel.RowBytes(region.Width);
+                int first = (int)((channel.YSampling - (long)region.MinY % channel.YSampling) % channel.YSampling);
+                using Raster<GrayF32>? plane = wanted(channel) && first < rows.Length
+                    ? ExrImage.ReadChannel(file, channel.Name, new ExrReaderOptions { Recovery = Egami.Formats.RecoveryMode.Strict }) : null;
+                for (int line = first; line < rows.Length; line += channel.YSampling) {
+                    if (plane is not null) Stored(channel.PixelType, MemoryMarshal.Cast<GrayF32, float>(plane.Row(line / channel.YSampling)), samples.Span.Slice(rows.Span[line], bytes));
+                    rows.Span[line] += bytes;
                 }
             }
-        } finally {
-            foreach (Raster<GrayF32>? plane in planes)
-                plane?.Dispose();
-        }
 
-        return unit;
+            return unit;
+        }
 
         static void Stored(PixelType type, ReadOnlySpan<float> values, Span<byte> row) {
             switch (type) {

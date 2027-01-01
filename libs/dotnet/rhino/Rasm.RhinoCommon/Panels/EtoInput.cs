@@ -22,6 +22,8 @@ public sealed class EtoTextInput : IDisposable {
     private bool _marked;
     private bool _suppressing;
 
+    internal bool Composing => _marked || _ending.IsSome;
+
     public EtoTextInput(Drawable surface, Func<Option<TextSession>> current, Func<InputEvent, bool> send, Func<Key, SKRect, Option<RectangleF>> placed) {
         (_surface, _current, _send, _placed) = (surface, current, send, placed);
         surface.TextComposition += Composed;
@@ -55,7 +57,7 @@ public sealed class EtoTextInput : IDisposable {
         (_marked, _ending) = (false, None);
         InputEvent.Inserted input = new(text) { Modifiers = Keyboard.Modifiers.KeyModifiers };
         return _current().Match(
-            Some: session => !session.ReadOnly && Sent(session, session.Stamp(input with { Unmark = session.IsComposing })),
+            Some: session => !session.ReadOnly && Sent(session, input with { Unmark = session.IsComposing }),
             None: () => _send(input));
     }
 
@@ -67,7 +69,7 @@ public sealed class EtoTextInput : IDisposable {
         }
     }
 
-    private bool Sent(TextSession session, InputEvent input) => _send(input with { Pane = session.Pane });
+    private bool Sent(TextSession session, InputEvent.TextInput input) => _send(session.Stamp(input));
 
     private void Composed(object? sender, TextCompositionEventArgs args) {
         if (_suppressing) {
@@ -78,7 +80,7 @@ public sealed class EtoTextInput : IDisposable {
         Option<TextSession> editable = _current().Filter(static session => !session.ReadOnly && !session.Rules.Secret);
         if (args.IsActive) {
             (_marked, _ending) = (editable.IsSome, None);
-            args.Handled = editable.Exists(session => Sent(session, session.Stamp(new InputEvent.Composed(args.Text, args.Text.Length))));
+            args.Handled = editable.Exists(session => Sent(session, new InputEvent.Composed(args.Text, args.Text.Length)));
         } else {
             _marked = false;
             _ending = editable.Filter(static session => session.IsComposing);
@@ -92,7 +94,7 @@ public sealed class EtoTextInput : IDisposable {
         _ending = None;
         _current().Filter(session => session.Pane == ended.Pane && session.Field == ended.Field
             && session.Revision == ended.Revision && session.IsComposing)
-            .Iter(session => ignore(Sent(session, new InputEvent.Perform(InputAction.Cancel))));
+            .Iter(session => ignore(Sent(session, new InputEvent.TextInput.CancelComposition())));
     }
 
     private void Bounded(object? sender, TextInsertionBoundsEventArgs args)
@@ -117,13 +119,10 @@ public static class EtoInput {
         public KeyModifiers KeyModifiers {
             get {
                 (Keys primary, Keys alternate) = (Application.Instance.CommonModifier, Application.Instance.AlternateModifier);
-                return Seq(
-                        (Mask: primary, Flag: KeyModifiers.Primary),
-                        (Mask: alternate, Flag: KeyModifiers.Option),
-                        (Mask: Keys.Shift, Flag: KeyModifiers.Shift),
-                        (Mask: Keys.Control & ~(primary | alternate), Flag: KeyModifiers.Control))
-                    .Filter(row => (keys & row.Mask) is not Keys.None)
-                    .Fold(KeyModifiers.None, static (held, row) => held | row.Flag);
+                return Held(primary, KeyModifiers.Primary) | Held(alternate, KeyModifiers.Option) | Held(Keys.Shift, KeyModifiers.Shift)
+                    | Held(Keys.Control & ~(primary | alternate), KeyModifiers.Control);
+
+                KeyModifiers Held(Keys mask, KeyModifiers flag) => (keys & mask) is Keys.None ? KeyModifiers.None : flag;
             }
         }
     }
@@ -174,8 +173,8 @@ public static class EtoInput {
 
     extension(MouseButtons buttons) {
         public Option<PointerButton> Button
-            => Seq((Held: MouseButtons.Primary, Button: PointerButton.Primary), (Held: MouseButtons.Alternate, Button: PointerButton.Secondary), (Held: MouseButtons.Middle, Button: PointerButton.Auxiliary))
-                .Find(row => buttons.HasFlag(row.Held)).Map(static row => row.Button);
+            => buttons.HasFlag(MouseButtons.Primary) ? PointerButton.Primary : buttons.HasFlag(MouseButtons.Alternate) ? PointerButton.Secondary
+                : buttons.HasFlag(MouseButtons.Middle) ? PointerButton.Auxiliary : None;
     }
 
     extension(CursorShape shape) {
@@ -187,22 +186,29 @@ public static class EtoInput {
 
     extension(Control owner) {
         public Option<string> Browse(FileRules rules, Option<string> current)
-            => rules.Choice.Switch((Owner: owner, Rules: rules, Current: current),
-                open: static state => Filed(state.Owner, new OpenFileDialog(), state.Rules, state.Current),
-                save: static state => Filed(state.Owner, new SaveFileDialog(), state.Rules, state.Current),
-                folder: static state => Foldered(state.Owner, state.Current));
-    }
+            => owner.Browse(rules, current, None, None, several: false).Head;
 
-    private static Option<string> Filed(Control owner, FileDialog dialog, FileRules rules, Option<string> current) {
-        using FileDialog shown = dialog;
-        rules.Kinds.Iter(kind => shown.Filters.Add(new FileFilter(kind.Name, [.. kind.Extensions.Map(static extension => $".{extension}")])));
-        current.Iter(path => shown.FileName = path);
-        return shown.ShowDialog(owner) is DialogResult.Ok ? Some(shown.FileName) : None;
-    }
+        internal Seq<string> Browse(FileRules rules, Option<string> current, Option<string> title, Option<string> folder, bool several) {
+            using CommonDialog dialog = rules.Choice.Switch(several,
+                open: static CommonDialog (multiple) => new OpenFileDialog { MultiSelect = multiple },
+                save: static CommonDialog (_) => new SaveFileDialog(),
+                folder: static CommonDialog (_) => new SelectFolderDialog());
+            if (dialog is FileDialog file) {
+                title.Iter(text => file.Title = text);
+                folder.Iter(path => file.Directory = new Uri(path));
+                rules.Kinds.Iter(kind => file.Filters.Add(new FileFilter(kind.Name, [.. kind.Extensions.Map(static extension => $".{extension.TrimStart('.')}")])));
+                current.Iter(path => file.FileName = path);
+            } else if (dialog is SelectFolderDialog selected) {
+                title.Iter(text => selected.Title = text);
+                (folder || current).Iter(path => selected.Directory = path);
+            }
 
-    private static Option<string> Foldered(Control owner, Option<string> current) {
-        using SelectFolderDialog shown = new();
-        current.Iter(path => shown.Directory = path);
-        return shown.ShowDialog(owner) is DialogResult.Ok ? Some(shown.Directory) : None;
+            return dialog.ShowDialog(owner) is DialogResult.Ok ? dialog switch {
+                OpenFileDialog open => toSeq(open.Filenames).Strict(),
+                FileDialog chosen => Optional(chosen.FileName).ToSeq(),
+                SelectFolderDialog picked => Optional(picked.Directory).ToSeq(),
+                _ => [],
+            } : [];
+        }
     }
 }

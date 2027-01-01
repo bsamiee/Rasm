@@ -6,9 +6,9 @@ namespace Rasm.Skia.Layout;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CollapsedItems {
-    internal static Seq<(Key Segment, View View, int Ordinal)> Members(View.Overflowing view) {
-        Seq<(Key Segment, View View, int Ordinal)> items = Layouts.Segments(view.Views).Strict();
-        return items.Add((new Key.Position((uint)items.Count), view.Rest(items.Map(static item => item.Segment).Filter(key => !view.Kept.Contains(key)).Strict()), items.Count));
+    internal static Seq<(Key Segment, View View)> Members(View.Overflowing view) {
+        Seq<(Key Segment, View View)> items = Layouts.Segments(view.Views).Strict();
+        return items.Add((new Key.Position((uint)items.Count), view.Rest(items.Map(static item => item.Segment).Filter(key => !view.Kept.Contains(key)).Strict())));
     }
 
     internal static float Extent(LayoutNode layout, View.Overflowing view, PhysicalAxis along, bool minimum, Func<LayoutNode, float> reach) {

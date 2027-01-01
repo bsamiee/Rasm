@@ -15,14 +15,12 @@ namespace Rasm.Grasshopper.Documents;
 public sealed record EditResult(Seq<IDocumentObject> Placed, Option<Node> Node) {
     public int ActionCount { get; internal init; }
     public Seq<HashMap<Guid, Guid>> Merges { get; internal init; }
-    internal IO<bool> Rewind { get; init; } = IO.pure(value: false);
+    internal Func<IO<EditResult>, IO<EditResult>> Replace { get; private init; } = static _ => IO.fail<EditResult>(Fault.Of(RhinoReason.Missing, nameof(Node)));
     public IO<bool> Withdraw { get; internal init; } = IO.pure(value: false);
     public Seq<Error> Failures { get; internal init; }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [TRANSACTIONS]
 
-internal static class EditTransaction {
     private static readonly Seq<(Effects Object, Effects Record, Action<IDocumentObject> Expire, Action<Document> Respond)> s_responses = [
         (Effects.ExpireLayout, Effects.ExpireLayout | Effects.InvalidateLayout, static target => {
             target.OnLayoutChanged();
@@ -35,18 +33,18 @@ internal static class EditTransaction {
     internal static IO<EditResult> Performed(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment, bool apart = false, Option<Node> replaced = default) {
         Fin<EditResult> Recorded(ActionList actions, Seq<HashMap<Guid, Guid>> merges)
             => from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
-               from record in Try.lift(() => Optional(actions.ToRecord(name)).Map(entry => apart && document.Undo.FirstUndo is { } last && entry.Extends(last.Record)
-                   ? new Record(name, [.. actions.Actions.Select(static action => action is ObjectAction target ? new GestureAction(target, Guid.NewGuid()) : action)])
+               from record in Try.lift(() => Optional(actions.ToRecord(name)).Map(entry => (apart || document.Undo.FirstRedo is not null)
+                   && document.Undo.FirstUndo is { } last && entry.Extends(last.Record) && entry[0] is ObjectAction target
+                   ? new Record(name, new GestureAction(target, Guid.NewGuid()))
                    : entry)).Run()
                from published in record.Match(
                    Some: entry => Published(document, entry, actions, replaced),
-                   None: () => replaced.Iter(document.Undo.Remove).Return(new EditResult([], None)))
+                   None: () => new EditResult([], None) { Failures = [.. Try.lift(() => replaced.Iter(document.Undo.Remove)).Run().FailSpan()] })
                select published with { Merges = merges, ActionCount = actions.Count };
 
         IO<Unit> Reverted(ActionList actions)
-            => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift(() =>
-                    Fault.Unless(action.PrepareUndo(document) & action.PerformUndo(document), RhinoReason.Unfinished, action))
-                    .Run()).Strict().Traverse(identity).As().Map(static _ => unit))
+            => actions.Actions.Reverse().Select(action => IO.lift(() =>
+                    Fault.Unless(action.PrepareUndo(document) & action.PerformUndo(document), RhinoReason.Unfinished, action))).RunEvery()
                 .Ensuring(IO.lift(() => Responded(document, actions, modified: false)))
                 .OnMainThread;
 
@@ -58,46 +56,50 @@ internal static class EditTransaction {
     private static Fin<EditResult> Published(Document document, Record record, ActionList actions, Option<Node> replaced) {
         History history = document.Undo;
         Node? before = history.FirstUndo;
-        Fin<Unit> added = Try.lift(() => {
-            history.Do(record);
-            return unit;
-        }).Run();
+        Fin<Unit> added = Try.lift(() => history.Do(record)).Run();
         Node? node = history.FirstUndo;
-        return added.IsFail && ReferenceEquals(before, node)
-            ? added.Map(static _ => new EditResult([], None))
-            : Finished(document, history, record, actions, added, node, replaced);
-    }
+        return added is Fin<Unit>.Fail(var error) && ReferenceEquals(before, node) ? error : Finished();
 
-    private static EditResult Finished(Document document, History history, Record record, ActionList actions, Fin<Unit> added, Node? node, Option<Node> replaced) {
-        _ = replaced.Iter(history.Remove);
-        (AutoSaveReason reason, Seq<Guid> placed) = toSeq(actions.Actions).Fold(
-            (Reason: AutoSaveReason.Unspecified, Placed: Seq<Guid>()),
-            static (held, action) => (
-                held.Reason | action switch {
-                    CreateObjectAction => AutoSaveReason.ObjectAdded,
-                    DeleteObjectAction => AutoSaveReason.ObjectRemoved,
-                    ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
-                    ConnectAction => AutoSaveReason.WireAdded,
-                    DisconnectAction => AutoSaveReason.WireRemoved,
-                    PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
-                    ObjectActivityAction { Activity: ObjectActivity.Enabled } => AutoSaveReason.ObjectDisabled,
-                    ObjectActivityAction => AutoSaveReason.ObjectEnabled,
-                    ParameterModifierAction => AutoSaveReason.ModifiersChanged,
-                    ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
-                    _ => AutoSaveReason.ObjectChanged,
-                },
-                action is CreateObjectAction created ? held.Placed.Add(created.InstanceId) : held.Placed));
-        (Seq<Error> failures, _) = Seq(added, Try.lift(() => Responded(document, actions, modified: true)).Run(),
-            document.State is DocumentState.Active or DocumentState.Inactive ? Try.lift(() => Fault.Unless(
-                document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))).Run() : unit).Partition();
-        int change = document.Modifications;
-        IO<bool> rewind = IO.lift(() => node is { } committed && history.FirstUndo == committed
-            && ReferenceEquals(committed.Record, record) && document.Modifications == change && fun(history.Undo)().Return(anything: true)).OnMainThread;
-        return new EditResult(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {
-            Failures = failures,
-            Rewind = rewind,
-            Withdraw = document.Exclusively(rewind.Map(undone => undone && node is { } held && fun(() => history.Remove(held))().Return(anything: true)).OnMainThread),
-        };
+        EditResult Finished() {
+            (AutoSaveReason reason, Seq<Guid> placed) = toSeq(actions.Actions).Fold(
+                (Reason: AutoSaveReason.Unspecified, Placed: Seq<Guid>()),
+                static (held, action) => (
+                    held.Reason | GestureAction.Original(action) switch {
+                        CreateObjectAction => AutoSaveReason.ObjectAdded,
+                        DeleteObjectAction => AutoSaveReason.ObjectRemoved,
+                        ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
+                        ConnectAction => AutoSaveReason.WireAdded,
+                        DisconnectAction => AutoSaveReason.WireRemoved,
+                        PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
+                        ObjectActivityAction { Activity: ObjectActivity.Enabled } => AutoSaveReason.ObjectDisabled,
+                        ObjectActivityAction => AutoSaveReason.ObjectEnabled,
+                        ParameterModifierAction => AutoSaveReason.ModifiersChanged,
+                        ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
+                        _ => AutoSaveReason.ObjectChanged,
+                    },
+                    action is CreateObjectAction created ? held.Placed.Add(created.InstanceId) : held.Placed));
+            (Seq<Error> failures, _) = Seq(added, Try.lift(() => replaced.Iter(history.Remove)).Run(), Try.lift(() => Responded(document, actions, modified: true)).Run(),
+                document.State is DocumentState.Active or DocumentState.Inactive ? Try.lift(() => Fault.Unless(
+                    document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))).Run() : unit).Partition();
+            int change = document.Modifications;
+            IO<Unit> resume = IO.lift(() => Fault.Unless(node is not null && history.FirstRedo == node, RhinoReason.Mismatched, document.Identity)
+                .Map(_ => {
+                    history.Redo();
+                    change = document.Modifications;
+                    return unit;
+                })).OnMainThread;
+            IO<bool> rewind = IO.lift(() => node is { } committed && history.FirstUndo == committed && ReferenceEquals(committed.Record, record)
+                && document.Modifications == change).Bind(current => current
+                    ? Scopes.Restoring(IO.lift(history.Undo), resume).Map(_ => history.FirstRedo == node)
+                    : IO.pure(value: false)).OnMainThread;
+            return new EditResult(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {
+                Failures = failures,
+                Replace = next => rewind.Bind(undone => undone
+                    ? Scopes.Restoring(next, resume)
+                    : IO.fail<EditResult>(Fault.Of(RhinoReason.Mismatched, document.Identity))),
+                Withdraw = document.Exclusively(rewind.Map(undone => undone && node is { } held && fun(() => history.Remove(held))().Return(anything: true)).OnMainThread),
+            };
+        }
     }
 
     private static Unit Responded(Document document, ActionList actions, bool modified) {

@@ -23,10 +23,13 @@ public sealed class WireGraph {
     public Seq<Seq<Guid>> Cycles { get; }
     public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
-    public WireGraph(Connectivity connectivity, int seed = 0) {
+    public WireGraph(Connectivity connectivity, int seed = 0, Option<Document> document = default) {
         _connectivity = connectivity;
+        ILookup<Guid, Guid>? listeners = document.Map(Relationship.Listeners).ValueUnsafe();
         Graph = connectivity.AllNodes.Select(static node => node.Id)
-            .ToBidirectionalGraph(id => connectivity.FindImmediateOutputs(id).Select(target => new SEquatableEdge<Guid>(id, target.Id)), allowParallelEdges: false)
+            .ToBidirectionalGraph(id => connectivity.FindImmediateOutputs(id)
+                .Concat(listeners is null ? [] : connectivity.FindNodes(listeners[id]))
+                .Select(target => new SEquatableEdge<Guid>(id, target.Id)), allowParallelEdges: false)
             .ToArrayBidirectionalGraph();
         IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components =
             Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();

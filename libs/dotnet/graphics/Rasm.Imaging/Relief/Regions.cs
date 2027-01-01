@@ -35,10 +35,10 @@ public sealed record RegionSearch(ReliefGrid Grid, RegionRule Rule) {
 
 [SmartEnum<string>]
 public sealed partial class RegionTrait {
-    public static readonly RegionTrait Area = new("area", static region => region.area);
-    public static readonly RegionTrait Length = new("length", static region => 2f * region.half_extent.X);
-    public static readonly RegionTrait Width = new("width", static region => 2f * region.half_extent.Y);
-    public static readonly RegionTrait Proportion = new("proportion", static region => region.half_extent == Vector2.Zero ? 1f : region.half_extent.X / region.half_extent.Y);
+    public static readonly RegionTrait Area = new(Preset.Key(), static region => region.area);
+    public static readonly RegionTrait Length = new(Preset.Key(), static region => 2f * region.half_extent.X);
+    public static readonly RegionTrait Width = new(Preset.Key(), static region => 2f * region.half_extent.Y);
+    public static readonly RegionTrait Proportion = new(Preset.Key(), static region => region.half_extent == Vector2.Zero ? 1f : region.half_extent.X / region.half_extent.Y);
 
     [UseDelegateFromConstructor]
     public partial float Of(imaging_region region);

@@ -28,10 +28,7 @@ internal sealed record PictureCopies(Seq<Picture> Pictures) {
     internal static PictureCopies WithMipmaps(Option<Picture> picture) => new(picture.ToSeq()) { Mipmapped = true };
 }
 
-internal readonly record struct PlannedResource(uint Role, Option<IMTLResource> Object) {
-    internal ulong Offset { get; init; }
-    internal ulong Version { get; init; }
-}
+internal readonly record struct PlannedResource(uint Role, Option<IMTLResource> Object, ulong Offset = 0, ulong Version = 0);
 
 internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, uint Earlier,
     ulong Carried, Option<PixelExtent> Size, ulong Bytes);
@@ -48,7 +45,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum
-        => new(planner, NativeMethods.Export(planner), pins => (nint)pins.Of<T>(record(pins)), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
+        => new(planner, GraphicsSession.Export(planner).ThrowIfFail(), pins => (nint)pins.Of<T>(record(pins)), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
 
     internal static PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, TRole written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum => Of(planner, record, Seq(written), read);
@@ -111,26 +108,26 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         void* record = (void*)Record(pins);
         Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or Option<IMTLTexture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
         scheduling_request request = Request(size, filled, kept);
-        scheduling_refusal refusal = default;
-        nuint bytes = plan(record, &request, null, 0, &refusal);
-        if (bytes is 0)
-            return refusal.Refused(Name);
-        void* storage = NativeMemory.AlignedAlloc(bytes, alignment: 16);
-        try {
-            return plan(record, &request, storage, bytes, &refusal) is not 0
-                ? Stated((scheduling_plan*)storage)
-                : refusal.Refused(Name);
-        } finally {
-            NativeMemory.AlignedFree(storage);
-        }
+        scheduling_request* asked = &request;
+        return SchedulingOutcome.Written<scheduling_plan, PlannedWindow>(Name, (storage, capacity, refusal) => plan(record, asked, storage, capacity, refusal), Stated);
     }
 
-    private unsafe PlannedWindow Stated(scheduling_plan* plan) {
-        Option<scheduling_resource> written = toSeq(Range(0, (int)plan->resource_count)).Map(index => plan->resources[index])
+    private unsafe PlannedWindow Stated(scheduling_plan plan) {
+        scheduling_resource* resources = plan.resources;
+        Option<scheduling_resource> written = toSeq(Range(0, (int)plan.resource_count)).Map(index => resources[index])
             .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role));
-        return new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
+        return new(SchedulingOutcome.Counted(plan.reach[0]), SchedulingOutcome.Counted(plan.reach[1]), (int)plan.step, plan.earlier, plan.carried,
             written.Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()), written.Map(static resource => resource.bytes).IfNone(0UL));
     }
+}
+
+internal sealed unsafe class SchedulingInterface(object subject, Func<scheduling_status> verify) {
+    private readonly Lazy<Fin<Unit>> _compatible = new(() => verify().Answered(error: null, subject));
+
+    internal Fin<T> Run<T>(Func<Fin<T>> call)
+        => Try.lift(() => _compatible.Value.Bind(_ => call())).Run()
+            .MapFail(error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
+                ? Fault.Of(MetalReason.Missing, subject, inner: error) : error);
 }
 
 public sealed record RefusedPlace(object Subject) {
@@ -149,6 +146,25 @@ internal static class PlannedResults {
 }
 
 public static unsafe class SchedulingOutcome {
+    internal delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
+
+    internal static Fin<TResult> Written<T, TResult>(object subject, Write write, Func<T, TResult> read) where T : unmanaged where TResult : notnull {
+        scheduling_refusal refusal = default;
+        nuint size = write(storage: null, 0, &refusal);
+        if (size < (nuint)sizeof(T))
+            return size is 0 ? refusal.Refused(subject) : Fault.Of(MetalReason.Invalid, subject);
+        void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
+        try {
+            return write(storage, size, &refusal) switch {
+                0 => refusal.Refused(subject),
+                var written when written == size => read(*(T*)storage),
+                _ => Fault.Of(MetalReason.Invalid, subject),
+            };
+        } finally {
+            NativeMemory.AlignedFree(storage);
+        }
+    }
+
     public static Fault<MetalReason> Refused(this scheduling_refusal refusal, object subject)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
             Some: control => Fault.Of(MetalReason.Invalid, new RefusedPlace(control) {

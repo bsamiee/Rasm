@@ -41,7 +41,7 @@ public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors
                     && Exposes(constructor.DeclaredAccessibility, factory.DeclaredAccessibility) && factory.Parameters.Length == arguments.Length
                     && factory.Parameters.All(parameter => arguments.Any(argument => IsSame(Variable(SkipConversions(argument.Value)), parameter)
                         && SymbolEqualityComparer.Default.Equals(parameter.Type, argument.Parameter?.Type)))
-                    && RejectsInput(operation, factory, package, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    && RejectsInput(operation, factory, package, host.Flow(analysis))
                     && !graph.From(constructor.OriginalDefinition, analysis.CancellationToken).Any(static raises => raises)
                         ? [Diagnostic.Create(Descriptors.BypassedFactory, operation.Syntax.GetLocation(), DisplayName(factory), constructor.ContainingType.Name)]
                         : []),

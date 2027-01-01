@@ -34,7 +34,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
             ImmutableArray<IFieldSymbol> fields = isLazyValue ? [] : [.. BackingFields(property, analysis.CancellationToken)];
             if (!isLazyValue && fields.IsEmpty) return [];
 
-            DataFlow flow = host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            DataFlow flow = host.Flow(analysis);
             Diagnostic Describe(string remedy) => Diagnostic.Create(Descriptors.TeardownConstruction, read.Syntax.GetLocation(), read.Syntax, release, remedy);
             return isLazyValue
                 ? flow.Guarded(read, (condition, outcome) => outcome && TestsValue(condition, read)) ? [] : [Describe(TestFirst)]
@@ -98,7 +98,7 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                 && !Iterate(operation, static ancestor => ancestor.Parent).Any(ancestor => ancestor is IInvocationOperation && ancestor.Descendants().Any(read
                     => IsSame(Variable(read), disposing) && !(ExplicitParent(read) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var callee } }
                         && OverriddenMembersAndSelf(method).Any(overridden => IsSame(overridden, callee)))))
-                && TargetSymbol(operation) is { } target && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && TargetSymbol(operation) is { } target && host.Flow(analysis) is var flow
                 && !flow.Guarded(operation, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing))
                 && ReleasedMembers(operation, flow)
                     .Where(member => !flow.Guarded(member, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing)))
@@ -167,7 +167,7 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
         protected override IEnumerable<SubscriptionFact> Facts(IOperation operation, OperationAnalysisContext analysis)
             => operation is IEventAssignmentOperation assignment && StaticEvent(assignment) is { } raised && !IsOneOf(raised, weakEvents)
                 && IsSame(analysis.ContainingSymbol.ContainingType, owner)
-                && host.Flow(assignment, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && Handlers(assignment, flow) is { IsEmpty: false } handlers && handlers.All(static handler => handler is not null)
                     ? (assignment.Adds, handlers) switch {
                         (true, _) => [

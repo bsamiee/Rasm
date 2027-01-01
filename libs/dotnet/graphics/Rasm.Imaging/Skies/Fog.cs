@@ -9,7 +9,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Skies;
@@ -92,10 +91,10 @@ public closed record Fog : IEffect<Fog> {
         => from gathered in context.Diffusing(Diffusion)
            from reach in this is Depth depth && !Clear
                ? from reads in context.Reads
-                 from place in depth.Density.Follows.Traverse(held => held.Reach(context)).As()
+                 from place in depth.Density.Follows.IfNone(Coverage.Whole).Reach(context)
                  from fog in Lying(depth, new Picture.Frame(), context).ToOption()
                  from along in reads(fog).ToOption()
-                 select along | place.IfNone(new EffectReach(0))
+                 select along | place
                : Some(new EffectReach(0))
            select reach | gathered;
 

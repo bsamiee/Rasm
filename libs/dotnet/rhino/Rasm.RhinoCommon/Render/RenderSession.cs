@@ -8,7 +8,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render;
 
@@ -62,15 +61,18 @@ public sealed unsafe record RenderSession {
 
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
-            from viewport in use(static () => new ViewportInfo())
-            from view in IO.lift(() => Native.Value<rhino_render_window>(Id, read => {
-                read->view.viewport = (ON_Viewport*)Interop.NativeNonConstPointer(viewport);
-                return NativeMethods.rhino_render_window_read(Id, read);
-            }, viewport).Map(static read => read.view))
+            from view in View(Id)
             from size in Frame.Size
-            from camera in IO.lift(CameraView.Of(viewport, size, document.ModelUnits,
-                Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
+            from camera in IO.lift(CameraView.Of(view, document, pixels: Some(size)))
             select camera).Bracket();
+
+    internal static IO<ViewInfo> View(Guid session)
+        => from view in use(static () => new ViewInfo())
+           from read in IO.lift(() => Native.Value<rhino_render_window>(session, window => {
+               window->view = (ON_3dmView*)view.NonConstPointer();
+               return NativeMethods.rhino_render_window_read(session, window);
+           }, view))
+           select view;
 
     public IO<RenderSessionState> State
         => Rows(new() { id = Id }).Bind(rows => IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, Id)).Bind(static row => Conversions.Known((RenderStatus)row.status).Map(status =>

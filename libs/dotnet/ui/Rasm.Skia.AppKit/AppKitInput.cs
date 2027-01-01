@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using AppKit;
@@ -6,8 +7,10 @@ using Foundation;
 using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Text;
 using Rasm.Typography;
 using Rasm.Unicode;
 using SkiaSharp;
@@ -18,7 +21,16 @@ namespace Rasm.Skia.AppKit;
 
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
-    private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
+    internal static HashMap<nint, InputEvent> Commands { get; } = HashMap<nint, InputEvent>(
+        (Selector.GetHandle("copy:"), new InputEvent.Perform(InputAction.Copy)),
+        (Selector.GetHandle("cut:"), new InputEvent.Perform(InputAction.Cut)),
+        (Selector.GetHandle("paste:"), new InputEvent.Perform(InputAction.Paste)),
+        (Selector.GetHandle("delete:"), new InputEvent.Perform(InputAction.Delete)),
+        (Selector.GetHandle("selectAll:"), new InputEvent.Perform(InputAction.SelectAll)),
+        (Selector.GetHandle("undo:"), new InputEvent.TextInput.Undo()),
+        (Selector.GetHandle("redo:"), new InputEvent.TextInput.Redo()));
+
+    private Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
 
     internal Option<TextSession> Session { get; private set; }
@@ -36,18 +48,17 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     internal AppKitTextInput(NativeHandle handle) : base(handle) => ValidAttributesForMarkedText = [];
 
-    internal bool Followed(TextSession next) {
-        bool dropped = !_settled && Session.Exists(static held => held.IsComposing) && !next.IsComposing;
+    internal bool Followed(NSTextInputContext context, TextSession next) {
+        if (Session.ValueUnsafe() is not { } prior || prior.Field != next.Field || prior.Rules.Secret != next.Rules.Secret || prior.ReadOnly != next.ReadOnly) return false;
+        bool selected = prior.Selection != next.Selection;
         Session = next;
-        return dropped;
+        if (!_settled && prior.IsComposing && !next.IsComposing) context.DiscardMarkedText();
+        if (selected || prior.Frame != next.Frame || prior.Geometry != next.Geometry) context.InvalidateCharacterCoordinates();
+        if (selected) context.TextInputClientDidUpdateSelection();
+        return true;
     }
 
-    internal void Detached() => (Session, _settled) = (None, false);
-
-    private static Option<(int Start, int End)> Within(NSRange range, string text)
-        => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
-            ? Some(TextSelection.ClampRange(text, (int)range.Location, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location))))
-            : None;
+    internal void Detached() => (_held, Session, _settled) = (None, None, false);
 
     // --- [RANGES]
 
@@ -60,11 +71,11 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => (from session in Session
             from held in _held
             let range = session.Selection.Range
+            let visible = held.Pane.VisibleRect().Skia
             let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Frame])
-            from combined in rects.Head.Map(first => rects.Tail.Fold(first, SKRect.Union))
-            let clipped = SKRect.Intersect(combined, held.Pane.VisibleRect().Skia)
-            where !clipped.IsEmpty
-            from screened in held.Pane.Screened(clipped)
+                .Map(rect => SKRect.Intersect(rect, visible)).Filter(static rect => !rect.IsEmpty)
+            from first in rects.Head
+            from screened in held.Pane.Screened(rects.Tail.Fold(first, SKRect.Union))
             select screened).IfNone(CGRect.Empty);
 
     [Export("documentVisibleRect")]
@@ -75,7 +86,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         Option<(NSRange Range, string Text)> content =
             from held in Session
             where !held.Rules.Secret
-            from span in Within(proposedRange, held.Selection.Text)
+            from span in proposedRange.Within(held.Selection.Text)
             select (AppKitInput.CocoaRange(span), held.Selection.Text[span.Start..span.End]);
         actualRange = content.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
         return content.Match<NSAttributedString?>(Some: static held => new NSAttributedString(held.Text), None: static () => null);
@@ -84,40 +95,40 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public CGRect GetFirstRect(NSRange characterRange, out NSRange actualRange) {
         Option<(NSRange Range, CGRect Rect)> placed =
             from session in Session
-            from span in Within(characterRange, session.Selection.Text)
-            let end = session.Geometry.Map(geo => geo.LineRange(span.Start, session.AffinityAt(span.Start)).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
+            from span in characterRange.Within(session.Selection.Text)
+            let end = session.Geometry.Filter(_ => span.Start < span.End).Map(geo => geo.LineRange(span.Start).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
             from screened in _held.Bind(held => held.Pane.Screened(session.FirstLine(span.Start, end)))
             select (Range: AppKitInput.CocoaRange((span.Start, end)), Rect: screened);
         actualRange = placed.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
         return placed.Map(static held => held.Rect).IfNone(CGRect.Empty);
     }
 
-    public nuint GetCharacterIndex(CGPoint point)
-        => (from session in Session
-            where !session.Rules.Secret
-            from local in _held.Bind(held => held.Pane.Located(point))
-            from index in session.Geometry.Bind(geo => geo.CharacterAt(local))
-            select (nuint)index).IfNone((nuint)NSRange.NotFound);
+    private Option<(TextGeometry Geometry, SKPoint Local, int Index)> CharacterAt(CGPoint point)
+        => from session in Session
+           where !session.Rules.Secret
+           from geo in session.Geometry
+           from local in _held.Bind(held => held.Pane.Located(point))
+           from index in geo.CharacterAt(local)
+           select (geo, local, index);
+
+    public nuint GetCharacterIndex(CGPoint point) => CharacterAt(point).Map(static hit => (nuint)hit.Index).IfNone((nuint)NSRange.NotFound);
 
     [Export("baselineDeltaForCharacterAtIndex:")]
     public NFloat GetBaselineDelta(nuint charIndex)
         => (from session in Session
             from geo in session.Geometry
             let offset = (int)nuint.Min(charIndex, (nuint)session.Selection.Length)
-            let caret = geo.CaretAt(offset, session.Selection.Affinity)
+            let caret = geo.CaretAt(offset, session.AffinityAt(offset))
             select (NFloat)float.Max(0f, caret.Primary.Bottom - caret.Baseline)).IfNone((NFloat)0);
 
     [Export("fractionOfDistanceThroughGlyphForPoint:")]
     public NFloat GetFractionOfDistanceThroughGlyph(CGPoint point)
-        => (from session in Session
-            where !session.Rules.Secret
-            from geo in session.Geometry
-            from local in _held.Bind(held => held.Pane.Located(point))
-            from character in geo.CharacterAt(local)
-            let glyph = geo.CharacterBounds(character)
-            select glyph.Width > 0f
-                ? (NFloat)float.Clamp((local.X - glyph.Left) / glyph.Width, 0f, 1f)
-                : (NFloat)(geo.CaretAt(local).Exists(caret => caret.Offset > character) ? 1f : 0f)).IfNone((NFloat)0);
+        => CharacterAt(point).Map(static hit => {
+            SKRect glyph = hit.Geometry.CharacterBounds(hit.Index);
+            float distance = hit.Geometry.CaretAt(hit.Index).IsRtl ? glyph.Right - hit.Local.X : hit.Local.X - glyph.Left;
+            return (NFloat)(glyph.Width > 0f ? float.Clamp(distance / glyph.Width, 0f, 1f)
+                : hit.Geometry.CaretAt(hit.Local).Exists(caret => caret.Offset > hit.Index) ? 1f : 0f);
+        }).IfNone((NFloat)0);
 
     [Export("drawsVerticallyForCharacterAtIndex:")]
     public bool DrawsVertically(nuint charIndex) => false;
@@ -129,140 +140,140 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             where !session.ReadOnly
             from written in Written(text)
             select session.Stamp(new InputEvent.Inserted(written) {
-                Replaced = Within(replacementRange, session.Selection.Text),
+                Replaced = replacementRange.Within(session.Selection.Text),
                 Unmark = session.IsComposing,
                 Modifiers = NSEvent.CurrentModifierFlags.KeyModifiers,
             })).Iter(Settled);
 
     public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
-        => ignore(from session in Session
-                  where !session.ReadOnly && !session.Rules.Secret
-                  from written in Written(text)
-                  let selected = Within(selectedRange, written).IfNone((written.Length, written.Length))
-                  let clauses = Clauses(text, written.Length, selected)
-                  let affinity = selected.End == written.Length && written.Length > 0 ? CaretAffinity.Trailing : CaretAffinity.Leading
-                  select Sent(session.Stamp(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End) {
-                      Clauses = clauses,
-                      Affinity = affinity,
-                  }) {
-                      Replaced = Within(replacementRange, session.Selection.Text),
-                      Modifiers = NSEvent.CurrentModifierFlags.KeyModifiers,
-                  })));
+        => (from session in Session
+            where !session.ReadOnly && !session.Rules.Secret
+            from written in Written(text)
+            let selected = selectedRange.Within(written).IfNone((written.Length, written.Length))
+            select session.Stamp(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End) {
+                Clauses = Clauses(text, written, selected),
+                Affinity = selected.End == written.Length && written.Length > 0 ? CaretAffinity.Trailing : CaretAffinity.Leading,
+            }) {
+                Replaced = replacementRange.Within(session.Selection.Text),
+                Modifiers = NSEvent.CurrentModifierFlags.KeyModifiers,
+            })).Iter(input => ignore(Sent(input)));
 
     public void UnmarkText()
         => Session.Filter(static held => !held.ReadOnly && held.IsComposing)
             .Map(static session => session.Stamp(new InputEvent.Inserted("") { Unmark = true })).Iter(Settled);
 
     [Export("doCommandBySelector:")]
-    public void Commanded(Selector selector) {
-        bool handled = Session.Exists(session => DispatchedSelector(session, selector.Name));
-        if (!handled) {
-            _held.Iter(static held => Optional(NSApplication.SharedApplication.CurrentEvent)
-                .Filter(static pressed => pressed.Type is NSEventType.KeyDown)
-                .Iter(pressed => ignore(held.Struck(pressed))));
-        }
-    }
+    public void Commanded(Selector selector)
+        => ignore(Commands.Find(selector.Handle).Match(Some: command => command is InputEvent.TextInput edit ? Revision(Session, edit).Exists(Sent) : Sent(command),
+            None: () => Session.Exists(session => DispatchedSelector(session, selector.Name))) || _held.Exists(static held =>
+            NSApplication.SharedApplication.CurrentEvent is { Type: NSEventType.KeyDown } pressed && held.Struck(pressed)));
+
+    internal static Option<InputEvent.TextInput> Revision(Option<TextSession> session, InputEvent.TextInput edit)
+        => session.Filter(held => !held.ReadOnly && ((edit is InputEvent.TextInput.Undo && held.CanUndo) || (edit is InputEvent.TextInput.Redo && held.CanRedo)))
+            .Map(held => held.Stamp(edit));
 
     private void Settled(InputEvent input) {
+        bool prior = _settled;
         _settled = true;
         try {
             _ = Sent(input);
         } finally {
-            _settled = false;
+            _settled = prior;
         }
     }
 
     private bool DispatchedSelector(TextSession session, string selector) {
         const string Modify = "AndModifySelection:";
         bool extends = selector.EndsWith(Modify, StringComparison.Ordinal);
-        KeyModifiers shift = extends ? KeyModifiers.Shift : KeyModifiers.None;
-        int caret = session.Selection.Focus;
-        bool editable = !session.ReadOnly;
+        TextSelection selection = session.Selection;
+        int caret = selection.Focus;
 
-        bool Pressed(KeyEquivalent key, KeyModifiers modifiers = KeyModifiers.None) => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers | shift });
+        bool Edit(InputEvent.TextInput command) => Sent(session.Stamp(command));
+        bool Move(CaretDirection direction, TextGranularity by = TextGranularity.Character) => Edit(new InputEvent.TextInput.Move(direction, by, extends));
+        bool Delete(CaretDirection direction, TextGranularity by = TextGranularity.Character) => Edit(new InputEvent.TextInput.Delete(direction, by));
+        bool Select((int Start, int End) span) => Edit(new InputEvent.TextInput.Select(selection.WithRange(span.Start, span.End, CaretAffinity.Trailing)));
 
-        bool Reversed() => session.Geometry.Exists(geo => geo.CaretAt(caret, session.Selection.Affinity).IsRtl);
+        (int Start, int End) Paragraph() => TextBoundaries.ParagraphAt(selection.Text, caret);
 
-        (int Start, int End) Paragraph() => TextBoundaries.ParagraphAt(session.Selection.Text, caret);
+        bool Edge(CaretDirection direction) {
+            if (session.Rules.Lines <= 1) return Move(direction, TextGranularity.Line);
+            (int start, int end) = Paragraph();
+            int edge = direction is CaretDirection.Backward ? start : end;
+            return Edit(new InputEvent.TextInput.Select(selection.WithRange(extends ? selection.Anchor : edge, edge)));
+        }
 
-        bool Moved(int to, ConsoleKey line) => session.Rules.Lines > 1
-            ? Sent(new InputEvent.Act(session.Field, session.Selection.WithRange(extends ? session.Selection.Anchor : to, to)))
-            : Pressed(line);
+        bool Deleted(CaretDirection direction) {
+            (int first, int last) = selection.Caret.Map(at => {
+                (int start, int end) = TextBoundaries.ParagraphAt(selection.Text, at);
+                return direction is CaretDirection.Backward ? (start, int.Min(at, end))
+                    : at < end ? (at, end) : (end, end + StringInfo.GetNextTextElementLength(selection.Text, end));
+            }).IfNone(selection.Range);
+            return last > first && Edit(new InputEvent.Inserted("") { Replaced = Some((first, last)) });
+        }
 
         return selector is [.., ':'] && selector.AsSpan()[..^(extends ? Modify.Length : 1)] switch {
-            "moveLeft" => Pressed(ConsoleKey.LeftArrow),
-            "moveRight" => Pressed(ConsoleKey.RightArrow),
-            "moveBackward" => Pressed(Reversed() ? ConsoleKey.RightArrow : ConsoleKey.LeftArrow),
-            "moveForward" => Pressed(Reversed() ? ConsoleKey.LeftArrow : ConsoleKey.RightArrow),
-            "moveUp" => Pressed(ConsoleKey.UpArrow),
-            "moveDown" => Pressed(ConsoleKey.DownArrow),
-            "moveWordLeft" => Pressed(ConsoleKey.LeftArrow, KeyModifiers.Option),
-            "moveWordRight" => Pressed(ConsoleKey.RightArrow, KeyModifiers.Option),
-            "moveWordBackward" => Pressed(Reversed() ? ConsoleKey.RightArrow : ConsoleKey.LeftArrow, KeyModifiers.Option),
-            "moveWordForward" => Pressed(Reversed() ? ConsoleKey.LeftArrow : ConsoleKey.RightArrow, KeyModifiers.Option),
-            "moveToLeftEndOfLine" => Pressed(ConsoleKey.LeftArrow, KeyModifiers.Primary),
-            "moveToRightEndOfLine" => Pressed(ConsoleKey.RightArrow, KeyModifiers.Primary),
-            "moveToBeginningOfLine" => Pressed(ConsoleKey.Home),
-            "moveToEndOfLine" => Pressed(ConsoleKey.End),
-            "moveParagraphBackward" => Pressed(ConsoleKey.UpArrow, KeyModifiers.Option),
-            "moveParagraphForward" => Pressed(ConsoleKey.DownArrow, KeyModifiers.Option),
-            "moveToBeginningOfDocument" => Pressed(ConsoleKey.UpArrow, KeyModifiers.Primary),
-            "moveToEndOfDocument" => Pressed(ConsoleKey.DownArrow, KeyModifiers.Primary),
-            "moveToBeginningOfParagraph" => Moved(Paragraph().Start, ConsoleKey.Home),
-            "moveToEndOfParagraph" => Moved(Paragraph().End, ConsoleKey.End),
-            "pageUp" => Pressed(ConsoleKey.PageUp),
-            "pageDown" => Pressed(ConsoleKey.PageDown),
+            "moveLeft" => Move(CaretDirection.Left),
+            "moveRight" => Move(CaretDirection.Right),
+            "moveBackward" => Move(CaretDirection.Backward),
+            "moveForward" => Move(CaretDirection.Forward),
+            "moveUp" => Move(CaretDirection.Up),
+            "moveDown" when !extends && session.Rules.Lines <= 1 => Sent(new InputEvent.Pressed(ConsoleKey.DownArrow)),
+            "moveDown" => Move(CaretDirection.Down),
+            "moveWordLeft" => Move(CaretDirection.Left, TextGranularity.Word),
+            "moveWordRight" => Move(CaretDirection.Right, TextGranularity.Word),
+            "moveWordBackward" => Move(CaretDirection.Backward, TextGranularity.Word),
+            "moveWordForward" => Move(CaretDirection.Forward, TextGranularity.Word),
+            "moveToLeftEndOfLine" => Move(CaretDirection.Left, TextGranularity.Line),
+            "moveToRightEndOfLine" => Move(CaretDirection.Right, TextGranularity.Line),
+            "moveToBeginningOfLine" => Move(CaretDirection.Backward, TextGranularity.Line),
+            "moveToEndOfLine" => Move(CaretDirection.Forward, TextGranularity.Line),
+            "moveParagraphBackward" => Move(CaretDirection.Backward, TextGranularity.Paragraph),
+            "moveParagraphForward" => Move(CaretDirection.Forward, TextGranularity.Paragraph),
+            "moveToBeginningOfDocument" => Move(CaretDirection.Backward, TextGranularity.Document),
+            "moveToEndOfDocument" => Move(CaretDirection.Forward, TextGranularity.Document),
+            "moveToBeginningOfParagraph" => Edge(CaretDirection.Backward),
+            "moveToEndOfParagraph" => Edge(CaretDirection.Forward),
+            "pageUp" or "scrollPageUp" => Move(CaretDirection.Up, TextGranularity.Page),
+            "pageDown" or "scrollPageDown" => Move(CaretDirection.Down, TextGranularity.Page),
             _ when extends => false,
-            "scrollPageUp" => Pressed(ConsoleKey.PageUp),
-            "scrollPageDown" => Pressed(ConsoleKey.PageDown),
-            "deleteBackward" or "deleteBackwardByDecomposingPreviousCharacter" when editable => Pressed(ConsoleKey.Backspace),
-            "deleteForward" when editable => Pressed(ConsoleKey.Delete),
-            "deleteWordBackward" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
-            "deleteWordForward" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
-            "deleteToBeginningOfLine" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
-            "deleteToBeginningOfParagraph" when editable => Deleted(session, (Paragraph().Start, caret)),
-            "deleteToEndOfLine" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(() => Paragraph().End))),
-            "deleteToEndOfParagraph" when editable => Deleted(session, (caret, int.Max(Paragraph().End, int.Min(caret + 1, session.Selection.Length)))),
-            "insertNewline" when editable => Pressed(ConsoleKey.Enter),
-            "insertLineBreak" or "insertNewlineIgnoringFieldEditor" when editable => session.Rules.Lines > 1
-                ? Sent(session.Stamp(new InputEvent.Inserted("\n")))
-                : Pressed(ConsoleKey.Enter),
-            "insertTab" => Pressed(ConsoleKey.Tab),
-            "insertBacktab" => Pressed(ConsoleKey.Tab, KeyModifiers.Shift),
-            "cancelOperation" => Pressed(ConsoleKey.Escape),
-            "selectAll" => Pressed('a', KeyModifiers.Primary),
-            "undo" when editable && session.CanUndo => Pressed('z', KeyModifiers.Primary),
-            "redo" when editable && session.CanRedo => Pressed('z', KeyModifiers.Primary | KeyModifiers.Shift),
+            "insertTab" => Sent(new InputEvent.Perform(InputAction.Next)),
+            "insertBacktab" => Sent(new InputEvent.Perform(InputAction.Previous)),
+            "cancelOperation" when session.IsComposing => Edit(new InputEvent.TextInput.CancelComposition()),
+            "cancelOperation" => Sent(new InputEvent.Perform(InputAction.Cancel)),
+            "selectParagraph" => Select(Paragraph()),
+            "selectLine" => Select(session.Geometry.Map(geometry => geometry.LineRange(caret, selection.Affinity)).IfNone(Paragraph)),
+            "selectWord" => Select(session.Geometry.Map(geometry => geometry.WordRange(caret)).IfNone(() => TextBoundaries.Around(TextBoundaries.Words(selection.Text), caret))),
+            _ when session.ReadOnly => false,
+            "deleteBackward" or "deleteBackwardByDecomposingPreviousCharacter" => Delete(CaretDirection.Backward),
+            "deleteForward" => Delete(CaretDirection.Forward),
+            "deleteWordBackward" => Delete(CaretDirection.Backward, TextGranularity.Word),
+            "deleteWordForward" => Delete(CaretDirection.Forward, TextGranularity.Word),
+            "deleteToBeginningOfLine" => Delete(CaretDirection.Backward, TextGranularity.Line),
+            "deleteToEndOfLine" => Delete(CaretDirection.Forward, TextGranularity.Line),
+            "deleteToBeginningOfParagraph" => Deleted(CaretDirection.Backward),
+            "deleteToEndOfParagraph" => Deleted(CaretDirection.Forward),
+            "insertTabIgnoringFieldEditor" => Edit(new InputEvent.Inserted("\t")),
+            "insertLineBreak" or "insertNewlineIgnoringFieldEditor" when session.Rules.Lines > 1 => Edit(new InputEvent.Inserted("\n")),
+            "insertNewline" or "insertParagraphSeparator" or "insertLineBreak" or "insertNewlineIgnoringFieldEditor" => Sent(new InputEvent.Perform(InputAction.Confirm)),
             _ => false,
         };
     }
 
-    private bool Deleted(TextSession session, (int Start, int End) reach)
-        => (session.Selection.HasSelection ? session.Selection.Range : reach) is var (start, end) && end > start
-            && Sent(session.Stamp(new InputEvent.Inserted("") { Replaced = Some((start, end)) }));
-
-    private static Seq<ImeClause> Clauses(NSObject text, int length, (int Start, int End) selected) {
-        if (length is 0 || text is not NSAttributedString attributed) return [];
-        Seq<ImeClause> collected = [];
-        attributed.EnumerateAttributes(new NSRange(0, length), NSAttributedStringEnumeration.None, (attrs, range, ref _) => {
-            int start = int.Clamp((int)range.Location, 0, length);
-            int end = int.Clamp((int)(range.Location + range.Length), start, length);
-            if (end <= start) return;
-            long underline = attrs.ObjectForKey(NSStringAttributeKey.UnderlineStyle) is NSNumber style ? style.Int64Value : 0L;
-            bool hasClause = attrs.ObjectForKey(NSStringAttributeKey.MarkedClauseSegment) is not null;
-            bool overlapsSelection = selected.Start < selected.End
-                ? start < selected.End && end > selected.Start
-                : selected.Start >= start && selected.Start <= end;
-            ImeClauseRole role = (underline & (long)NSUnderlineStyle.Thick) is (long)NSUnderlineStyle.Thick
-                ? ImeClauseRole.TargetConverted
-                : hasClause
-                    ? overlapsSelection ? ImeClauseRole.TargetConverted : ImeClauseRole.Converted
-                    : (underline & (long)NSUnderlineStyle.Single) is (long)NSUnderlineStyle.Single
-                        ? ImeClauseRole.Converted
-                        : ImeClauseRole.Input;
-            collected = collected.Add(new ImeClause(start, end, role));
-        });
-        return collected.Strict();
+    private static Seq<ImeClause> Clauses(NSObject text, string written, (int Start, int End) selected) {
+        if (text is not NSAttributedString attributed) return [];
+        int length = written.Length;
+        return toSeq(LanguageExt.List.unfold(0, start => {
+            if (start >= length) return None;
+            NSDictionary attrs = attributed.GetAttributes(start, out NSRange range, new NSRange(start, length - start));
+            int end = range.Within(written).Map(static run => run.End).IfNone(start);
+            NSUnderlineStyle underline = attrs.ObjectForKey(NSStringAttributeKey.UnderlineStyle) is NSNumber style ? (NSUnderlineStyle)style.Int64Value : NSUnderlineStyle.None;
+            bool marked = attrs.ObjectForKey(NSStringAttributeKey.MarkedClauseSegment) is not null;
+            bool overlaps = selected.Start < selected.End ? start < selected.End && end > selected.Start
+                : selected.Start >= start && (selected.Start < end || end == length);
+            ImeClauseRole role = underline.HasFlag(NSUnderlineStyle.Thick) || (marked && overlaps) ? ImeClauseRole.TargetConverted
+                : marked || underline.HasFlag(NSUnderlineStyle.Single) ? ImeClauseRole.Converted : ImeClauseRole.Input;
+            return end > start ? Some((new ImeClause(start, end, role), end)) : None;
+        })).Strict();
     }
 
     private static Option<string> Written(NSObject text)
@@ -278,7 +289,22 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitInput {
+    public static Unit Announced(this NSView pane, string words, LiveRegion live) {
+        using NSString text = new(words);
+        NSNumber priority = NSNumber.FromInt64((long)live.Map(polite: NSAccessibilityPriorityLevel.Medium, assertive: NSAccessibilityPriorityLevel.High));
+        using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority],
+            [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
+        NSAccessibility.PostNotification(Optional<NSObject>(pane.Window).IfNone(pane), NSView.AnnouncementRequestedNotification, details);
+        return unit;
+    }
+
     internal static NSRange CocoaRange((int Start, int End) span) => new(span.Start, span.End - span.Start);
+
+    internal static Option<(int Start, int End)> Within(this NSRange range, string text) {
+        if (range.Location < 0 || range.Location > text.Length || range.Length < 0) return None;
+        int start = (int)range.Location;
+        return Some(TextSelection.ClampRange(text, start, start + (int)nint.Min(range.Length, text.Length - start)));
+    }
 
     // --- [PLACEMENT]
 
@@ -337,5 +363,6 @@ public static class AppKitInput {
             };
 
         internal Stylus Pen(bool eraser) => new(Fraction.Clamped(theEvent.Pressure), new Vector2((float)theEvent.Tilt.X, (float)theEvent.Tilt.Y), eraser);
+        internal bool Erasing => theEvent.IsEnteringProximity && theEvent.PointingDeviceType is NSPointingDeviceType.Eraser;
     }
 }

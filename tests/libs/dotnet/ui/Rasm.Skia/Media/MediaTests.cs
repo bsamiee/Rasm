@@ -63,11 +63,8 @@ public sealed class MediaTests(RasterFixture raster) {
         View banded = new View.Layers {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new StyleLength(11f))] }),
         }.Grown();
-        using SKImage image = raster.Still(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
-        using SKPixmap pixels = image.PeekPixels();
-
-        Assert.Equal(SKColors.Yellow, pixels.GetPixelColor(20, 24));
-        Assert.Equal(SKColors.Cyan, pixels.GetPixelColor(24, 24));
+        Assert.Equal((SKColors.Yellow, SKColors.Cyan), raster.Read(banded, SKRect.Create(40f, 24f),
+            static pixels => (pixels.GetPixelColor(20, 24), pixels.GetPixelColor(24, 24)), scale: 2f));
     }
 
     // --- [STROKES]
@@ -114,12 +111,9 @@ public sealed class MediaTests(RasterFixture raster) {
                 FilterEffect.Css.Validated(FilterFunction.Brightness, gain).ThrowIfFail(),
             ];
             SKRect bounds = SKRect.Create(32f, 24f);
-            using ImageSource.Still unfiltered = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size),
-                canvas => canvas.Clear(new SKColor(red, green, blue))));
+            using ImageSource.Still unfiltered = raster.Solid(bounds, new SKColor(red, green, blue));
             View view = new View.Image(unfiltered) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = filters }) }.Grown();
-            using SKImage image = raster.Still(view, bounds).Image(raster.Format, 1f).Run();
-            using SKPixmap pixels = image.PeekPixels();
-            SKColor actual = pixels.GetPixelColor(16, 12);
+            SKColor actual = raster.Read(view, bounds, static pixels => pixels.GetPixelColor(16, 12));
 
             Vector3 complement = new Vector3(byte.MaxValue) - new Vector3(red, green, blue);
             Expect.Close(new Vector4(complement * gain, byte.MaxValue), new Vector4(actual.Red, actual.Green, actual.Blue, actual.Alpha), 2d);
@@ -128,15 +122,14 @@ public sealed class MediaTests(RasterFixture raster) {
     [Fact]
     public void ASpotLightIlluminatesTheConeAndLeavesDistantPixelsDark() {
         SKRect bounds = SKRect.Create(32f, 32f);
-        using ImageSource.Still source = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.White)));
+        using ImageSource.Still source = raster.Solid(bounds, SKColors.White);
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
         FilterEffect.Lit filter = new(light, new ColorValue.Fixed(Css.White));
         View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<FilterEffect>(filter) }) }.Grown();
-        using SKImage image = raster.Still(view, bounds).Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
+        (byte inside, byte outside) = raster.Read(view, bounds, static pixels => (pixels.GetPixelColor(16, 16).Red, pixels.GetPixelColor(7, 16).Red));
 
-        Assert.InRange(pixels.GetPixelColor(16, 16).Red, (byte)240, byte.MaxValue);
-        Assert.InRange(pixels.GetPixelColor(7, 16).Red, byte.MinValue, (byte)8);
+        Assert.InRange(inside, (byte)240, byte.MaxValue);
+        Assert.InRange(outside, byte.MinValue, (byte)8);
     }
 
     // --- [DECODING]

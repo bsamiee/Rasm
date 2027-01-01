@@ -92,13 +92,13 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
         });
 
     private static (int Index, float Value)[] Ring(bool[] filled, float[] values, int width)
-        => [.. ParallelEnumerable.Range(0, filled.Length).Where(index => !filled[index]).SelectMany(index => {
+        => [.. ParallelEnumerable.Range(0, filled.Length).Where(index => !filled[index]).Select(index => {
             (int row, int column) = int.DivRem(index, width);
-            (int found, int reached, float sum) = (0, 0, 0f);
+            (bool found, int reached, float sum) = (false, 0, 0f);
             for (int y = int.Max(0, row - 1); y <= int.Min(filled.Length / width - 1, row + 1); y++)
                 for (int at = y * width + int.Max(0, column - 1); at <= y * width + int.Min(width - 1, column + 1); at++)
                     if (filled[at])
-                        (found, reached, sum) = float.IsNaN(values[at]) ? (found + 1, reached, sum) : (found + 1, reached + 1, sum + values[at]);
-            return found is 0 ? System.Array.Empty<(int, float)>() : [(index, reached is 0 ? float.NaN : sum / reached)];
-        })];
+                        (found, reached, sum) = float.IsNaN(values[at]) ? (true, reached, sum) : (true, reached + 1, sum + values[at]);
+            return (Found: found, Sample: (index, reached is 0 ? float.NaN : sum / reached));
+        }).Where(static row => row.Found).Select(static row => row.Sample)];
 }

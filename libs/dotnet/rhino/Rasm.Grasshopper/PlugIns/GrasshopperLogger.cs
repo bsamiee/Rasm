@@ -13,10 +13,12 @@ public sealed class GrasshopperLogger(string categoryName = "") : ILogger {
 
     public IDisposable BeginScope<TState>(TState state) where TState : notnull => _scopes.Push(state);
 
-    public bool IsEnabled(LogLevel logLevel) => (logLevel.HostLevel & (Level)Logger.Density) is not Level.None;
+    private static Option<Level> Enabled(Level level) => Conversions.Present((level & (Level)Logger.Density) is not Level.None, level);
+
+    public bool IsEnabled(LogLevel logLevel) => Enabled(logLevel.HostLevel).IsSome;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        => _ = Conversions.Present(IsEnabled(logLevel), logLevel.HostLevel).Iter(level => {
+        => _ = Enabled(logLevel.HostLevel).Iter(level => {
             string rendered = ErrorDiagnostics.Stated(state, exception).IfNone(() => formatter(state, exception));
             string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
             _ = Optional(exception).Match(failure => Logger.Add(failure, message), () => Logger.Add(level, message));
@@ -72,8 +74,9 @@ public static class GrasshopperLog {
 
     extension(Seq<Entry> entries) {
         public IO<Unit> ForwardTo(ILogger logger)
-            => IO.lift(() => entries.Filter(entry => entry.Kind.Severity is not LogLevel.None && logger.IsEnabled(entry.Kind.Severity))
-                .Iter(entry => logger.Log(entry.Kind.Severity, default, entry.Message, exception: null, static (text, _) => text)));
+            => IO.lift(() => entries.Map(static entry => (entry.Kind.Severity, entry.Message))
+                .Filter(entry => entry.Severity is not LogLevel.None && logger.IsEnabled(entry.Severity))
+                .Iter(entry => logger.Log(entry.Severity, default, entry.Message, exception: null, static (text, _) => text)));
 
         public IO<Unit> Publish(FilePath html)
             => FilePublication.WritePath(html, staged => IO.lift(() => Fault.Unless(Logger.DumpDiagnosticsToFile(staged.To(), entries), RhinoReason.Unwritable, html)));

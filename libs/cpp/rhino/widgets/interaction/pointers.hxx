@@ -42,6 +42,8 @@ struct Pointer {
     Clock::time_point at;
     std::uint32_t modifiers{};
 
+    auto sampled(this Pointer pointer, NSEvent* event, std::optional<const CRhinoGetPoint&> getter = {}) -> Pointer;
+
     auto same_input(const Pointer& other) const -> bool {
         return point == other.point && screen == other.screen && ray == other.ray && snap == other.snap && typed == other.typed && pressure == other.pressure && device == other.device
                && dpi == other.dpi && modifiers == other.modifiers;
@@ -56,21 +58,12 @@ auto modifiers() -> std::uint32_t;
 
 auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double>;
 
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter = std::nullopt) -> Pointer;
+auto pointer_of(const CRhinoMouseEventArgs& mouse, Clock::time_point now) -> Pointer;
 
 auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, Clock::time_point now, std::optional<const ON_2iPoint&> window = std::nullopt)
     -> std::expected<Pointer, values::Rhino_error>;
 
 auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
-
-auto pointer_from(ON_2dPoint screen,
-    const ON_3dPoint& point,
-    const ON_Line& ray,
-    std::optional<const CRhinoGetPoint&> getter,
-    NSEvent* event,
-    Clock::time_point now,
-    std::optional<ON_2dPoint> device,
-    std::optional<double> dpi) -> Pointer;
 
 // --- [PICKING]
 

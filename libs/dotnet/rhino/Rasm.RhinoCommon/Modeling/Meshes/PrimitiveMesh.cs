@@ -31,7 +31,7 @@ public sealed record PrimitiveMesh : ISingleOperation<GeometricPrimitive, Mesh> 
                 from faces in IO.lift(() => Divisions.Round(region))
                 from mesh in covered.Match(
                     Some: row => Tiled(row.Sphere, row.Cover, faces.Around),
-                    None: () => Calls.Of(() => Revolved(region, faces, split)))
+                    None: () => Scopes.Transfer(static () => new Mesh(), mesh => Calls.Of(() => Revolved(mesh, region, faces, split))))
                 select mesh);
 
     private IO<Mesh> Tiled(Sphere sphere, SphereTiling tiling, int around) {
@@ -41,12 +41,11 @@ public sealed record PrimitiveMesh : ISingleOperation<GeometricPrimitive, Mesh> 
             .Bind(_ => Calls.Of(() => tiling.Meshed(sphere, subdivisions)));
     }
 
-    private Mesh Revolved(RevolvedRegion region, (int Around, int Along, int Through) faces, bool split) {
+    private Mesh Revolved(Mesh mesh, RevolvedRegion region, (int Around, int Along, int Through) faces, bool split) {
         double spread = Circumscribe ? 1d / double.Cos(0.5 * region.Angles.Length / faces.Around) : 1d;
         Point3d Placed(double turn, Point2d at) => region.Point(turn, new Point2d(spread * at.X, at.Y));
 
         (Seq<double> turns, Seq<double> along, Seq<double> through) = (RevolvedRegion.Shares(faces.Around), region.Stations(faces.Along), RevolvedRegion.Shares(faces.Through));
-        Mesh mesh = new();
         mesh.Vertices.UseDoublePrecisionVertices = true;
         _ = region.Sides.Iter(side => Gridded(mesh, turns, side.IsRim ? through : along, side.Flipped, split, (turn, share) =>
             (Placed(turn, side.Edge.At(share)), region.Direction(turn, side.Edge.Normal(share)))));

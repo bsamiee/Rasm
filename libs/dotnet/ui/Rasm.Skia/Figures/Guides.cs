@@ -81,17 +81,19 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
 
     public Option<Bound<Selection>> Shown { get; init; }
     public Option<ColorAxis> Color { get; init; }
+    public PhysicalAxis Along { get; init; } = PhysicalAxis.Vertical;
 
     public Selection Visible => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Entries.Map(static entry => entry.Key).Distinct().Strict()));
 
     public override View Build(BuildContext context)
-        => (Color.Map(Ramp).ToSeq() + Some(Visible).Filter(_ => !Entries.IsEmpty).Map(Swatches).ToSeq()) switch {
+        => (Color.Map(Ramp).ToSeq() + Entries.Head.Map(_ => Swatches(Visible)).ToSeq()) switch {
             [var only] => only,
             var parts => new Flex(PhysicalAxis.Vertical, parts),
         };
 
-    private View Swatches(Selection visible)
-        => new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
+    private View Swatches(Selection visible) {
+        HashSet<Key> selected = toHashSet(visible.Ordered);
+        return new Scroll(Along, new Flex(Along, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
             new Plotted(PlotPlane.Cartesian.Unit, new Mark(entry.Figure switch {
                 Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
                 Figure.Curve { Fill.IsSome: true } or Figure.Path { Closed: true } or Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
@@ -99,7 +101,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
             }) {
                 Style = new(entry.Role | Some(StyleRole.Series)) { Series = new DataSeries((uint)ordinal) { Color = entry.Color, Value = entry.Value } },
             }) {
-                Style = new(StyleRole.Legend) { States = visible.Holds(entry.Key) ? [] : [StyleState.Muted] },
+                Style = new(StyleRole.Legend) { States = selected.Contains(entry.Key) ? [] : [StyleState.Muted] },
             },
             new Text(entry.Label) { Role = TypeRole.Label }) {
             Key = entry.Key,
@@ -107,13 +109,13 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
             Baseline = Baseline.Cap,
             Accessibility = new() { Role = AccessibilityRole.Group, Label = entry.Label },
         }))) {
-            Height = Sizing.Fill,
             Style = StyleRole.Panel,
             Behavior = Behavior.None with {
                 Interaction = Shown.Filter(static shown => shown.Settable).Map(shown =>
                     (Interaction)new Interaction.Choose(Entries.Map(static entry => entry.Key).Strict(), shown with { Value = visible }) { Toggles = true }),
             },
-        };
+        }.Stretched(Along);
+    }
 
     private static View Ramp(ColorAxis color) {
         PlotPlane.Track plane = new(PhysicalAxis.Horizontal, color.Axis);
@@ -158,12 +160,13 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
                 Seq<Placement> labels = Row;
                 int origin = TensorPrimitives.IndexOfMinMagnitude<float>([.. Labels.Map(static label => label.Value)]);
                 Seq<Placement> thinned = labels.IsEmpty ? [] : Enumerable.Range(1, labels.Count)
-                    .Select(stride => toSeq(labels.Where((held, index) => held.Placed && (index - origin) % stride is 0)).Strict())
+                    .Select(stride => toSeq(Enumerable.InfiniteSequence(origin % stride, stride).TakeWhile(index => index < labels.Count)
+                        .Select(index => labels[index]).Where(static held => held.Placed)).Strict())
                     .First(row => Placement.Spaced(row, Gap));
                 Seq<Placement> named = References.Choose(reference => reference.Label.Map(label => Placed(reference.Share, label))).Filter(static held => held.Placed)
                     .Fold(Seq<Placement>(), (kept, held) => kept.ForAll(prior => prior.Clears(held, Gap)) ? kept.Add(held) : kept);
                 Seq<Placement> row = named + thinned.Filter(held => named.ForAll(prior => prior.Clears(held, Gap)));
-                return row + Title.Map(title => new Placement(title, Turned(title), Titled(Turned(title), row))).ToSeq();
+                return row + (from title in Title let size = Turned(title) select new Placement(title, size, Titled(size, row))).ToSeq();
             }
         }
 
@@ -175,20 +178,21 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
 
         // --- [LINES]
 
-        internal Seq<Line> Lines
-            => (Guide.Grid ? Ruled(AxisRange.Unit, AxisRange.Unit, Frame.Box) : [])
-                + (from whole in Across(Stem)
-                   from half in Across(Stem / 2f)
-                   select Ruled(whole, half, Reach).Add(new Line(new Figure.Grid(Guide.Along.Cross) { Positions = Seq((Share, true)) }, StyleRole.Grid, Reach))).IfNone([])
-                + References.Map(reference => new Line(Drawn([(reference.Value, true, reference.Share)]), reference.Line.Role, Frame.Box));
+        internal Seq<Line> Lines {
+            get {
+                Figure.Grid grid = Drawn(Ticks) with { Spacing = Spacing };
+                Seq<(bool Major, StyleRole Role)> rules = Seq((Major: true, Role: StyleRole.Grid), (Major: false, Role: StyleRole.GridFine))
+                    .Filter(line => Ticks.Exists(tick => tick.Major == line.Major)).Strict();
+                return (Guide.Grid ? rules.Map(rule => new Line(grid with { Major = rule.Major }, rule.Role, Frame.Box)) : [])
+                    + (from whole in Across(Stem)
+                       from half in Across(Stem / 2f)
+                       select rules.Map(rule => new Line(grid with { Major = rule.Major, Across = rule.Major ? whole : half }, rule.Role, Reach))
+                           .Add(new Line(new Figure.Grid(Guide.Along.Cross) { Positions = Seq((Share, true)) }, StyleRole.Grid, Reach))).IfNone([])
+                    + References.Map(reference => new Line(Drawn([(reference.Value, true, reference.Share)]), reference.Line.Role, Frame.Box));
 
-        private Option<AxisRange> Across(float stem)
-            => AxisRange.Validated(Share, Share + (Outward ? stem : -stem) / Frame.Pixels(Guide.Along.Cross)).ToOption();
-
-        private Seq<Line> Ruled(AxisRange major, AxisRange minor, SKRect reach)
-            => Seq((Major: true, Across: major, Role: StyleRole.Grid), (Major: false, Across: minor, Role: StyleRole.GridFine))
-                .Filter(line => Ticks.Exists(tick => tick.Major == line.Major))
-                .Map(line => new Line(Drawn(Ticks) with { Major = line.Major, Across = line.Across, Spacing = Spacing }, line.Role, reach));
+                Option<AxisRange> Across(float stem) => AxisRange.Validated(Share, Share + (Outward ? stem : -stem) / Frame.Pixels(Guide.Along.Cross)).ToOption();
+            }
+        }
 
         private Figure.Grid Drawn(Seq<(float Value, bool Major, float Share)> ticks)
             => new(Guide.Along) {
@@ -200,15 +204,19 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
 
         private SKPoint At(float share) => Frame.Projected(Guide.Along.With(new Vector2(Share), share));
 
-        private Placement Placed(float share, LayoutNode label) => new(label, Turned(label), Beside(At(share), Turned(label), Gap + Stem));
+        private Placement Placed(float share, LayoutNode label) {
+            SKSize size = Turned(label);
+            return new(label, size, Beside(At(share), size, Gap + Stem));
+        }
 
         private Vector2 Beside(SKPoint at, SKSize size, float clear) {
             (PhysicalAxis cross, SKRect box) = (Guide.Along.Cross, Frame.Box);
             int sign = Frame.Sign(cross);
-            Vector2 ray = Ray(Radial ? at : At(1f));
-            return Polar ? Beyond(at, Radial ? ray : new Vector2(ray.Y, -ray.X), size, clear)
+            return Polar ? Beyond(at, Radial ? Ray(at) : Perpendicular(Ray(At(1f))), size, clear)
                 : Beyond(cross.With(at, cross.Of(box.Location) + (sign < 0 ? 1f - Share : Share) * cross.Of(box.Size)),
                     cross.With(Vector2.Zero, Outward ? sign : -sign), size, clear);
+
+            static Vector2 Perpendicular(Vector2 ray) => new(ray.Y, -ray.X);
         }
 
         private Vector2 Titled(SKSize size, Seq<Placement> row) {
@@ -300,12 +308,10 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
     private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed)
         => placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - available.Layout.ContentBox.Location, held.Frame.Size))).Match(
             Empty: static () => Seq<LayoutNode>(),
-            Seq: children => [new LayoutNode.Box {
+            Seq: children => [new LayoutNode.Box(available.Layout.Inner) {
                 Path = available.Layout.Path.Add(layer),
                 View = s_container,
                 Cascade = available.Layout.Inner,
-                Inner = available.Layout.Inner,
-                Style = available.Layout.Inner.Enclosing,
                 Frame = available.Layout.ContentBox,
                 Members = children,
                 Children = children,
@@ -324,7 +330,7 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
         LaidGuide Measured(AxisGuide guide, Key group, Axis axis, float pixels) {
             PhysicalAxis along = guide.Along;
             Seq<LayoutNode> captions = (guide.Title.ToSeq() + (from name in axis.Name from unit in axis.Unit select $"{name} ({unit})").ToSeq() + axis.Name.ToSeq() + axis.Unit.ToSeq())
-                .Map(text => Text(text, TypeRole.Label, new(StyleRole.Caption), along.Map(horizontal: 0f, vertical: -90f), new Key.Named(nameof(AxisGuide.Title)))).Strict();
+                .Map(text => Text(text, TypeRole.Label, new(StyleRole.Caption), along.Map(horizontal: 0f, vertical: -90f), new Key.Named(nameof(AxisGuide.Title))));
             Option<LayoutNode> title = (captions.Find(caption => along.Of(Turned(caption)) <= along.Of(frame.Box.Size))
                 || toSeq(captions.OrderBy(caption => along.Of(Turned(caption)))).Head).Filter(static caption => caption.Intrinsic.Width > 0f);
             return Fitted(spacing / pixels);

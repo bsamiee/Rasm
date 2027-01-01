@@ -1,10 +1,9 @@
 using System.Globalization;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Traversals;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.Skia.Text;
 
@@ -29,16 +28,24 @@ internal static class Typesetting {
         RoleStyle style = cascade.Enclosing;
         (TextStyle Style, GlyphInk Ink) inherited = Resolved(style);
         (TextStyle Style, GlyphInk Ink) plain = (inherited.Style, inherited.Ink with { InheritsColor = true });
-        Seq<ImeClause> clauses = selection.Match(
-            Some: static held => held.Clauses.IsEmpty
-                ? held.Marked.Map(static range => Seq(new ImeClause(range.Start, range.End, ImeClauseRole.Input))).IfNone([])
-                : held.Clauses,
-            None: static () => []);
+        Seq<ImeClause> clauses = selection.Filter(static held => held.HasMarkedText || !held.Clauses.IsEmpty).Map(static held => {
+            Seq<int> stops = TextBoundaries.Graphemes(held.Text);
+            return (held.Clauses.IsEmpty ? held.Marked.Map(static range => new ImeClause(range.Start, range.End, ImeClauseRole.Input)).ToSeq() : held.Clauses)
+                .Filter(clause => clause.Start < clause.End && clause.End > 0 && clause.Start < held.Length)
+                .Map(clause => clause with {
+                    Start = TextBoundaries.Nearest(stops, clause.Start),
+                    End = TextBoundaries.Nearest(stops, clause.End, after: true),
+                }).Strict();
+        }).IfNone([]);
+        Map<int, ImeClause> indexed = clauses.Count > 1 && clauses.Zip(clauses.Tail).ForAll(static pair => pair.First.End <= pair.Second.Start)
+            ? toMap(clauses.Map(static clause => (clause.Start, clause))) : [];
         HashSet<StyleState> states = style.Phase.Marks.TryAdd(style.Phase.Tone);
         Seq<(TextRun Run, GlyphInk Ink)> spans = text.Placeholder.Filter(_ => text.Spans.ForAll(static span => span.Text.Length is 0)).Match(
             Some: placeholder => Seq((new TextRun(placeholder, plain.Style with { Replacement = None }),
                 inherited.Ink with { Color = Colored(cascade.Resolve(StyleRole.Placeholder, states)) })),
-            None: () => Headed(text.Spans, clauses).Map(Spanned)).Strict();
+            None: () => clauses.IsEmpty && text.Spans.ForAll(static span => span.Interaction.IsNone)
+                ? text.Spans.Filter(static span => span.Text.Length > 0).Map(span => Spanned(span, None, None))
+                : Span.Pieces(text.Spans, clauses.Bind(static clause => Seq(clause.Start, clause.End))).Map(piece => Spanned(piece.Span, piece.Group, Clause(piece.Start)))).Strict();
         return (fonts.Layout(spans.Map(static span => span.Run), plain.Style, culture, new ParagraphStyle {
             Alignment = text.Alignment, KashidaShare = text.KashidaShare.Map(static share => (float)share),
             MaxLines = text.MaxLines, MaxHeight = text.MaxHeight, Truncation = (float)text.Truncation,
@@ -49,37 +56,25 @@ internal static class Typesetting {
             from color in chosen.Color(fill)
             select (held.Range, color)));
 
-        (TextRun Run, GlyphInk Ink) Spanned((Span Span, int Head, Option<ImeClauseRole> Clause) held) {
-            Span span = held.Span;
+        Option<ImeClauseRole> Clause(int offset)
+            => (indexed.IsEmpty ? clauses.Find(clause => offset >= clause.Start && offset < clause.End)
+                : indexed.FindExactOrPredecessor(offset).Map(static pair => pair.Value).Filter(clause => offset < clause.End)).Map(static clause => clause.Role);
+
+        (TextRun Run, GlyphInk Ink) Spanned(Span span, Option<int> group, Option<ImeClauseRole> clause) {
             (TextStyle Style, GlyphInk Ink) resolved = span is { Role.IsNone: true, States.IsEmpty: true }
                 ? plain : Resolved(cascade.Resolve(span.Role.IfNone(style.Role), span.States.Union(states)));
-            (TextStyle textStyle, GlyphInk ink) = held.Clause.Match(
+            (TextStyle textStyle, GlyphInk ink) = clause.Match(
                 Some: role => role switch {
                     ImeClauseRole.Input => Underlined(UnderlineStyle.Dashed, Colored(cascade.Resolve(StyleRole.Quiet, states))),
                     ImeClauseRole.Converted => Underlined(UnderlineStyle.Solid, inherited.Ink.Color),
                     ImeClauseRole.TargetConverted => Underlined(UnderlineStyle.Thick, Colored(cascade.Resolve(StyleRole.Link, states))),
                 },
                 None: () => resolved);
-            return (new TextRun(span.Text, textStyle) { Language = span.Language, Group = span.Interaction.Map(_ => held.Head) }, ink);
+            return (new TextRun(span.Text, textStyle) { Language = span.Language, Group = group }, ink);
 
             (TextStyle Style, GlyphInk Ink) Underlined(UnderlineStyle underline, SKColorF color)
                 => (resolved.Style with { Underline = underline }, resolved.Ink with { UnderlineColor = color });
         }
-    }
-
-    private static Seq<(Span Span, int Head, Option<ImeClauseRole> Clause)> Headed(Seq<Span> spans, Seq<ImeClause> clauses) {
-        Seq<(Span Span, int Head)> grouped = toSeq(spans.AsEnumerable().Index()
-            .GroupAdjacent(static entry => (entry.Item.Interaction, entry.Item.Interaction.IsSome ? -1 : entry.Index),
-                static (_, group) => group.Select(entry => (entry.Item, group[0].Index)))
-            .SelectMany(identity));
-        return clauses.IsEmpty
-            ? grouped.Filter(static held => held.Span.Text.Length > 0).Map(static held => (held.Span, held.Head, Option<ImeClauseRole>.None)).Strict()
-            : grouped.Offsets(0, static (start, held) => start + held.Span.Text.Length,
-                (held, start) => Span.Cut([held.Span], clauses.Bind(clause => Seq(clause.Start - start, clause.End - start)))
-                    .Offsets(start, static (at, piece) => at + piece.Text.Length, (piece, at) => (
-                        Span: piece,
-                        held.Head,
-                        Clause: clauses.Find(clause => at >= clause.Start && at < clause.End).Map(static clause => clause.Role)))).Flatten().Strict();
     }
 
     private static (TextStyle Style, GlyphInk Ink) Resolved(RoleStyle style) {

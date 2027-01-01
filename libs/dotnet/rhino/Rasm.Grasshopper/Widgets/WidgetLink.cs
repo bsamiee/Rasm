@@ -50,8 +50,8 @@ public abstract record WidgetLink<TState> where TState : notnull {
         => (member.Shape is StateShape.Maybe { Inner: var inner } ? inner.Read(new Opened(member)) : None) || member.Open(new Opened(member));
 
     internal static Option<WidgetLink<TState>> At(Key key) {
-        Seq<Key> path = key is Key.Path { Segments: var segments } ? segments : Seq(key);
-        return path.Fold(Some(StateShape.Of<TState>()), static (shape, step) => shape.Bind(held => held.FindMember(step)).Map(static member => member.Shape))
+        Seq<Key> path = key.Segments;
+        return path.FoldM(StateShape.Of<TState>(), static (shape, step) => shape.FindMember(step).Map(static member => member.Shape)).As()
             .Map(shape => shape.Read(new Walked(path))).Bind(Of);
     }
 
@@ -79,8 +79,13 @@ public abstract record WidgetLink<TState> where TState : notnull {
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
     private static readonly StateShape s_shape = StateShape.Of<T>();
     private static readonly Scale s_unit = Scale.Percent with { Step = 0d };
-    private static readonly Seq<T> s_booleans = toSeq(new[] { false, true }.OfType<T>()).Strict();
-    private static readonly bool s_compact = s_shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(typeof(T)).IsNone;
+    private static readonly Func<Type, Seq<T>> s_choices = memo(static (Type type) => (type switch {
+        var flag when flag == typeof(bool) => toSeq(new[] { false, true }.OfType<T>()),
+        { IsEnum: true } => toSeq(Enum.GetValues(type).OfType<T>()),
+        _ when s_shape is StateShape.Choice choice => toSeq(choice.Items.Map(static item => item.Item).OfType<T>()),
+        _ when s_shape is StateShape.Cases cases => toSeq(cases.Instances.OfType<T>()),
+        _ => [],
+    }).Strict());
 
     public Func<WidgetItem<TState>, Tree<T>, Option<Site>> Locate { get; init; } = static (item, _) => Some(item.Address);
     public Option<(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Write, Seq<Option<Scale>> Scales)> Components { get; init; }
@@ -94,7 +99,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     internal override bool Fits(Port port) => Inlet.Plain(typeof(T), new Slot()).Ports is [var only] && only.ValueType == port.ValueType;
 
     internal override Port Port(WidgetSeat seat) {
-        string label = string.Join('.', (Property.Key is Key.Path { Segments: var segments } ? segments : Seq(Property.Key)).Map(static segment => segment.Identifier));
+        string label = string.Join('.', Key.Segments.Map(static segment => segment.Identifier));
         return new Port<T> {
             Key = new Name($"{seat.Name}.{label}"),
             Formerly = [new Name(label)],
@@ -115,12 +120,9 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
            let tree = solving.Access.GetTree(index, out Tree<T> solved) ? solved : prior
            let target = Locate(item, tree)
-           let pear = target.Bind(at => PearAt(tree, at))
+           let pear = target.Filter(at => tree.IsCoincidentWith(at)).Bind(at => Optional(tree.Pears[at]))
            from value in pear.Map(held => Property.Written(state, held.Item)).IfNone(() => state)
            select (value, ParameterBinding.Of(parameter, Access.Item, target) with { Meta = pear.Map(static held => held.Meta ?? MetaData.Empty) });
-
-    private static Option<Pear<T>> PearAt(Tree<T> tree, Site site)
-        => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
@@ -134,8 +136,8 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            from stored in binding.Parameter.IsNone
                ? edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held))
                : edits.Traverse(edit => port.Codec.Packed(binding.Access, edit.Held, cancellationToken)
-                       .Map(data => (edit.Site, Data: data, Leaf: 0, Preserve: edit.Held is not (IPear or ITwig or ITree)))).As()
-                   .Bind(packed => binding.Written(packed, s_compact, gesture, cancellationToken))
+                       .Map(data => (edit.Site, Data: data, Leaf: 0))).As()
+                   .Bind(packed => binding.Written(packed, s_shape, gesture, cancellationToken))
            select stored;
 
     private static Fin<object?> Carried(Port port, T value)
@@ -166,15 +168,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
         => domain switch {
             Domain<T>.Offered offered => offered.Items,
             Domain<T>.Measured => [],
-            Domain<T>.Any or Domain<T>.File or Domain<T>.Text => value switch {
-                bool => s_booleans,
-                Enum choice => toSeq(Enum.GetValues(choice.GetType()).OfType<T>()).Strict(),
-                _ => s_shape switch {
-                    StateShape.Choice { Items: var items } => toSeq(items.Map(static item => item.Item).OfType<T>()).Strict(),
-                    StateShape.Cases { Instances: var instances } => toSeq(instances.OfType<T>()).Strict(),
-                    StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-                },
-            },
+            Domain<T>.Any or Domain<T>.File or Domain<T>.Text => s_choices(value is Enum or bool ? value.GetType() : typeof(T)),
         };
 
     private static Option<T> Picked(Seq<T> choices, double at)
@@ -217,28 +211,25 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     private Fin<Seq<double>> Encoded(T value, Domain<T> domain)
         => Components.Map(codec => Fin.Succ(codec.Read(value).Strict()))
-            .IfNone(() => (domain, value, Choices(value, domain)) switch {
-                (_, _, var items) when domain is Domain<T>.Offered || !items.IsEmpty => items.Map(static (item, index) => (Item: item, Index: (double)index))
-                    .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => Seq(row.Index))
-                    .ToFin(Fault.Of(RhinoReason.Missing, value)),
-                (_, Transform { IsValid: true, IsAffine: true } affine, _)
-                    => toSeq(affine.ToDoubleArray(rowDominant: true).Take(12)).Strict(),
-                (_, Quaternion { IsValid: true, IsZero: false } turn, _) => Seq(turn.A, turn.B, turn.C, turn.D),
+            .IfNone(() => (value, Choices(value, domain)) switch {
+                (_, var items) when domain is Domain<T>.Offered || !items.IsEmpty => Conversions.Present(items.AsSpan().IndexOf(value, EqualityComparer<T>.Default))
+                    .Map(static index => Seq((double)index)).ToFin(Fault.Of(RhinoReason.Missing, value)),
+                (Transform { IsValid: true, IsAffine: true } affine, _) => Seq(
+                    affine.M00, affine.M01, affine.M02, affine.M03, affine.M10, affine.M11, affine.M12, affine.M13, affine.M20, affine.M21, affine.M22, affine.M23),
+                (Quaternion { IsValid: true, IsZero: false } turn, _) => Seq(turn.A, turn.B, turn.C, turn.D),
                 _ => BoundComponents.Of(value),
             }).Bind(parts => Fault.Unless(!parts.IsEmpty && parts.ForAll(double.IsFinite), RhinoReason.Unavailable, Key).Map(_ => parts));
 
     private Fin<T> Decoded(T held, Domain<T> domain, Seq<double> values)
-        => Components.Map(codec => codec.Write(held, values)).IfNone(() => (domain, held, Choices(held, domain)) switch {
-            (_, _, var items) when domain is Domain<T>.Offered || !items.IsEmpty
+        => Components.Map(codec => codec.Write(held, values)).IfNone(() => (held, Choices(held, domain)) switch {
+            (_, var items) when domain is Domain<T>.Offered || !items.IsEmpty
                 => values is [var at] ? Picked(items, at).ToFin(Fault.Of(RhinoReason.OutOfRange, at)) : Fault.Of(RhinoReason.Mismatched, (Key, values.Count)),
-            (_, Quaternion, _) => values is [var a, var b, var c, var d] && values.ForAll(double.IsFinite)
+            (Quaternion, _) => values is [var a, var b, var c, var d] && values.ForAll(double.IsFinite)
                 && new Quaternion(a, b, c, d) is { IsValid: true, IsZero: false } turn
                 ? Conversions.Cast<T>(turn) : Fault.Of(RhinoReason.Invalid, Key),
-            (_, Transform, _) => values.Count is 12 && values.ForAll(double.IsFinite)
-                && toSeq(values.AsEnumerable().Index()).Fold(Transform.Identity, static (motion, row) => {
-                    motion[row.Index / 4, row.Index % 4] = row.Item;
-                    return motion;
-                }) is { IsValid: true, IsAffine: true } affine ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
+            (Transform, _) => values is [var xx, var xy, var xz, var x, var yx, var yy, var yz, var y, var zx, var zy, var zz, var z]
+                && (Transform.Identity with { M00 = xx, M01 = xy, M02 = xz, M03 = x, M10 = yx, M11 = yy, M12 = yz, M13 = y, M20 = zx, M21 = zy, M22 = zz, M23 = z })
+                    is { IsValid: true } affine ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
             _ => BoundComponents.With(held, values),
         });
 

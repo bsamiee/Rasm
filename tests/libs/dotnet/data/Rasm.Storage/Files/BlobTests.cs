@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using CsCheck;
+using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
@@ -11,34 +12,39 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Files;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal static class Folders {
+    extension(Fixtures fixtures) {
+        internal async ValueTask<FolderAddress> FolderAsync() => new(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
-
+public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests(async _ => await fixtures.FolderAsync()) {
     [Fact]
     public async Task ACrashBetweenMetadataAndContentPublicationKeepsThePreviousSchemaAndWriteRights() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
         string root = address.Root.To();
         string page = Path.Join(root, "drafts", "page.json");
         string previous = Path.Join(root, "previous");
         Revision committed;
         Revision pending;
-        await using (Store writer = await address.Open(Now).RunAsync(token)) {
-            committed = await writer.Run(Document.Put("drafts", "page", new EncodedBytes(CodecKind.Json, "1"u8.ToArray()), schemaVersion: 1)).RunAsync(token);
+        await using (Store writer = await address.Open(Now).RunTestAsync()) {
+            committed = await writer.Run(Document.Put("drafts", "page", new EncodedBytes(CodecKind.Json, "1"u8.ToArray()), schemaVersion: 1)).RunTestAsync();
             File.Copy(page, previous);
             File.SetLastWriteTimeUtc(previous, File.GetLastWriteTimeUtc(page));
-            pending = await writer.Run(Document.Put("drafts", "page", new EncodedBytes(CodecKind.Json, "[2,3]"u8.ToArray()), schemaVersion: 2)).RunAsync(token);
+            pending = await writer.Run(Document.Put("drafts", "page", new EncodedBytes(CodecKind.Json, "[2,3]"u8.ToArray()), schemaVersion: 2)).RunTestAsync();
         }
 
         File.Move(previous, page, overwrite: true);
 
-        await using Store recovered = await address.Open(Now).RunAsync(token);
-        Stored<Unit> entry = Assert.Single(await recovered.Run(Document.List("drafts")).RunAsync(token));
+        await using Store recovered = await address.Open(Now).RunTestAsync();
+        Stored<Unit> entry = Assert.Single(await recovered.Run(Document.List("drafts")).RunTestAsync());
         Assert.Equal((committed, Some(1), new FileInfo(page).Length), (entry.Revision, entry.SchemaVersion, entry.ByteCount));
         _ = await Expect.FailReasonAsync(recovered.Run(Document.Delete("drafts", "page", new Precondition.Matching(pending))), StorageReason.Conflict);
-        Assert.True(await recovered.Run(Document.Delete("drafts", "page", new Precondition.Matching(committed))).RunAsync(token));
+        Assert.True(await recovered.Run(Document.Delete("drafts", "page", new Precondition.Matching(committed))).RunTestAsync());
         Assert.False(File.Exists(page));
     }
 
@@ -70,14 +76,13 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
     [InlineData(true)]
     [InlineData(false)]
     public async Task AddingOrRemovingThePrefixDirectoryInvalidatesTheWatch(bool adding) {
-        CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
         string parts = Path.Join(address.Root.To(), "drafts", "parts");
         string staged = Directory.CreateDirectory(adding ? Path.Join(address.Root.To(), "staged") : parts).FullName;
-        await using Store store = await address.Open(Now).RunAsync(token);
-        await using WatchSubscription subscription = await store.Run(ChangeNotice.Subscribe("drafts", "parts/")).RunAsync(token);
+        await using Store store = await address.Open(Now).RunTestAsync();
+        await using WatchSubscription subscription = await store.Run(ChangeNotice.Subscribe("drafts", "parts/")).RunTestAsync();
         ValueTask<Option<ChangeNotice>> first = subscription.Notices
-            .ReduceIO(Option<ChangeNotice>.None, static (_, notice) => Reduced.DoneIO(Some(notice))).RunAsync(token);
+            .ReduceIO(Option<ChangeNotice>.None, static (_, notice) => Reduced.DoneIO(Some(notice))).RunAsync(TestContext.Current.CancellationToken);
         Action change = adding ? () => Directory.Move(staged, parts) : () => Directory.Delete(parts);
         change();
 
@@ -105,7 +110,8 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
     }
 }
 
-public abstract class BlobTests() : ListingTests(
+public abstract class BlobTests(Func<IO<Instant>, ValueTask<StoreAddress>> provision) : ListingTests(
+    provision,
     static key => Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes("x"u8.ToArray())).Map(static _ => unit),
     static key => Blob.Delete(key),
     static page => Blob.List(page).Map(static rows => rows.Map(static row => row.Key))) {
@@ -113,16 +119,14 @@ public abstract class BlobTests() : ListingTests(
 
     [Fact]
     public async Task AStoredCopyOverridesOnlyNamedHeadersRegardlessOfMetadataKeyCase() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(token);
+        await using Store store = await OpenAsync();
         BlobHeaders original = new("text/plain", "identity", Map(("owner", "old"), ("license", "private")));
         BlobHeaders changed = new("text/csv", Metadata: Map(("OWNER", "new")));
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("source"), new BlobSource.Bytes("a,b"u8.ToArray()), original)).RunAsync(token);
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("copy"), new BlobSource.Stored("source"), changed)).RunAsync(token);
-        _ = await store.Run(Blob.Delete("source")).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("source"), new BlobSource.Bytes("a,b"u8.ToArray()), original)).RunTestAsync();
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("copy"), new BlobSource.Stored("source"), changed)).RunTestAsync();
+        _ = await store.Run(Blob.Delete("source")).RunTestAsync();
 
-        BlobHeaders headers = Assert.Single((await store.Run(Blob.Head("copy")).RunAsync(token)).ToSeq()).Headers;
+        BlobHeaders headers = Assert.Single((await store.Run(Blob.Head("copy")).RunTestAsync()).ToSeq()).Headers;
         Assert.Equal(Some("text/csv"), headers.ContentType);
         Assert.Equal(Some("identity"), headers.ContentEncoding);
         Assert.Equal(2, headers.Metadata.Count);
@@ -132,16 +136,15 @@ public abstract class BlobTests() : ListingTests(
 
     [Fact]
     public async Task ConcurrentContentAddressedWritesPublishOneObjectAndBothIdentifyItsRevision() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
-        await using Store left = await address.Open(Now).RunAsync(token);
-        await using Store right = await address.Open(Now).RunAsync(token);
+        await using Store left = await address.Open(Now).RunTestAsync();
+        await using Store right = await address.Open(Now).RunTestAsync();
         byte[] data = "shared"u8.ToArray();
         Operation<WriteOutcome<FileReceipt>> write = Blob.Write(new BlobTarget.ContentAddressed("objects", DigestKind.Sha256), new BlobSource.Bytes(data));
         WriteOutcome<FileReceipt>[] results = await Fixtures.TogetherAsync(
-            () => left.Run(write).RunAsync(token).AsTask(),
-            () => right.Run(write).RunAsync(token).AsTask());
-        BlobMeta only = Assert.Single(await right.Run(Blob.List(new Page(Prefix: "objects/"))).RunAsync(token));
+            () => left.Run(write).RunTestAsync().AsTask(),
+            () => right.Run(write).RunTestAsync().AsTask());
+        BlobMeta only = Assert.Single(await right.Run(Blob.List(new Page(Prefix: "objects/"))).RunTestAsync());
 
         byte[] expected = SHA256.HashData(data);
         Assert.Equal($"objects/{Convert.ToHexStringLower(expected)}", only.Key);
@@ -156,8 +159,7 @@ public abstract class BlobTests() : ListingTests(
 
     [Fact]
     public async Task AContentAddressCannotSilentlyIgnoreAWriteCondition() {
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await OpenAsync();
         _ = Expect.FailedReason(store.Check(Blob.Write(new BlobTarget.ContentAddressed("objects", DigestKind.Sha256),
             new BlobSource.Bytes("work"u8.ToArray()), when: new Precondition.Exists())), StorageReason.Invalid);
     }
@@ -165,11 +167,10 @@ public abstract class BlobTests() : ListingTests(
     [Fact]
     public async Task RangesStopAtTheRequestedBoundaryOrEofAndRefuseAnOffsetAtEof() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(token);
+        await using Store store = await OpenAsync();
         byte[] data = new byte[4097];
         new Random(31).NextBytes(data);
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes(data))).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes(data))).RunTestAsync();
         Operation<Option<byte[]>> Slice(long offset, long length)
             => Blob.Read("file", static (_, stream) => IO.liftAsync(async env => {
                 await using MemoryStream copy = new();
@@ -181,7 +182,7 @@ public abstract class BlobTests() : ListingTests(
             byte[] actual = Assert.Single((await store.Run(Slice(offset, length)).RunAsync(token)).ToSeq());
             Assert.Equal(data.Skip(offset).Take(length), actual);
         }, iter: 20, threads: 1);
-        Assert.Equal(new[] { data[^1] }, Assert.Single((await store.Run(Slice(data.Length - 1, 2)).RunAsync(token)).ToSeq()));
+        Assert.Equal(new[] { data[^1] }, Assert.Single((await store.Run(Slice(data.Length - 1, 2)).RunTestAsync()).ToSeq()));
         _ = await Expect.FailReasonAsync(store.Run(Slice(data.Length, 1)), StorageReason.RangeNotSatisfiable);
     }
 
@@ -190,33 +191,29 @@ public abstract class BlobTests() : ListingTests(
     [InlineData(0, 0)]
     [InlineData(1, -1)]
     public async Task InvalidRangesAreRejectedBeforeOpeningEvenAMissingObject(long offset, long length) {
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await OpenAsync();
         _ = Expect.FailedReason(store.Check(Blob.Read("missing", static (_, _) => IO.pure(unit), new BlobRead(offset, length))), StorageReason.RangeNotSatisfiable);
     }
 
     [Fact]
     public async Task AWriteFromAnOldRevisionCannotReplaceOrDeleteTheNewContent() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(token);
+        await using Store store = await address.Open(Now).RunTestAsync();
         BlobTarget.Named target = new("cover");
         (StorageReason replace, StorageReason delete) = await StaleConditionsAsync(address);
-        _ = await store.Run(Blob.Write(target, new BlobSource.Bytes("old"u8.ToArray()))).RunAsync(token);
-        Precondition match = new Precondition.Matching(Assert.Single((await store.Run(Blob.Head(target.Key)).RunAsync(token)).ToSeq()).Revision);
-        _ = await store.Run(Blob.Write(target, new BlobSource.Bytes("new"u8.ToArray()))).RunAsync(token);
+        _ = await store.Run(Blob.Write(target, new BlobSource.Bytes("old"u8.ToArray()))).RunTestAsync();
+        Precondition match = new Precondition.Matching(Assert.Single((await store.Run(Blob.Head(target.Key)).RunTestAsync()).ToSeq()).Revision);
+        _ = await store.Run(Blob.Write(target, new BlobSource.Bytes("new"u8.ToArray()))).RunTestAsync();
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(target, new BlobSource.Bytes("stale"u8.ToArray()), when: match)), replace);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Delete(target.Key, match)), delete);
 
         Option<byte[]> digest = await store.Run(Blob.Read(target.Key, static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
-            new BlobRead(Verified: true))).RunAsync(token);
+            new BlobRead(Verified: true))).RunTestAsync();
         Assert.Equal(SHA256.HashData("new"u8), Assert.Single(digest.ToSeq()));
     }
 }
 
-public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
-
+public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests(async _ => await fixtures.FolderAsync()) {
     [Theory]
     [InlineData("../other")]
     [InlineData("book/../other")]
@@ -226,8 +223,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
     [InlineData("book\\other")]
     [InlineData("book/ other ")]
     public async Task ABlobKeyCannotEscapeItsRootOrAliasAnotherFile(string key) {
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await OpenAsync();
         _ = Expect.FailedReason(store.Check(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes("x"u8.ToArray()))), StorageReason.Invalid);
     }
 
@@ -274,10 +270,8 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
 
     [Fact]
     public async Task AConsumerThatFailsAfterWritingIsNeverReplayedIntoItsDestination() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes("part"u8.ToArray()))).RunAsync(token);
+        await using Store store = await OpenAsync(new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2))));
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes("part"u8.ToArray()))).RunTestAsync();
         await using MemoryStream destination = new();
 
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", (_, stream) => IO.liftAsync(env => stream.CopyToAsync(destination, env.Token).ToUnit())
@@ -287,9 +281,7 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
 
     [Fact]
     public async Task ARetryPolicyCannotInvokeAWriterTwiceAfterItEmitsBytes() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync();
-        await using Store store = await address.Open(Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
+        await using Store store = await OpenAsync(new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1))));
         Atom<int> calls = Atom(0);
         BlobSource.Writer source = new(stream => (
             from count in calls.SwapIO(static n => n + 1)
@@ -298,16 +290,15 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
 
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named("file"), source)), StorageReason.Unavailable);
         Assert.Equal(1, calls.Value);
-        Assert.True((await store.Run(Blob.Head("file")).RunAsync(token)).IsNone);
+        Assert.True((await store.Run(Blob.Head("file")).RunTestAsync()).IsNone);
     }
 
     [Fact]
     public async Task AReadRefusedAtTheEndOfFileReleasesTheFileItsSiblingReadOpened() {
-        CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
-        await using Store store = await address.Open(Now).RunAsync(token);
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("one"u8.ToArray()))).RunAsync(token);
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("second"), new BlobSource.Bytes("two"u8.ToArray()))).RunAsync(token);
+        await using Store store = await address.Open(Now).RunTestAsync();
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("one"u8.ToArray()))).RunTestAsync();
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("second"), new BlobSource.Bytes("two"u8.ToArray()))).RunTestAsync();
         Operation<Option<Unit>> opened = Blob.Read("first", static (_, _) => IO.pure(unit));
         Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead("two"u8.Length));
 

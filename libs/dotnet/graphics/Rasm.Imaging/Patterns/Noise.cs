@@ -33,7 +33,7 @@ public sealed partial record Voronoi : NoiseBasis {
 }
 
 public sealed partial record Gabor : NoiseBasis {
-    [Range(1, 8)] public int Impulses { get; init; } = 8;
+    [Range(1, ShadingTypes.shading_gabor_impulse_limit)] public int Impulses { get; init; } = ShadingTypes.shading_gabor_impulse_limit;
 }
 
 public sealed partial record Magic : NoiseBasis;
@@ -135,7 +135,7 @@ public sealed record NoiseSource(
         field_noise shared = new() {
             period = (float)Period.TotalSeconds,
             wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages,
-            impulses = (uint)(Basis is Gabor gabor ? gabor.Impulses : Gabor.Default.Impulses),
+            impulses = (uint)Gabor.Default.Impulses,
             octaves = new shading_octaves {
                 detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
             },
@@ -155,6 +155,7 @@ public sealed record NoiseSource(
             },
             Gabor held => shared with {
                 basis = shading_noise_basis.gabor,
+                impulses = (uint)held.Impulses,
                 gabor = new shading_gabor { frequency = held.Frequency, anisotropy = held.Anisotropy, orientation = (float)held.Orientation.Radians },
             },
             Magic held => shared with { basis = shading_noise_basis.magic, magic = new shading_magic { depth = (uint)held.Depth } },

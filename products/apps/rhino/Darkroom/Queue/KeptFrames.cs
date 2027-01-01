@@ -6,7 +6,6 @@ using Darkroom.Cameras;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -28,10 +27,10 @@ namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<string>]
+[SmartEnum]
 internal sealed partial class KeptSize {
-    public static readonly KeptSize Picture = new(nameof(Picture), NamePart.Create(nameof(Picture)));
-    public static readonly KeptSize Print = new(nameof(Print), NamePart.Create(nameof(Print)));
+    public static readonly KeptSize Picture = new(NamePart.Create(nameof(Picture)));
+    public static readonly KeptSize Print = new(NamePart.Create(nameof(Print)));
 
     public NamePart File { get; }
 }
@@ -79,18 +78,13 @@ internal static class KeptFrames {
 
     private static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, RenderedView view, Gamut working, int side, Option<DocumentStamp> stamp, Option<Guid> attempt = default) {
         IO<KeptGeneration> Staged(FolderPath folder)
-            => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
-                .Using(staging =>
-                    from size in view.Frame.Size
-                    from kept in FrameArchive.Keep(view with { Stamp = stamp }, working, DarkroomPlugIn.Clock, (Layers: staging[KeptSize.Print.File, s_layers], LongSide: Option<int>.None)
-                        .Cons(Conversions.Present(side < int.Max(size.Width, size.Height), (Layers: staging[KeptSize.Picture.File, s_layers], LongSide: Some(side))).ToSeq()))
-                    from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
-                        .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
-                    from scope in IO.lift(NamePart.From(entry.ToString("N")))
-                    from published in FilePublication.Serialized(new FolderAddress(folder), scope,
-                        Matched(folder, entry, moment, stamp, attempt).Bind(existing =>
-                            existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
-                    select published, static staging => IO.lift(() => DeleteFolder(staging.To())));
+            => StagedFrame(folder, entry, moment, staging =>
+                from size in view.Frame.Size
+                from kept in FrameArchive.Keep(view with { Stamp = stamp }, working, DarkroomPlugIn.Clock, (Layers: staging[KeptSize.Print.File, s_layers], LongSide: Option<int>.None)
+                    .Cons(Conversions.Present(side < int.Max(size.Width, size.Height), (Layers: staging[KeptSize.Picture.File, s_layers], LongSide: Some(side))).ToSeq()))
+                from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
+                    .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
+                select unit, stamp, attempt);
 
         return from valid in IO.lift(Fault.Unless(side > 0, RhinoReason.OutOfRange, side))
                from folder in Folder
@@ -121,6 +115,16 @@ internal static class KeptFrames {
                     : Next.Loop<Option<KeptGeneration>, Option<KeptGeneration>>(None));
     }
 
+    private static IO<KeptGeneration> StagedFrame(FolderPath folder, Guid entry, SequenceNumber moment, Func<FolderPath, IO<Unit>> write,
+        Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
+        => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
+            .Using(staging =>
+                from staged in write(staging)
+                from scope in IO.lift(NamePart.From(entry.ToString("N")))
+                from published in FilePublication.Serialized(new FolderAddress(folder), scope, Matched(folder, entry, moment, stamp, attempt)
+                    .Bind(existing => existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
+                select published, static staging => IO.lift(() => DeleteFolder(staging.To())));
+
     private static IO<KeptGeneration> Publish(FolderPath folder, FolderPath staging, Guid entry, SequenceNumber number)
         => from last in IO.lift(() => Rows(folder, entry, Some(number.To())).Select(static row => row.Generation).DefaultIfEmpty().Max())
            from available in IO.lift(Fault.Unless(last < long.MaxValue, StorageReason.Invalid, (entry, number, last)))
@@ -148,15 +152,11 @@ internal static class KeptFrames {
     // --- [CHOICES]
 
     internal static IO<KeptGeneration> Restore(KeptGeneration kept)
-        => from folder in Folder
-           from print in Scanned(held => Located(held, kept, KeptSize.Print)).Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, kept))))
-           from scope in IO.lift(NamePart.From(kept.Entry.ToString("N")))
-           from restored in IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
-               .Using(staging => IO.lift(() => toSeq(KeptSize.Items).Map(static size => size.File)
-                       .Filter(name => File.Exists(print.Folder[name, s_layers].To()))
-                       .Iter(name => File.Copy(print.Folder[name, s_layers].To(), staging[name, s_layers].To())))
-                   >> FilePublication.Serialized(new FolderAddress(folder), scope, Publish(folder, staging, kept.Entry, kept.Moment).Uninterrupted),
-                   static staging => IO.lift(() => DeleteFolder(staging.To())))
+        => from source in Scanned(folder => (Folder: folder, Print: Located(folder, kept, KeptSize.Print)))
+           from print in IO.lift(source.Print.ToFin(Fault.Of(FinishingReason.Missing, kept)))
+           from restored in StagedFrame(source.Folder, kept.Entry, kept.Moment, staging => IO.lift(() => toSeq(KeptSize.Items).Map(static size => size.File)
+               .Filter(name => File.Exists(print.Folder[name, s_layers].To()))
+               .Iter(name => File.Copy(print.Folder[name, s_layers].To(), staging[name, s_layers].To()))))
            select restored;
 
     internal static IO<Unit> Choose(Guid job, KeptGeneration frame)
@@ -244,10 +244,11 @@ internal static class KeptFrames {
             .Select(row => Reference(entry, row.Moment, row.Generation, row.Folder))).Strict());
 
     internal static IO<Option<FrameSequence>> Shot(RhinoDoc doc, KeptGeneration kept)
-        => ViewList.Rate(doc, kept.Entry).Bind(found => found.Traverse(rate => Scanned(folder => new FrameSequence(rate, toHashMap(Rows(folder, kept.Entry)
-            .GroupBy(static row => row.Moment.To())
-            .Select(moment => (moment.Key, moment.OrderByDescending(row => (moment.Key == kept.Moment.To() && row.Generation == kept.Generation, row.Generation)).First().Folder))
-            .Select(static row => (row.Key, toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
+        => ViewList.Find(doc, kept.Entry).Bind(found => found.Bind(static entry => entry.Series).Traverse(series =>
+            Scanned(folder => new FrameSequence(series.Rate, toHashMap(Rows(folder, kept.Entry)
+                .GroupBy(static row => row.Moment)
+                .Select(moment => moment.MaxBy(row => (row.Moment == kept.Moment && row.Generation == kept.Generation, row.Generation)))
+                .Select(static row => (row.Moment.To(), toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
 
     internal static IO<FrameSequence> Shot(AnimationSeries series, Seq<KeptGeneration> frames)
         => Scanned(folder => new FrameSequence(series.Rate, toHashMap(frames
@@ -261,9 +262,9 @@ internal static class KeptFrames {
             from frame in GradedFrame.Open(run with { Supplied = SolvedMatter.Shown }, archive.Rendered(doc) with { Shot = Shot(doc, kept) })
             select frame).As());
 
-    internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
-        => Scanned(folder => Located(folder, kept, size)).Bind(located => IO.lift(located.ToFin(Fault.Of(FinishingReason.Missing, kept))))
-            .Bind(FrameArchive.Read).Bind(archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }));
+    internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, Func<RenderedView, IO<T>> read)
+        => Metadata(kept, KeptSize.Print).Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, kept))))
+            .Bind(archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }));
 
     internal static IO<Option<FrameArchive>> Metadata(KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(FrameArchive.Read).As());
@@ -316,13 +317,13 @@ internal static class RenderPreview {
            let moment = int.Clamp(view.Head.Filter(held => held.Entry == Some(entry.Id)).Map(static held => held.Moment).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
-           from accepted in Accept(doc, job.At(selected.Moment, selected.Previous), settings)
-           from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(doc).Write(new Commit<ViewList>(
-               Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
+           let preview = job.At(selected.Moment, selected.Previous)
+           from accepted in Accept(doc, preview, settings)
+           from added in queue.Include(doc, entry, LocalText.Culture)
            from started in Preview(
                from stamp in DocumentStamp.Of(doc)
-               from saved in job.At(selected.Moment, selected.Previous).Render(doc, view =>
-                   KeptFrames.Capture(view, entry.Id, selected.Moment.Number.IfNone(SequenceNumber.MinValue), settings.PreviewSide, grade, Some(stamp)))
+               from saved in preview.Render(doc, view =>
+                   KeptFrames.Capture(view, entry.Id, selected.Moment.Position, settings.PreviewSide, grade, Some(stamp)))
                from shown in ShowPrint(doc, saved, Some(grade))
                select unit)
            select unit;
@@ -348,15 +349,14 @@ internal static class RenderPreview {
                }
                from job in tile.JobFor(doc).Map(planned => planned with { Camera = Some(cropped), Closes = true })
                from selected in tile.PreviewMoment(doc, source.Moment.To(), None)
-               let moment = new JobFrame(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings, Staged = selected.Moment.Staged }
-               from accepted in Accept(doc, job.At(moment), settings)
+               let repair = job.At(selected.Moment with { Camera = None, Time = prior.Time })
+               from accepted in Accept(doc, repair, settings)
                from stamp in DocumentStamp.Of(doc)
-               from merged in job.At(moment).Render(doc, view =>
+               from merged in repair.Render(doc, view =>
                    GradeEffect.Run(Some(doc), EffectChain.Empty)
                        .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, view)))
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.PreviewSide, Some(stamp))))
-               from chosen in run.Traverse(id => KeptFrames.Choose(id, merged)).As()
-               from shown in ShowPrint(doc, merged, replaced: Some(source))
+               from shown in ShowPrint(doc, merged, replaced: Some(source), run: run)
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
                from said in Notice.Tell(Wording.Write(LocalText.Culture, "Pill.Repaired",
                    ("share", LocalText.Culture.Figure(share, "P0"))))
@@ -364,20 +364,16 @@ internal static class RenderPreview {
            select unit;
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration source, Option<Guid> run)
-        => from restored in KeptFrames.Restore(source)
-           from chosen in run.Traverse(id => KeptFrames.Choose(id, restored)).As()
-           from shown in ShowPrint(doc, restored, replaced: Some(source))
-           from told in ViewRendering.Signal
-           select unit;
+        => KeptFrames.Restore(source).Bind(restored => ShowPrint(doc, restored, replaced: Some(source), run: run)) >> ViewRendering.Signal;
 
     private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
         => new RenderPlan(doc, [job]) { Reserve = settings.FreeSpace }.Check().Bind(static found => IO.lift(RenderFinding.Accepted(found)));
 
-    private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)
-        => Workspace.Write(doc, view => view.At(kept.Entry, kept.Moment.To(), view.AtFrame) with {
+    private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default, Option<Guid> run = default)
+        => run.Traverse(id => KeptFrames.Choose(id, kept)).As().Bind(_ => Workspace.Write(doc, view => view.At(kept.Entry, kept.Moment.To(), view.AtFrame) with {
             Pinned = Some((HashMap((kept.Moment.To(), kept)),
                 grade || view.Pinned.Filter(held => replaced.Exists(source => held.Prints.Find(source.Moment.To()) == Some(source))).Bind(static held => held.Grade))),
-        });
+        }));
 
     private static IO<Unit> Preview(IO<Unit> render)
         => IO.lift(() => ignore(Session.StartAsync(render.Bracket().Ensuring(ViewRendering.Signal))));

@@ -15,33 +15,17 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
         };
 
     [Fact]
-    public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
-        => VerifyGeneratedAsync(
-            [typeof(MapperGenerator)],
-            """
-            using Riok.Mapperly.Abstractions;
-
-            internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
-            internal struct CategoryRow {
-                public int Id;
-                public string Name;
-                public string ThreadHash;
-                public int Parent;
-            }
-
-            [Mapper]
-            internal static partial class Categories {
+    public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename() {
+        const string Inferred = """
                 [{|TNET1203:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
                 [{|TNET1203:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
-                [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
-                [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
-                internal static partial CategoryRow Map(Category source);
 
-                [UserMapping(Default = false)]
-                private static string Normalize(string hash) => hash.ToLowerInvariant();
-            }
-            """,
-            """
+            """;
+
+        return VerifyAsync(new() {
+            Generators = [typeof(MapperGenerator)],
+            NumberOfFixAllIterations = 1,
+            Rewrite = static edit => $$"""
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -54,7 +38,7 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
 
             [Mapper]
             internal static partial class Categories {
-                [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
+            {{edit(Inferred, "")}}    [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
                 [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
 
@@ -62,7 +46,8 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-            fixAllIterations: 1);
+        });
+    }
 
     [Fact]
     public Task UsesTheEffectiveNamingStrategy()

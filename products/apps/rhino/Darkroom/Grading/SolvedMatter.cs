@@ -50,8 +50,12 @@ internal static class SolvedMatter {
     private static readonly Atom<long> s_returns = Atom(0L);
     private static readonly Ref<bool> s_trying = Ref(value: false);
 
-    private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
-        .Map(static renderer => new SceneCache(renderer, capacity: 6, history: (ulong)renderer.Textures.Budget / 32)).RunSafe());
+    private static IO<SceneCache> Scenes { get; } = Scopes.PerSession(
+        from renderer in GradeEffect.Renderer
+        from scenes in Scopes.Acquired(IO.lift(() => new SceneCache(renderer, capacity: 6, history: (ulong)renderer.Textures.Budget / 32)))
+        from closing in DocumentEvents.Closing.WithHeadless().Within(_ => IO.lift(scenes.Clear))
+        from retry in DocumentEvents.Closing.Within(static _ => Retried, Delivery.Started)
+        select scenes);
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal() + HostEvent.Of(s_refused).Signal();
     internal static HostEvent<long> Returned { get; } = HostEvent.Of(s_returns);
@@ -61,9 +65,8 @@ internal static class SolvedMatter {
     // --- [SUPPLY]
 
     internal static IO<Unit> Follow
-        => DocumentEvents.Closing.WithHeadless().Within(static _ => IO.lift(static () =>
-                s_scenes.IsValueCreated ? s_scenes.Value.Iter(static scenes => scenes.Clear()) : unit))
-            >> (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
+        => Scopes.Released(s_states.SwapIO(static _ => HashMap<Effect, Fin<double>>()).Map(unit) >> s_refused.SwapIO(static _ => Seq<Refusal>()).Map(unit))
+            >> (ApplicationEvents.Fronted + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
 
     internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: context.Live || context.Rendering);
 
@@ -99,20 +102,20 @@ internal static class SolvedMatter {
 
     private static IO<EffectContext> Supplied(EffectChain chain, EffectContext context, bool shown) {
         Seq<(Effect Effect, IO<Func<EffectContext, EffectSupply>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
-            .Choose(effect => Solving(effect, context, Some<IProgress<double>>(new Share(effect))).Map(solve => (Effect: effect, Solve: solve))).Strict();
+            .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve))).Strict();
         Seq<Effect> asked = solves.Map(static row => row.Effect).Strict();
-        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, Fin.Succ(made)))
-                | @catch(RhinoResults.NotCancelled, error => IO.pure((row.Effect.Id, Fin.Fail<Func<EffectContext, EffectSupply>>(error)))))
+        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, made)))
             .Map(made => context with { Solved = toHashMap(made) });
     }
 
-    private static Option<IO<Func<EffectContext, EffectSupply>>> Solving(Effect effect, EffectContext context, Option<IProgress<double>> progress = default, bool clears = true) {
+    private static Option<IO<Func<EffectContext, EffectSupply>>> Solving(Effect effect, EffectContext context, bool clears = true) {
+        Option<IProgress<double>> Progress() => clears ? Some<IProgress<double>>(new Share(effect)) : None;
         return effect switch {
             Effect<VolumeScene> { State: var scene } => Filled(scene),
             Effect<Sky> { State: var sky } => Flowing(sky.Clock, Decks(sky).Map(static deck => (deck.Number, FluidQuantity.Smoke, 1f, deck.Flow))),
             Effect<Sea> { State: { Waves: var waves } sea } => waves.Map(number =>
-                from scenes in IO.lift(static () => s_scenes.Value)
-                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, progress, clears)
+                from scenes in Scenes
+                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Progress(), clears)
                 select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Seas = [.. Enumerable.Repeat(at(sea.Clock.At(shown).Held), number)] })),
             _ => None,
         };
@@ -131,9 +134,9 @@ internal static class SolvedMatter {
                 from burning in IO.lift((from solve in filled from fire in flows.Find(static row => row.Volume.Burning.IsSome)
                                          select (Solve: solve, Fire: fire.Volume, fire.Flow)).ToFin(Wording.Reason(LocalText.Culture, "Solved.NoFire")))
                 from given in burning.Solve
-                from scenes in IO.lift(static () => s_scenes.Value)
+                from scenes in Scenes
                 from embers in scenes.Sprites(burning.Flow, [ParticleLook.Ember with { Emissivity = ParticleLook.Ember.Emissivity.Value / (float)scene.White.CandelasPerSquareMeter }],
-                    scene.Clock.At(context).Held, progress, clears)
+                    scene.Clock.At(context).Held, Progress(), clears, context.Working)
                 select new Func<EffectContext, EffectSupply>(shown => {
                     EffectSupply supply = given(shown);
                     return supply with { Embers = Some<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>((drawn, over, at) => drawn.With(burning.Fire, embers, supply.Volumes, over, at)) };
@@ -143,8 +146,9 @@ internal static class SolvedMatter {
         Option<IO<Func<EffectContext, EffectSupply>>> Flowing(
             EffectClock clock, Seq<(int Number, FluidQuantity Quantity, float Gain, SolvedScene.Flow Flow)> asked)
             => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map(rows =>
-                from scenes in IO.lift(static () => s_scenes.Value)
+                from scenes in Scenes
                 let now = clock.At(context).Held
+                let progress = Progress()
                 from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, now, progress, clears).Map(at => (row.Number, row.Gain, At: at)))
                 let indexed = solved.ToLookup(static row => row.Number)
                 let given = toSeq(Range(1, solved.Fold(0, static (most, row) => int.Max(most, row.Number)))).Map(number => indexed[number].FirstOrDefault(solved[0])).Strict()
@@ -154,24 +158,25 @@ internal static class SolvedMatter {
                 }));
     }
 
-    private static IO<T> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, IO<T> solve) {
+    private static IO<Fin<T>> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, IO<T> solve) {
         return IO.lift(() => shown ? s_refused.Value.Find(held => held.Holds(effect, asked)) : None)
-            .Bind(refused => refused.Match(Some: held => Missed(held).Bind(_ => Omitted(held.Reason)), None: Solved));
+            .Bind(refused => refused.Match(Some: held => Missed(held).Map(_ => Omitted(held.Reason)), None: Solved))
+            | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<T>(error)));
 
         IO<Unit> Missed(Refusal refusal)
             => unless(s_refused.Value.Head.Exists(last => ReferenceEquals(last, refusal)), s_refused.SwapIO(held => held.Exists(row => ReferenceEquals(row, refusal))
                 ? refusal.Cons(held.Filter(row => !ReferenceEquals(row, refusal))).Strict() : held).Map(unit)).As();
 
-        IO<T> Solved()
+        IO<Fin<T>> Solved()
             => ((from made in solve
                  from said in IO.lift(() => Said(effect, None))
                  from settled in when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As()
-                 select made)
-                | @catch(RhinoResults.NotCancelled, error => Failed(error).Bind(_ => Omitted(error))))
+                 select Fin.Succ(made))
+                | @catch(RhinoResults.NotCancelled, error => Failed(error).Map(_ => Omitted(error))))
             .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(effect, None) : unit));
 
-        IO<T> Omitted(Error error)
-            => IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
+        Fin<T> Omitted(Error error)
+            => Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error);
 
         IO<Unit> Failed(Error error) {
             bool cramped = error.HasReason(MetalReason.OutOfMemory);
@@ -209,6 +214,7 @@ internal static class SolvedMatter {
     }
 
     private static Vector3 Size(Volume volume) => new((float)volume.SizeX.Meters, (float)volume.SizeY.Meters, (float)volume.SizeZ.Meters);
+    private static Vector3 Size(CloudDeck deck, CloudVolume body) => new((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters);
     private static float Longest(Vector3 size) => float.Max(size.X, float.Max(size.Y, size.Z));
     private static float SourceRadius(Vector3 size) => 0.12f * float.Min(size.X, size.Z);
 
@@ -257,7 +263,7 @@ internal static class SolvedMatter {
 
     private static SolvedScene.Flow Flow(CloudDeck deck, CloudVolume body, NodaTime.Duration interval) {
         const int Thermals = CloudSpacings * CloudSpacings;
-        Vector3 size = new((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters);
+        Vector3 size = Size(deck, body);
         float radius = SourceRadius(size);
         return new(Box(size), new FluidResolution(UnitsNet.Length.FromMeters(Longest(size) / Cells)), s_fluid with {
             Gravity = -Vector3.UnitY * s_fluid.Gravity.Length(),
@@ -356,18 +362,16 @@ internal static class SolvedMatter {
                 double length = double.Max(double.Hypot(way.X, way.Y), RhinoMath.ZeroTolerance);
                 return (Metric(origin, shown.Camera.Unit), new Vector3((float)(way.X / length), (float)(way.Y / length), 0f));
             }).IfNone((Vector3.Zero, Vector3.UnitY));
-            Seq<CloudDeck> decks = (sky.Clouds.Exists(static deck => deck.Body is CloudUpdrafts or CloudVolume) ? sky.Clouds : sky.Clouds.Add(CloudDeck.Congestus))
-                .Fold((Made: Seq<CloudDeck>(), Next: 1u), (held, deck) => {
-                    Option<CloudDeck> made = deck.Body switch {
-                        CloudVolume body => Some(deck with { Body = body with { Grid = held.Next } }),
-                        CloudUpdrafts updrafts => Some(Boxed(deck, updrafts, held.Next)),
-                        CloudSheet or CloudStreaks or CloudNoise or null => None,
-                    };
-                    return (held.Made.Add(made.IfNone(deck)), made.IsSome ? held.Next + 1u : held.Next);
-                }).Made;
+            static bool Volumetric(CloudDeck deck) => deck.Body is CloudUpdrafts or CloudVolume;
+            Seq<CloudDeck> decks = (sky.Clouds.Exists(Volumetric) ? sky.Clouds : sky.Clouds.Add(CloudDeck.Congestus))
+                .Offsets(1u, static (next, deck) => Volumetric(deck) ? next + 1u : next, (deck, number) => deck.Body switch {
+                    CloudVolume body => deck with { Body = body with { Grid = number } },
+                    CloudUpdrafts updrafts => Boxed(deck, updrafts, number),
+                    CloudSheet or CloudStreaks or CloudNoise or null => deck,
+                }).Strict();
             return sky with {
                 Clouds = decks,
-                Clock = Running(sky.Clock, decks.Choose(static deck => deck.Body is CloudVolume body ? Some(new Vector3((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters)) : None)
+                Clock = Running(sky.Clock, decks.Choose(static deck => deck.Body is CloudVolume body ? Some(Size(deck, body)) : None)
                     .Map(static size => Risen(size, SourceRadius(size), CloudWarmth)).Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max), NodaTime.Duration.FromMilliseconds(250)),
             };
 

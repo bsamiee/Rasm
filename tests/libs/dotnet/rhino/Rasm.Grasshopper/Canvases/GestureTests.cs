@@ -25,7 +25,7 @@ internal sealed class Counter : IDefined<ObjectDefinition> {
 public sealed class GestureTests {
     [Fact]
     public Task RadioChoicesFollowTheStoredEnumAcrossUndoEvenWhenTheMenuOrderDiffers()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from document in GrasshopperHost.Inert
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
@@ -45,12 +45,12 @@ public sealed class GestureTests {
                 Assert.Equal((true, false, false), (after(0), after(1), after(2)));
                 Assert.Equal((false, false, true), (before(0), before(1), before(2)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from control in use(static () => new FlexControl())
             let positions = Atom(Seq<RectangleF>())
             let start = new RectangleF(15, 25, 100, 60)
@@ -72,7 +72,7 @@ public sealed class GestureTests {
                 })
                 select unit).Bracket()
             from detached in IO.lift(() => Assert.Equal(prior, control.ResponsivesBackwards))
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     private static ResponseMouseArgs Mouse(MouseButtons buttons, PointF at) => new(new MouseEventArgs(buttons, Keys.None, at));
 

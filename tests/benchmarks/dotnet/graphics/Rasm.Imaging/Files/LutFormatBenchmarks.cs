@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Files", BenchHost.ProcessCounters)]
 public class LutFormatBenchmarks {
     public static IEnumerable<LutFormat> Formats => [LutFormat.Cube, LutFormat.Autodesk, LutFormat.Clf, LutFormat.DirectDrawSurface];
 

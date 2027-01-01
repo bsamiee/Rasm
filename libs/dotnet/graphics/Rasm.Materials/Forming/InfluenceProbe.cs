@@ -43,8 +43,10 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
 
     private IO<MaterialInfluence> Searched(string place)
         => (from influence in use(MaterialInfluence.Of(raster, place, least))
+            from scope in IO.env
             from kept in IO.lift(() => influence.Retain().Iter(held =>
-                ignore(atomic(() => (Prior: _kept.Value.Find(place), Next: _kept.Swap(rows => rows.AddOrUpdate(place, held))).Prior).Iter(static prior => prior.Dispose()))))
+                ignore(atomic(() => scope.Token.IsCancellationRequested ? Some(held)
+                    : (Prior: _kept.Value.Find(place), Next: _kept.Swap(rows => rows.AddOrUpdate(place, held))).Prior).Iter(static prior => prior.Dispose()))))
             select influence).BracketFail();
 
     public void Dispose() {

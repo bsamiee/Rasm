@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
-using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
@@ -31,7 +30,7 @@ internal sealed class GripHost : CustomObjectGrips {
     private sealed record Candidate(GeometryBase Shape, Func<RhinoObject, IO<Unit>> Publish);
 
     private sealed record Attachment(ShownWidget Shown, Func<object> Request, Func<object, RhinoObject, Seq<Sample>, IO<Candidate>> Replacement,
-        EditSamples Edits, Seq<Binding> Bindings);
+        Seq<Binding> Bindings);
 
     private readonly record struct Sample(int Index, Binding Binding, Point3d Place);
 
@@ -164,22 +163,21 @@ internal sealed class GripHost : CustomObjectGrips {
 
     // --- [HOSTING]
 
-    internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(WidgetSource<TState>.State source, WidgetHost.Grips host,
-        (Widget Widget, WidgetState<TState> State) initial, IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
-        Func<Widget, WidgetNeeds> unserved, IO<Unit> retire, Store<TState> store,
-        Action<Widget, WidgetState<TState>> adopted) where TState : notnull
-        => from edits in IO.lift(() => new EditSamples(source.Together))
-           from staged in IO.lift(static () => Ref(Option<(Widget Widget, WidgetState<TState> State)>.None))
-           from painted in OverlayHost<TState>.Open(source, host.Document, initial, define, cameras, unserved, retire, edits,
-               (widget, state) => ignore(staged.Exchange(_ => Some((widget, state))).RunSafe()))
+    internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(WidgetHost.Mount<TState> mount, WidgetHost.Grips host,
+        (Widget Widget, WidgetState<TState> State) initial, Func<Widget, WidgetNeeds> unserved) where TState : notnull
+        => from staged in IO.lift(static () => Ref(Option<(Widget Widget, WidgetState<TState> State)>.None))
+           from painted in OverlayHost<TState>.Open(mount with {
+               Adopt = (widget, state) => ignore(staged.Exchange(_ => Some((widget, state))).RunSafe()),
+               Retire = unitIO,
+           }, initial, unserved)
            from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
            from mounted in IO.lift(static () => Ref(Option<GripHost>.None))
            from closing in IO.lift(static () => Ref(value: false))
            let key = (typeof(WidgetHost.Grips), host.Object)
-           let replacement = fun((object capture, RhinoObject held, Seq<Sample> samples) => Replaced(source, store, edits, () => closing.Value, capture, held, samples))
+           let replacement = fun((object capture, RhinoObject held, Seq<Sample> samples) => Replaced(mount.Source, mount.Store, painted.Shown.Edits, () => closing.Value, capture, held, samples))
            let install = fun((RhinoObject owner, Seq<Binding> bindings) => bindings.IsEmpty ? mounted.Exchange(static _ => None).Map(unit)
-               : IO.lift(() => new GripHost(new Attachment(painted.Shown, () => painted.Host.Request, replacement, edits, bindings)))
-                   .Transferring(grips => grips.Attach(owner, bindings).Map(_ => grips), static grips => grips.Detach() >> IO.lift(grips.Dispose))
+               : IO.lift(() => new GripHost(new Attachment(painted.Shown, () => painted.Host.Request, replacement, bindings)))
+                   .Transferring(grips => grips.Attach(owner, bindings).Map(_ => grips), static grips => grips.Detach().Ensuring(IO.lift(grips.Dispose)))
                    .Bind(attached => mounted.Exchange(_ => Some(attached)).Map(unit)))
            let attach = fun((RhinoObject owner) => Session.Run(
                IO.lift(() => Bound(painted.Host.GripParts))
@@ -195,8 +193,10 @@ internal sealed class GripHost : CustomObjectGrips {
                    >> mounted.Exchange(static _ => None).Bind(held => held.Traverse(grips => grips.Close(host.Document, host.Object)).As().Map(unit)).OnMainThread)
            let attached = IO.lift(() => host.Document.IsClosing ? Option<RhinoObject>.None
                : Optional(host.Document.Objects.FindId(host.Object)).Filter(owner => !owner.IsDeleted && mounted.Value.Exists(active => active.IsAttached(owner))))
-           let accepted = attached.OnMainThread.Bind(owner => staged.Exchange(static _ => None).Map(candidate => owner.IsSome
-                   ? candidate.Iter(held => adopted(held.Widget, held.State)) : unit))
+           let accepted = (attached.Bind(owner => staged.Exchange(static _ => None).Bind(candidate => candidate.Match(
+                   Some: held => owner.Exists(static active => active.Visible) ? IO.lift(() => mount.Adopt(held.Widget, held.State)) : held.State.Presented(false),
+                   None: static () => unitIO)))
+               >> unless(mounted.ValueIO.Map(static held => held.Exists(static grips => grips.Busy)), mount.Retire).As()).OnMainThread
            from first in accepted
            let reattach = IO.lift(() => !host.Document.IsClosing).Bind(live => when(live, IO.lift(() => {
                _ = Optional(host.Document.Objects.FindId(host.Object)).Filter(owner =>
@@ -252,7 +252,7 @@ internal sealed class GripHost : CustomObjectGrips {
              from queued in _queued.Exchange(static _ => [])
              from owner in Calls.Of(() => OwnerObject).Bind(found => IO.lift(Fault.Unless(IsAttached(found), RhinoReason.Mismatched, found.Id).Map(_ => found)))
              from sampled in IO.lift(() => Read(held))
-             from started in held.Edits.Started(sampled.Map(static row => row.Binding.Part), this)
+             from started in held.Shown.Edits.Started(sampled.Map(static row => row.Binding.Part), this)
              from built in held.Replacement(this, owner, sampled).Transferring(made => Offered(held, owner, made), static made => IO.lift(made.Shape.Dispose))
              select built).Ensuring(result => result.IsFail
                 ? Released(held).Ensuring(IO.lift(() => ignore(_publishing = false))) : unitIO)).ToOption()).ValueUnsafe();
@@ -291,34 +291,30 @@ internal sealed class GripHost : CustomObjectGrips {
             let modifiers = keys.Modifiers
             let begun = sampled.Filter(row => !_moved.ContainsKey(row.Index)).Strict()
             from holding in when(_moved.IsEmpty, Holds.Began(this, OwnerObject?.Document?.RuntimeSerialNumber ?? 0u)).As()
-            from installed in IO.lift(() => _moved = sampled.Fold(_moved, static (prior, sample) => prior.AddOrUpdate(sample.Index, sample.Binding)))
-            from started in held.Edits.Started(sampled.Map(static row => row.Binding.Part), this)
-            from written in held.Edits.Together(begun.IterM(row => Hold(held.Edits, this, row.Binding, modifiers).Moved(row.Place, EditPhase.Begin))
-                >> sampled.IterM(row => Hold(held.Edits, this, row.Binding, modifiers).Moved(row.Place, EditPhase.Preview)))
+            from installed in IO.lift(() => _moved = _moved.AddOrUpdateRange(sampled.Map(static row => (row.Index, row.Binding))))
+            from started in held.Shown.Edits.Started(sampled.Map(static row => row.Binding.Part), this)
+            from written in held.Shown.Edits.Together(begun.IterM(row => Hold(held.Shown.Edits, this, row.Binding, modifiers).Moved(row.Place, EditPhase.Begin))
+                >> sampled.IterM(row => Hold(held.Shown.Edits, this, row.Binding, modifiers).Moved(row.Place, EditPhase.Preview)))
             select unit).Ensuring(outcome => outcome.IsFail ? Released(held) : unitIO);
 
     private static PartHold Hold(EditSamples edits, object capture, Binding binding, KeyModifiers modifiers)
         => new(binding.Part, edits.Scoped(ScalarScope.Still with { Held = () => modifiers }, capture), binding.Origin, edits, capture);
 
     private static IO<Candidate> Replaced<TState>(WidgetSource<TState>.State source, Store<TState> store, EditSamples edits, Func<bool> closing,
-        object capture, RhinoObject owner, Seq<Sample> sampled) where TState : notnull {
-        Candidate Made(GeometryBase shape, ObjectRevision origin, Option<TState> state, IO<Unit> write)
-            => new(shape, installed => source.Responses.GripsMoved(new GripInstallation<TState>(origin, installed, state),
-                IO.lift(closing).Bind(closed => closed ? unitIO : write)));
-
-        return (from eligible in IO.lift(Fault.Unless(!sampled.IsEmpty && Stock(owner), RhinoReason.Unsupported, owner.Id))
-                from keys in HeldKeys.Read
-                let origin = new ObjectRevision(owner.Id, owner.RuntimeSerialNumber)
-                from staged in IO.lift(() => sampled.TraverseM(row => Hold(edits, capture, row.Binding, keys.Modifiers).Prepared(row.Place)).As())
-                from prepared in store.Prepare(staged.Flatten().Strict())
-                from candidate in source.Responses.Replaced.Match(
-                    Some: make => make(prepared.Candidate, Quality.Final).Using(shell => Stock(shell)
-                        ? Calls.Of(shell.DuplicateGeometry).Map(shape => Made(shape, origin, Some(prepared.Candidate), prepared.Publish))
-                        : IO.fail<Candidate>(Fault.Of(RhinoReason.Unsupported, shell.GetType())),
-                        static shell => when(shell.Document is null, IO.lift(shell.Dispose)).As()),
-                    None: () => Calls.Of(owner.DuplicateGeometry).Map(shape => Made(shape, origin, Some(prepared.Candidate), prepared.Publish)))
-                select candidate).Bracket();
-    }
+        object capture, RhinoObject owner, Seq<Sample> sampled) where TState : notnull
+        => (from eligible in IO.lift(Fault.Unless(!sampled.IsEmpty && Stock(owner), RhinoReason.Unsupported, owner.Id))
+            from keys in HeldKeys.Read
+            let origin = new ObjectRevision(owner.Id, owner.RuntimeSerialNumber)
+            from staged in IO.lift(() => sampled.TraverseM(row => Hold(edits, capture, row.Binding, keys.Modifiers).Prepared(row.Place)).As())
+            from prepared in store.Prepare(staged.Flatten().Strict())
+            from shape in source.Responses.Replaced.Match(
+                Some: make => make(prepared.Candidate, Quality.Final).Using(shell => Stock(shell)
+                    ? Calls.Of(shell.DuplicateGeometry)
+                    : IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, shell.GetType())),
+                    static shell => when(shell.Document is null, IO.lift(shell.Dispose)).As()),
+                None: () => Calls.Of(owner.DuplicateGeometry))
+            select new Candidate(shape, installed => source.Responses.GripsMoved(new GripInstallation<TState>(origin, installed, Some(prepared.Candidate)),
+                IO.lift(closing).Bind(closed => closed ? unitIO : prepared.Publish)))).Bracket();
 
     private static bool Stock(RhinoObject owner)
         => owner.GetType().Assembly == typeof(RhinoObject).Assembly
@@ -337,8 +333,8 @@ internal sealed class GripHost : CustomObjectGrips {
             HashMap<int, Binding> moved = _moved;
             _moved = default;
             return toSeq(moved.Values).Strict();
-        }).Bind(bindings => held.Edits.Release(this).Bind(owned => !owned || bindings.IsEmpty ? unitIO : held.Edits.Together(bindings.IterM(binding =>
-            Hold(held.Edits, this, binding, KeyModifiers.None).Moved(binding.Origin, EditPhase.Cancel)))));
+        }).Bind(bindings => held.Shown.Edits.Release(this).Bind(owned => !owned || bindings.IsEmpty ? unitIO : held.Shown.Edits.Together(bindings.IterM(binding =>
+            Hold(held.Shown.Edits, this, binding, KeyModifiers.None).Moved(binding.Origin, EditPhase.Cancel)))));
 
     protected override GripObject? NeighborGrip(int gripIndex, int dr, int ds, int dt, bool wrap)
         => (ds, dt, gripIndex + dr) switch {

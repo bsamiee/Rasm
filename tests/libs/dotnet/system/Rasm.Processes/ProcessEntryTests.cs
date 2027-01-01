@@ -14,36 +14,14 @@ namespace Rasm.Processes.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ProcessEntryTests(Fixtures fixtures) {
-
-    // --- [EXECUTION]
-
-    [Fact]
-    public async Task AFailedProgramFlushesItsCauseWithTheProcessSpanBeforeReturningFailure() {
+    private async Task WithOutputAsync(string variable, Func<DirectoryInfo, Task> run) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string name = AppDomain.CurrentDomain.FriendlyName;
-        string variable = TraceEnvironment.Key(Some(name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Baggage baggage = Baggage.Current;
         TextMapPropagator propagator = ProcessEnvironment.Propagator;
-        List<Activity> stopped = [];
-        using ActivityListener listener = new() {
-            ShouldListenTo = source => string.Equals(source.Name, name, StringComparison.Ordinal),
-            Sample = static (ref _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
-        Activity? parent = Activity.Current;
         try {
             Environment.SetEnvironmentVariable(variable, folder.FullName);
-            int status = await ProcessEntry.RunAsync(TimeProvider.System, static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
-
-            Assert.Equal(1, status);
-            Assert.Same(parent, Activity.Current);
-            Activity failed = Assert.Single(stopped);
-            string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{name}.log"), TestContext.Current.CancellationToken);
-            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("severity_number").GetInt32() is 17);
-            Assert.Equal(failed.SpanId.ToHexString(), row.GetProperty("span_id").GetString());
-            Assert.Equal("sheet number taken", row.GetProperty("attributes").GetProperty("error.message").GetString());
+            await run(folder);
         } finally {
             Environment.SetEnvironmentVariable(variable, prior);
             Baggage.Current = baggage;
@@ -51,17 +29,49 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         }
     }
 
+    private static async Task<JsonElement> RecordAsync(DirectoryInfo folder, string program, Predicate<JsonElement> match) {
+        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{program}.log"), TestContext.Current.CancellationToken);
+        return Assert.Single(lines.Select(static line => JsonElement.Parse(line)), match);
+    }
+
+    private static bool IsError(JsonElement entry) => entry.GetProperty("severity_number").GetInt32() is 17;
+
+    // --- [EXECUTION]
+
     [Fact]
-    public async Task RunAsyncProvidesTypedContextHonorsCustomNameAndRestoresAmbientState() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+    public Task AFailedProgramFlushesItsCauseWithTheProcessSpanBeforeReturningFailure() {
+        string name = AppDomain.CurrentDomain.FriendlyName;
+        return WithOutputAsync(TraceEnvironment.Key(Some(name), "OUTPUT_DIR"), async folder => {
+            List<Activity> stopped = [];
+            using ActivityListener listener = new() {
+                ShouldListenTo = source => string.Equals(source.Name, name, StringComparison.Ordinal),
+                Sample = static (ref _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = stopped.Add,
+            };
+            ActivitySource.AddActivityListener(listener);
+            Activity? parent = Activity.Current;
+            int status = await ProcessEntry.RunAsync(TimeProvider.System, static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
+
+            Assert.Equal(1, status);
+            Assert.Same(parent, Activity.Current);
+            Activity failed = Assert.Single(stopped);
+            Assert.Equal(ActivityStatusCode.Error, failed.Status);
+            Assert.Equal("sheet number taken", failed.StatusDescription);
+            Assert.Equal("409", failed.GetTagItem("error.type"));
+            JsonElement row = await RecordAsync(folder, name, IsError);
+            Assert.Equal(failed.SpanId.ToHexString(), row.GetProperty("span_id").GetString());
+            Assert.Equal(failed.TraceId.ToHexString(), row.GetProperty("trace_id").GetString());
+            Assert.Equal("sheet number taken", row.GetProperty("attributes").GetProperty("error.message").GetString());
+        });
+    }
+
+    [Fact]
+    public Task RunAsyncProvidesTypedContextHonorsCustomNameAndRestoresAmbientState() {
         const string Name = "custom-worker";
-        string variable = TraceEnvironment.Key(Some(Name), "OUTPUT_DIR");
-        string? prior = Environment.GetEnvironmentVariable(variable);
-        Baggage baggage = Baggage.Current;
-        TextMapPropagator propagator = ProcessEnvironment.Propagator;
-        Activity? parent = Activity.Current;
-        try {
-            Environment.SetEnvironmentVariable(variable, folder.FullName);
+        return WithOutputAsync(TraceEnvironment.Key(Some(Name), "OUTPUT_DIR"), static async folder => {
+            Baggage baggage = Baggage.Current;
+            TextMapPropagator propagator = ProcessEnvironment.Propagator;
+            Activity? parent = Activity.Current;
             int status = await ProcessEntry.RunAsync(
                 TimeProvider.System,
                 static context => IO.lift(() => {
@@ -76,26 +86,17 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Assert.Same(parent, Activity.Current);
             Assert.Equal(baggage, Baggage.Current);
             Assert.Same(propagator, Propagators.DefaultTextMapPropagator);
-            string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Name}.log"), TestContext.Current.CancellationToken);
-            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("severity_number").GetInt32() is 17);
+            JsonElement row = await RecordAsync(folder, Name, IsError);
             Assert.Equal("handled diagnostic", row.GetProperty("attributes").GetProperty("error.message").GetString());
-        } finally {
-            Environment.SetEnvironmentVariable(variable, prior);
-            Baggage.Current = baggage;
-            Sdk.SetDefaultTextMapPropagator(propagator);
-        }
+        });
     }
 
     [Fact]
-    public async Task RunAsyncCancelsThroughCallerTokenAndReturnsCancellationExitCode() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+    public Task RunAsyncCancelsThroughCallerTokenAndReturnsCancellationExitCode() {
         const string Name = "cancel-worker";
-        string variable = TraceEnvironment.Key(Some(Name), "OUTPUT_DIR");
-        string? prior = Environment.GetEnvironmentVariable(variable);
-        Activity? parent = Activity.Current;
-        using CancellationTokenSource stop = new();
-        try {
-            Environment.SetEnvironmentVariable(variable, folder.FullName);
+        return WithOutputAsync(TraceEnvironment.Key(Some(Name), "OUTPUT_DIR"), static async _ => {
+            Activity? parent = Activity.Current;
+            using CancellationTokenSource stop = new();
             await stop.CancelAsync();
             int status = await ProcessEntry.RunAsync(
                 TimeProvider.System,
@@ -104,9 +105,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
 
             Assert.Equal(130, status);
             Assert.Same(parent, Activity.Current);
-        } finally {
-            Environment.SetEnvironmentVariable(variable, prior);
-        }
+        });
     }
 
     [Fact]
@@ -125,14 +124,9 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     // --- [TELEMETRY]
 
     [Fact]
-    public async Task TheApplicationOverrideRedirectsTheFinalHostErrorWithoutTouchingTheDefaultDirectory() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        const string Variable = "PLOT_HOST_OUTPUT_DIR";
-        string? prior = Environment.GetEnvironmentVariable(Variable);
-        string fallback = Path.Join(folder.FullName, "default");
-        TextMapPropagator propagator = ProcessEnvironment.Propagator;
-        try {
-            Environment.SetEnvironmentVariable(Variable, folder.FullName);
+    public Task TheApplicationOverrideRedirectsTheFinalHostErrorWithoutTouchingTheDefaultDirectory()
+        => WithOutputAsync("PLOT_HOST_OUTPUT_DIR", static async folder => {
+            string fallback = Path.Join(folder.FullName, "default");
             HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
                 ApplicationName = "plot-host",
                 ContentRootPath = folder.FullName,
@@ -146,15 +140,10 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
                 await host.StopAsync(TestContext.Current.CancellationToken);
             }
 
-            string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot-host.log"), TestContext.Current.CancellationToken);
-            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("scope").ValueEquals("plot-host.work"));
+            JsonElement row = await RecordAsync(folder, "plot-host", static entry => entry.GetProperty("scope").ValueEquals("plot-host.work"));
             Assert.Equal("unavailable printer", row.GetProperty("attributes").GetProperty("error.message").GetString());
             Assert.False(Directory.Exists(fallback));
-        } finally {
-            Environment.SetEnvironmentVariable(Variable, prior);
-            Sdk.SetDefaultTextMapPropagator(propagator);
-        }
-    }
+        });
 
     [Fact]
     public void AddTelemetryRejectsNegativeShutdownTimeout() {

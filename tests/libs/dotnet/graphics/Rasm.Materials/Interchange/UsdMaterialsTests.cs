@@ -1,8 +1,6 @@
 using System.IO.Compression;
-using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
-using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
@@ -66,8 +64,6 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         return path;
     }
 
-    private static async Task<MaterialImport> OpenedAsync(string path) => Assert.Single(await new UsdMaterials().Read(path).RunAsync(TestContext.Current.CancellationToken));
-
     // --- [WRITING]
 
     [Theory]
@@ -76,10 +72,11 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
     public async Task LightReadsInTheLuminanceItsFileStatesForOne(bool openPbr) {
         MaterialMaps lamp = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Emission, [1f, 0.5f, 0.25f, 4f])).ThrowIfFail();
         string path = await fixtures.PathAsync("lamp.usda");
-        _ = await new UsdMaterials { OpenPbr = openPbr }.Write(lamp, path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new UsdMaterials { OpenPbr = openPbr }.Write(lamp, path).RunTestAsync();
         string layer = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
-        MaterialImport stated = await OpenedAsync(path);
-        MaterialImport scene = await OpenedAsync(await SavedAsync("scene.usda", Encoding.UTF8.GetBytes(layer.Replace("double candela_per_square_meter = 1\n", "double candela_per_square_meter = 203\n", StringComparison.Ordinal))));
+        MaterialImport stated = await new UsdMaterials().ReadSingleAsync(path);
+        string brighter = layer.Replace("double candela_per_square_meter = 1\n", "double candela_per_square_meter = 203\n", StringComparison.Ordinal);
+        MaterialImport scene = await new UsdMaterials().ReadSingleAsync(await SavedAsync("scene.usda", Encoding.UTF8.GetBytes(brighter)));
 
         Expect.Close([4f, 812f, 0.5f], [stated.Maps.Values.Texel.surface.emission[3], scene.Maps.Values.Texel.surface.emission[3], scene.Maps.Values.Texel.surface.emission[1]], 1e-3f);
     }
@@ -90,7 +87,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         MaterialMaps tile = MaterialMaps.Of(size, new(0, 0, size.Width, size.Height), [MaterialProperty.Base, MaterialProperty.SpecularRoughness], static index =>
             material_texel.Unformed.With(MaterialProperty.Base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(MaterialProperty.SpecularRoughness, [0.3f + index % 32 / 62f])).ThrowIfFail();
         string path = await fixtures.PathAsync("tile.usdz");
-        _ = await new UsdMaterials().Write(tile, path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new UsdMaterials().Write(tile, path).RunTestAsync();
         byte[] data = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         await using ZipArchive archive = new(new MemoryStream(data), ZipArchiveMode.Read);
 
@@ -104,20 +101,16 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AMeshStandsAtItsPlaceInMetersAndOpenPbrLengthsInCentimeters() {
-        MeshBody body = new(new Vector3[] { Vector3.Zero, new(1000f, 0f, 0f), new(0f, 1000f, 0f) }, new uint[] { 0, 1, 2 }) {
-            Frame = new(0.001f, 0f, 0f, 0f, 0f, 0f, -0.001f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0f, 1f), Origin = (512345.678d, 0d, 4123456.789d),
-            Normals = new(new[] { Vector3.UnitZ }, new uint[] { 0, 0, 0 }), Coordinates = new(new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY }),
-        };
         MaterialMaps glass = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Transmission, [0.5f, 0.75f, 1f, 1f]).With(MaterialProperty.TransmissionDepth, [0.02f])).ThrowIfFail();
         string path = await fixtures.PathAsync("pane.usda");
-        _ = await new UsdMaterials { Shape = Some(MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new UsdMaterials { Shape = Some(MaterialFiles.Triangle((512345.678d, 0d, 4123456.789d))) }.Write(glass, path).RunTestAsync();
         string layer = Spaces.Replace(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), " ");
 
         Assert.All([
             "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 0, -1)]", "double3 xformOp:translate = (512345.678, 0, 4123456.789)", "metersPerUnit = 1",
             "float inputs:transmission_depth = 2 ( customData = { string unit = \"centimeter\" } )",
         ], stated => Assert.Contains(stated, layer, StringComparison.Ordinal));
-        MaterialImport import = await OpenedAsync(path);
+        MaterialImport import = await new UsdMaterials().ReadSingleAsync(path);
         Expect.Close([0.02f], [import.Maps.Values.Texel.surface.transmission_depth], 1e-6f);
     }
 
@@ -129,7 +122,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
     [Fact]
     public async Task ALayerReadsAlikeFromTextAndFromTheBinaryPixarWrites() {
         foreach (string path in new[] { await SavedAsync("paint.usda", Encoding.UTF8.GetBytes(Paint)), await SavedAsync("paint.usdc", Convert.FromBase64String(PaintByUsdCore2611)) }) {
-            MaterialImport import = await OpenedAsync(path);
+            MaterialImport import = await new UsdMaterials().ReadSingleAsync(path);
             material_texel texel = import.Maps.Values.Texel;
 
             Assert.Equal(("Paint", Seq<string>()), (import.Name, import.Unread));

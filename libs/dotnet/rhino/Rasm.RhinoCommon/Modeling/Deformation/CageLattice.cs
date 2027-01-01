@@ -132,7 +132,7 @@ public sealed record CageLattice {
             .Map(net => new CageLattice(ToParameters, ToWorld, net));
 
     public IO<NurbsSurface> Section(CageAxis axis, double at)
-        => Scopes.Transfer(IO.lift(() =>
+        => IO.lift(() =>
             from known in Conversions.Known(axis)
             let along = Net.Axes[(int)known]
             from inside in Conversions.Within(along.Domain.ToInterval(), at)
@@ -143,7 +143,7 @@ public sealed record CageLattice {
             from layer in toSeq(Enumerable.Range(0, cut.Count)).Find(index => cut.Knots.Skip(index + 1).Take(cut.Degree).ForAll(knot => knot == at))
                 .ToFin(Fault.Of(RhinoReason.Unsupported, (known, at)))
             from sheet in Netted(before + split.Net.Axes.Skip(before.Count + 1), toSeq(split.Net.Controls.AsEnumerable().Where((_, index) => index / stride % cut.Count == layer)))
-            select sheet).Bind(static net => Calls.Of(() => SurfaceForm.Lowered(net))), static sheet => IO.lift(() => Calls.Validated<NurbsSurface>(sheet, nameof(Section))));
+            select sheet).Bind(SurfaceForm.Lowered);
 
     private ControlPoint ControlAt(int index) => new(Net.Controls[index].ToPoint4d());
 }

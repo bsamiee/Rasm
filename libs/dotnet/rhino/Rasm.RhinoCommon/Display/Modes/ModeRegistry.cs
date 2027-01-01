@@ -1,4 +1,3 @@
-using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Viewport;
 using Rasm.RhinoCommon.Documents;
@@ -32,9 +31,11 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
         => Attributes.DisplayModeOverrides(doc, objects).Map(static rows => rows.Map(static modes =>
             toHashMap(toSeq<(Option<Guid> Viewport, Guid Mode)>(modes).Map(static row => (Conversions.Unset(row.Viewport), row.Mode)))));
 
+    private static Seq<RhinoObject> Objects(RhinoDoc doc)
+        => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }));
+
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
-        => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(
-               new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true })).Map(static found => found.Id).Strict())
+        => from candidates in IO.lift(() => Objects(doc).Map(static found => found.Id).Strict())
            from current in Overrides(doc, candidates)
            let affected = toSeq(current.Keys).Filter(id => current[id].Values.Exists(moves.ContainsKey)).Strict()
            from written in when(!affected.IsEmpty, ObjectEdits.Attributes(doc, new ObjectTarget.Ids(affected), found => {
@@ -112,14 +113,14 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
 
     private static Seq<RhinoObject> Candidates(RhinoDoc doc, Seq<Option<Guid>> touched)
         => (touched.Exists(static held => held.IsNone)
-                ? Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
+                ? Objects(doc)
                 : touched.Somes().Distinct().Choose(id => Optional(doc.Objects.FindId(id))))
             .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsInstanceDefinitionGeometry)
             .Strict();
 }
 
 internal sealed class ModeRegistry(Guid owner, FolderPath package) {
-    private sealed record Plan(Guid Id, DisplayModeDefinition Mode, Preference<Option<Seq<ModeRow>>> Entry, ModeAppearance Appearance,
+    private sealed record Plan(DisplayModeDefinition Mode, ModeAppearance Appearance,
         Option<ModeTable> Prior, Option<ModeTable> Live, ModePatch Default, ViewportStyle Unstored) {
         internal ModeTable Desired => Live.Match(
             Some: held => Prior.Map(previous => held.Rebasing(previous, Default.Table)).IfNone(held),
@@ -132,11 +133,11 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                from unstored in Kept()
                let patch = Live.Match(held => Default.Applying(held, desired), () => Default with { Table = desired })
                from changed in Native.Available || Live != Some(desired)
-                   ? ModeStore.Apply(Id, Mode, Live, patch, unstored)
+                   ? ModeStore.Apply(Appearance.Id, Mode, Live, patch, unstored)
                    : IO.pure(Option<Guid>.None)
                from stated in when(Native.Available, Appearance.Follow(Unstored)).As()
-               from recorded in when(Prior != Some(Default.Table), Entry.Write(Some(toSeq(Default.Table.Ordered)))).As()
-               select Live.IsNone ? Some(Id) : changed;
+               from recorded in when(Prior != Some(Default.Table), Appearance.Entry.Write(Some(toSeq(Default.Table.Ordered)))).As()
+               select Live.IsNone ? Some(Appearance.Id) : changed;
     }
 
     private SettingsNode Records => SettingsNode.Of(owner).Child(nameof(DisplayModes)) with { Hidden = true };
@@ -187,48 +188,34 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     internal IO<Seq<DisplayModeInfo>> Ensured
         => from catalog in DisplayModes.Catalog
-           from held in catalog.MapM(mode => Recorded(Stored(mode.Id, standalone: true)).Map(rows => rows.Map(_ => mode)))
-           let modes = held.Somes().Strict()
-           from changed in DisplayModes.Commit(modes.Map(mode => Appearance(mode.Id, standalone: true).Reopen()))
-           select modes;
+           from modes in catalog.Map(mode => (Mode: mode, Stored: Appearance(mode.Id, standalone: true)))
+               .ChooseM(entry => entry.Stored.Recorded.Map(rows => rows.Map(_ => entry)))
+           from changed in DisplayModes.Commit(modes.Map(static entry => entry.Stored.Reopen()))
+           select modes.Map(static entry => entry.Mode);
 
-    private SettingsNode Entries(bool standalone) => standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records;
-
-    private Preference<Option<Seq<ModeRow>>> Stored(Guid id, bool standalone = false)
-        => Preference.Stored<Seq<ModeRow>>(Entries(standalone), new Key.Named(id.ToString("D")));
-
-    private ModeAppearance Appearance(Guid id, bool standalone) {
-        Preference<Option<ViewportStyle>> Style(string name) => Preference.Stored<ViewportStyle>(Entries(standalone).Child(name), new Key.Named(id.ToString("D")));
-        return new(id, Style(nameof(ModeAppearance.Edits)), standalone ? Some(Style(nameof(ModeAppearance.Definition))) : None);
-    }
-
-    private IO<Unit> Forget(Guid id, bool standalone) => Appearance(id, standalone).Forget >> Stored(id, standalone).Write(None);
-
-    private static IO<Option<ModeTable>> Recorded(Preference<Option<Seq<ModeRow>>> entry)
-        => entry.Read.Map(static rows => rows.Map(static held => ModeTable.Of(held)))
-            | @catch(static error => error.Only(RhinoReason.Unreadable), IO.pure(Option<ModeTable>.None));
+    private ModeAppearance Appearance(Guid id, bool standalone = false) => ModeAppearance.Of(id, Records, standalone);
 
     private IO<Plan> Planned(DisplayModeDefinition mode, bool standalone) {
         Guid id = DisplayModes.Id(owner, mode);
-        Preference<Option<Seq<ModeRow>>> entry = Stored(id, standalone);
+        ModeAppearance appearance = Appearance(id, standalone);
         return from valid in IO.lift(Fault.Unless(id != mode.Base, RhinoReason.Invalid, id))
                from prepared in ModeStore.Prepared(mode, package)
                from origin in IO.lift(ModePatch.Of(mode.Registration.AddOrUpdate(ModeKey.Order, 0).AddOrUpdate(ModeKey.DerivedFrom, mode.Base)))
-               from prior in Recorded(entry)
+               from prior in appearance.Recorded
                from live in ModeStore.Existing(id)
-               select new Plan(id, mode, entry, Appearance(id, standalone), prior, live, new ModePatch(prepared.Rows, prepared.Patch.Keys).With(origin), prepared.Unstored);
+               select new Plan(mode, appearance, prior, live, prepared.Patch.With(origin), prepared.Unstored);
     }
 
     internal IO<Guid> Ensure(DisplayModeDefinition mode)
         => from plan in Planned(mode, standalone: true)
            from changed in plan.Commit()
            from saved in DisplayModes.Published(changed.ToSeq())
-           select plan.Id;
+           select plan.Appearance.Id;
 
     internal IO<Unit> Remove(Guid id) {
-        Preference<Option<Seq<ModeRow>>> entry = Stored(id, standalone: true);
-        return (from record in Recorded(entry)
-                from declared in Recorded(Stored(id))
+        ModeAppearance appearance = Appearance(id, standalone: true);
+        return (from record in appearance.Recorded
+                from declared in Appearance(id).Recorded
                 from live in ModeStore.Existing(id)
                 from removed in live.Match(
                     Some: _ => (from target in IO.lift(record.Filter(_ => declared.IsNone).Bind(static rows => rows.Id(ModeKey.DerivedFrom))
@@ -237,7 +224,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                                 from moved in IO.lift(Fault.Unless(!retired.IsEmpty, RhinoReason.Unsupported, id))
                                 from published in DisplayModes.Published([], retired)
                                 select published),
-                    None: () => record.IsSome ? Forget(id, standalone: true) : unitIO)
+                    None: () => record.IsSome ? appearance.Forget : unitIO)
                 select removed).Uninterrupted;
     }
 
@@ -261,9 +248,9 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
         return candidates.ChooseM(Replacement).Bind(unedited => Retire(toHashMap(unedited), standalone: false));
 
         IO<Option<(Guid, Guid)>> Replacement(Guid id)
-            => Recorded(Stored(id)).Bind(record => record.Match(
+            => Appearance(id).Recorded.Bind(record => record.Match(
                 Some: rows => from live in ModeStore.Existing(id)
-                              from ensured in Recorded(Stored(id, standalone: true))
+                              from ensured in Appearance(id, standalone: true).Recorded
                               select live.Filter(held => ensured.IsNone && rows.Owned == held.Owned)
                                   .Bind(held => successors.Find(id) || held.Id(ModeKey.DerivedFrom)).Filter(target => target != id).Map(target => (id, target)),
                 None: static () => IO.pure(Option<(Guid, Guid)>.None)));
@@ -282,7 +269,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
            from moved in when(!retired.IsEmpty, IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
                .Bind(documents => documents.IterM(doc => Reassigned(doc, replacements)))).As()
            from deleted in retired.IterM(mode =>
-               ModeStore.Delete(mode.Id) >> SettingsNode.Options.Child("DisplayAttributesManager").Delete(mode.Id.ToString("D")) >> Forget(mode.Id, standalone))
+               ModeStore.Delete(mode.Id) >> SettingsNode.Options.Child("DisplayAttributesManager").Delete(mode.Id.ToString("D")) >> Appearance(mode.Id, standalone).Forget)
            select retired.Map(static mode => mode.Id).Strict();
 
     private static Option<Guid> Destination(HashMap<Guid, Guid> moves, HashSet<Guid> visited, Guid source)

@@ -31,28 +31,28 @@ public sealed class SceneQueue : ChangeQueue {
     private sealed record Batches(SceneChanges Collecting, Seq<EnvIO> Held, SceneChanges Pending, Seq<EnvIO> Published, Seq<IO<Unit>> Handed,
         HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments, LanguageExt.HashSet<Guid> Clipping) {
         internal static Batches Empty { get; } = new(SceneChanges.None, [], SceneChanges.None, [], [], [], []);
+        internal Option<Func<SceneChanges, IO<IO<Unit>>>> Read { get; init; }
 
         internal Batches Publish(Option<IO<Unit>> handed) {
             SceneChanges stated = Collecting with {
                 Environments = Collecting.Environments.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment),
                 ClippingPlanes = Collecting.ClippingPlanes.Filter((plane, clip) => clip.IsSome || Clipping.Contains(plane)),
             };
-            return new(SceneChanges.None, [], Pending.Combine(stated), Published + Held, Handed + handed.ToSeq(), Environments.AddOrUpdateRange(stated.Environments.AsIterable()),
-                stated.ClippingPlanes.AsIterable().Fold(Clipping, static (held, row) => row.Value.IsSome ? held.TryAdd(row.Key) : held.Remove(row.Key)));
+            return new Batches(SceneChanges.None, [], Pending.Combine(stated), Published + Held, Handed + handed.ToSeq(), Environments.AddOrUpdateRange(stated.Environments.AsIterable()),
+                stated.ClippingPlanes.AsIterable().Fold(Clipping, static (held, row) => row.Value.IsSome ? held.TryAdd(row.Key) : held.Remove(row.Key))) { Read = Read };
         }
     }
 
     private readonly QueuePolicy _policy;
-    private readonly Option<IO<Unit>> _wake;
+    private readonly IO<Unit> _wake;
     private readonly Option<(RhinoDoc Document, Guid Viewport)> _viewed;
     private readonly Ref<Option<Batches>> _batches = Ref(Some(Batches.Empty));
-    private readonly Atom<Option<Func<SceneChanges, IO<IO<Unit>>>>> _reading = Atom(Option<Func<SceneChanges, IO<IO<Unit>>>>.None);
 
     private SceneQueue(Guid plugIn, RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes, Option<IO<Unit>> wake)
         : base(plugIn, doc.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
-        => (_policy, _wake, _viewed) = (policy, wake, Some((doc, view.Viewport.Id)));
+        => (_policy, _wake, _viewed) = (policy, wake.IfNone(unitIO), Some((doc, view.Viewport.Id)));
 
-    private SceneQueue(Guid plugIn, CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake) : base(plugIn, request) => (_policy, _wake) = (policy, wake);
+    private SceneQueue(Guid plugIn, CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake) : base(plugIn, request) => (_policy, _wake) = (policy, wake.IfNone(unitIO));
 
     public static IO<SceneQueue> Of(RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes = default, Option<IO<Unit>> wake = default)
         => from product in IO.lift(static () => Session.Product)
@@ -80,16 +80,14 @@ public sealed class SceneQueue : ChangeQueue {
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from handed in IO.lift(() => from read in _reading.Value from current in _batches.Value select read(current.Collecting)).Bind(static reading => reading.Traverse(static held => held).As())
+           from handed in _batches.ValueIO.Bind(static batch => batch.Bind(current => current.Read.Map(read => read(current.Collecting))).Traverse(identity).As())
            from published in _batches.Exchange(held => held.Map(current => current.Publish(handed)))
-           from woken in Signal
+           from woken in _wake
            select unit;
 
-    private IO<Unit> Signal => _wake.IfNone(unitIO);
-
     public IO<Unit> Reads(Func<SceneChanges, IO<IO<Unit>>> read)
-        => (from kept in _reading.SwapIO(_ => Some(read))
-            from waiting in IO.lift(() => _batches.Value.ToFin(Errors.Cancelled))
+        => (from prior in _batches.Exchange(held => held.Map(current => current with { Read = Some(read) }))
+            from waiting in IO.lift(prior.ToFin(Errors.Cancelled))
             from handed in read(waiting.Pending)
             from stored in _batches.Exchange(held => held.Map(current => current with { Handed = current.Handed.Add(handed) }))
             select unit).OnMainThread;
@@ -236,16 +234,16 @@ public sealed class SceneQueue : ChangeQueue {
             .Map(rows => new SceneChanges { ClippingPlanes = Replaced(deleted, rows) });
 
     private IO<SceneClip> Copied(ClippingPlane plane)
-        => Scopes.Acquired(Calls.Maybe(() => plane.Attributes?.Duplicate())).Map(attributes => {
-            plane.GetClipParticipation(out IEnumerable<Guid> objects, out IEnumerable<int> layers, out bool exclusion);
-            LanguageExt.HashSet<int> listed = toHashSet(layers.Concat(_viewed.ToSeq().Bind(viewed => toSeq(layers)
-                .Bind(index => Conversions.Rows(viewed.Document.Layers.FindIndex(index)?.GetChildren(allChildren: true))).Map(static layer => layer.Index))));
-            return new SceneClip(plane.Plane, Conversions.Present(plane.DepthEnabled, plane.Depth), (plane.ParticipationListsEnabled, exclusion) switch {
-                (false, _) => new ClipParticipation.Everything(),
-                (true, false) => new ClipParticipation.Only(toHashSet(objects), listed),
-                (true, true) => new ClipParticipation.Except(toHashSet(objects), listed),
-            }) { Attributes = attributes };
-        });
+        => Scopes.Acquired(Calls.Maybe(() => plane.Attributes?.Duplicate())).Map(attributes =>
+            new SceneClip(plane.Plane, Conversions.Present(plane.DepthEnabled, plane.Depth), plane.ParticipationListsEnabled ? Participation(plane) : new ClipParticipation.Everything()) {
+                Attributes = attributes,
+            });
+
+    private ClipParticipation Participation(ClippingPlane plane) {
+        plane.GetClipParticipation(out IEnumerable<Guid> objects, out IEnumerable<int> layers, out bool exclusion);
+        return ClipParticipation.Of(toHashSet(objects), toHashSet(layers.Concat(_viewed.ToSeq().Bind(viewed => toSeq(layers)
+            .Bind(index => Conversions.Rows(viewed.Document.Layers.FindIndex(index)?.GetChildren(allChildren: true))).Map(static layer => layer.Index)))), exclusion);
+    }
 
     private static HashMap<TKey, Option<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed) where T : notnull
         => Replaced(deleted, changed.Map(static held => (held.Id, Some(held.Row))));
@@ -262,7 +260,7 @@ public sealed class SceneQueue : ChangeQueue {
 
     // --- [NOTICES]
 
-    protected override void NotifyBeginUpdates() => ignore(Session.Run(Signal));
+    protected override void NotifyBeginUpdates() => ignore(Session.Run(_wake));
     protected override void NotifyEndUpdates() => ignore(Session.Run(Drain));
     protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain));
 
@@ -280,9 +278,6 @@ public sealed class SceneQueue : ChangeQueue {
     // --- [CLEANUP]
 
     protected override void Dispose(bool isDisposing)
-        => ignore(Session.Run(
-            from prior in _batches.Exchange(static _ => None)
-            from released in Calls.Each(
-                IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
-            select unit));
+        => ignore(Session.Run(_batches.Exchange(static _ => None).Bind(prior => IO.lift(() => base.Dispose(isDisposing))
+            .Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))).RunEvery())));
 }

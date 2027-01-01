@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -10,6 +9,7 @@ using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -27,6 +27,7 @@ internal sealed class ParameterLayout {
     internal Seq<IParameter> Inputs { get; }
     internal Seq<IParameter> Outputs { get; }
     internal HashMap<int, Port> Results { get; }
+    internal Seq<(Port Port, Placement.Repeated Repeat, Seq<int> Items, int Start)> Groups { get; }
 
     internal ParameterLayout(Component owner, PortSet ports) {
         Inputs = [.. owner.Parameters.Inputs];
@@ -37,6 +38,10 @@ internal sealed class ParameterLayout {
         _series = ports.Variable
             ? toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
                 .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict())))
+            : [];
+        Groups = ports.Variable
+            ? ports.Parameters.Offsets(0, (start, port) => start + (port.Placement is Placement.Repeated ? Repeated(port.Key).Count : 1),
+                (port, start) => port.Placement is Placement.Repeated repeat ? Some((port, repeat, Repeated(port.Key), start)) : None).Somes().Strict()
             : [];
         Results = toHashMap(ports.Outputs.Choose(port => _indices.Find((Side.Output, port.Key)).Map(index => (index, port))));
     }
@@ -76,9 +81,9 @@ internal sealed class ParameterLayout {
 
     // --- [RESTORATION]
 
-    internal static IReader Readable(IReader archive, Assembly plugin) {
-        return archive is GrasshopperIO.DataBase.Node stored && Unknown(stored) is { IsEmpty: false }
-            && !(stored.HasItem(s_version) && stored.Version(s_version) > plugin.GetName().Version) ? Generic(stored) : archive;
+    internal static IReader Readable(IReader archive, Version? version) {
+        return archive is GrasshopperIO.DataBase.Node stored && !Unknown(stored).IsEmpty
+            && !(stored.HasItem(s_version) && stored.Version(s_version) > version) ? Generic(stored) : archive;
 
         static Seq<GrasshopperIO.DataBase.Node> Unknown(GrasshopperIO.DataBase.Node component)
             => from side in Seq("in", "out")
@@ -88,54 +93,33 @@ internal sealed class ParameterLayout {
                select parameter;
 
         static GrasshopperIO.DataBase.Node Generic(GrasshopperIO.DataBase.Node component) {
-            GrasshopperIO.DataBase.Node copy = GrasshopperIO.DataBase.Node.Create(component.Name);
-            _ = StoredForm.Added(copy, component);
-            _ = Unknown(copy).Strict().Iter(static parameter => {
-                parameter.RemoveItem(s_identifier);
-                parameter.Guid128(s_identifier, typeof(GenericParameter).GetIoId());
-            });
+            GrasshopperIO.DataBase.Node copy = StoredForm.Copy(component);
+            Guid id = typeof(GenericParameter).GetIoId();
+            _ = Unknown(copy).Iter(parameter => parameter.ReplaceItem(new(s_identifier, id)));
             return copy;
         }
     }
 
-    internal static Unit Stamped(IWriter archive, Assembly plugin) => Optional(plugin.GetName().Version).Iter(version => archive.Version(s_version, version));
+    internal static Unit Stamped(IWriter archive, Version? version) => Optional(version).Iter(value => archive.Version(s_version, value));
 
     internal static Unit Matched(Component owner, PortSet ports) {
         ComponentParameters parameters = owner.Parameters;
-        bool resize = owner is not ModularComponent { ModularInputs: not null };
         return Seq(
-                Fitted(ports.Parameters, parameters.Inputs, parameters.AddInput, parameters.RemoveInput, parameters.SortInputs, resize),
-                Fitted(ports.Outputs, parameters.Outputs, parameters.AddOutput, parameters.RemoveOutput, parameters.SortOutputs, resize))
-            .Traverse(identity).As().Bind(actions => Try.lift(() => actions.Flatten().Iter(static apply => apply())).Run())
+                Fitted(owner, ports.Parameters, parameters.Inputs, parameters.AddInput, parameters.RemoveInput, parameters.SortInputs),
+                Fitted(owner, ports.Outputs, parameters.Outputs, parameters.AddOutput, parameters.RemoveOutput, parameters.SortOutputs))
+            .Traverse(identity).As().Bind(actions => Try.lift(() => actions.Iter(static apply => apply())).Run())
             .IfFail(static error => Session.Failed(error));
     }
 
-    private static Fin<Seq<System.Action>> Fitted(Seq<Port> ports, IEnumerable<IParameter> parameters,
-        Action<IParameter, ActionList> add, Action<IParameter, ActionList> remove, Action<int[]> sort, bool resize) {
-        Seq<IParameter> held = [.. parameters];
-        return Planned(ports, held, resize).Map(plan => {
-            Seq<System.Action> edits = plan.Rows.Map<System.Action>(row => () => {
-                bool kept = plan.Used.Contains(row.Parameter.InstanceId);
-                _ = kept ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
-                Describe(row.Port, row.Parameter);
-                _ = kept && resize ? Renewed(row.Port, row.Parameter) : unit;
-            });
-            return resize ? [
-                .. held.Filter(parameter => !plan.Used.Contains(parameter.InstanceId)).Map<System.Action>(parameter => () => remove(parameter, ActionList.Empty)),
-                .. edits,
-                () => {
-                    FrozenDictionary<Guid, int> order = plan.Rows.Map(static (row, index) => (row.Parameter.InstanceId, Index: index))
-                        .ToFrozenDictionary(static entry => entry.InstanceId, static entry => entry.Index);
-                    sort([.. parameters.Select(parameter => order[parameter.InstanceId])]);
-                },
-            ] : edits;
-        });
-    }
-
-    private static Fin<(LanguageExt.HashSet<Guid> Used, Seq<(Port Port, IParameter Parameter)> Rows)> Planned(Seq<Port> ports, Seq<IParameter> held, bool resize) {
-        Seq<(IParameter Parameter, Name Key)> existing = held.Map(static parameter => (parameter, PortCodec.Keyed(parameter))).Strict();
+    private static Fin<System.Action> Fitted(Component owner, Seq<Port> ports, IEnumerable<IParameter> parameters,
+        Action<IParameter, ActionList> add, Action<IParameter, ActionList> remove, Action<int[]> sort) {
+        bool restoring = owner.Pins is null;
+        Seq<(IParameter Parameter, Name Key)> existing = toSeq(parameters).Map(static parameter => (parameter, PortCodec.Keyed(parameter))).Strict();
+        if (!restoring && ports.Count == existing.Count && ports.Zip(existing).ForAll(static row =>
+                row.First.Key == row.Second.Key && row.First.Codec.Fits(row.Second.Parameter)))
+            return Fin.Succ<System.Action>(() => ports.AsIterable().Iter((port, index) => Describe(port, existing[index].Parameter)));
         ILookup<Name, (IParameter Parameter, Name Key)> keys = existing.ToLookup(static row => row.Key);
-        ILookup<string, (IParameter Parameter, Name Key)> names = existing.ToLookup(static row => row.Parameter.Nomen.Name, StringComparer.Ordinal);
+        ILookup<string, (IParameter Parameter, Name Key)> names = keys[Name.Empty].ToLookup(static row => row.Parameter.Nomen.Name, StringComparer.Ordinal);
         ILookup<string, (IParameter Parameter, Name Key)> indexed = existing.Where(static row => row.Key.IsIndexed)
             .ToLookup(static row => row.Key.Label, StringComparer.Ordinal);
         FrozenSet<Name> current = ports.Select(static port => port.Key).ToFrozenSet();
@@ -147,7 +131,7 @@ internal sealed class ParameterLayout {
             Seq<Name> aliases = port.Key.Cons(port.Formerly);
             return port.Placement is Placement.Repeated repeat
                 ? Repeated(port, repeat, toSeq(aliases.SelectMany(name => indexed[name.Label]).Where(Free).DistinctBy(static row => row.Key.Index)).Strict())
-                : [(port, Optional(aliases.SelectMany(name => keys[name]).Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty))
+                : [(port, Optional(aliases.SelectMany(name => keys[name]).Concat(names[port.Nomen.Name])
                     .Where(Free).OrderByDescending(row => port.Codec.Fits(row.Parameter)).FirstOrDefault().Parameter))];
         }
 
@@ -157,12 +141,24 @@ internal sealed class ParameterLayout {
                 return (rows.Choose(static row => row.Match).Fold(state.Used, static (ids, parameter) => ids.Add(parameter.InstanceId)), state.Rows + rows);
             });
         Seq<(Port Port, Option<IParameter> Former, Option<IParameter> Kept)> resolved = matched
-            .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Codec.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
+            .Map(static row => (row.Port, row.Match, row.Match.Filter(row.Port.Codec.Fits))).Strict();
+        if (owner is ModularComponent { ModularInputs: not null })
+            return Fin.Succ<System.Action>(() => resolved.Iter(static row => row.Kept.Iter(parameter => Describe(row.Port, parameter))));
         return resolved.Traverse(row => row.Kept.Match(
                     Some: static parameter => Fin.Succ(parameter),
                     None: () => Created(row.Port).Bind(created => Try.lift(() => row.Former.Map<IParameter>(former => Replacing(former, created)).IfNone(created)).Run()))
-                .Map(parameter => (row.Port, parameter))).As()
-            .Map(rows => (toHashSet(resolved.Choose(static row => row.Kept).Map(static parameter => parameter.InstanceId)), rows));
+                .Map(parameter => (row.Port, Parameter: parameter, Keep: row.Kept.IsSome))).As()
+                .Map<System.Action>(rows => () => {
+                    Dictionary<Guid, (bool Keep, int Index)> order = rows.Map(static (row, index) => (row.Parameter.InstanceId, row.Keep, Index: index))
+                        .ToDictionary(static entry => entry.InstanceId, static entry => (entry.Keep, entry.Index));
+                    _ = existing.Filter(row => !order.GetValueOrDefault(row.Parameter.InstanceId).Keep).Iter(row => remove(row.Parameter, ActionList.Empty));
+                    _ = rows.Iter(row => {
+                        _ = row.Keep ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
+                        Describe(row.Port, row.Parameter);
+                        _ = restoring && row.Keep ? Renewed(row.Port, row.Parameter) : unit;
+                    });
+                    sort([.. parameters.Select(parameter => order[parameter.InstanceId].Index)]);
+                });
     }
 
     private static AbstractParameter Replacing(IParameter former, AbstractParameter created) {
@@ -205,7 +201,7 @@ internal sealed class ParameterLayout {
         => Created(port).Match(
             Succ: created => {
                 _ = (port.Codec.Storage, parameter, created, parameter.PresetsWeak, created.PresetsWeak) switch {
-                    (PortCodec<int> { Indexed: true }, IParameter<int> held, IParameter<int> current, _, _) => Restored(held, toSeq(current.Presets.AllPresets).Strict()),
+                    (PortCodec<int> { Indexed: true }, IParameter<int> held, IParameter<int> current, _, _) => Restored(held, current.Presets),
                     (_, _, _, { } held, { } current) when held.GetType() == current.GetType() => fun(held.Clear)().Return(ignore(held.TryCopyFrom(current))),
                     _ => unit,
                 };
@@ -218,17 +214,19 @@ internal sealed class ParameterLayout {
             },
             Fail: static error => Session.Failed(error));
 
-    private static Unit Restored(IParameter<int> parameter, Seq<Preset<int>> choices) {
+    private static Unit Restored(IParameter<int> parameter, Presets<int> choices) {
         Presets<int> presets = parameter.Presets;
-        return presets.AllPresets.Select(static preset => (preset.Name, preset.Info, preset.Value))
-            .SequenceEqual(choices.Select(static preset => (preset.Name, preset.Info, preset.Value))) ? unit : Update();
+        return presets.Count == choices.Count && Enumerable.Range(0, presets.Count).All(index => Same(presets[index], choices[index])) ? unit : Update();
+
+        static bool Same(Preset<int> prior, Preset<int> current)
+            => (prior.Name, prior.Category, prior.Info, prior.Tint, prior.Value) == (current.Name, current.Category, current.Info, current.Tint, current.Value);
 
         Unit Update() {
-            FrozenDictionary<string, int> indices = choices.ToFrozenDictionary(static preset => preset.Name, static preset => preset.Value, StringComparer.Ordinal);
-            Fin<int> Remap(int value) => presets.FindByValue(value) is { } prior ? indices.GetValueOrDefault(prior.Name, -1) : value;
-            Tree<int> selected = parameter.PersistentData.MapItems(Remap, CancellationToken.None).ThrowIfFail();
+            FrozenDictionary<string, int> indices = choices.AllPresets.ToFrozenDictionary(static preset => preset.Name, static preset => preset.Value, StringComparer.Ordinal);
+            Tree<int> selected = parameter.PersistentData.ModifyItems(replaceItem: value =>
+                presets.FindByValue(value) is { } prior ? indices.GetValueOrDefault(prior.Name, -1) : value);
             presets.Clear();
-            _ = choices.Iter(choice => presets.Add(choice));
+            _ = presets.TryCopyFrom(choices);
             parameter.PersistentData = selected;
             return unit;
         }
@@ -244,12 +242,13 @@ internal sealed class ParameterLayout {
     }
 
     private static Seq<(Port, Option<IParameter>)> Repeated(Port port, Placement.Repeated repeat, Seq<(IParameter Parameter, Name Key)> existing) {
-        FrozenSet<int> keys = existing.Select(static row => row.Key.Index).ToFrozenSet();
         int missing = Math.Max(0, repeat.Minimum - existing.Count);
         return existing.Map(row => (port.RepeatedItem(row.Key.Index), Optional(row.Parameter)))
-            .Concat(toSeq(Enumerable.Range(0, keys.Count + missing)).Filter(index => !keys.Contains(index)).Take(missing)
-                .Map(index => (port.RepeatedItem(index), Option<IParameter>.None)));
+            .Concat(Vacancies(port, existing.Map(static row => row.Key.Index), missing).Map(static item => (item, Option<IParameter>.None)));
     }
+
+    internal static Seq<Port> Vacancies(Port port, Seq<int> indices, int count)
+        => toSeq(Enumerable.Range(0, indices.Count + count).Except(indices).Take(count)).Map(port.RepeatedItem);
 
     // --- [VISIBILITY]
 

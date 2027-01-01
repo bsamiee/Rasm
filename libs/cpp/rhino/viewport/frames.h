@@ -103,6 +103,8 @@ typedef struct rhino_frame_projection {
 
 [[gnu::nothrow]] rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, bool draws, rhino_frame* frame, rhino_frame_pass* _Nullable pass, rhino_rows clip_planes);
 
+[[gnu::nothrow]] rhino_status rhino_frame_print_read(uint32_t serial, rhino_rows settings);
+
 [[gnu::nothrow]] rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels);
 
 // --- [DRAWING]

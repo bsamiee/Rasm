@@ -84,14 +84,14 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
 
         return [
             new AnalyzerAction.MemberReference(nativeStates, (read, analysis)
-                => !runningInRhino.IsEmpty && TargetSymbol(read) is { } state && RunsWithoutHost(read) && !host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                => !runningInRhino.IsEmpty && TargetSymbol(read) is { } state && RunsWithoutHost(read) && !host.Flow(analysis)
                     .Guarded(read, (condition, outcome) => outcome && IsHostTest(SkipConversions(condition)))
                     ? [Diagnostic.Create(Descriptors.AbsentHostRead, read.Syntax.GetLocation(), DisplayName(state))]
                     : []),
             new AnalyzerAction.MemberReference(modals, (operation, analysis)
                 => operation is IInvocationOperation { SemanticModel: { } model } call && partlyUnattended is [_, _]
                     && tests.GetValue(ContainingBody(call), Inspect).Contains(false)
-                    && OnlyExcludedMode(call, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } mode
+                    && OnlyExcludedMode(call, host.Flow(analysis)) is { } mode
                     ? [Descriptors.UnattendedDialog.With(
                         call.Syntax.GetLocation(), model, UnattendedTest(call, mode), analysis.CancellationToken, DisplayName(call.TargetMethod), DisplayName(mode))]
                     : []),
@@ -118,13 +118,10 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
                 || (property.Type.SpecialType is SpecialType.System_UInt32 && string.Equals(property.Name, "DocumentSerialNumber", StringComparison.Ordinal))),
         ];
         ImmutableArray<ISymbol> eventObjects = [.. eventProperties.Where(property => InheritsFrom(property.Type, sdk.RhinoObject))];
-        ISymbol? objectDocument = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
-
-        ImmutableArray<IOperation> Documents(IOperation operand, DataFlow flow)
-            => flow.ReachingDefinitions(operand, value => value is IPropertyReferenceOperation { Property: var serial, Instance: var document } && IsOneOf(serial, sdk.Serials) ? document : null);
+        ISymbol? objectDocument = host.Member("P:Rhino.DocObjects.RhinoObject.Document");
 
         bool IsEventDocument(IOperation operand, IMethodSymbol callback, DataFlow flow)
-            => Documents(operand, flow) is [IPropertyReferenceOperation { Property: var member, Instance: { } owner }]
+            => sdk.DocumentOrigin(flow, operand) is IPropertyReferenceOperation { Property: var member, Instance: { } owner }
             && (IsOneOf(member, eventDocuments) ? owner
                 : IsSame(member, objectDocument)
                     && flow.ReachingDefinitions(owner) is [IPropertyReferenceOperation { Property: var property, Instance: { } source }] && IsOneOf(property, eventObjects)
@@ -143,7 +140,7 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
         IInvocationOperation? ComparedDocument(IOperation condition, IMethodSymbol callback, DataFlow flow)
             => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, _)
                 && (IsEventDocument(left, callback, flow) ? right : IsEventDocument(right, callback, flow) ? left : null) is { } operand
-                && Documents(operand, flow) is [IInvocationOperation creation] && IsOneOf(creation.TargetMethod, sdk.Headless) ? creation : null;
+                && sdk.DocumentOrigin(flow, operand) is IInvocationOperation creation && IsOneOf(creation.TargetMethod, sdk.Headless) ? creation : null;
 
         bool ExcludesHeadless(IEventReferenceOperation source, DataFlow flow)
             => source.Event.IsStatic || (source.Instance is { } watcher
@@ -153,7 +150,7 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
 
         return new([.. watchedEvents, .. sdk.Watchers], (reference, analysis)
             => reference is IEventReferenceOperation { Parent: IEventAssignmentOperation { Adds: true, HandlerValue: var handler } operation } source
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && ExcludesHeadless(source, flow)
+                && host.Flow(analysis, operation) is var flow && ExcludesHeadless(source, flow)
                 ? (from callback in Callbacks(handler, flow)
                    let steps = callback.Body.Descendants(InSameFunction).ToImmutableArray()
                    from creation in steps.Select(step => ComparedDocument(step, callback.Method, flow)).OfType<IInvocationOperation>().Distinct()

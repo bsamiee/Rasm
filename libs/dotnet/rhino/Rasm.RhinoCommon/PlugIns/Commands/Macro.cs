@@ -137,7 +137,8 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
         Fault<RhinoReason> refused = Fault.Of(RhinoReason.Invalid, (option, this));
         return (PromptOptions.Offered(domain).Strict(), this, domain) switch {
             ( { IsEmpty: false } items, _, _) => Offered(items, this is BaseQuantity { Value: var based } ? based : this).ToFin(refused).Map(static item => Some(item)),
-            (_, string path, Domain<T>.File { Rules: var rules }) => Fits(rules, option, path).Map(_ => Typed<T>(path)),
+            (_, string path, Domain<FilePath>.File { Rules: var rules }) => Fits(rules, option, path).Bind(_ => FilePath.From(path)).Map(static file => Typed<T>(file)),
+            (_, string path, Domain<string>.File { Rules: var rules }) => Fits(rules, option, path).Map(_ => Typed<T>(path)),
             (_, BaseQuantity { Value: var based }, _) => domain.Decoded(current, based).Map(static made => Some(made)),
             (_, double, _) when notation is Notation.Spatial => Option<T>.None,
             (_, double number, _) => domain.Decoded(current, notation.Based(number, default)).Map(static made => Some(made)),
@@ -196,10 +197,10 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
     public Seq<Macro> Chain => toSeq(SuperEnumerable.TraverseDepthFirst(this, static macro => macro.Then.ToSeq())).Strict();
     public Fin<string> Text => Script.Map(static script => script.Text);
 
-    internal Fin<(string Text, string Last)> Script {
+    internal Fin<(string Text, Seq<string> Commands)> Script {
         get {
             Seq<Macro> chain = Chain;
-            return chain.Traverse(static macro => macro.Phrase).As().Map(phrases => (string.Join(' ', phrases), chain[^1].Command));
+            return chain.Traverse(static macro => macro.Phrase).As().Map(phrases => (string.Join(' ', phrases), chain.Map(static macro => macro.Command).Strict()));
         }
     }
 

@@ -167,27 +167,8 @@ internal sealed class RemoteInterpreter(
                 => Value(new Command.WriteBlob(target, data, headers, when)),
             BlobSource.Stored { Key: var key }
                 => Value(new Command.CopyBlob(target, key, headers, when)),
-            BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, (writer, _) =>
-                Frame.WriteChunks(data, writer, sending).Map(open => (Open: open, ByteCount: (long)data.Length))),
-            BlobSource.File { Path: var path } => Uploaded(target, headers, when, (writer, recordProducer) =>
-                use(() => path.OpenRead())
-                    .IfFail(error => {
-                        recordProducer(error);
-                        return IO.fail<FileStream>(error);
-                    })
-                    .Bind(content => Frame.Pump(content, writer, sending, recordProducer))
-                    .Bracket()),
-            BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when, (writer, recordProducer) =>
-                (from token in cancelToken
-                 from stream in use(() => new UploadStream(writer, sending, token))
-                 from encoded in IO.lift(() => encode(stream)).Flatten()
-                     .IfFail(error => {
-                         if (!stream.SinkClosed)
-                             recordProducer(error);
-                         return IO.fail<Unit>(error);
-                     })
-                 select (Open: !stream.SinkClosed, ByteCount: stream.Position)).Bracket()),
-            BlobSource.PathWriter => Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Source: source.GetType())),
+            BlobSource.Bytes or BlobSource.File or BlobSource.Writer or BlobSource.PathWriter
+                => source.Encoder(target is BlobTarget.Named named ? Some(named.Key) : None, Some(sending.ChunkBytes)).Bind(encode => Uploaded(target, headers, when, encode)),
         };
 
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
@@ -282,25 +263,22 @@ internal sealed class RemoteInterpreter(
                 static response => IO.lift(response.Dispose))
             .Map(response => Frame.Received<TFrame>(response.Body, connection.Refused, connection.Receiving));
 
-    private Fin<Execution<WriteOutcome<FileReceipt>>> Uploaded(
-        BlobTarget target,
-        BlobHeaders headers,
-        Option<Precondition> when,
-        Func<PipeWriter, Action<Error>, IO<(bool Open, long ByteCount)>> send)
-        => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when))
-            .Map(stream => Execution.Direct(IO.liftVAsync(async env => {
-                WriteProgress<WriteOutcome<FileReceipt>> delivery = new();
-                try {
-                    return await connection.Upload(new Frame.Open(stream, connection.Receiving), sending,
-                        writer => send(writer, delivery.ProducerFailed).Bind(ready => ready.Open
-                            ? IO.lift(delivery.Dispatched).Bind(_ => new Frame.UploadCommitted(ready.ByteCount).Written(writer, sending))
-                            : IO.pure(value: false)),
-                        frame => frame.Acknowledged<Reply.File>().Map(file => delivery.Accepted(file.Value)))
-                        .RunAsync(env).ConfigureAwait(false);
-                } catch (Exception thrown) {
-                    throw delivery.Failure(thrown, (connection.Endpoint, Target: target, Frame: nameof(Frame.UploadCommitted))).ToErrorException();
-                }
-            })));
+    private Fin<Execution<WriteOutcome<FileReceipt>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, Func<Stream, IO<Unit>> encode) {
+        return Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when))
+            .Map(stream => Execution.Direct(WriteProgress<WriteOutcome<FileReceipt>>.Run((connection.Endpoint, Target: target, Frame: nameof(Frame.UploadCommitted)),
+                delivery => connection.Upload(new Frame.Open(stream, connection.Receiving), sending, writer => Send(writer, delivery),
+                    frame => frame.Acknowledged<Reply.File>().Map(file => delivery.Accepted(file.Value))))));
+
+        IO<bool> Send(PipeWriter writer, WriteProgress<WriteOutcome<FileReceipt>> delivery)
+            => (from token in cancelToken
+                from sink in use(() => new UploadStream(writer, sending, token))
+                from encoded in IO.lift(() => encode(sink)).Flatten().IfFail(error => sink.Status is Fin<bool>.Succ(true)
+                    ? IO.fail<Unit>(token.IsCancellationRequested ? error : delivery.ProducerFailed(error)) : unitIO)
+                from open in IO.lift(sink.Status)
+                from committed in open ? IO.lift(delivery.Dispatched).Bind(_ => new Frame.UploadCommitted(sink.Position).Written(writer, sending))
+                    : IO.pure(value: false)
+                select committed).Bracket();
+    }
 
     private Fin<(BlobMeta Meta, Stream Content)> Download(string key, Response response, BlobRead read, BlobMeta meta)
         => from size in Fault.Unless(meta.ByteCount >= 0, StorageReason.Unreadable, (Key: key, meta.ByteCount))
@@ -325,12 +303,12 @@ internal sealed class RemoteInterpreter(
 internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, CancellationToken transfer) : Stream {
     private long _position;
     private bool _disposed;
-    private bool _sinkClosed;
+    private Fin<bool> _status = true;
 
-    internal bool SinkClosed => Volatile.Read(ref _sinkClosed);
+    internal Fin<bool> Status => Volatile.Read(ref _status);
     public override bool CanRead => false;
     public override bool CanSeek => false;
-    public override bool CanWrite => !_disposed;
+    public override bool CanWrite => !_disposed && Status is Fin<bool>.Succ(true);
     public override long Length => throw new NotSupportedException();
     public override long Position { get => _position; set => throw new NotSupportedException(); }
 
@@ -367,19 +345,10 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, Cance
     }
 
     private IO<Unit> Written(ReadOnlyMemory<byte> buffer)
-        => IO.lift(() => ObjectDisposedException.ThrowIf(_disposed, this))
-            .Bind(_ => Frame.WriteChunks(buffer, writer, limits)
-                .IfFail(error => {
-                    if (!StorageReason.IsCancelled(error) && (error.HasException<IOException>() || error.HasException<HttpRequestException>()))
-                        Volatile.Write(ref _sinkClosed, true);
-                    return IO.fail<bool>(error);
-                }))
-            .Bind(open => IO.lift(() => {
-                if (!open)
-                    Volatile.Write(ref _sinkClosed, true);
-
-                _position = open ? checked(_position + buffer.Length) : Fault.Of(StorageReason.Unavailable, typeof(UploadStream)).Throw<long>();
-            }));
+        => IO.lift(() => ObjectDisposedException.ThrowIf(!CanWrite, this))
+            .Bind(_ => Frame.WriteChunks(buffer, writer, limits).Try().runFin.As())
+            .Bind(outcome => IO.lift(() => Volatile.Write(ref _status, outcome)).Bind(_ => IO.lift(outcome)))
+            .Bind(open => open ? IO.lift(() => { _position = checked(_position + buffer.Length); }) : IO.fail<Unit>(Errors.Closed));
 
     protected override void Dispose(bool disposing) {
         _disposed |= disposing;

@@ -36,7 +36,9 @@ public closed record RenderTarget {
         public Option<CameraView> Previous { get; init; }
     }
 
-    public sealed record Viewport(Guid Id, Option<DisplayPipelineAttributes> Attributes, bool ForCapture) : RenderTarget;
+    public sealed record Viewport(Guid Id, Option<DisplayPipelineAttributes> Attributes, bool ForCapture) : RenderTarget {
+        public bool DrawsObjects { get; init; }
+    }
 }
 
 public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraView Camera, RenderFrame Frame, SceneQueue Scene) {
@@ -75,11 +77,13 @@ public sealed record RenderWork(
     public Option<Func<DisplayPipeline, IO<Unit>>> BeforeObjects { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> AfterObjects { get; init; }
 
-    internal Fin<Unit> Valid(Option<bool> drawsObjects)
+    internal Fin<Unit> Valid(RenderTarget target)
         => from sized in Fault.Unless(Passes.ForAll(static passes => passes > 0) && Area.ForAll(static area => area is { Width: > 0, Height: > 0 }), RhinoReason.OutOfRange, (Passes, Area))
-           from reached in Fault.Unless(
-               drawsObjects.ForAll(draws => draws ? Middleground.IsNone : DynamicMeshes.IsNone && BeforeObjects.IsNone && AfterObjects.IsNone),
-               RhinoReason.Unsupported, (nameof(ViewportMode.DrawsObjects), drawsObjects))
+           from reached in Fault.Unless(target switch {
+               RenderTarget.Viewport { DrawsObjects: true } => Middleground.IsNone,
+               RenderTarget.Viewport => DynamicMeshes.IsNone && BeforeObjects.IsNone && AfterObjects.IsNone,
+               RenderTarget.Window => true,
+           }, RhinoReason.Unsupported, target)
            select unit;
 }
 

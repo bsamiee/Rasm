@@ -31,7 +31,7 @@ public static partial class RhinoProcess {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static partial void Pump(RhinoCore core, Task tests) {
+    private static void Pump(RhinoCore core, Task tests) {
         CFRunLoop loop = CFRunLoop.Main;
         tests.GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
         while (!tests.IsCompleted)
@@ -44,37 +44,49 @@ public static partial class RhinoProcess {
 
     // --- [PROFILE]
 
-    private static partial DirectoryInfo? CreateProfile() => Directory.CreateTempSubdirectory();
+    private static int Run(string application, string[] args) {
+        Resolver.Initialize(application);
+        string launchDirectory = Environment.CurrentDirectory;
+        DirectoryInfo? profile = null;
+        try {
+            return RunTests(args, () => Seed(profile = Directory.CreateTempSubdirectory()));
+        } finally {
+            try {
+                Environment.CurrentDirectory = launchDirectory;
+            } finally {
+                profile?.Delete(recursive: true);
+            }
+        }
+    }
 
-    private static partial void Prepare(string application) => Resolver.Initialize(application);
-
-    static partial void Seed(DirectoryInfo profile) {
+    private static void Seed(DirectoryInfo profile) {
+        string home = profile.FullName;
         string owner = Environment.GetEnvironmentVariable("HOST_APPLICATION_SUPPORT")
             ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
         string vendor = Path.Combine(owner, "McNeel");
         string release = Path.Combine(vendor, "Rhinoceros", new Version(SdkBuild.Major, 0).ToString());
         DirectoryInfo library = profile.CreateSubdirectory("Library");
         string support = library.CreateSubdirectory("Application Support").FullName;
-        string destination = Path.Combine(support, Path.GetRelativePath(owner, release));
+        string Destination(string path) => Path.Combine(support, Path.GetRelativePath(owner, path));
         string registration = Path.Combine(vendor, "RegInfo.json");
         if (File.Exists(registration))
-            FileSystem.CopyFile(registration, Path.Combine(support, Path.GetRelativePath(owner, registration)));
+            FileSystem.CopyFile(registration, Destination(registration));
         Array.ForEach(["License Manager", "keypairs"], name => {
             string source = Path.Combine(release, name);
             if (Directory.Exists(source))
-                FileSystem.CopyDirectory(source, Path.Combine(destination, name));
+                FileSystem.CopyDirectory(source, Destination(source));
         });
         Array.ForEach(["HOME", "CFFIXED_USER_HOME"], name => {
-            Assert.Equal(0, SetNative(name, profile.FullName, overwrite: 1));
-            Environment.SetEnvironmentVariable(name, profile.FullName);
+            Assert.Equal(0, SetNative(name, home, overwrite: 1));
+            Environment.SetEnvironmentVariable(name, home);
         });
-        Environment.CurrentDirectory = profile.FullName;
-        string alerts = Path.Combine(profile.FullName, "alerts.log");
+        Environment.CurrentDirectory = home;
+        string alerts = Path.Combine(home, "alerts.log");
         Install(Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts);
         Volatile.Write(ref s_alertLog, alerts);
     }
 
-    internal static partial string[] TakeRefusals() {
+    internal static string[] TakeRefusals() {
         if (Volatile.Read(ref s_alertLog) is not { } alerts || !File.Exists(alerts))
             return [];
         string taken = Path.ChangeExtension(alerts, "taken");
@@ -84,13 +96,13 @@ public static partial class RhinoProcess {
 
     // --- [DOCUMENTS]
 
-    private static partial RhinoDoc Untitled()
+    private static RhinoDoc Untitled()
         => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) is NSDocument window
         && RhinoDoc.FromRuntimeSerialNumber(Serial(window)) is { } doc
             ? doc
             : throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
 
-    private static partial void Close(RhinoDoc doc)
+    private static void Close(RhinoDoc doc)
         => NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(window => Serial(window) == doc.RuntimeSerialNumber).Close();
 
     private static uint Serial(NSDocument window) {

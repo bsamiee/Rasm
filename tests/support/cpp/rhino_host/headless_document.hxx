@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 
 #include <boost/scope/unique_resource.hpp>
@@ -47,5 +48,7 @@ public:
 
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 };
+
+auto open_viewed_document() -> std::shared_ptr<CRhinoDoc>;
 
 }

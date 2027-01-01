@@ -4,6 +4,7 @@ using Rasm.Editing;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Rendering;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
@@ -26,7 +27,8 @@ public sealed class SpatialIndex<T> where T : notnull {
             .Map(static held => new Entry(BoxOf(held.Bounds), held.Bounds.Standardized, held.Item, held.Order))];
         _tree = Some(_entries).Filter(static held => held.Length > SpatialIndex.TreeThreshold).Map(static held => {
             STRtree<Entry> tree = new();
-            toSeq(held).Iter(entry => tree.Insert(entry.Box, entry));
+            foreach (Entry entry in held)
+                tree.Insert(entry.Box, entry);
             tree.Build();
             return tree;
         });
@@ -48,13 +50,14 @@ public sealed class SpatialIndex<T> where T : notnull {
     }
 
     public Option<T> Nearest(SKPoint point, float maxDistance = float.PositiveInfinity) {
-        return Count > 0 && Figure.Placeable(point) && maxDistance >= 0f ? Search() : None;
+        return Count > 0 && Figure.Placeable(point) && maxDistance >= 0f ? Search(BoxOf(point, 0d)) : None;
 
-        Option<T> Search() {
-            Envelope probe = BoxOf(point, 0d);
-            double nearest = _tree.Match(Some: tree => tree.NearestNeighbour(probe, item: default, s_distance).Box.Distance(probe), None: () => _entries.Min(entry => entry.Box.Distance(probe)));
-            return nearest <= maxDistance
-                ? Within(BoxOf(point, nearest)).Filter(entry => entry.Box.Distance(probe) == nearest).Last.Map(static entry => entry.Item) : None;
+        Option<T> Search(Envelope probe) {
+            Entry found = _tree.Match(Some: tree => tree.NearestNeighbour(probe, item: default, s_distance),
+                None: () => _entries.MinBy(entry => (entry.Box.Distance(probe), -entry.Order)));
+            double nearest = found.Box.Distance(probe);
+            return nearest <= maxDistance ? Some(_tree.Fold(found, (seed, tree) => tree.Query(BoxOf(point, nearest))
+                .Aggregate(seed, (top, entry) => entry.Order > top.Order && entry.Box.Distance(probe) == nearest ? entry : top)).Item) : None;
         }
     }
 
@@ -95,8 +98,8 @@ public sealed class KeyedIndex<T> where T : notnull {
             Seq<KeyedEntry<T>> windowed = _spatial.Query(rect);
             return _unbounded.IsEmpty && kept.IsEmpty
                 ? windowed
-                : toSeq((windowed + _unbounded + toSeq(kept).Bind(key => OrdersOf(key).Map(order => Entries[order])))
-                    .DistinctBy(static entry => entry.Order).OrderBy(static entry => entry.Order)).Strict();
+                : toSeq(windowed.SortedMergeBy(static entry => entry.Order, _unbounded, toSeq(kept).Bind(OrdersOf).Order().Select(index => Entries[index]))
+                    .DistinctUntilChanged(static entry => entry.Order)).Strict();
         }).IfNone(Entries);
 }
 

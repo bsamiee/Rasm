@@ -55,7 +55,7 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
         (Vector4[] albedo, Vector4[] normals) = filter.Guides.IsSome ? (s_albedo, s_normals) : ([], []);
 
         Vector3[] expected = StockOidn.Render(queue, s_extent, samples, albedo, normals, filter);
-        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, s_extent), filter), s_extent).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, s_extent), filter), s_extent).RunTestAsync();
 
         Vector4[] texels = [.. actual.View.Span];
         Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], tolerance, ImageError);
@@ -76,14 +76,13 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
             float alpha = (sample.X + 2 * sample.Y) % 9 / 8f;
             return new Vector4(new Vector3(0.4f, 0.7f, 0.2f) * alpha, alpha);
         });
-        CancellationToken token = TestContext.Current.CancellationToken;
         TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
         using TextureLease input = host.Renderer.Textures.Leased(shape, new ReadOnlySpan2D<Vector4>(samples, extent.Height, extent.Width)).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Renderer.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
         Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         FrameTextures frame = new(input.Texture, output, []);
-        using Submission submission = await host.Renderer.Submit(pass, frame).RunAsync(token);
-        _ = await submission.Completed.RunAsync(token);
+        using Submission submission = await host.Renderer.Submit(pass, frame).RunTestAsync();
+        _ = await submission.Completed.RunTestAsync();
 
         Vector4[] texels = TextureSamples.Read(output);
         Assert.Equal(samples.Select(static pixel => pixel.W), texels.Select(static pixel => pixel.W));
@@ -97,11 +96,10 @@ public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<De
         Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
         Picture Denoised(Vector4 color) => new Picture.Denoised(extent.Solid(color), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         (Picture first, Picture second) = (Denoised(lit), Denoised(shaded));
-        CancellationToken token = TestContext.Current.CancellationToken;
 
         PixelFrame[] frames = await Fixtures.TogetherAsync(
-            () => host.Renderer.Rendered(first, extent).RunAsync(token).AsTask(),
-            () => host.Renderer.Rendered(second, extent).RunAsync(token).AsTask());
+            () => host.Renderer.Rendered(first, extent).RunTestAsync().AsTask(),
+            () => host.Renderer.Rendered(second, extent).RunTestAsync().AsTask());
 
         Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
         Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);

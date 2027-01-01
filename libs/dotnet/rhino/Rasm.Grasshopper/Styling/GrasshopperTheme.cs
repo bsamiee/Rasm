@@ -5,6 +5,7 @@ using System.Text;
 using Grasshopper2;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
+using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Framework;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
@@ -28,7 +29,7 @@ namespace Rasm.Grasshopper.Styling;
 public sealed record GrasshopperTheme(string Name) {
     private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = [];
     private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
-    private static readonly Atom<Seq<GrasshopperTheme>> s_listed = Atom(Seq<GrasshopperTheme>());
+    private static readonly Atom<Seq<(object Owner, GrasshopperTheme Theme)>> s_listed = Atom(Seq<(object, GrasshopperTheme)>());
     private static readonly Ref<Option<(GrasshopperTheme Theme, IO<Unit> Restore)>> s_applied = Ref(Option<(GrasshopperTheme, IO<Unit>)>.None);
 
     private static readonly Preference<Option<Guises>> s_preview = Preference.Of(
@@ -36,16 +37,16 @@ public sealed record GrasshopperTheme(string Name) {
         static held => when(IO.lift(static () => RhinoDoc.ActiveDoc is not null), IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe()))).As());
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
-        deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
+        deliver => IO.lift(static () => ignore(CurrentCanvasSkin())).OnMainThread >> (
             HostEvent.Of(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
             + HostEvent.Of(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
             + GrasshopperSettings.CanvasDarkModeChanged.Signal() + GrasshopperSettings.SandBoxChanged.Signal()
-            + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
-                .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal())))
+            + Settings.Animations.Changes
+            + HostEvent.Of(static handler => StandardFonts.TypefacesChanged += handler, static handler => StandardFonts.TypefacesChanged -= handler))
             .Subscribe(deliver));
 
     public static HostEvent<Skin> Changed { get; } = new(nameof(CurrentSkin),
-        deliver => AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())));
+        deliver => Scopes.Attached(AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())).OnMainThread));
 
     public Option<SkinDefinition> Basis { get; init; }
     public Seq<Action<SkinDefinition>> Layers { get; init; }
@@ -56,7 +57,7 @@ public sealed record GrasshopperTheme(string Name) {
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
     public static IO<Skin> CurrentSkin => IO.lift(CurrentCanvasSkin).OnMainThread;
-    public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO;
+    public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO.Map(static rows => rows.Map(static row => row.Theme).Strict());
 
     private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
 
@@ -69,11 +70,13 @@ public sealed record GrasshopperTheme(string Name) {
             return skin;
         }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
 
-    public Fin<(Skin Lit, Skin Dim)> Skins
+    public Fin<(Skin Lit, Skin Dim)> Skins => Rendered.Map(static skins => (skins.Lit, skins.Dim));
+
+    private Fin<(SkinDefinition Definition, Skin Lit, Skin Dim)> Rendered
         => from definition in Definition
-           from lit in Rendered(definition, PropertyId.Lit)
-           from dim in Rendered(definition, PropertyId.Dim)
-           select (lit, dim);
+           from lit in Render(definition, PropertyId.Lit)
+           from dim in Render(definition, PropertyId.Dim)
+           select (definition, lit, dim);
 
     public static Fin<GrasshopperTheme> Parse(string name, string text)
         => Read(name, () => (SkinDefinition.Parse(text, out string[] diagnostics), diagnostics));
@@ -95,15 +98,14 @@ public sealed record GrasshopperTheme(string Name) {
            from rendered in theme.Skins
            select theme;
 
-    private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
+    private Fin<Skin> Render(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
     public GrasshopperTheme Compose(GrasshopperTheme overlay)
-        => new(overlay.Name) {
+        => overlay with {
             Basis = overlay.Basis || Basis,
             Layers = overlay.Basis.IsSome ? overlay.Layers : Layers + overlay.Layers,
             Preview = Preview.Bind(first => overlay.Preview.Map<Func<Guises, Guises>>(second => guises => second(first(guises)))) || overlay.Preview || Preview,
             Swatches = Swatches + overlay.Swatches,
-            Collisions = overlay.Collisions,
             Tabs = Tabs + overlay.Tabs,
             Overrides = Overrides + overlay.Overrides,
         };
@@ -137,18 +139,16 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [INSTALLATION]
 
-    public IO<Unit> Install
-        => (from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
-            from definition in IO.lift(() => Definition)
-            from lit in IO.lift(() => Rendered(definition, PropertyId.Lit))
-            from dim in IO.lift(() => Rendered(definition, PropertyId.Dim))
-            from sandbox in IO.lift(static () => Settings.SandBox)
-            from installed in unless(sandbox, Installed(definition, lit)).As()
-            from listed in Scopes.Acquired(
-                s_listed.SwapIO(held => held.Add(this)),
-                _ => s_listed.SwapIO(held => held.Filter(item => !ReferenceEquals(item, this))).Map(unit))
-            from released in Scopes.Released(Release(theme => ReferenceEquals(theme, this)))
-            from followed in Settings.CanvasSkin.Preference.Signal.Within(_ => Synchronised, Delivery.Posted)
+    public IO<Unit> Install(Plugin host)
+        => Scopes.Attached(
+            from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
+            from skins in IO.lift(() => Rendered)
+            from installed in unless(Settings.SandBox, Installed(host, skins.Definition, skins.Lit)).As()
+            let owner = new object()
+            from listed in Scopes.Acquired(s_listed.SwapIO(held => held.Add((owner, this))),
+                _ => s_listed.SwapIO(held => held.Filter(item => !ReferenceEquals(item.Owner, owner)).Strict()).Bind(left =>
+                    unless(left.Exists(item => ReferenceEquals(item.Theme, this)), Release(theme => ReferenceEquals(theme, this))).As()).OnMainThread)
+            from followed in Settings.CanvasSkin.Changes.Within(_ => Synchronised, Delivery.Posted)
             from current in Synchronised
             select unit).OnMainThread;
 
@@ -159,15 +159,13 @@ public sealed record GrasshopperTheme(string Name) {
                 ? Selected
                 : Release(theme => ReferenceEquals(theme, this) || StringComparer.OrdinalIgnoreCase.Equals(theme.Name, Name))
                     >> WhileCurrent(Settings.CanvasSkin.Preference.Write(Settings.CanvasSkin.Default))).OnMainThread,
-            Some(Settings.CanvasSkin.Preference.Signal));
+            Some(Settings.CanvasSkin.Changes));
 
     private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
 
-    private IO<Unit> Installed(SkinDefinition definition, Skin lit)
-        => from plugIn in IO.lift(static () => Session.PlugIn)
-           from assembly in IO.lift(static () => Session.Assembly)
-           from node in IO.lift(static () => SettingsNode.Current)
-           let stamps = node.Child(nameof(GrasshopperTheme)) with { Hidden = true }
+    private IO<Unit> Installed(Plugin host, SkinDefinition definition, Skin lit)
+        => from product in IO.lift(() => Conversions.Present(host.Id).ToFin(Fault.Of(RhinoReason.Invalid, host)))
+           let stamps = SettingsNode.Of(product).Child(nameof(GrasshopperTheme)) with { Hidden = true }
            from palette in IO.lift(() => Try.lift(() => {
                NamedPalette bindings = new(toSeq(definition.BoundProperties).Choose(id => definition[id] switch {
                    { IsInherited: false, Kind: PropertyType.Colour } binding => Some(new NamedColour(
@@ -179,7 +177,7 @@ public sealed record GrasshopperTheme(string Name) {
                    Left: behaviour => NamedPalette.Merge(behaviour, bindings, supplied),
                    Right: merge => NamedPalette.Merge(merge, bindings, supplied));
            }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, Collisions), inner: error)))
-           let chapters = toSeq(ObjectProxies.Proxies.Where(proxy => proxy.Type.Assembly == assembly)
+           let chapters = toSeq(ObjectProxies.Proxies.Where(proxy => ReferenceEquals(proxy.Plugin, host))
                .Select(static proxy => proxy.Nomen.Chapter)
                .Where(static chapter => !string.IsNullOrWhiteSpace(chapter))
                .Distinct(StringComparer.Ordinal)).Strict()
@@ -187,21 +185,22 @@ public sealed record GrasshopperTheme(string Name) {
            let rules = new NamedRules(Name + NamedRules.Extension, Rules.Empty.Add([Rule.CreateCiteRule(NamedRules.DefaultRules),
                .. chapters.Map(chapter => Rule.CreateTintRule(Selector.FromChapter(chapter), tint)), .. Tabs]))
            from described in IO.lift(() => {
-               definition.Author = Basis.IsNone || string.IsNullOrEmpty(definition.Author) ? plugIn.Name : definition.Author;
+               definition.Author = Basis.IsNone || string.IsNullOrEmpty(definition.Author) ? host.Name : definition.Author;
                definition.Description = Basis.IsNone || string.IsNullOrEmpty(definition.Description)
-                   ? (string.IsNullOrEmpty(plugIn.Description) ? plugIn.Name : plugIn.Description)
+                   ? Conversions.Present(host.Info).IfNone(host.Name)
                    : definition.Description;
            })
            let skinText = Encoding.UTF8.GetBytes(definition.ToText())
            let folder = RibbonRules.Folder(Grasshopper2.UI.Editor.Instance?.Tabs)
            let hasRules = !chapters.IsEmpty || !Tabs.IsEmpty
            from citations in when(hasRules, IO.lift(() => RibbonRules.Expanded(folder, ObjectProxies.DefaultRules, rules.Rules, [rules.Name])).Map(unit)).As()
-           from prepared in Preview.Traverse(style => IO.lift(() => {
-               Guises guises = style(Defaults.GrasshopperDefault);
-               return (Guises: guises, Bytes: GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"));
-           })).As()
-           from styled in prepared.Traverse(preview => Refreshed(stamps, PreviewPath, bytes => bytes.AsSpan().SequenceEqual(preview.Bytes),
-               IO.lift(() => GrasshopperIO.IO.WriteStorableToFile(preview.Guises, PreviewPath)))).As()
+           from styled in Preview.Traverse(style => {
+               string path = PreviewPath;
+               using MemoryStream stream = new();
+               GrasshopperIO.IO.WriteStorableToStream(style(Defaults.GrasshopperDefault), stream, new(path));
+               byte[] preview = stream.ToArray();
+               return Refreshed(stamps, path, bytes => bytes.AsSpan().SequenceEqual(preview), IO.lift(() => File.WriteAllBytes(path, preview)));
+           }).As()
            let swatches = Path.Combine(Folders.ResourceFolder(ResourceFolder.Colours), Name + ".ghdic")
            let paletteRows = PaletteRows(palette)
            from coloured in Refreshed(stamps, swatches, bytes => paletteRows.SequenceEqual(PaletteRows(NamedPalette.ReadFromStrings(

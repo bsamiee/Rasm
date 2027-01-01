@@ -152,15 +152,12 @@ public sealed partial class LutFormat {
         + (parts.Lattice.Map(static lattice => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice))
             | parts.Curve.Map(static curve => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve))).ToSeq(), shaped: true);
 
-    public static readonly LutFormat Itx = Volume("itx", [Lut3DSize], redFirst: true, None, static scan => Meshed(scan.Required(Lut3DSize, Edged)),
-        static (_, size) => string.Create(CultureInfo.InvariantCulture, $"{Lut3DSize} {size}\n\n"));
+    public static readonly LutFormat Itx = Volume("itx", Lut3DSize);
 
-    public static readonly LutFormat PanasonicVlt = Volume("vlt", [Lut3DSize], redFirst: true, OutputDepth.UInt12.Levels,
-        static scan => Meshed(scan.Required(Lut3DSize, Edged), OutputDepth.UInt12.Levels),
-        static (name, size) => string.Create(CultureInfo.InvariantCulture, $"# panasonic vlt file version 1.0\n# source vlt file \"{name}\"\n{Lut3DSize} {size}\n\n"));
+    public static readonly LutFormat PanasonicVlt = Volume("vlt", Lut3DSize, OutputDepth.UInt12.Levels,
+        static name => $"# panasonic vlt file version 1.0\n# source vlt file \"{name}\"\n");
 
-    public static readonly LutFormat DaVinciDat = Volume("dat", [DatSize], redFirst: false, None, static scan => Meshed(scan.Stated(DatSize, Edged).Map(static size => size.IfNone(33))),
-        static (_, size) => string.Create(CultureInfo.InvariantCulture, $"{DatSize} {size}\n\n"));
+    public static readonly LutFormat DaVinciDat = Volume("dat", DatSize, redFirst: false, fallback: 33);
 
     public static readonly LutFormat PandoraMga = Pandora("mga");
     public static readonly LutFormat PandoraM3d = Pandora("m3d");
@@ -196,7 +193,7 @@ public sealed partial class LutFormat {
         let width = parts.Lattice.Map(static held => string.Create(CultureInfo.InvariantCulture, $"# {CubeWidth} {held.Size} {held.Size} {held.Size}\n"))
         select new Section(string.Create(CultureInfo.InvariantCulture, $"# {TruelightCube} Cube v2.0\n# {CurveLength} {length}\n# iDims 3\n# oDims 3\n{string.Concat(width.ToSeq())}\n# {InputCurve}\n"),
                 3 * length, 3, at => peak * parts.Curve.Map(curve => curve.Data[at]).IfNone(at / 3))
-            .Cons(parts.Lattice.Map(static lattice => Section.Of($"\n# {CubeRows}\n", lattice)).ToSeq()).Add(new Section("\n# end\n", 0, 1, static _ => 0f)), shaped: true);
+            .Cons(parts.Lattice.Map(static lattice => Section.Of($"\n# {CubeRows}\n", lattice)).ToSeq()).Add(new Section("\n# end\n")), shaped: true);
 
     public static readonly LutFormat Houdini = Text("houdini", ParseHoudini, RenderHoudini, shaped: true, extension: ".lut");
     public static readonly LutFormat Discreet = Text("discreet", ParseDiscreet, RenderDiscreet, extension: ".lut");
@@ -287,7 +284,7 @@ public sealed partial class LutFormat {
                    string.Create(CultureInfo.InvariantCulture,
                        $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
                    width * curve.Length, width, at => curve.Data[at * 3 / width]),
-               new Section("}\n", 0, 1, static _ => 0f));
+               new Section("}\n"));
 
     private static Option<Seq<Section>> RenderSpi3d(ColorTransform table, string name)
         => UnitLattice(table).Map(static lattice => Seq(new Section(
@@ -325,7 +322,7 @@ public sealed partial class LutFormat {
     // --- [AUTODESK]
 
     private static Fin<Option<ColorTransform>> Shaper(float[] codes, Option<int> line)
-        => from valid in Fault.Unless(TensorPrimitives.IsIntegerAll(codes) && TensorPrimitives.Min(codes) >= 0f, ImagingReason.Malformed, Mesh, line)
+        => from valid in Fault.Unless(codes.Length > 0 && TensorPrimitives.IsIntegerAll(codes) && TensorPrimitives.Min(codes) >= 0f, ImagingReason.Malformed, Mesh, line)
            let maximum = TensorPrimitives.Max(codes)
            let peak = Inferred(maximum).Map(static bits => (float)((1 << bits) - 1)).IfNone(maximum)
            from signal in Fault.Unless(peak > 0f, ImagingReason.Range, maximum, line)
@@ -414,8 +411,12 @@ public sealed partial class LutFormat {
 
     // --- [VOLUMES]
 
-    private static Fin<(int Size, float Peak, Option<ColorTransform> Before)> Meshed(Fin<int> size, Option<Quantizer> levels = default)
-        => size.Map(held => (held, levels.Map(static coded => coded.MaxCode).IfNone(1f), Option<ColorTransform>.None));
+    private static LutFormat Volume(string key, string keyword, Option<Quantizer> levels = default, Func<string, string>? prefix = null, bool redFirst = true, Option<int> fallback = default)
+        => Volume(key, [keyword], redFirst, levels, scan =>
+            from stated in scan.Stated(keyword, Edged)
+            from size in (stated | fallback).ToFin(Fault.Of(ImagingReason.Missing, keyword))
+            select (size, levels.Map(static coded => coded.MaxCode).IfNone(1f), Option<ColorTransform>.None),
+            (name, size) => string.Create(CultureInfo.InvariantCulture, $"{prefix?.Invoke(name)}{keyword} {size}\n\n"));
 
     private static LutFormat Volume(string key, Seq<string> keywords, bool redFirst, Option<Quantizer> levels,
         Func<Scan, Fin<(int Size, float Peak, Option<ColorTransform> Before)>> stated, Func<string, int, string> head, bool numbered = false) {
@@ -427,7 +428,8 @@ public sealed partial class LutFormat {
                 from rows in scan.Table(0, width, Cubed(mesh.Size))
                 from counted in Fault.Unless(!numbered || Enumerable.Range(0, rows.Length / width).All(row => rows[width * row] == row), ImagingReason.Malformed, key)
                 let colors = numbered ? Rows(rows.Length / width, (row, channel) => rows[width * row + 1 + channel]) : rows
-                from table in Lattice(mesh.Size, Scaled(redFirst ? colors : Transposed(colors, mesh.Size), 1f / mesh.Peak), s_unitDomain)
+                let scale = 1f / mesh.Peak
+                from table in Lattice(mesh.Size, redFirst ? Scaled(colors, scale) : Transposed(colors, mesh.Size, scale), s_unitDomain)
                 select ColorTransform.Of(mesh.Before.ToSeq().Add(table)),
             (table, name) =>
                 from lattice in UnitLattice(table)
@@ -519,12 +521,10 @@ public sealed partial class LutFormat {
                    (_, true) => Block("RGB", curve, 0),
                    _ => Block("R", curve, 0) + Block("G", curve, 1) + Block("B", curve, 2),
                })
-               let cube = parts.Lattice.ToSeq().Bind(lattice => Seq(Section.Of(parts.Curve.IsSome ? "3D {\n" : "{\n", lattice), Ended()))
-               select new Section(head, 0, 1, static _ => 0f).Cons(curves + cube);
+               let cube = parts.Lattice.ToSeq().Bind(lattice => Seq(Section.Of(parts.Curve.IsSome ? "3D {\n" : "{\n", lattice), new Section("}\n")))
+               select new Section(head).Cons(curves + cube);
 
-        static Seq<Section> Block(string name, Lut1D curve, int channel) => Seq(new Section($"{name} {{\n", curve.Length, 1, at => curve.Data[3 * at + channel]), Ended());
-
-        static Section Ended() => new("}\n", 0, 1, static _ => 0f);
+        static Seq<Section> Block(string name, Lut1D curve, int channel) => Seq(new Section($"{name} {{\n", curve.Length, 1, at => curve.Data[3 * at + channel]), new Section("}\n"));
     }
 
     // --- [DISCREET]

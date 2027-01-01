@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -45,12 +44,12 @@ public sealed class FuncEquivalentDelegateTests : CSharpRuleTest<FuncEquivalentD
 
     [Fact]
     public Task KeepsARefLikeParameterOnAFrameworkWhoseFuncRejectsIt()
-        => new CSharpCodeFixTest<FuncEquivalentDelegateRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             ReferenceAssemblies = new("netstandard2.0"),
             References = MetadataReferences.Standard,
             TestCode = """
                     internal ref struct Scratch { }
                     internal delegate int Measure(Scratch value);
                     """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 }

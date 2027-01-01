@@ -34,13 +34,15 @@ public sealed record LineWidth : IComparable<LineWidth> {
     public Option<LineWidth> Shift(int steps)
         => Series.IndexOf(this) is >= 0 and var at && (long)at + steps is >= 0 and var next && next < Series.Length ? Series[(int)next] : None;
 
-    public static Option<LineWidth> Nearest(UnitsNet.Length width)
-        => SheetBounds.Positive(width)
-            ? Optional(Series.MinBy(line => Ratio(line.Width, width)))
-            : None;
+    public static Option<LineWidth> Nearest(UnitsNet.Length width) => Nearest(width, Series, static line => line.Width);
+
+    internal static Option<T> Nearest<T>(UnitsNet.Length width, IEnumerable<T> series, Func<T, UnitsNet.Length> measure) where T : class
+        => SheetBounds.Positive(width) ? Optional(series.MinBy(item => {
+            UnitsNet.Length candidate = measure(item);
+            return UnitMath.Max(candidate, width) / UnitMath.Min(candidate, width);
+        })) : None;
 
     internal static UnitsNet.Length Spacing(UnitsNet.Length width) => UnitMath.Max(width * 2, Width070.Width);
-    internal static QuantityValue Ratio(UnitsNet.Length left, UnitsNet.Length right) => UnitMath.Max(left, right) / UnitMath.Min(left, right);
 
     public int CompareTo(LineWidth? other) => other is null ? 1 : Width.CompareTo(other.Width);
 
@@ -61,33 +63,33 @@ public sealed partial class LineWeight {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineRole {
-    public static readonly LineRole Outline = new(LineType.Continuous, LineWeight.Wide, Construction("01.2.3"));
-    public static readonly LineRole Hidden = new(LineType.Dashed, LineWeight.Narrow, Construction("02.1.3"));
-    public static readonly LineRole Cut = new(LineType.Continuous, LineWeight.ExtraWide, Construction("01.3.1"));
-    public static readonly LineRole HatchedCut = new(LineType.Continuous, LineWeight.Wide, Construction("01.2.1"));
-    public static readonly LineRole InFront = new(LineType.LongDashedDotted, LineWeight.Wide, Construction("04.2.2"));
-    public static readonly LineRole HiddenInFront = new(LineType.LongDashedDoubleDotted, LineWeight.Wide, Construction("05.2.1"));
+    public static readonly LineRole Outline = Construction(LineType.Continuous, LineWeight.Wide, "2.3");
+    public static readonly LineRole Hidden = Construction(LineType.Dashed, LineWeight.Narrow, "1.3");
+    public static readonly LineRole Cut = Construction(LineType.Continuous, LineWeight.ExtraWide, "3.1");
+    public static readonly LineRole HatchedCut = Construction(LineType.Continuous, LineWeight.Wide, "2.1");
+    public static readonly LineRole InFront = Construction(LineType.LongDashedDotted, LineWeight.Wide, "2.2");
+    public static readonly LineRole HiddenInFront = Construction(LineType.LongDashedDoubleDotted, LineWeight.Wide, "2.1");
     public static readonly LineRole Tangent = new(LineType.Continuous, LineWeight.Narrow, Publication.Iso128Part24.At("Table 1, 01.1.1"));
-    public static readonly LineRole Phantom = new(LineType.LongDashedDoubleDotted, LineWeight.Narrow, Construction("05.1.1"));
-    public static readonly LineRole Excluded = new(LineType.Dotted, LineWeight.Narrow, Construction("07.1.1"));
-    public static readonly LineRole Reinforcement = new(LineType.Continuous, LineWeight.ExtraWide, Construction("01.3.2"));
+    public static readonly LineRole Phantom = Construction(LineType.LongDashedDoubleDotted, LineWeight.Narrow, "1.1");
+    public static readonly LineRole Excluded = Construction(LineType.Dotted, LineWeight.Narrow, "1.1");
+    public static readonly LineRole Reinforcement = Construction(LineType.Continuous, LineWeight.ExtraWide, "3.2");
 
-    public static readonly LineRole MaterialBoundary = new(LineType.Continuous, LineWeight.Narrow, Construction("01.1.1"));
-    public static readonly LineRole Hatching = new(LineType.Continuous, LineWeight.Fine, Construction("01.1.2"));
-    public static readonly LineRole Opening = new(LineType.Continuous, LineWeight.Narrow, Construction("01.1.3"));
-    public static readonly LineRole Dimension = new(LineType.Continuous, LineWeight.Narrow, Construction("01.1.8"));
-    public static readonly LineRole Break = new(LineType.Continuous, LineWeight.Narrow, Construction("01.1.14"));
-    public static readonly LineRole Center = new(LineType.LongDashedDotted, LineWeight.Narrow, Construction("04.1.2"));
-    public static readonly LineRole CuttingPlane = new(LineType.LongDashedDotted, LineWeight.Wide, Construction("04.2.1"));
-    public static readonly LineRole Reference = new(LineType.LongDashedDotted, LineWeight.ExtraWide, Construction("04.3.1"));
-    public static readonly LineRole ContractBoundary = new(LineType.LongDashedDotted, LineWeight.ExtraWide, Construction("04.3.3"));
+    public static readonly LineRole MaterialBoundary = Construction(LineType.Continuous, LineWeight.Narrow, "1.1");
+    public static readonly LineRole Hatching = Construction(LineType.Continuous, LineWeight.Fine, "1.2");
+    public static readonly LineRole Opening = Construction(LineType.Continuous, LineWeight.Narrow, "1.3");
+    public static readonly LineRole Dimension = Construction(LineType.Continuous, LineWeight.Narrow, "1.8");
+    public static readonly LineRole Break = Construction(LineType.Continuous, LineWeight.Narrow, "1.14");
+    public static readonly LineRole Center = Construction(LineType.LongDashedDotted, LineWeight.Narrow, "1.2");
+    public static readonly LineRole CuttingPlane = Construction(LineType.LongDashedDotted, LineWeight.Wide, "2.1");
+    public static readonly LineRole Reference = Construction(LineType.LongDashedDotted, LineWeight.ExtraWide, "3.1");
+    public static readonly LineRole ContractBoundary = Construction(LineType.LongDashedDotted, LineWeight.ExtraWide, "3.3");
     public static readonly LineRole Border = new(LineType.Continuous, LineWeight.ExtraWide, Publication.Ncs.At("UDS 4.2"));
 
     public LineType Type { get; }
     public LineWeight Weight { get; }
     public Clause Source { get; }
 
-    private static Clause Construction(string number) => Publication.Iso128Part23.At($"Table 1, {number}");
+    private static LineRole Construction(LineType type, LineWeight weight, string clause) => new(type, weight, Publication.Iso128Part23.At($"Table 1, {type.Key}.{clause}"));
 }
 
 public sealed record LineGroup {
@@ -147,8 +149,7 @@ public sealed record LineGroup {
             [(UnitsNet.Length.Zero, [])], pen);
     }
 
-    public static Option<LineGroup> Nearest(UnitsNet.Length wide)
-        => SheetBounds.Positive(wide) ? Optional(Iso128.MinBy(group => LineWidth.Ratio(group.Wide.Width, wide))) : None;
+    public static Option<LineGroup> Nearest(UnitsNet.Length wide) => LineWidth.Nearest(wide, Iso128, static group => group.Wide.Width);
 
     private static LineGroup Iso(LineWidth wide) {
         int at = LineWidth.Series.IndexOf(wide);

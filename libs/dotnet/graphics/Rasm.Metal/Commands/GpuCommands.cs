@@ -12,14 +12,12 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
     public Unit Keep(IDisposable owner)
         => this switch {
             CommandStream stream => stream.Resources.Keep(owner),
+            IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => WorkEnd.Follow(command, _ => owner.Dispose()),
             IMTLCommandBuffer or MTL4CommitOptions or ValueTuple<IMTLSharedEvent, ulong> => ignore(EndAsync().ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
         };
 
     internal Task<Fin<Unit>> EndAsync()
         => this switch {
-            CommandStream stream => CommandStream.EndAsync(stream),
-            IMTLCommandBuffer { Status: MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled } running
-                => CommandStream.EndAsync(Optional(Runtime.GetINativeObject<IMTLCommandBuffer>(running.Handle, owns: false)).IfNone(running)),
             IMTLCommandBuffer command => CommandStream.EndAsync(command),
             MTL4CommitOptions commit => WorkEnd.EndAsync(end => commit.AddFeedbackHandler(feedback => end(feedback.Error is null ? unit : Errors.Closed))),
             ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => WorkEnd.EndAsync(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end(Errors.Closed))),

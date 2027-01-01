@@ -15,9 +15,9 @@ public sealed class MaterialPlacementTests {
     [Fact]
     public async Task EvaluatingAPlacedTextureUndoesTheObjectTransformBeforeNormalizingTheMappingBox() {
         Transform local = Transform.Translation(12, -7, 0) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
-        Seq<(double U, double V)> read = await RhinoHost.RunAsync(
+        Seq<(double U, double V)> read = await RhinoHost.RunOnMainThreadAsync(
             use(static () => TextureMapping.CreatePlaneMapping(Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3)))
-                .Bind(mapping => Read(new TexturePlacement(1, mapping) { Local = Some(local) }, (new Point3d(9, -7, 0), Vector3d.ZAxis), (new Point3d(8, -3, 0), Vector3d.ZAxis))).Bracket().OnMainThread);
+                .Bind(mapping => Read(new TexturePlacement(1, mapping) { Local = Some(local) }, (new Point3d(9, -7, 0), Vector3d.ZAxis), (new Point3d(8, -3, 0), Vector3d.ZAxis))));
 
         Reads((0.25, 0.5), read[0], RhinoMath.ZeroTolerance);
         Reads((0.75, 0.75), read[1], RhinoMath.ZeroTolerance);

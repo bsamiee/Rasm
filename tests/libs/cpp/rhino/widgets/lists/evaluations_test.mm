@@ -15,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -333,18 +332,12 @@ TEST_CASE("Opacity compounds with the transparency of the underlying paint", "[r
 TEST_CASE("A viewport counts as dark where white contrasts more than black by the sRGB luminance of WCAG", "[rhino][evaluation]") {
     const auto [red, green, blue, expected] = GENERATE(table<int, int, int, bool>({{117, 117, 117, true}, {118, 118, 118, false}, {255, 0, 0, false}, {0, 0, 255, true}}));
     CAPTURE(red, green, blue);
-    ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(test::Top_view{.port = {800, 600}, .pixels_per_unit = 100.0, .eye = 10.0, .depth = {1.0, 100.0}}.bind(viewport));
-    CRhinoDisplayPipeline pipeline{viewport};
-    pipeline.VP() = viewport.VP();
-    pipeline.SetDpiScale(1.0F);
     CDisplayPipelineAttributes attributes;
     attributes.m_eFillMode = FBFM_SOLID_COLOR;
     attributes.m_SolidColor = ON_Color{red, green, blue, 0};
-    CDisplayPipelineAttributes* const prior = std::exchange(pipeline.m_pDisplayAttrs, &attributes);
-    const auto restore_attrs = boost::scope::make_scope_exit([&] noexcept { pipeline.m_pDisplayAttrs = prior; });
-    const auto view = view_of(pipeline);
+    const auto view = test::pipeline_view(viewport, attributes);
     REQUIRE(view.has_value());
     CHECK(view->dark == expected);
 }

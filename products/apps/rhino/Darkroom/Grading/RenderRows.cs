@@ -140,9 +140,7 @@ internal static class RenderRows {
         => from draft in IO.lift(() => workspace.Now)
            let entry = workspace.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
            from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.PreviewSide, frame.Stamp)
-           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
-               Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)),
-               queue => queue.Added(entry)))).As()
+           from added in workspace.Queue.Include(workspace.Document, entry, culture)
            from shown in Workspace.Write(workspace.Document, view => view with {
                Entry = Some(entry.Id),
                Pinned = None,

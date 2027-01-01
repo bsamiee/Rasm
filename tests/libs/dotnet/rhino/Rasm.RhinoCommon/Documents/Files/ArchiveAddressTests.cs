@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Tests.Documents.Files;
 public sealed class ArchiveAddressTests(Fixtures fixtures) {
     [Fact]
     public async Task EditingAnArchiveStorePreservesItsGeometryAndOtherStringSections() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("drawing.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("drawing.3dm");
         using File3dm original = new();
         Point3d mark = new(2, 3, 5);
         Guid id = original.Objects.AddPoint(mark);
@@ -40,14 +40,13 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
     [Fact]
     public async Task ReadingAnArchiveStoreOpensTheRequestedRowsAloneAndLeavesANewerOneAndTheArchiveUntouched() {
         const string Newer = """{"new":[2,3]}""";
-        FilePath path = FilePath.From(await fixtures.PathAsync("shelf.3dm")).ThrowIfFail();
-        using File3dm original = new();
-        original.Strings.SetString("Looks", "plan-z", "damaged");
-        original.Strings.SetString("Looks", "plan-a", """{"at":0,"content":3}""");
-        original.Strings.SetString("Looks", "plan-X", $$"""{"at":0,"schema":6,"content":{{Newer}}}""");
-        original.Strings.SetString("Looks", "plan-0", """{"at":0,"content":1}""");
-        original.Strings.SetString("Looks", "plan", "damaged");
-        Assert.True(original.Write(path, new File3dmWriteOptions()));
+        FilePath path = await fixtures.ModelAsync("shelf.3dm", static original => {
+            original.Strings.SetString("Looks", "plan-z", "damaged");
+            original.Strings.SetString("Looks", "plan-a", """{"at":0,"content":3}""");
+            original.Strings.SetString("Looks", "plan-X", $$"""{"at":0,"schema":6,"content":{{Newer}}}""");
+            original.Strings.SetString("Looks", "plan-0", """{"at":0,"content":1}""");
+            original.Strings.SetString("Looks", "plan", "damaged");
+        });
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         DocumentSet<int> looks = new("Looks", RhinoJson.Info<int>(), new SchemaRange(Maximum: 5));
 
@@ -67,7 +66,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AnUnreadableArchiveCannotBecomeABlankStore() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("broken.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("broken.3dm");
         byte[] damaged = "3D Geometry File Format"u8.ToArray();
         await File.WriteAllBytesAsync(path, damaged, TestContext.Current.CancellationToken);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),

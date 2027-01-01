@@ -69,7 +69,6 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
             "M:LanguageExt.HashMap`2.AddOrUpdate(`0,`1)", "M:LanguageExt.HashMap`2.SetItem(`0,`1)", "M:LanguageExt.HashMap`2.Remove(`0)");
         ImmutableArray<ISymbol> optionalSwaps = [.. mutations.CellWrites.OfType<IMethodSymbol>().Where(static method => method.Name is "SwapMaybe" or "SwapMaybeIO")];
         ImmutableArray<ISymbol> optionalWhen = host.Members(MemberRole.OptionalWhen);
-        static bool IsStable(IPropertySymbol property) => property is { IsReadOnly: true, GetMethod: { } getter } && IsNonVirtual(getter) && HasBackingField(property);
         bool IsValueEquality(IMethodSymbol? method)
             => method is null || IsOneOf(method, optionEquals)
                 || (method is { IsImplicitlyDeclared: true, ContainingType: { IsRecord: true, IsSealed: true } record }
@@ -98,7 +97,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
             bool replacesValue = call.TargetMethod.Name is "Clear" or "writeIO"
                 || (current is not null && !transitions[0].Body.Descendants().Any(IsCurrent));
             bool ReadsReceiver(IOperation value)
-                => mutations.CellRead(value) is { } cell && flow.SameOrigin(cell, receiver, IsStable) && !IsSameAttempt(call, receiver, value);
+                => mutations.CellRead(value) is { } cell && flow.SameOrigin(cell, receiver, DeclaredOperations.IsStable) && !IsSameAttempt(call, receiver, value);
             bool IsOutsideCall(IOperation operation) => !call.Syntax.Span.Contains(operation.Syntax.Span);
             bool PreservesCurrent(IOperation mismatch) => IsCurrent(mismatch) || (IsOneOf(call.TargetMethod, optionalSwaps) && package.IsNone(mismatch));
             (IOperation? Observed, bool Matched) Compared(IOperation left, IOperation right)
@@ -193,7 +192,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
         return [
             new AnalyzerAction.MemberReference([.. mutations.CellWrites], (operation, analysis) =>
                 operation is IInvocationOperation call && mutations.CellWritten(call) is { } receiver
-                && EarlierRead(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), analysis.CancellationToken) is { } read
+                && EarlierRead(call, receiver, host.Flow(analysis), analysis.CancellationToken) is { } read
                     ? [Diagnostic.Create(Descriptors.ReadThenSwap, call.Syntax.GetLocation(), [read.Syntax.GetLocation()], receiver.Syntax, read.Syntax, call.TargetMethod.Name)]
                     : []),
         ];

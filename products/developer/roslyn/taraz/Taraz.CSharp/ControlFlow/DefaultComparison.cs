@@ -25,7 +25,7 @@ public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descripto
                 IDefaultValueOperation direct => CanBeValueType(direct.Type),
                 ILocalReferenceOperation or IParameterReferenceOperation or IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation
                     or IConditionalAccessOperation or IConversionOperation { OperatorMethod: null }
-                    => host.Flow(operand, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(operand) is { IsEmpty: false } origins
+                    => host.Flow(analysis, operand).ReachingDefinitions(operand) is { IsEmpty: false } origins
                         && origins.All(origin => origin is IDefaultValueOperation && CanBeValueType(origin.Type)),
                 _ => false,
             })

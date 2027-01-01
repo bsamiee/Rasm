@@ -13,7 +13,7 @@ public sealed class AllocatedTypeCastRule() : CompilationStartAnalyzer(Descripto
         => [
             new AnalyzerAction.MemberReference(host.Members("M:Foundation.NSObject.Alloc(ObjCRuntime.Class)"), (operation, analysis)
                 => operation is IInvocationOperation { TargetMethod: { ReturnType: INamedTypeSymbol allocated } method }
-                    ? from value in host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).Copies(operation)
+                    ? from value in host.Flow(analysis).Copies(operation)
                       where value == operation || Variable(value) is not null
                       from target in TestedTypes(value)
                       where InheritsFrom(target, allocated) && !IsSame(target, allocated)

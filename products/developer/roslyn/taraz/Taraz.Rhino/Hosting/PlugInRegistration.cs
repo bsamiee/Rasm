@@ -34,12 +34,11 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
 
         bool IsPlugIn(ITypeSymbol? type)
             => type is ITypeParameterSymbol parameter
-                ? TraverseBreadthFirst<ITypeSymbol>(parameter.ConstraintTypes, static constrained => constrained is ITypeParameterSymbol parent ? parent.ConstraintTypes : [], SymbolEqualityComparer.Default)
-                    .Any(constraint => InheritsFrom(constraint, plugIn))
+                ? RhinoCommonSymbols.Constraints(parameter).Any(constraint => InheritsFrom(constraint, plugIn))
                 : InheritsFrom(type, plugIn);
 
         ImmutableArray<IOperation> Types(IOperation value, OperationAnalysisContext analysis)
-            => SkipConversions(value) is ITypeOfOperation direct ? [direct] : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value);
+            => SkipConversions(value) is ITypeOfOperation direct ? [direct] : host.Flow(analysis, value).ReachingDefinitions(value);
 
         bool IsPanelConstructor(IMethodSymbol constructor)
             => constructor.DeclaredAccessibility is Accessibility.Public && constructor.Parameters switch {
@@ -60,10 +59,6 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
                 _ when identifier is not null && FindAttribute(panel, identifier) is null => "has no `GuidAttribute`",
                 _ => null,
             };
-
-        static bool IsFoundByScan(INamedTypeSymbol provider)
-            => ContainingSymbols(provider).OfType<INamedTypeSymbol>().All(static type => type.DeclaredAccessibility is Accessibility.Public && !type.IsGenericType)
-            && provider.InstanceConstructors.Any(static constructor => constructor is { DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true });
 
         bool StaysRegistered(IInvocationOperation registration, IOperation provider, DataFlow flow) {
             ILookup<bool, SyntaxNode> returns = ContainingBody(registration)
@@ -109,10 +104,10 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
                 host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.RegisterProvider(Rhino.Render.CustomRenderMeshes.RenderMeshProvider,Rhino.PlugIns.PlugIn)"),
                 (operation, analysis) => operation is IInvocationOperation call && Argument(call, 0) is { } value && Argument(call, 1) is { } owner
                     && analysis.ContainingSymbol is IMethodSymbol method && OverridesOrImplements(method, member => IsOneOf(member, load)) && CallGraph.EnclosingFunction(call) is null
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && flow.ReachingDefinitions(value) is [IObjectCreationOperation { Type: INamedTypeSymbol provider } creation]
                     && flow.ReachingDefinitions(owner) is [IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }]
-                    && IsSame(method.ContainingAssembly, provider.ContainingAssembly) && IsFoundByScan(provider) && StaysRegistered(call, creation, flow)
+                    && IsSame(method.ContainingAssembly, provider.ContainingAssembly) && RhinoCommonSymbols.IsDiscovered(provider) && StaysRegistered(call, creation, flow)
                         ? [Diagnostic.Create(Descriptors.UnusableRegistration, value.Syntax.GetLocation(), DisplayName(call.TargetMethod), provider.Name,
                             "also qualifies for the plug-in assembly scan after `OnLoad` succeeds", "attempts a second registration")]
                         : []),

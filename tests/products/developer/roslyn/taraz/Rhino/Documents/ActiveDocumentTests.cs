@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,40 +5,30 @@ namespace Taraz.Tests.Rhino.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, RhinoCodeFix, CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class ActiveDocumentTests : RhinoRuleTest<ActiveDocumentRule> {
     [Fact]
     public Task EachReplacementBindsTheDocumentInItsOwnScopeEvenWhenItsNameIsAKeyword()
-        => VerifyCodeFixAsync("""
-        using Rhino;
-        using Rhino.UI;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using Rhino;
+            using Rhino.UI;
 
-        internal static class Views {
-            internal static int Count(RhinoDoc @event)
-                => @event.RuntimeSerialNumber != 0 ? {|#0:RhinoDoc.ActiveDoc|}?.Objects.Count ?? 0 : 0;
+            internal static class Views {
+                internal static int Count(RhinoDoc @event)
+                    => @event.RuntimeSerialNumber != 0 ? {{edit("{|#0:RhinoDoc.ActiveDoc|}", "@event")}}?.Objects.Count ?? 0 : 0;
 
-            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => {|#1:RhinoEtoApp.MainWindow|}?.Title = e.FileName;
-        }
-        """,
-        [
-            Diagnostic().WithLocation(0).WithArguments("RhinoDoc.ActiveDoc", "event", "use `event`"),
-            Diagnostic().WithLocation(1).WithArguments("RhinoEtoApp.MainWindow", "e.Document", "use `e.Document`"),
-        ],
-        """
-        using Rhino;
-        using Rhino.UI;
-
-        internal static class Views {
-            internal static int Count(RhinoDoc @event)
-                => @event.RuntimeSerialNumber != 0 ? @event?.Objects.Count ?? 0 : 0;
-
-            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => RhinoEtoApp.MainWindowForDocument(e.Document)?.Title = e.FileName;
-        }
-        """);
+                internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => {{edit(
+                    "{|#1:RhinoEtoApp.MainWindow|}", "RhinoEtoApp.MainWindowForDocument(e.Document)")}}?.Title = e.FileName;
+            }
+            """,
+        },
+        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.ActiveDoc", "event", "use `event`"),
+        Diagnostic().WithLocation(1).WithArguments("RhinoEtoApp.MainWindow", "e.Document", "use `e.Document`"));
 
     [Fact]
     public Task ImplicitDocumentOverloadsRequireAnExplicitChoiceOfArguments()
-        => new CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
                 using Rhino;
                 using Rhino.Commands;
                 using Rhino.Geometry;
@@ -65,12 +53,8 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
                         => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
                 }
                 """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-            ExpectedDiagnostics = {
-                Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
-                Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc", "set `AngleToleranceRadians` from the tolerances of `doc`"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
+            Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc", "set `AngleToleranceRadians` from the tolerances of `doc`"));
 
     [Fact]
     public Task TheCommandDocumentDoesNotBelongToALaterIdleCallback()

@@ -52,7 +52,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         AccessibilityNode done = Assert.Single(shown.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Button && node.Phase.Has(StyleState.Primary));
 
-        _ = Dispatch(shown, (new InputEvent.Act(done.Key, InputAction.Confirm), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Act(done.Key, InputAction.Confirm), 1));
 
         Assert.True(done.Phase.Has(StyleState.Disabled));
         Assert.Empty(finished.Value);

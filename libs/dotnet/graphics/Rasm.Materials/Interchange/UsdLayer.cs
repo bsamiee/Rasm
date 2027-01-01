@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO.Compression;
 using System.IO.Hashing;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -65,8 +66,6 @@ internal sealed record UsdAttribute(string Type, string Name) {
 
     internal static UsdAttribute Of(string type, string name, UsdValue value) => new(type, name) { Value = value };
     internal static UsdAttribute From(string type, string name, string source) => new(type, name) { Sources = [source] };
-
-    internal Option<UsdValue> Stated(string key) => Metadata.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
 }
 
 internal sealed record UsdPrim(string Path, string Type) {
@@ -79,7 +78,6 @@ internal sealed record UsdPrim(string Path, string Type) {
     internal string Parent => Path.LastIndexOf('/') is >= 0 and var end ? Path[..end] : "";
 
     internal Option<UsdAttribute> Attribute(string name) => Attributes.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal));
-    internal Option<UsdValue> Stated(string key) => Metadata.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
 }
 
 internal sealed record UsdLayer(Seq<(string Key, UsdValue Value)> Metadata, Seq<UsdPrim> Prims) {
@@ -124,7 +122,7 @@ internal sealed class UsdCrate {
             .ToFrozenDictionary(at => Encoding.ASCII.GetString(data.Span.Slice(at, 16)).TrimEnd('\0'), at => checked((int)Whole(at + 16)), StringComparer.Ordinal);
         int tokens = sections["TOKENS"];
         _tokens = Encoding.UTF8.GetString(Expanded(Block(tokens + 16).Data, checked((int)Whole(tokens + 8)))).Split('\0');
-        _strings = [.. Integers(sections["STRINGS"] + 8, checked((int)Whole(sections["STRINGS"])))];
+        _strings = Integers(sections["STRINGS"] + 8, checked((int)Whole(sections["STRINGS"])));
         int fields = sections["FIELDS"];
         int count = checked((int)Whole(fields));
         (int[] names, int values) = Packed(fields + 8, count);
@@ -147,7 +145,7 @@ internal sealed class UsdCrate {
         return (_data.Slice(at + sizeof(ulong), length), at + sizeof(ulong) + length);
     }
 
-    private static byte[] Expanded(ReadOnlyMemory<byte> source, int size) {
+    private static ReadOnlySpan<byte> Expanded(ReadOnlyMemory<byte> source, int size) {
         byte[] target = new byte[size];
         int read = 1;
         int written = 0;
@@ -160,7 +158,7 @@ internal sealed class UsdCrate {
             (read, written) = (read + length, written + count);
         }
 
-        return target.AsSpan(0, written).ToArray();
+        return target.AsSpan(0, written);
     }
 
     private (int[] Values, int Next) Packed(int at, int count) {
@@ -184,14 +182,18 @@ internal sealed class UsdCrate {
         return (values, next);
     }
 
+    private (int[], int[], int[]) Columns(int at) {
+        int count = checked((int)Whole(at));
+        (int[] first, int secondAt) = Packed(at + sizeof(ulong), count);
+        (int[] second, int thirdAt) = Packed(secondAt, count);
+        return (first, second, Packed(thirdAt, count).Values);
+    }
+
     private string[] Paths(int at) {
         string[] paths = new string[checked((int)Whole(at))];
-        int count = checked((int)Whole(at + 8));
-        (int[] slots, int elementsAt) = Packed(at + 16, count);
-        (int[] elements, int jumpsAt) = Packed(elementsAt, count);
-        int[] jumps = Packed(jumpsAt, count).Values;
+        (int[] slots, int[] elements, int[] jumps) = Columns(at + sizeof(ulong));
         Stack<(int Index, string? Parent)> open = new([(0, null)]);
-        while (count > 0 && open.TryPop(out (int Index, string? Parent) node)) {
+        while (slots.Length > 0 && open.TryPop(out (int Index, string? Parent) node)) {
             string token = _tokens[int.Abs(elements[node.Index])];
             string path = node.Parent switch {
                 null => "",
@@ -211,12 +213,9 @@ internal sealed class UsdCrate {
     }
 
     private UsdLayer Specs(int at) {
-        int count = checked((int)Whole(at));
-        (int[] paths, int setsAt) = Packed(at + 8, count);
-        (int[] sets, int kindsAt) = Packed(setsAt, count);
-        int[] kinds = Packed(kindsAt, count).Values;
-        Seq<(string Path, SpecKind Kind, Seq<(string Key, UsdValue Value)> Fields)> specs = toSeq(Enumerable.Range(0, count))
-            .Map(index => (_paths[paths[index]], (SpecKind)kinds[index], Fields(sets[index]))).Strict();
+        (int[] paths, int[] sets, int[] kinds) = Columns(at);
+        Seq<(string Path, SpecKind Kind, Seq<(string Key, UsdValue Value)> Fields)> specs = toSeq(paths)
+            .Map((path, index) => (_paths[path], (SpecKind)kinds[index], Fields(sets[index]))).Strict();
         ILookup<string, UsdAttribute> attributes = specs.Filter(static spec => spec.Kind is SpecKind.Attribute or SpecKind.Relationship)
             .Map(static spec => spec.Path.LastIndexOf('.') is >= 0 and var dot
                 ? (Parent: spec.Path[..dot], Value: Attribute(spec.Path[(dot + 1)..], spec.Kind, spec.Fields))
@@ -228,11 +227,11 @@ internal sealed class UsdCrate {
             }).Strict());
     }
 
-    private static string Word(Seq<(string Key, UsdValue Value)> fields, string key) => MaterialLibrary.Text(fields.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Bind(static row => row.Value.Word));
+    private static string Word(Seq<(string Key, UsdValue Value)> fields, string key) => MaterialLibrary.Text(fields.Stated(key).Bind(static value => value.Word));
 
     private static UsdAttribute Attribute(string name, SpecKind kind, Seq<(string Key, UsdValue Value)> fields)
         => new(kind is SpecKind.Relationship ? "rel" : Word(fields, "typeName"), name) {
-            Value = fields.Find(static row => row.Key is "default").Map(static row => row.Value),
+            Value = fields.Stated("default"),
             Sources = fields.Find(static row => row.Key is "connectionPaths" or "targetPaths").ToSeq().Bind(static row => row.Value is UsdValue.List list ? list.Items : []).Choose(static item => item.Word),
             Metadata = fields,
             Animated = fields.Exists(static row => row.Key is "timeSamples" or "spline"),
@@ -244,32 +243,40 @@ internal sealed class UsdCrate {
     // --- [VALUES]
 
     private UsdValue Value(ulong held) {
-        int payload = unchecked((int)held);
         int kind = (int)((held >> 48) & 0xFF);
-        ReadOnlySpan<byte> at = (held & (InlineFlag | ArrayFlag)) is 0 ? _data.Span[(int)(held & PayloadMask)..] : [];
-        return (kind, (held & ArrayFlag) != 0, (held & InlineFlag) != 0) switch {
-            (_, true, _) => new UsdValue.Unread(),
-            (1 or 3 or 4, _, true) => new UsdValue.Number(payload),
-            (8 or 9, _, true) => new UsdValue.Number(BitConverter.Int32BitsToSingle(payload)),
-            (9, _, false) => new UsdValue.Number(BinaryPrimitives.ReadDoubleLittleEndian(at)),
-            (10, _, true) => new UsdValue.Text(_tokens[_strings[payload]]),
-            (11, _, true) => new UsdValue.Text(_tokens[payload]),
-            (12, _, true) => new UsdValue.Asset(_tokens[payload]),
-            (20 or 24 or 28, _, true) => new UsdValue.Tuple(toSeq(Enumerable.Range(0, Lanes(kind))).Map(lane => (double)unchecked((sbyte)(payload >> (8 * lane)))).Strict()),
-            (20 or 24 or 28, _, false) => UsdValue.Of(MemoryMarshal.Cast<byte, float>(at)[..Lanes(kind)]),
-            (19 or 23 or 27, _, false) => new UsdValue.Tuple(Seq(MemoryMarshal.Cast<byte, double>(at)[..Lanes(kind)])),
-            (31, _, false) => new UsdValue.Dictionary(Entries((int)(held & PayloadMask))),
-            (32, _, false) => new UsdValue.List(Listed((int)(held & PayloadMask), index => new UsdValue.Text(_tokens[index]))),
-            (34, _, false) => new UsdValue.List(Listed((int)(held & PayloadMask), index => new UsdValue.Path(_paths[index]))),
+        ulong flags = held & (ArrayFlag | InlineFlag);
+        int payload = flags is 0 ? checked((int)(held & PayloadMask)) : unchecked((int)held);
+        ReadOnlySpan<int> packed = [payload];
+        ReadOnlySpan<byte> at = flags is 0 ? _data.Span[payload..] : MemoryMarshal.AsBytes(packed);
+        return (kind, flags) switch {
+            (1 or 2, InlineFlag) => new UsdValue.Number(at[0]),
+            (3, InlineFlag) => new UsdValue.Number(payload),
+            (4, InlineFlag) => new UsdValue.Number(unchecked((uint)payload)),
+            (7, InlineFlag) => new UsdValue.Number((double)BinaryPrimitives.ReadHalfLittleEndian(at)),
+            (8 or 9, InlineFlag) => new UsdValue.Number(BitConverter.Int32BitsToSingle(payload)),
+            (9, 0) => new UsdValue.Number(BinaryPrimitives.ReadDoubleLittleEndian(at)),
+            (10, InlineFlag) => new UsdValue.Text(_tokens[_strings[payload]]),
+            (11, InlineFlag) => new UsdValue.Text(_tokens[payload]),
+            (12, InlineFlag) => new UsdValue.Asset(_tokens[payload]),
+            (21, InlineFlag) => Vector<Half>(at),
+            ( >= 19 and <= 30, InlineFlag) => Vector<sbyte>(at),
+            (19 or 23 or 27, 0) => Vector<double>(at),
+            (20 or 24 or 28, 0) => Vector<float>(at),
+            (21 or 25 or 29, 0) => Vector<Half>(at),
+            (22 or 26 or 30, 0) => Vector<int>(at),
+            (31, 0) => new UsdValue.Dictionary(toSeq(Enumerable.Range(0, checked((int)Whole(payload)))).Map(index => {
+                int entry = payload + sizeof(ulong) + (sizeof(int) + sizeof(ulong)) * index;
+                int offset = entry + sizeof(int);
+                return ("", _tokens[_strings[BinaryPrimitives.ReadInt32LittleEndian(_data.Span[entry..])]], Value(Whole(offset + checked((int)Whole(offset)))));
+            }).Strict()),
+            (32, 0) => new UsdValue.List(Listed(payload, index => new UsdValue.Text(_tokens[index]))),
+            (34, 0) => new UsdValue.List(Listed(payload, index => new UsdValue.Path(_paths[index]))),
             _ => new UsdValue.Unread(),
         };
 
-        static int Lanes(int kind) => 2 + (kind - 19) / 4;
+        UsdValue.Tuple Vector<T>(ReadOnlySpan<byte> bytes) where T : unmanaged, INumberBase<T>
+            => new(Seq(MemoryMarshal.Cast<byte, T>(bytes)[..(2 + (kind - 19) / 4)]).Map(static lane => double.CreateChecked(lane)).Strict());
     }
-
-    private Seq<(string Type, string Key, UsdValue Value)> Entries(int at)
-        => toSeq(Enumerable.Range(0, checked((int)Whole(at)))).Map(index => at + sizeof(ulong) + 12 * index)
-            .Map(entry => ("", _tokens[_strings[BinaryPrimitives.ReadInt32LittleEndian(_data.Span[entry..])]], Value(Whole(entry + 4 + checked((int)Whole(entry + 4)))))).Strict();
 
     private Seq<UsdValue> Listed(int at, Func<int, UsdValue> read) {
         const int Deleted = 0b1000;
@@ -285,11 +292,12 @@ internal sealed class UsdCrate {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class UsdText {
-    private readonly record struct Tokens(string Text, ImmutableArray<TokenSpan> Ranges) {
-        internal ReadOnlySpan<char> this[int at] => at < Ranges.Length ? Text.AsSpan(Ranges[at].Start, Ranges[at].Length) : "";
+    private readonly record struct Tokens(string Text, ImmutableArray<System.Range> Ranges) {
+        internal ReadOnlySpan<char> this[int at] => at < Ranges.Length ? Text.AsSpan(Ranges[at]) : "";
     }
 
-    private readonly record struct TokenSpan(int Start, int Length);
+    internal static Option<UsdValue> Stated(this Seq<(string Key, UsdValue Value)> fields, string key)
+        => fields.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
 
     [GeneratedRegex(""""
         """(?:[^\\]|\\.)*?"""|'''(?:[^\\]|\\.)*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|@@@.*?@@@|@[^@\n]*@|<[^>\n]*>|\#[^\n]*|[()\[\]{}=,;]|[^\s()\[\]{}=,;"'@<>\#]+
@@ -330,14 +338,14 @@ internal static partial class UsdText {
     // --- [READING]
 
     internal static UsdLayer Read(string text) {
-        ImmutableArray<TokenSpan>.Builder ranges = ImmutableArray.CreateBuilder<TokenSpan>();
+        ImmutableArray<System.Range>.Builder ranges = ImmutableArray.CreateBuilder<System.Range>();
         foreach (ValueMatch match in Pattern.EnumerateMatches(text)) {
             if (text[match.Index] is not '#')
-                ranges.Add(new TokenSpan(match.Index, match.Length));
+                ranges.Add(match.Index..(match.Index + match.Length));
         }
 
         Tokens tokens = new(text, ranges.DrainToImmutable());
-        (Seq<(string Key, UsdValue Value)> metadata, int start) = tokens[0] is "(" ? Metadata(tokens, 1) : ([], 0);
+        (Seq<(string Key, UsdValue Value)> metadata, int start) = Metadata(tokens, 0);
         return new UsdLayer(metadata, Body(tokens, start, "").Prims);
     }
 
@@ -352,7 +360,7 @@ internal static partial class UsdText {
     }
 
     private static (Seq<(string Key, UsdValue Value)> Rows, int Next) Metadata(Tokens tokens, int at)
-        => Many<(string Key, UsdValue Value)>(tokens, at, ')', index => {
+        => tokens[at] is not "(" ? ([], at) : Many<(string Key, UsdValue Value)>(tokens, at + 1, ')', index => {
             int key = tokens[index] is "prepend" or "append" or "add" or "delete" or "reorder" ? index + 1 : index;
             if (tokens[key + 1] is not "=")
                 return (None, key + 1);
@@ -387,7 +395,7 @@ internal static partial class UsdText {
         bool typed = tokens[at] is not ['"' or '\'', ..];
         int name = typed ? at + 1 : at;
         string path = $"{parent}/{Unquoted(tokens[name])}";
-        (Seq<(string Key, UsdValue Value)> metadata, int open) = tokens[name + 1] is "(" ? Metadata(tokens, name + 2) : ([], name + 1);
+        (Seq<(string Key, UsdValue Value)> metadata, int open) = Metadata(tokens, name + 1);
         (Seq<UsdAttribute> attributes, Seq<UsdPrim> children, int next) = Body(tokens, open + 1, path);
         return (new UsdPrim(path, typed ? tokens[at].ToString() : "") { Attributes = attributes, Metadata = metadata }.Cons(children), next);
     }
@@ -406,7 +414,7 @@ internal static partial class UsdText {
             (true, true) => (new UsdValue.Unread(), Skipped(tokens, name + 2)),
             (false, _) => (new UsdValue.Unread(), name + 1),
         };
-        (Seq<(string Key, UsdValue Value)> metadata, int end) = tokens[after] is "(" ? Metadata(tokens, after + 1) : ([], after);
+        (Seq<(string Key, UsdValue Value)> metadata, int end) = Metadata(tokens, after);
         bool linked = suffix is "connect" || type is "rel";
         return (new UsdAttribute(type, property) {
             Value = Some(value).Filter(held => !linked && suffix.Length is 0 && held is not UsdValue.Unread),
@@ -501,22 +509,11 @@ internal static class UsdPackage {
         }));
 
     internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
-        => IO.liftAsync(async env => {
-            Stream source = open();
-            await using (source.ConfigureAwait(false)) {
-                ZipArchive archive = new(source, ZipArchiveMode.Read, leaveOpen: true);
-                await using (archive.ConfigureAwait(false)) {
-                    ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
-                    foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
-                        byte[] content = new byte[entry.Length];
-                        Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
-                        await using (stream.ConfigureAwait(false))
-                            await stream.ReadExactlyAsync(content, env.Token).ConfigureAwait(false);
-                        files.Add((entry.FullName, content));
-                    }
-
-                    return toSeq(files.DrainToImmutable());
-                }
-            }
-        });
+        => IO.lift(open).Using(source => IO.liftAsync(env => ZipArchive.CreateAsync(source, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: null, env.Token))
+            .Using(archive => archive.Entries.Where(wanted).MapM(static entry => IO.liftAsync(env => entry.OpenAsync(env.Token))
+                .Using(stream => IO.liftVAsync(async env => {
+                    byte[] content = new byte[entry.Length];
+                    await stream.ReadExactlyAsync(content, env.Token).ConfigureAwait(false);
+                    return (entry.FullName, content);
+                })))));
 }

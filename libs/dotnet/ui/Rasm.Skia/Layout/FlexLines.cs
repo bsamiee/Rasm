@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Traversals;
@@ -20,26 +19,24 @@ internal readonly record struct TrackSize(float Basis, float Most = float.Positi
     }
 
     private static Seq<float> Shrunk(Seq<TrackSize> items, double deficit) {
-        HashMap<int, double> retained = toSeq(items.Filter(static item => item.Floor < item.Basis)
+        HashMap<int, double> retained = toHashMap(toSeq(items.Filter(static item => item.Floor < item.Basis)
             .Choose(static item => item.Tier.Map(tier => (Tier: tier, Room: (double)item.Basis - item.Floor)))
             .AggregateBy(static item => item.Tier, 0d, static (room, item) => room + item.Room).OrderBy(static tier => tier.Key))
-            .Fold((Remaining: deficit, Fractions: HashMap<int, double>()), static (held, tier) => (
-                double.Max(0d, held.Remaining - tier.Value),
-                held.Fractions.Add(tier.Key, double.Max(0d, 1d - held.Remaining / tier.Value)))).Fractions;
+            .Offsets(deficit, static (remaining, tier) => double.Max(0d, remaining - tier.Value),
+                static (tier, remaining) => (tier.Key, double.Max(0d, 1d - remaining / tier.Value))));
         return items.Map(item => item.Tier.Bind(retained.Find)
             .Map(keep => (float)double.FusedMultiplyAdd((double)item.Basis - item.Floor, keep, item.Floor)).IfNone(item.Basis)).Strict();
     }
 
     private static Seq<float> Grown(Seq<TrackSize> items, double free) {
-        IEnumerable<(double Capacity, double Weight, double Limit)> active = items
-            .Filter(static item => item.Most > item.Basis && item.Weight > 0f)
-            .Map(static item => (Capacity: (double)item.Most - item.Basis, Weight: (double)item.Weight))
-            .Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
-        double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
-            .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
-                var share when share <= item.Limit => (held.Free, share, true),
-                _ => (held.Free - item.Capacity, item.Limit, false),
-            }).TakeUntil(static held => held.Done).Last().Scale;
+        Seq<(double Capacity, double Weight)> active = items.Filter(static item => item.Most > item.Basis && item.Weight > 0f)
+            .Map(static item => (Capacity: (double)item.Most - item.Basis, Weight: (double)item.Weight)).Strict();
+        double scale = active.IsEmpty ? 0d : active.ForAll(static item => double.IsPositiveInfinity(item.Capacity))
+            ? free / active.Sum(static item => item.Weight)
+            : toSeq(active.Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit)
+                .ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
+                .Offsets(free, static (remaining, item) => remaining - item.Capacity,
+                    static (item, remaining) => double.Min(item.Limit, remaining / item.Weight)).Max(0d);
         return items.Map(item => (float)double.Min(item.Most, double.FusedMultiplyAdd(scale, item.Weight, item.Basis))).Strict();
     }
 }
@@ -97,7 +94,7 @@ internal static class FlexLines {
     private static Seq<Seq<LayoutNode>> Broken(Seq<LayoutNode> children, PhysicalAxis along, float extent, float inset, float gap) {
         float room = float.Max(0f, extent - inset);
         return children.Fold((Lines: Seq<Seq<LayoutNode>>(), Line: Seq<LayoutNode>(), Shares: Seq<LayoutNode>(), Width: 0d), (held, child) => {
-            bool shares = child.Sized(along) is Sizing.Share;
+            bool shares = gap is not 0f && float.IsFinite(room) && child.Sized(along) is Sizing.Share;
             Seq<LayoutNode> relative = shares ? held.Shares.Add(child) : held.Shares;
             double basis = shares ? 0d : child.Basis(along, room);
             double width = held.Width + basis;
@@ -142,7 +139,7 @@ internal static class FlexLines {
         Seq<float> lines = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f),
                 held => Children(held.Layout, held.Offset)))
             .Choose(held => from text in held.Layout.TextNode
-                            from line in text.Typeset.Lines.At(baseline.Line.GetOffset(text.Typeset.Lines.Count))
+                            from line in text.Typeset.Lines.At(baseline.Line)
                             select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.CapHeight * (float)baseline.Rise);
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
 

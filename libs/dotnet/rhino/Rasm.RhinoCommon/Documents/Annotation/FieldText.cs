@@ -6,6 +6,7 @@ using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.Traversals;
 using Rasm.Unicode;
 using Rhino;
@@ -71,18 +72,27 @@ public sealed partial record FieldText {
            from holes in written.Holes.Traverse(hole => Held(hole, missing)).As()
            select new FieldText(Ordered(string.Format(CultureInfo.InvariantCulture, written.Format, [.. holes])));
 
-    public static IO<FieldText> Follow(RhinoDoc doc, string key, Func<RhinoDoc, Option<string>> read, Option<HostEvent<Unit>> changed = default) {
-        IO<Unit> write = IO.lift(() => read(doc).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture)))
-            .Bind(value => (Scopes.Changed(() => doc.UndoRecordingEnabled, enabled => doc.UndoRecordingEnabled = enabled, value: false)
-                >> UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)))).Bracket()).OnMainThread;
-        return from text in IO.lift(Of(() => $"{TextFields.DocumentText(key)}"))
-               from followed in (changed.IfNone(() => DocumentEvents.ModelChanged(doc))
-                       + DocumentEvents.UserTextChanged.In(doc).Choose(args => Conversions.Present(key.Equals(args.Key, StringComparison.OrdinalIgnoreCase), unit)))
-                   .Signal(perTurn: true).Within(_ => write)
-               from saved in DocumentEvents.Saving.In(doc).Within(_ => write)
-               from written in write
-               select text;
-    }
+    public static IO<FieldText> Follow(RhinoDoc doc, string key, Func<RhinoDoc, Option<string>> read, Option<HostEvent<Unit>> changed = default)
+        => doc.Follow(
+            from text in IO.lift(Of(() => $"{TextFields.DocumentText(key)}"))
+            let fields = doc.RuntimeData.GetValue(typeof(FieldText), static _ => Atom(HashMap<EqStringOrdinalIgnoreCase, string, IO<Unit>>()))
+            let write = (from held in UserText.Get(doc, key)
+                         let value = read(doc).Map(static raw => VisualOrder.Of(raw, CultureInfo.InvariantCulture)).Bind(Conversions.Present)
+                         from written in unless(held == value, Scopes.Changed(() => doc.UndoRecordingEnabled, enabled => doc.UndoRecordingEnabled = enabled, value: false)
+                             >> UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)))).As()
+                         select written).Bracket().OnMainThread
+            from registered in Scopes.Acquired(fields.SwapIO(rows => rows.TryAdd(key, write))
+                    .Bind(rows => IO.lift(rows.Find(key).Filter(existing => ReferenceEquals(existing, write)).ToFin(Fault.Of(RhinoReason.Taken, key)))),
+                _ => fields.SwapIO(rows => rows.Remove(key)).Map(unit))
+            from followed in (changed.IfNone(() => DocumentEvents.ModelChanged(doc)) + RhinoCommands.Ended.In(doc).Signal()
+                    + DocumentEvents.UserTextChanged.In(doc).Choose(args => Conversions.Present(key.Equals(args.Key, StringComparison.OrdinalIgnoreCase), unit)))
+                .Signal(perTurn: true).Within(_ => registered)
+            from written in registered
+            select text).Map(static life => life.Value).OnMainThread;
+
+    internal static IO<Unit> Refresh(RhinoDoc doc)
+        => IO.lift(() => doc.RuntimeData.TryGetValue<Atom<HashMap<EqStringOrdinalIgnoreCase, string, IO<Unit>>>>(typeof(FieldText))?.Value ?? [])
+            .Bind(static rows => rows.Values.RunEvery()).OnMainThread;
 
     private static Fin<Hole> Held(Expression node, Option<string> missing) {
         Expression hole = node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } && node.Type == typeof(object) ? operand : node;

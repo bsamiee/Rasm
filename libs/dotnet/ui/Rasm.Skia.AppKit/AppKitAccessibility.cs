@@ -10,6 +10,7 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.AppKit;
@@ -23,24 +24,22 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         ("accessibilityPerformCancel", InputAction.Cancel), ("accessibilityPerformConfirm", InputAction.Confirm),
         ("accessibilityPerformDelete", InputAction.Delete));
 
-    private readonly AppKitAccessibilityTree? _tree;
-    private readonly Option<Key> _target;
+    private readonly Option<(AppKitAccessibilityTree Tree, Key Key)> _target;
 
     internal AppKitAccessibility(AppKitAccessibilityTree tree, Key target) {
-        (_tree, _target) = (tree, Some(target));
+        _target = (tree, target);
         AccessibilityElement = true;
     }
 
     internal AppKitAccessibility(NativeHandle handle) : base(handle) { }
 
     private Option<(AppKitAccessibilityTree Tree, AccessibilityNode Node)> Current
-        => from tree in Optional(_tree)
-           from key in _target
-           from node in tree.Current(key, this)
-           select (tree, node);
+        => _target.Bind(target => target.Tree.Current(target.Key, this).Map(node => (target.Tree, node)));
 
     private Option<AccessibilityNode> Node => Current.Map(static current => current.Node);
-    private Option<NavigableText> Text => Current.Map(static current => current.Node.Text(current.Tree.Entering));
+    private Option<(AppKitAccessibilityTree Tree, NavigableText Text)> Readable
+        => Current.Map(static held => (held.Tree, held.Node.Text(held.Tree.Entering)));
+    private Option<NavigableText> Text => Readable.Map(static held => held.Text);
 
     internal void Update(AccessibilityNode node, AppKitAccessibilityTree tree) {
         AccessibilityProperties properties = node.Properties;
@@ -87,8 +86,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         AccessibilityRowHeaderUIElements = hasGrid ? [.. node.GridHeaders(PhysicalAxis.Vertical).Choose(tree.Element)] : [];
         Seq<AccessibilityNode> items = node.Role.Owns.IsSome ? node.Items : node.Children;
         AccessibilitySelectedChildren = [.. items.Filter(static child => child.Selected).Choose(tree.Element)];
-        AccessibilityChildren = [.. tree.ChildrenFor(node.Children)];
-        AccessibilityChildrenInNavigationOrder = tree.NavigationFor(node.Children);
+        NSObject[] children = [.. node.Children.Choose(tree.Element)];
+        AccessibilityChildren = children;
+        AccessibilityChildrenInNavigationOrder = AppKitAccessibilityTree.NavigationFor(children);
         AccessibilityCustomActions = node.Enabled
             ? [
                 .. node.Actions.Filter(static act => !s_actions.Exists((_, standard) => standard == act))
@@ -102,11 +102,11 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     private bool Sent(Func<AccessibilityNode, Option<InputEvent>> read) => Current.Exists(held => read(held.Node).Exists(held.Tree.Send));
     private bool Sent(AccessibilityAction action) => Sent(node => node.Act(action));
-    private bool Edited(Func<NavigableText, Option<InputEvent>> read) => Current.Exists(held => read(held.Node.Text(held.Tree.Entering)).Exists(held.Tree.Send));
+    private bool Edited(Func<NavigableText, Option<InputEvent>> read) => Readable.Exists(held => read(held.Text).Exists(held.Tree.Send));
 
     // --- [ATTRIBUTES]
 
-    public override CGRect AccessibilityFrame => Current.Map(static held => held.Tree.Screened(held.Node.Frame)).IfNone(CGRect.Empty);
+    public override CGRect AccessibilityFrame => Current.Bind(static held => held.Tree.Pane.Screened(held.Node.Frame)).IfNone(CGRect.Empty);
     public override NSObject? AccessibilityMinValue => Ranged(static range => range.Min);
     public override NSObject? AccessibilityMaxValue => Ranged(static range => range.Max);
     public override string? AccessibilityValueDescription => Words.ValueUnsafe();
@@ -137,9 +137,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         set => ignore(value);
     }
 
-    private Option<string> Words
-        => Current.Filter(static held => !held.Node.Properties.Secret)
-            .Bind(static held => held.Node.Text(held.Tree.Entering).Spoken(held.Tree.Tree.Format));
+    private Option<string> Words => Readable.Bind(static held => held.Text.Spoken(held.Tree.Tree.Format));
 
     public override NSObject? GetAccessibilityCellForColumn(nint column, nint row)
         => column is >= 0 and <= int.MaxValue && row is >= 0 and <= int.MaxValue
@@ -150,22 +148,23 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     private NSNumber? Ranged(Func<AccessibilityRange, double> read) => Node.Bind(static node => node.Properties.Range).Map(range => NSNumber.FromDouble(read(range))).ValueUnsafe();
 
     private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format) {
-        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(
-            (held.Title || held.Axis.Name || held.Axis.Unit).IfNone(() => $"{held.Axis.Spoken(held.Axis.Domain.Low, format)} – {held.Axis.Spoken(held.Axis.Domain.High, format)}"),
-            held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(held.Along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
-            value => new NSString(held.Axis.Spoken((float)value, format))))).Strict();
-        Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
-        Option<AXNumericDataAxisDescriptor> up = axes.Find(static held => held.Along == PhysicalAxis.Vertical).Map(static held => held.Axis);
-        return new(chart.Title, chart.Summary.ValueUnsafe(), across.IfNone(() => new AXNumericDataAxisDescriptor(chart.Title, 0d, 1d, [], static _ => new NSString())), up.ValueUnsafe(),
+        return new(chart.Title, chart.Summary.ValueUnsafe(),
+            Axis(PhysicalAxis.Horizontal).IfNone(() => new AXNumericDataAxisDescriptor(chart.Title, 0d, 1d, [], static _ => new NSString())), Axis(PhysicalAxis.Vertical).ValueUnsafe(),
             [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure.Continuous,
                 [.. series.Figure.Tabular(series.Plane, format).Map(static row => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
                     AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), additionalValues: null, row.Formatted))]))]);
+
+        Option<AXNumericDataAxisDescriptor> Axis(PhysicalAxis along)
+            => chart.Axes.Find(held => held.Along == along).Map(held => new AXNumericDataAxisDescriptor(
+                (held.Title || held.Axis.Name || held.Axis.Unit).IfNone(() => $"{held.Axis.Spoken(held.Axis.Domain.Low, format)} – {held.Axis.Spoken(held.Axis.Domain.High, format)}"),
+                held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
+                value => new NSString(held.Axis.Spoken((float)value, format))));
     }
 
     // --- [TEXT]
 
     public override nint AccessibilityNumberOfCharacters => Text.Map(static text => (nint)text.Length).IfNone(0);
-    public override nint AccessibilityInsertionPointLineNumber => Text.Bind(static text => text.Session.Map(static session => Line(session, session.Selection.Focus))).IfNone(0);
+    public override nint AccessibilityInsertionPointLineNumber => Text.Bind(static text => text.Selection.Map(selection => Line(text, selection.Focus))).IfNone(0);
 
     public override string? AccessibilitySelectedText {
         get => Text.Filter(static text => text.Navigable).Bind(static text =>
@@ -185,30 +184,29 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     }
 
     public override NSRange AccessibilityVisibleCharacterRange
-        => Text.Bind(static text => from first in text.VisibleRanges.Head
-                                    from last in text.VisibleRanges.Last
-                                    select AppKitInput.CocoaRange((first.Start, last.End))).IfNone(default(NSRange));
+        => Text.Map(static text => text.VisibleRanges).Bind(static ranges => from first in ranges.Head
+                                                                             from last in ranges.Last
+                                                                             select AppKitInput.CocoaRange((first.Start, last.End))).IfNone(default(NSRange));
 
     public override string? GetAccessibilityString(NSRange range)
-        => Text.Bind(static text => text.Content).Map(content => {
-            (int start, int end) = ClampedRange(content.Length, range);
-            return content[start..end];
-        }).ValueUnsafe();
+        => (from content in Text.Bind(static text => text.Content)
+            from span in range.Within(content)
+            select content[span.Start..span.End]).ValueUnsafe();
 
     public override NSAttributedString? GetAccessibilityAttributedString(NSRange range)
         => GetAccessibilityString(range) is { } text ? new NSAttributedString(text) : null;
 
     public override CGRect GetAccessibilityFrame(NSRange range)
-        => Current.Bind(held => {
-            NavigableText text = held.Node.Text(held.Tree.Entering);
-            return text.Content.Map(content => {
-                Seq<SKRect> rects = text.Rectangles(ClampedRange(content.Length, range));
-                return rects.Head.Map(first => held.Tree.Screened(rects.Tail.Fold(first, SKRect.Union))).IfNone(CGRect.Empty);
-            });
-        }).IfNone(CGRect.Empty);
+        => (from held in Readable
+            from content in held.Text.Content
+            from span in range.Within(content)
+            let rects = held.Text.Rectangles(span)
+            from first in rects.Head
+            from screen in held.Tree.Pane.Screened(rects.Tail.Fold(first, SKRect.Union))
+            select screen).IfNone(CGRect.Empty);
 
     public override nint GetAccessibilityLine(nint index)
-        => Text.Bind(text => text.Session.Map(session => Line(session, (int)nint.Clamp(index, 0, session.Selection.Length)))).IfNone(0);
+        => Text.Map(text => Line(text, (int)nint.Clamp(index, 0, text.Length))).IfNone(0);
 
     public override NSRange GetAccessibilityRangeForLine(nint line)
         => line is >= 0 and <= int.MaxValue
@@ -219,23 +217,18 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             : default;
 
     public override NSRange GetAccessibilityRange(CGPoint point)
-        => (from held in Current
-            let text = held.Node.Text(held.Tree.Entering)
-            from local in held.Tree.Located(point)
-            from index in text.Geometry.Bind(geometry => geometry.CharacterAt(local))
-            select AppKitInput.CocoaRange(text.Character(index))).IfNone(default(NSRange));
+        => (from held in Readable
+            from local in held.Tree.Pane.Located(point)
+            from index in held.Text.Geometry.Bind(geometry => geometry.CharacterAt(local))
+            select AppKitInput.CocoaRange(held.Text.Character(index))).IfNone(default(NSRange));
 
     public override NSRange GetAccessibilityRange(nint index)
         => Text.Map(text => AppKitInput.CocoaRange(text.Character(int.CreateSaturating(index)))).IfNone(default(NSRange));
 
-    private static nint Line(TextSession session, int offset) => session.Geometry.Map(geometry => (nint)geometry.CaretAt(offset, session.AffinityAt(offset)).Line).IfNone(0);
-    private bool Selected(NSRange range) => Edited(text => text.Select(ClampedRange(text.Length, range)));
-
-    private static (int Start, int End) ClampedRange(int length, NSRange range) {
-        int start = (int)nint.Clamp(range.Location, 0, length);
-        int count = (int)nint.Clamp(range.Length, 0, length - start);
-        return (start, start + count);
-    }
+    private static nint Line(NavigableText text, int offset)
+        => text.Geometry.Map(geometry => (nint)geometry.CaretAt(offset, text.Selection.Filter(selection => selection.Focus == offset)
+            .Map(static selection => selection.Affinity).IfNone(CaretAffinity.Leading)).Line).IfNone(0);
+    private bool Selected(NSRange range) => Edited(text => text.Content.Bind(content => range.Within(content)).Bind(span => text.Select(span)));
 
     // --- [ACTIONS]
 
@@ -275,25 +268,40 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 }
 
 internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool> send) {
+    private static readonly Seq<(AccessibilityChangeKind When, Func<Option<AccessibilityNode>, NSString> Name)> s_notifications = [
+        (AccessibilityChangeKind.Label, static _ => NSView.TitleChangedNotification),
+        (AccessibilityChangeKind.Value | AccessibilityChangeKind.Range | AccessibilityChangeKind.Text | AccessibilityChangeKind.Validation | AccessibilityChangeKind.Live,
+            static _ => NSView.ValueChangedNotification),
+        (AccessibilityChangeKind.Selection, static node => node.Map(static held => held switch {
+            { Properties.Secret: false, HasText: true } => NSView.SelectedTextChangedNotification,
+            _ when held.Role == AccessibilityRole.Tree || !Rows(held).IsEmpty => NSView.SelectedRowsChangedNotification,
+            { HasGrid: true } => NSView.SelectedCellsChangedNotification,
+            _ => NSView.SelectedChildrenChangedNotification,
+        }).IfNone(NSView.SelectedChildrenChangedNotification)),
+        (AccessibilityChangeKind.Expanded, static node => node.Exists(static held => held.Properties.Expanded.Exists(identity))
+            ? NSView.RowExpandedNotification : NSView.RowCollapsedNotification),
+        (AccessibilityChangeKind.Grid, static _ => NSView.RowCountChangedNotification),
+        (AccessibilityChangeKind.Structure | AccessibilityChangeKind.Geometry | AccessibilityChangeKind.Role, static _ => NSView.LayoutChangedNotification),
+    ];
+
     private AccessibilityPeers<AppKitAccessibility, NSView> _elements = new();
 
+    internal NSView Pane { get; } = pane;
+    internal Func<InputEvent, bool> Send { get; } = send;
     internal Option<TextSession> Entering { get; private set; }
 
     internal AccessibilityTree Tree => _elements.Tree;
-    internal Seq<NSObject> Children => ChildrenFor(Tree.Roots);
-    internal NSAccessibilityElement[]? Navigation => NavigationFor(Tree.Roots);
-    internal Option<NSObject> Focused => FocusedNode.Bind(node => FocusFor(node.FullPath));
+    internal NSObject[] Children => [.. Tree.Roots.Choose(Element)];
+    internal Option<NSObject> Focused => FocusedNode.Bind(FocusFor);
 
     internal Option<AccessibilityNode> FocusedNode
         => Entering.Bind(session => Tree.Find(session.Field)) || Tree.Flattened.Find(static node => node.Phase.Has(StyleState.Focused));
 
     // --- [ELEMENTS]
 
-    internal Option<NSObject> FocusFor(Key key) => Tree.Find(key).Bind(node => node.Properties.ActiveDescendant.Bind(Find) || Element(node));
-    internal Seq<NSObject> ChildrenFor(Seq<AccessibilityNode> nodes) => nodes.Choose(Element);
-
-    internal NSAccessibilityElement[]? NavigationFor(Seq<AccessibilityNode> nodes)
-        => nodes.Exists(node => _elements.Control(node).IsSome) ? null : [.. ChildrenFor(nodes).OfType<NSAccessibilityElement>()];
+    private Option<NSObject> FocusFor(AccessibilityNode node) => node.Properties.ActiveDescendant.Bind(Find) || Element(node);
+    internal static NSAccessibilityElement[]? NavigationFor(NSObject[] children)
+        => System.Array.Exists(children, static child => child is NSView) ? null : [.. children.OfType<NSAccessibilityElement>()];
 
     internal Option<NSObject> Element(AccessibilityNode node)
         => _elements.Control(node).Map(static NSObject (view) => view)
@@ -301,8 +309,7 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
 
     internal Option<NSObject> Find(Key key) => Tree.Find(key).Bind(Element);
     internal Option<AccessibilityNode> Current(Key path, AppKitAccessibility peer) => _elements.Current(path, peer);
-    internal bool Send(InputEvent input) => send(input);
-    internal NSObject Parent(AccessibilityNode node) => Tree.ParentOf(node.FullPath).Bind(Element).IfNone(pane);
+    internal NSObject Parent(AccessibilityNode node) => Tree.ParentOf(node.FullPath).Bind(Element).IfNone(Pane);
 
     // --- [PUBLISHING]
 
@@ -322,95 +329,66 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
     // --- [COORDINATES]
 
     internal Option<NSObject> HitTest(CGPoint point)
-        => Located(point).Bind(local => Tree.HitTest(local, eligible: node => _elements.Control(node)
-            .ForAll(view => !view.IsHiddenOrHasHiddenAncestor && view.Bounds.Contains(view.ConvertPointFromView(new CGPoint(local.X, local.Y), pane)))))
+        => Pane.Located(point).Bind(local => Tree.HitTest(local, eligible: node => _elements.Control(node)
+            .ForAll(view => !view.IsHiddenOrHasHiddenAncestor && view.Bounds.Contains(view.ConvertPointFromView(new CGPoint(local.X, local.Y), Pane)))))
             .Bind(Element).Map(element => element is NSView view ? view.GetAccessibilityHitTest(point) ?? view : element);
-
-    internal Option<SKPoint> Located(CGPoint point) => pane.Located(point);
-    internal CGRect Screened(SKRect frame) => pane.Screened(frame).IfNone(CGRect.Empty);
 
     // --- [ROLES]
 
     internal static (NSString Role, Option<NSString> Subrole) RoleOf(AccessibilityNode node)
-        => node.Role.Map<(NSString Role, Option<NSString> Subrole)>(
-            text: (NSAccessibilityRoles.StaticTextRole, None),
-            image: (NSAccessibilityRoles.ImageRole, None),
-            heading: (NSAccessibilityRoles.HeadingRole, None),
-            link: (NSAccessibilityRoles.LinkRole, None),
-            button: (NSAccessibilityRoles.ButtonRole, None),
-            menuButton: (NSAccessibilityRoles.MenuButtonRole, None),
-            popUpButton: (NSAccessibilityRoles.PopUpButtonRole, None),
-            disclosure: (NSAccessibilityRoles.DisclosureTriangleRole, None),
-            checkBox: (NSAccessibilityRoles.CheckBoxRole, None),
-            @switch: (NSAccessibilityRoles.CheckBoxRole, NSAccessibilitySubroles.SwitchSubrole),
-            radio: (NSAccessibilityRoles.RadioButtonRole, None),
-            tab: (NSAccessibilityRoles.RadioButtonRole, NSAccessibilitySubroles.TabButtonSubrole),
-            listItem: (NSAccessibilityRoles.GroupRole, None),
-            treeItem: (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.OutlineRowSubrole),
-            gridCell: (NSAccessibilityRoles.CellRole, None),
-            menuItem: (NSAccessibilityRoles.MenuItemRole, None),
-            slider: (NSAccessibilityRoles.SliderRole, None),
-            handle: (NSAccessibilityRoles.HandleRole, None),
-            separator: (NSAccessibilityRoles.SplitterRole, None),
-            textBox: (node.Properties.MultiLine ? NSAccessibilityRoles.TextAreaRole : NSAccessibilityRoles.TextFieldRole,
-                node.Properties.Secret ? Some(NSAccessibilitySubroles.SecureTextFieldSubrole) : None),
-            comboBox: (NSAccessibilityRoles.ComboBoxRole, None),
-            progressBar: (NSAccessibilityRoles.ProgressIndicatorRole, None),
-            group: (NSAccessibilityRoles.GroupRole, None),
-            scrollArea: (NSAccessibilityRoles.ScrollAreaRole, None),
-            status: (NSAccessibilityRoles.StaticTextRole, None),
-            dialog: (NSAccessibilityRoles.GroupRole, NSAccessibilitySubroles.DialogSubrole),
-            popover: (NSAccessibilityRoles.PopoverRole, None),
-            tooltip: (NSAccessibilityRoles.HelpTagRole, None),
-            toolbar: (NSAccessibilityRoles.ToolbarRole, None),
-            radioGroup: (NSAccessibilityRoles.RadioGroupRole, None),
-            tabList: (NSAccessibilityRoles.TabGroupRole, None),
-            list: (NSAccessibilityRoles.ListRole, None),
-            tree: (NSAccessibilityRoles.OutlineRole, None),
-            row: (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.TableRowSubrole),
-            grid: (NSAccessibilityRoles.TableRole, None),
-            menu: (NSAccessibilityRoles.MenuRole, None));
+        => node.Role.Map<Func<AccessibilityProperties, (NSString Role, Option<NSString> Subrole)>>(
+            text: static _ => (NSAccessibilityRoles.StaticTextRole, None),
+            image: static _ => (NSAccessibilityRoles.ImageRole, None),
+            heading: static _ => (NSAccessibilityRoles.HeadingRole, None),
+            link: static _ => (NSAccessibilityRoles.LinkRole, None),
+            button: static _ => (NSAccessibilityRoles.ButtonRole, None),
+            menuButton: static _ => (NSAccessibilityRoles.MenuButtonRole, None),
+            popUpButton: static _ => (NSAccessibilityRoles.PopUpButtonRole, None),
+            disclosure: static _ => (NSAccessibilityRoles.DisclosureTriangleRole, None),
+            checkBox: static _ => (NSAccessibilityRoles.CheckBoxRole, None),
+            @switch: static _ => (NSAccessibilityRoles.CheckBoxRole, NSAccessibilitySubroles.SwitchSubrole),
+            radio: static _ => (NSAccessibilityRoles.RadioButtonRole, None),
+            tab: static _ => (NSAccessibilityRoles.RadioButtonRole, NSAccessibilitySubroles.TabButtonSubrole),
+            listItem: static _ => (NSAccessibilityRoles.GroupRole, None),
+            treeItem: static _ => (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.OutlineRowSubrole),
+            gridCell: static _ => (NSAccessibilityRoles.CellRole, None),
+            menuItem: static _ => (NSAccessibilityRoles.MenuItemRole, None),
+            slider: static _ => (NSAccessibilityRoles.SliderRole, None),
+            handle: static _ => (NSAccessibilityRoles.HandleRole, None),
+            separator: static _ => (NSAccessibilityRoles.SplitterRole, None),
+            textBox: static properties => (properties.MultiLine ? NSAccessibilityRoles.TextAreaRole : NSAccessibilityRoles.TextFieldRole,
+                properties.Secret ? Some(NSAccessibilitySubroles.SecureTextFieldSubrole) : None),
+            comboBox: static _ => (NSAccessibilityRoles.ComboBoxRole, None),
+            progressBar: static _ => (NSAccessibilityRoles.ProgressIndicatorRole, None),
+            group: static _ => (NSAccessibilityRoles.GroupRole, None),
+            scrollArea: static _ => (NSAccessibilityRoles.ScrollAreaRole, None),
+            status: static _ => (NSAccessibilityRoles.StaticTextRole, None),
+            dialog: static _ => (NSAccessibilityRoles.GroupRole, NSAccessibilitySubroles.DialogSubrole),
+            popover: static _ => (NSAccessibilityRoles.PopoverRole, None),
+            tooltip: static _ => (NSAccessibilityRoles.HelpTagRole, None),
+            toolbar: static _ => (NSAccessibilityRoles.ToolbarRole, None),
+            radioGroup: static _ => (NSAccessibilityRoles.RadioGroupRole, None),
+            tabList: static _ => (NSAccessibilityRoles.TabGroupRole, None),
+            list: static _ => (NSAccessibilityRoles.ListRole, None),
+            tree: static _ => (NSAccessibilityRoles.OutlineRole, None),
+            row: static _ => (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.TableRowSubrole),
+            grid: static _ => (NSAccessibilityRoles.TableRole, None),
+            menu: static _ => (NSAccessibilityRoles.MenuRole, None))(node.Properties);
 
     internal static Seq<AccessibilityNode> Rows(AccessibilityNode node) => node.HasGrid ? node.GridRows : node.Role == AccessibilityRole.Tree ? node.Items : [];
 
     // --- [NOTIFICATIONS]
 
-    internal static Unit Announced(string words, LiveRegion live, NSView pane) {
-        using NSString text = new(words);
-        NSNumber priority = NSNumber.FromInt64((long)live.Map(polite: NSAccessibilityPriorityLevel.Medium, assertive: NSAccessibilityPriorityLevel.High));
-        using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority],
-            [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
-        NSAccessibility.PostNotification(Optional<NSObject>(pane.Window).IfNone(pane), NSView.AnnouncementRequestedNotification, details);
-        return unit;
-    }
-
     private Unit Posted(AccessibilityNotice notice)
         => notice switch {
-            AccessibilityNotice.Announced(_, var words, var live) => Announced(words, live, pane),
-            AccessibilityNotice.FocusChanged focus => Notified(FocusFor(focus.Element), NSView.UIElementFocusedChangedNotification),
-            AccessibilityNotice.Changed(var element, var details) => Changed(element.Bind(Tree.Find), details)
-                .Iter(name => ignore(Notified(element.Bind(Find) || Some<NSObject>(pane), name))),
+            AccessibilityNotice.Announced(_, var words, var live) => Pane.Announced(words, live),
+            AccessibilityNotice.FocusChanged focus => Tree.Find(focus.Element).Bind(FocusFor)
+                .Iter(static element => NSAccessibility.PostNotification(element, NSView.UIElementFocusedChangedNotification)),
+            AccessibilityNotice.Changed(var element, var details) => Changed(element.Bind(Tree.Find), details),
         };
 
-    private static Seq<NSString> Changed(Option<AccessibilityNode> node, AccessibilityChangeKind details) {
-        const AccessibilityChangeKind Value = AccessibilityChangeKind.Value | AccessibilityChangeKind.Range | AccessibilityChangeKind.Text
-            | AccessibilityChangeKind.Validation | AccessibilityChangeKind.Live;
-        const AccessibilityChangeKind Layout = AccessibilityChangeKind.Structure | AccessibilityChangeKind.Geometry | AccessibilityChangeKind.Role;
-        Seq<NSString> names = Seq<(AccessibilityChangeKind When, NSString Name)>(
-                (AccessibilityChangeKind.Label, NSView.TitleChangedNotification),
-                (Value, NSView.ValueChangedNotification),
-                (AccessibilityChangeKind.Selection, node.Map(static held => held switch {
-                    { Properties.Secret: false, HasText: true } => NSView.SelectedTextChangedNotification,
-                    _ when !Rows(held).IsEmpty || held.Role == AccessibilityRole.Tree => NSView.SelectedRowsChangedNotification,
-                    { HasGrid: true } => NSView.SelectedCellsChangedNotification,
-                    _ => NSView.SelectedChildrenChangedNotification,
-                }).IfNone(NSView.SelectedChildrenChangedNotification)),
-                (AccessibilityChangeKind.Expanded, node.Exists(static held => held.Properties.Expanded.Exists(identity)) ? NSView.RowExpandedNotification : NSView.RowCollapsedNotification),
-                (AccessibilityChangeKind.Grid, NSView.RowCountChangedNotification),
-                (Layout, NSView.LayoutChangedNotification))
-            .Filter(row => (details & row.When) is not AccessibilityChangeKind.None).Map(static row => row.Name).Strict();
-        return names.IsEmpty ? [NSView.ValueChangedNotification] : names;
+    private Unit Changed(Option<AccessibilityNode> node, AccessibilityChangeKind details) {
+        Seq<NSString> names = s_notifications.Filter(row => (details & row.When) is not AccessibilityChangeKind.None).Map(row => row.Name(node));
+        return (names.IsEmpty ? Seq(NSView.ValueChangedNotification) : names).Iter(name => NSAccessibility.PostNotification(node.Bind(Element).IfNone(Pane), name));
     }
-
-    private static Unit Notified(Option<NSObject> target, NSString notification) => target.Iter(held => NSAccessibility.PostNotification(held, notification));
 }

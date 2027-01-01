@@ -20,10 +20,6 @@ namespace rhino::events {
 
 struct Close_observer;
 
-struct Close_listener {
-    std::shared_ptr<const Close_observer> observer{};
-};
-
 class Watchers {
 public:
     static constexpr std::uint32_t pool_count{1U};
@@ -34,7 +30,7 @@ public:
 
     auto watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return watches_.remove(handle); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
 private:
     struct Watch;
@@ -48,6 +44,6 @@ private:
 
 auto continue_main_loop() -> std::expected<values::Lease, values::Rhino_error>;
 
-auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document = std::nullopt) -> std::expected<Close_listener, values::Rhino_error>;
+auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document = std::nullopt) -> std::expected<std::shared_ptr<const Close_observer>, values::Rhino_error>;
 
 }

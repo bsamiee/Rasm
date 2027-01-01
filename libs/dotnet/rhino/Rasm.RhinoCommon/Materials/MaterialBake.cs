@@ -35,9 +35,14 @@ internal sealed record FinishMaps(UInt128 Identity, Func<PixelExtent, Seq<Materi
 internal sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Level, bool Textured) {
     public string Picture { get; init; } = "";
     public bool OverDisplacement { get; init; }
+
+    internal Vector3 Rgb => new(Level.AsSpan());
+
+    internal MaterialSlot Powered(float power)
+        => power is not 1f && MaterialTexture.Colored(Role) ? this with { Level = [.. Level.Select(light => float.Pow(float.Max(light, 0f), power))] } : this;
 }
 
-internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Relief) {
+internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Relief, float Gamma) {
     internal const int PreviewTexels = 512;
 
     private static readonly IAsyncCache<UInt128, MaterialBake> s_bakes
@@ -46,7 +51,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     public UInt128 Identity { get; init; }
     public UInt128 Build { get; init; }
     public double Width { get; init; }
-    public float Gamma { get; init; } = 1f;
+    public float TextureGamma { get; init; } = Gamma;
     public double Emission { get; init; } = 1d;
     public double ScatteringRadius { get; init; }
     private string Folder { get; init; } = "";
@@ -71,28 +76,27 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
                .Bind(rows => IO.lift(() => rows.IfNone([]).Filter(held => held.Binding.Read().ToOption().Exists(state => state.Formation == finish.Formation)).Choose(static held => held.Shown).Strict()).OnMainThread)
            from held in shown.MapM(bake => bake.Unpack(document).Map(_ => bake))
            from bake in Of(finish, document, (maps, extent) => held.Choose(bake => bake.Answering(maps, extent)).Head)
-               | @catch(RhinoResults.NotCancelled, error => IO.lift(held.Find(static bake => bake.IsAvailable).ToFin(error)))
+               | @catch(RhinoResults.NotCancelled, error => IO.lift(held.Find(static bake => bake.IsAvailable).ToFin(error)).Bind(found => Decoding(document).Bind(found.Coded)))
            select bake;
 
     internal static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document, Func<FinishMaps, PixelExtent, Option<MaterialBake>> standing)
         => from gamma in Decoding(document)
            from maps in finish.Source(document)
            from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-           from bake in standing(maps, extent).Match(Some: held => held.Coded(gamma), None: () => Of(maps, finish, extent, gamma))
+           from previous in IO.lift(() => standing(maps, extent)).OnMainThread
+           from bake in Of(maps, finish, extent, gamma, previous)
            select bake;
 
-    internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, PixelExtent extent, float gamma)
-        => Kept(new MaterialBake([], 0d) {
-            Identity = Key(maps.Identity, extent), Build = finish.Design.Library.Map(static library => library.Digest).IfFail(default(UInt128)), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma,
-        }, maps.Read(extent, MaterialSampling.Properties));
+    internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, PixelExtent extent, (float Color, float Texture) gamma, Option<MaterialBake> standing = default)
+        => standing.Match(Some: held => held.Coded(gamma), None: () => Kept(new MaterialBake([], 0d, gamma.Color) {
+            Identity = Key(maps.Identity, extent), Build = finish.Design.Library.Map(static library => library.Digest).IfFail(default(UInt128)), Width = finish.Formed.Meters.ToDouble(), TextureGamma = gamma.Texture,
+        }, maps.Read(extent, MaterialSampling.Properties)));
 
-    internal static IO<float> Decoding(Option<RhinoDoc> document)
-        => document.Match(
-            Some: static doc => Lights.PreProcessGamma(doc),
-            None: static () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);
+    internal static IO<(float Color, float Texture)> Decoding(Option<RhinoDoc> document)
+        => document.Match(Some: Lights.PreProcessGammas, None: static () => use(static () => new LinearWorkflow()).Bind(Lights.PreProcessGammas).Bracket().OnMainThread);
 
     internal static IO<MaterialBake> Kept(MaterialBake asked, IO<MaterialMaps> maps) {
-        UInt128 key = Digest().Integer(asked.Identity).Integer(asked.Build).Single(asked.Gamma).GetCurrentHashAsUInt128();
+        UInt128 key = Digest().Integer(asked.Identity).Integer(asked.Build).Single(asked.Gamma).Single(asked.TextureGamma).GetCurrentHashAsUInt128();
         IO<MaterialBake> source = Stored(asked, key, maps);
         IO<MaterialBake> read = IO.liftAsync(env => s_bakes.GetOrAddAsync(key, static (_, producer) =>
             producer.Source.RunAsync(producer.Token).AsTask(), (Source: source, env.Token)).AsTask().WaitAsync(env.Token));
@@ -157,9 +161,10 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     private IO<MaterialSlot> Slotted(TextureType role, Func<Fin<PixelFrame>> sampled)
         => from light in IO.lift(sampled)
-           let slot = Powered(new MaterialSlot(role, [light.Mean.X, light.Mean.Y, light.Mean.Z], IsTextured(role, light)), 1f / Gamma)
+           let mean = light.Mean
+           let slot = new MaterialSlot(role, [mean.X, mean.Y, mean.Z], IsTextured(role, light)).Powered(1f / Gamma)
            from drawn in slot.Textured
-               ? IO.lift(() => MaterialSampling.Encoded(light, Gamma)).Bind(pixels => Published(role, pixels)).Map(name => slot with { Picture = name })
+               ? IO.lift(() => MaterialSampling.Encoded(light, TextureGamma)).Bind(pixels => Published(role, pixels)).Map(name => slot with { Picture = name })
                : IO.pure(slot)
            select drawn;
 
@@ -175,8 +180,8 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     }
 
     private IO<string> Published(TextureType role, PixelFrame pixels) {
-        bool raw = MaterialSampling.Floating(role) || (MaterialTexture.Colored(role) && Gamma is 1f);
-        return from digest in IO.lift(() => Digest().Integer((int)role).Bytes(MemoryMarshal.AsBytes(pixels.Block)).GetCurrentHashAsUInt128())
+        bool raw = MaterialSampling.Floating(role) || (MaterialTexture.Colored(role) && TextureGamma is 1f);
+        return from digest in IO.lift(() => Digest().Integer((int)role).Integer(pixels.Digest).GetCurrentHashAsUInt128())
                let name = $"{role}-{digest.ToString("x32", CultureInfo.InvariantCulture)}{(raw ? ImageFormat.Exr : ImageFormat.Png).Extension}"
                from file in IO.lift(FilePath.From(Path.Join(Folder, name)))
                from published in unless(IO.lift(() => File.Exists(file.To())), FilePublication.Write(file, stream => (raw switch {
@@ -189,27 +194,23 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
     private IO<PixelFrame> Picture(MaterialSlot slot) => PictureFile.Read(Path.Join(Folder, slot.Picture), values: true);
 
     internal IO<MaterialMaps> Maps(Seq<MaterialProperty> properties)
-        => MaterialSampling.Restored(Lit(toSeq(Slots).Filter(static slot => !slot.OverDisplacement)), slot => slot.Textured
-                ? Picture(slot).Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : stored).Map(static pixels => Some(pixels)))).OffMainThread
-                : IO.pure(Option<PixelFrame>.None), Spans, properties)
+        => MaterialSampling.Restored(toSeq(Slots).Filter(static slot => !slot.OverDisplacement).Map(slot => slot.Powered(Gamma)).Strict(), slot => Picture(slot)
+                .Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, TextureGamma, 1f) : stored).Map(static pixels => Some(pixels)))).OffMainThread,
+                Spans, properties)
             .Map(maps => maps with { Placement = new MapPlacement.Tile(Conversions.Present(Width > 0d, Width).Map(Meters)) });
-
-    internal Seq<MaterialSlot> Lit(Seq<MaterialSlot> slots) => slots.Map(slot => Powered(slot, Gamma)).Strict();
-
-    private static MaterialSlot Powered(MaterialSlot slot, float power)
-        => MaterialTexture.Colored(slot.Role) ? slot with { Level = [.. slot.Level.Select(light => float.Pow(float.Max(light, 0f), power))] } : slot;
 
     internal IO<Option<PixelExtent>> Extent
         => Pictures.Head.Traverse(static file => PictureFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
 
-    internal IO<MaterialBake> Coded(float gamma) {
-        MaterialBake next = this with { Gamma = gamma };
-        return gamma == Gamma || !IsAvailable ? IO.pure(this)
-            : toSeq(Slots).MapM(slot => Powered(slot, Gamma / gamma) switch {
-                { Textured: true } coded when MaterialTexture.Colored(slot.Role) => from stored in Picture(slot)
-                                                                                    from pixels in IO.lift(() => MaterialSampling.Recoded(stored, Gamma, gamma))
-                                                                                    from name in next.Published(slot.Role, pixels)
-                                                                                    select coded with { Picture = name },
+    internal IO<MaterialBake> Coded((float Color, float Texture) gamma) {
+        MaterialBake next = this with { Gamma = gamma.Color, TextureGamma = gamma.Texture };
+        return gamma == (Gamma, TextureGamma) || !IsAvailable ? IO.pure(this)
+            : toSeq(Slots).MapM(slot => slot.Powered(Gamma / gamma.Color) switch {
+                { Textured: true } coded when TextureGamma != gamma.Texture && MaterialTexture.Colored(slot.Role) =>
+                    from stored in Picture(slot)
+                    from pixels in IO.lift(() => MaterialSampling.Recoded(stored, TextureGamma, gamma.Texture))
+                    from name in next.Published(slot.Role, pixels)
+                    select coded with { Picture = name },
                 var coded => IO.pure(coded),
             }).Map(slots => next with { Slots = [.. slots] }).OffMainThread;
     }
@@ -238,7 +239,8 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
                     (TextureType.PBR_SubsurfaceScatteringRadius, false) => (float)ScatteringRadius,
                     _ => 1f,
                 };
-                return held.With(row.Slot.Role, new Color4f(share * row.Slot.Level[0], share * row.Slot.Level[1], share * row.Slot.Level[2], 1f));
+                Vector3 color = row.Slot.Rgb * share;
+                return held.With(row.Slot.Role, new Color4f(color.X, color.Y, color.Z, 1f));
             }));
     }
 

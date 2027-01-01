@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
@@ -19,8 +17,6 @@ internal sealed record SavedLook(EffectChain Effects, bool Single = false, Optio
 
 internal closed record Look(Guid Id, string Name, Option<PresetLocation> Location) {
     internal sealed record Stack(Guid Id, string Name, Option<PresetLocation> Location, EffectChain Effects) : Look(Id, Name, Location) {
-        private static readonly ConditionalWeakTable<EffectChain, StrongBox<JsonElement>> s_encoded = [];
-
         public Option<LookBasis> Basis { get; init; }
         public Seq<LookControl> Controls { get; init; }
 
@@ -47,10 +43,7 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
 
         internal bool Matches(EffectChain stack)
             => Effects == stack || (Effects.Effects.Map(static effect => effect.Id) == stack.Effects.Map(static effect => effect.Id)
-                && On(stack).ToOption().Exists(applied => applied == stack || JsonElement.DeepEquals(Encoded(applied), Encoded(stack))));
-
-        private static JsonElement Encoded(EffectChain effects)
-            => s_encoded.GetValue(effects, static stack => new(JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info))).Value;
+                && On(stack).ToOption().Exists(applied => applied.Equivalent(stack)));
     }
 
     internal sealed record Single(Guid Id, string Name, Option<PresetLocation> Location, Effect Effect) : Look(Id, Name, Location);

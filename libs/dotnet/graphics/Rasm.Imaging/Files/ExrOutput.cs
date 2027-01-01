@@ -15,14 +15,14 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ExrOutput {
-    private sealed record LayerPlan(ExrLayer<PixelReader> Source, bool Colored, OutputDepth Depth, Seq<Channel> Channels) {
+    private sealed record LayerPlan(ExrLayer<PixelReader> Source, bool Colored, Seq<Channel> Channels) {
         internal bool Integers => Channels[0].PixelType is PixelType.UInt;
 
         internal static LayerPlan Of(ExrLayer<PixelReader> source, OutputDepth color) {
             bool colored = source is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
             OutputDepth depth = source.Depth.IfNone(colored ? color : OutputDepth.Float32);
             PixelType type = source is { Channels.Names.Count: 1, Pixels.Integers: true } ? PixelType.UInt : depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float;
-            return new(source, colored, depth, source.Channels.Names.Map(name => new Channel(source.Name.Match(layer => $"{layer}.{name}", () => name), type)).Strict());
+            return new(source, colored, source.Channels.Names.Map(name => new Channel(source.Name.Match(layer => $"{layer}.{name}", () => name), type)).Strict());
         }
 
         internal Rows Rows(PixelFrame frame, Rectangle region) {
@@ -34,7 +34,8 @@ internal static class ExrOutput {
 
         internal void Pack(Rows rows, Rectangle block, List<ChannelBuffer> channels) {
             int count = block.Width * block.Height;
-            using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(sizeof(uint) * count);
+            PixelType type = Channels[0].PixelType;
+            using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(type is PixelType.Float ? 0 : Channels[0].RowBytes(count));
             if (Integers) {
                 rows.Integers.Span.Slice(block.Y, block.X, block.Height, block.Width).CopyTo(MemoryMarshal.Cast<byte, uint>(bytes.Span));
                 channels.Add(new ChannelBuffer(Channels[0].Name, PixelType.UInt, bytes.Span));
@@ -52,35 +53,32 @@ internal static class ExrOutput {
             }
 
             for (int component = 0; component < Channels.Count; component++) {
-                Span<byte> encoded = bytes.Span[..(Depth.SampleBytes * count)];
-                Depth.Encode(samples.Span.Slice(component * count, count), encoded);
-                channels.Add(new ChannelBuffer(Channels[component].Name, Channels[component].PixelType, encoded));
+                Span<float> plane = samples.Span.Slice(component * count, count);
+                if (type is PixelType.Half) OutputDepth.Float16.Encode(plane, bytes.Span);
+                channels.Add(new ChannelBuffer(Channels[component].Name, type, type is PixelType.Float ? MemoryMarshal.AsBytes(plane) : bytes.Span));
             }
         }
     }
 
     private sealed record PartPlan(int Index, Header Header, Seq<LayerPlan> Layers) {
         internal int Lines { get; init; }
-        internal int Blocks { get; init; }
+        internal BlockInfo Last { get; init; }
 
-        internal Seq<Reduction> Reductions()
-            => Header.Tiles is { LevelMode: TileLevelMode.MipmapLevels }
-                ? toSeq(Enumerable.Range(1, BitOperations.Log2((uint)long.Max(Header.DataWindow.Width, Header.DataWindow.Height))))
-                    .Map(level => new Reduction(Layers, Size(level - 1), Size(level), Lines)).Strict()
-                : [];
+        internal IO<Seq<Reduction>> Reductions()
+            => Enumerable.Range(1, Last.Level).MapM(level => Reduction.Opened(Layers, Size(level - 1), Size(level), Lines));
 
         internal int First(int level)
             => Enumerable.Range(0, level).Select(Size).Sum(size => (1 + (size.Width - 1) / (int)(Header.Tiles?.TileSizeX ?? 1u)) * (1 + (size.Height - 1) / Lines));
 
-        private (int Width, int Height) Size(int level) => ((int)long.Max(1L, Header.DataWindow.Width >> level), (int)long.Max(1L, Header.DataWindow.Height >> level));
+        private (int Width, int Height) Size(int level) => ((int)Header.Reduced(Header.DataWindow.Width, level), (int)Header.Reduced(Header.DataWindow.Height, level));
     }
 
     private sealed class Chunks(Stream stream, long origin, bool multipart, int[] offsets) {
         private readonly long[] _table = new long[offsets[^1]];
         private readonly long _end = stream.Position;
 
-        internal IO<Unit> Ended
-            => IO.lift(Fault.Unless(!_table.Contains(0L), ImagingReason.Refused, _table.Count(static offset => offset is 0L))).Bind(_ => IO.liftVAsync(async environment => {
+        internal IO<Unit> Ended => _table.Count(0L) switch {
+            0 => IO.liftVAsync(async environment => {
                 long after = stream.Position;
                 Memory<byte> table = _table.AsMemory().Cast<long, byte>();
                 stream.Position = _end - table.Length;
@@ -88,14 +86,16 @@ internal static class ExrOutput {
                 stream.Position = after;
                 await stream.FlushAsync(environment.Token).ConfigureAwait(false);
                 return unit;
-            }));
+            }),
+            var missing => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, missing)),
+        };
 
-        internal async ValueTask<Fin<Unit>> StoredAsync(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
-            int entry = offsets[part] + block;
-            if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
+        internal async ValueTask<Fin<Unit>> StoredAsync(int block, int[] place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
+            int entry = offsets[place[0]] + block;
+            if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (Part: place[0], block));
 
             _table[entry] = stream.Position - origin;
-            await stream.WriteAsync(MemoryMarshal.AsBytes([.. multipart ? [part] : System.Array.Empty<int>(), .. place]).ToArray(), token).ConfigureAwait(false);
+            await stream.WriteAsync(place.AsMemory(multipart ? 0 : 1).Cast<int, byte>(), token).ConfigureAwait(false);
             await stream.WriteAsync(chunk, token).ConfigureAwait(false);
             return unit;
         }
@@ -115,7 +115,7 @@ internal static class ExrOutput {
             _ = writer.AddPart(new Header(PartType.Tiled, new Box2i(0, 0, block.Width - 1, block.Height - 1), header.Channels, header.Compression,
                 tiles: new TileDescription((uint)block.Width, (uint)block.Height)));
             Chunk = from begun in Succeeded(writer.Begin())
-                    let start = (int)_file.Length + 4 * sizeof(int)
+                    let start = (int)_file.Length + writer.GetBlockInfo(0, 0).ChunkHeaderByteCount - sizeof(int)
                     from written in Succeeded(writer.WriteTile(0, 0, 0, 0, 0, Channels))
                     select (ReadOnlyMemory<byte>)_file.GetBuffer().AsMemory(start..(int)_file.Length);
         }
@@ -130,65 +130,66 @@ internal static class ExrOutput {
         internal Rectangle Area => Pixels.IsEmpty ? new(0, 0, Integers.Width, Integers.Height) : new(0, 0, Pixels.Width, Pixels.Height);
     }
 
-    private sealed class Reduction(Seq<LayerPlan> layers, (int Width, int Height) full, (int Width, int Height) half, int multiple) : IDisposable {
-        private readonly ImmutableArray<(LayerPlan Plan, StreamingImageResizer Resizer, ArrayPoolBufferWriter<Vector4> Pixels, ArrayPoolBufferWriter<uint> Integers)> _layers = [.. layers.Map(layer => (
-            layer, new StreamingImageResizer(full.Width, full.Height, half.Width, half.Height, 4, PixelType.Float, ResizeFilter.Box),
-            new ArrayPoolBufferWriter<Vector4>(), new ArrayPoolBufferWriter<uint>()))];
+    private sealed record Band(Action<int, int, Rows> Push, Func<int> Held, Func<int, PixelContent, Rows> Take);
 
+    private sealed class Reduction(int height, int multiple, Seq<Band> layers) {
         private int _top;
         private int _taken;
 
-        internal Option<(int Top, Seq<Rows> Rows)> Reduced(int top, Seq<Rows> source) {
-            _ = Parallel.For(0, _layers.Length, index => {
-                (LayerPlan plan, StreamingImageResizer resizer, ArrayPoolBufferWriter<Vector4> pixels, ArrayPoolBufferWriter<uint> integers) = _layers[index];
-                Drop(pixels, _taken * half.Width);
-                Drop(integers, _taken * half.Width);
-                if (plan.Integers) Picked(top, source[index].Integers.Span, _top + _taken, integers);
-                else Averaged(top, source[index], resizer, pixels);
-            });
-            int held = _layers.Min(static layer => int.Max(layer.Pixels.WrittenCount, layer.Integers.WrittenCount)) / half.Width;
-            (_top, _taken) = (_top + _taken, _top + _taken + held == half.Height ? held : held / multiple * multiple);
-            return _taken is 0 ? None : Some((_top, source.Map((rows, index) => new Rows(
-                _layers[index].Plan.Integers ? default : _layers[index].Pixels.WrittenMemory[..(_taken * half.Width)].AsMemory2D(_taken, half.Width),
-                _layers[index].Plan.Integers ? _layers[index].Integers.WrittenMemory[..(_taken * half.Width)].AsMemory2D(_taken, half.Width) : default,
-                rows.Content.WithAlpha(AlphaConvention.Associated))).Strict()));
-        }
+        internal static IO<Reduction> Opened(Seq<LayerPlan> plans, (int Width, int Height) full, (int Width, int Height) half, int multiple) {
+            return plans.MapM(plan => plan.Integers
+                ? Buffered<uint>(Picked, static (samples, content) => new(default, samples, content))
+                : use(() => new StreamingImageResizer(full.Width, full.Height, half.Width, half.Height, 4, PixelType.Float, ResizeFilter.Box)).Bind(resizer =>
+                    Buffered<Vector4>((top, rows, target) => Averaged(top, rows, resizer, target), static (samples, content) => new(samples, default, content.WithAlpha(AlphaConvention.Associated)))))
+                .Map(layers => new Reduction(half.Height, multiple, layers));
 
-        private void Averaged(int top, Rows source, StreamingImageResizer resizer, ArrayPoolBufferWriter<Vector4> pixels) {
-            Action<ReadOnlySpan<Vector4>, Span<Vector4>> associate = source.Content.To(AlphaConvention.Associated);
-            using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(full.Width);
-            for (int row = 0; row < source.Pixels.Height; row++) {
-                associate(source.Pixels.Span.GetRowSpan(row), line.Span);
-                resizer.PushRow(top + row, MemoryMarshal.Cast<Vector4, float>(line.Span));
-                while (!resizer.IsComplete && resizer.PullRow(MemoryMarshal.Cast<Vector4, float>(pixels.GetSpan(half.Width)[..half.Width]), out _) is ExrResult.Success)
-                    pixels.Advance(half.Width);
+            IO<Band> Buffered<T>(Action<int, Rows, ArrayPoolBufferWriter<T>> push, Func<ReadOnlyMemory2D<T>, PixelContent, Rows> take)
+                => use(static () => new ArrayPoolBufferWriter<T>()).Map(buffer => new Band(
+                    (int top, int taken, Rows rows) => {
+                        Drop(buffer, taken * half.Width);
+                        push(top, rows, buffer);
+                    },
+                    () => buffer.WrittenCount / half.Width,
+                    (int count, PixelContent content) => take(buffer.WrittenMemory[..(count * half.Width)].AsMemory2D(count, half.Width), content)));
+
+            void Picked(int top, Rows source, ArrayPoolBufferWriter<uint> integers) {
+                int end = int.Min(half.Height, (int)((top + (long)source.Integers.Height + 1) / 2));
+                for (int y = (top + 1) / 2; y < end; y++) {
+                    ReadOnlySpan<uint> row = source.Integers.Span.GetRowSpan(2 * y - top);
+                    Span<uint> reduced = integers.GetSpan(half.Width);
+                    for (int x = 0; x < half.Width; x++)
+                        reduced[x] = row[2 * x];
+                    integers.Advance(half.Width);
+                }
             }
         }
 
-        private void Picked(int top, ReadOnlySpan2D<uint> source, int first, ArrayPoolBufferWriter<uint> integers) {
-            for (int y = first + integers.WrittenCount / half.Width; y < half.Height && (long)y * full.Height / half.Height < (long)top + source.Height; y++) {
-                ReadOnlySpan<uint> row = source.GetRowSpan((int)((long)y * full.Height / half.Height) - top);
-                Span<uint> picked = integers.GetSpan(half.Width)[..half.Width];
-                for (int x = 0; x < picked.Length; x++)
-                    picked[x] = row[(int)((long)x * full.Width / half.Width)];
-                integers.Advance(half.Width);
+        internal Option<(int Top, Seq<Rows> Rows)> Reduced(int top, Seq<Rows> source) {
+            _ = Parallel.For(0, layers.Count, index => layers[index].Push(top, _taken, source[index]));
+            int held = layers.Min(static layer => layer.Held());
+            (_top, _taken) = (_top + _taken, _top + _taken + held == height ? held : held / multiple * multiple);
+            return _taken is 0 ? None : Some((_top, source.Map((rows, index) => layers[index].Take(_taken, rows.Content)).Strict()));
+        }
+
+        private static void Averaged(int top, Rows source, StreamingImageResizer resizer, ArrayPoolBufferWriter<Vector4> pixels) {
+            Action<ReadOnlySpan<Vector4>, Span<Vector4>> associate = source.Content.To(AlphaConvention.Associated);
+            using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(resizer.SourceWidth);
+            for (int row = 0; row < source.Pixels.Height; row++) {
+                associate(source.Pixels.Span.GetRowSpan(row), line.Span);
+                resizer.PushRow(top + row, MemoryMarshal.Cast<Vector4, float>(line.Span));
+                while (!resizer.IsComplete && resizer.PullRow(MemoryMarshal.Cast<Vector4, float>(pixels.GetSpan(resizer.DestinationWidth)[..resizer.DestinationWidth]), out _) is ExrResult.Success)
+                    pixels.Advance(resizer.DestinationWidth);
             }
         }
 
         private static void Drop<T>(ArrayPoolBufferWriter<T> rows, int count) {
-            if (count is 0 || rows.WrittenCount is 0) return;
+            if (count is 0) return;
             using SpanOwner<T> kept = SpanOwner<T>.Allocate(rows.WrittenCount - count);
             rows.WrittenSpan[count..].CopyTo(kept.Span);
             rows.Clear();
             kept.Span.CopyTo(rows.GetSpan(int.Max(1, kept.Length)));
             rows.Advance(kept.Length);
         }
-
-        public void Dispose() => _layers.AsIterable().Iter(static layer => {
-            layer.Resizer.Dispose();
-            layer.Pixels.Dispose();
-            layer.Integers.Dispose();
-        });
     }
 
     private static readonly WriterLimits s_limits = new(maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumEncodedBlockByteCount: System.Array.MaxLength);
@@ -203,8 +204,11 @@ internal static class ExrOutput {
            let colored = layers.Exists(static layer => layer.Colored)
            from matched in Fault.Unless(!colored || layers.ForAll(static layer => layer.Source.Channels.Alpha.IsNone || layer.Colored), ImagingReason.Mismatch,
                sources.Map(static layer => (layer.Name, layer.Pixels.Content)))
+           let method = file.Compression.Method
+           let loss = layers.Exists(layer => !layer.Colored && (method is TinyEXR.Compression.PXR24
+               || (method is TinyEXR.Compression.B44 or TinyEXR.Compression.B44A && layer.Channels[0].PixelType is PixelType.Half)))
            from header in Try.lift(() => ExrHeader.Describe(layers.Bind(static layer => layer.Channels), file, shape, file.Multipart ? sources[0].Name : None, encoding, colored,
-               lossless: !layers.ForAll(static layer => layer.Colored), metadata, attributes)).Run().MapFail(error => Refused(error, sources))
+               loss ? TinyEXR.Compression.ZIP : method, metadata, attributes)).Run().MapFail(error => Refused(error, sources))
            select new PartPlan(index, header, layers);
 
     private static Error Refused(Error error, Seq<ExrLayer<PixelReader>> sources) => Fault.Contextualize(error, ImagingReason.Refused, sources.Map(static layer => layer.Name));
@@ -240,9 +244,9 @@ internal static class ExrOutput {
                    from succeeded in IO.lift(Succeeded(written))
                    select parts.Map(part => part with {
                        Lines = (int)(part.Header.Tiles?.TileSizeY ?? writer.GetBlockInfo(part.Index, 0).Region.Height),
-                       Blocks = writer.GetNumBlocks(part.Index),
+                       Last = writer.GetBlockInfo(part.Index, writer.GetNumBlocks(part.Index) - 1),
                    }).Strict()))
-           from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, [.. begun.Scan(0, static (offset, part) => offset + part.Blocks)]))
+           from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, [.. begun.Scan(0, static (offset, part) => offset + part.Last.BlockIndex + 1)]))
            from stored in store(chunks, begun)
            from ended in chunks.Ended
            select ended;
@@ -250,7 +254,7 @@ internal static class ExrOutput {
     private static IO<Unit> Stored(Chunks chunks, Seq<(PartPlan Plan, Seq<PixelReader> Pixels)> parts) {
         int streams = parts.Sum(static part => part.Pixels.Count);
         return parts.MapM(part =>
-                from reductions in part.Plan.Reductions().MapM(static reduction => use(() => reduction))
+                from reductions in part.Plan.Reductions()
                 let window = part.Pixels[0].Window
                 select (part.Plan, part.Pixels, Window: window, Reductions: reductions, Rows: PixelReader.Rows(window.Width, streams, part.Plan.Lines)))
             .Bind(sources => Enumerable.Range(0, sources.Map(static source => 1 + (source.Window.Height - 1) / source.Rows).Max(0))
@@ -287,8 +291,8 @@ internal static class ExrOutput {
             (index, lane, token) => lane.Chunk.Match(
                 Succ: chunk => {
                     (int column, int row) = (index % across, top / part.Lines + index / across);
-                    return chunks.StoredAsync(part.Index, first + index,
-                        part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + row * part.Lines], chunk, token);
+                    return chunks.StoredAsync(first + index,
+                        part.Header.IsTiled ? [part.Index, column, row, level, level] : [part.Index, part.Header.DataWindow.MinY + row * part.Lines], chunk, token);
                 },
                 Fail: static error => new ValueTask<Fin<Unit>>(error)));
     }

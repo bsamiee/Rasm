@@ -132,18 +132,17 @@ public sealed class FrameSource : IRenderedFrame {
         => IO.lift(() => frame.Source).Bind(held => {
             Seq<RenderGuide> roles = requested.IfNone(static () => toSeq(RenderGuide.Items)).Distinct().Strict();
             return held is FrameSource captured ? IO.lift(captured.Selected(roles, window)) :
-                from pixels in Read(held, FrameImaging.Light(held.Working.IfNone(working)), roles)
+                from channels in held.Channels
+                from pixels in Read(held, FrameImaging.Light(held.Working.IfNone(working)), roles.Filter(role => channels.Holds(role.Channel)))
                 from owners in RenderOwnerId.Of(held.Owners, document, pixels.Guides.Map(static guide => guide.Role.Channel.Channel))
                 from opened in IO.lift(Of(pixels.Light, pixels.Guides, window, owners))
                 select opened;
         });
 
-    private static IO<(PixelFrame Light, Seq<(RenderGuide Role, PixelFrame Frame)> Guides)> Read(IRenderedFrame frame, PixelContent content, Seq<RenderGuide> roles,
+    internal static IO<(PixelFrame Light, Seq<(RenderGuide Role, PixelFrame Frame)> Guides)> Read(IRenderedFrame frame, PixelContent content, Seq<RenderGuide> roles,
         Option<Rectangle> region = default)
-        => from channels in frame.Channels
-           from light in frame.Plane(RenderChannel.Rgba, content, region)
-           from guides in roles.Filter(role => channels.Holds(role.Channel)).MapM(role =>
-               frame.Plane(role.Channel, new PixelContent.Values(), region).Map(guide => (role, guide.Rebased())))
+        => from light in frame.Plane(RenderChannel.Rgba, content, region)
+           from guides in roles.MapM(role => frame.Plane(role.Channel, new PixelContent.Values(), region).Map(guide => (role, guide.Rebased())))
            select (light.Rebased(), guides);
 
     private Fin<FrameSource> Selected(Seq<RenderGuide> roles, Option<Rectangle> window) {
@@ -194,12 +193,13 @@ public sealed class FrameSource : IRenderedFrame {
 
     public IO<FrameSource> Resized(PixelExtent size)
         => size == Light.Size ? IO.pure(this) :
-           from light in Scaled(Light, size, Resampling.Lanczos)
-           from guides in Guides.MapM(guide => Scaled(guide.Frame, size, StackRun.Sampled(guide.Role.Plane)).Map(frame => (guide.Role, frame)))
-           select new FrameSource(light, guides, FrameArchive.Placed(Window, Light.Size, size), Owners);
+           (from renderer in Scopes.Acquired(MetalRenderer.Default)
+            from light in Scaled(renderer, Light, size, Resampling.Lanczos)
+            from guides in Guides.MapM(guide => Scaled(renderer, guide.Frame, size, StackRun.Sampled(guide.Role.Plane)).Map(frame => (guide.Role, frame)))
+            select new FrameSource(light, guides, Light.Size.Scaled(Window, size), Owners)).Bracket();
 
-    internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Resampling sampling)
-        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
+    internal static IO<PixelFrame> Scaled(MetalRenderer renderer, PixelFrame frame, PixelExtent size, Resampling sampling)
+        => renderer.Rendered(Picture.Of(frame).Scaled(frame.Size, size, sampling), size)
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
     // --- [PATCHES]
@@ -213,10 +213,11 @@ public sealed class FrameSource : IRenderedFrame {
            from registered in IO.lift(Fault.Unless((held is not FrameSource source || source.Working == Working)
                && patch.View.ForAll(actual => view.ForAll(target => actual.SameFraming(target.In(actual.Unit)))),
                RhinoReason.Mismatched, (view, region)))
+           from channels in held.Channels
+           let missing = Captured.Filter(role => !channels.Holds(role.Channel))
+           from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Missing, missing))
            from pixels in Read(held, Light.Content, Captured, Conversions.Present(size != region.Size, region))
-           let missing = Captured.Filter(role => !pixels.Guides.Exists(guide => guide.Role == role))
-           from complete in IO.lift(Fault.Unless(missing.IsEmpty && pixels.Light.Window.Size == region.Size,
-               missing.IsEmpty ? RhinoReason.Mismatched : RhinoReason.Missing, (region, pixels.Light.Window, missing)))
+           from sized in IO.lift(Fault.Unless(pixels.Light.Window.Size == region.Size, RhinoReason.Mismatched, (region, pixels.Light.Window)))
            from mask in IO.lift(Conversions.Present(feather > 0, feather).Traverse(width => Feathered(pixels.Light.Size, width)).As())
            from blended in Spliced(Light, pixels.Light, region, mask)
            from guides in pixels.Guides.MapM(guide => Spliced(Planes[guide.Role.Plane], guide.Frame, region, guide.Role == RenderGuide.Albedo ? mask : None)
@@ -236,7 +237,8 @@ public sealed class FrameSource : IRenderedFrame {
         => from tile in mask.Traverse(matte => {
             Picture incoming = Picture.Of(patch.As(prior.Content));
             Picture original = new Picture.Filtered(Picture.Of(prior), new ImageFilter.Crop(area));
-            return MetalRenderer.Default.Bind(renderer => renderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size));
+            return Scopes.Acquired(MetalRenderer.Default).Bind(renderer =>
+                renderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size)).Bracket();
         }).As()
            select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {
                prior.Block.CopyTo(pixels);

@@ -7,29 +7,15 @@ using Rasm.Imaging.Film;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
+using Riok.Mapperly.Abstractions;
 
 namespace Rasm.Metal.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[] Events, imaging_film_point[] Points) {
-    internal static MarkRows Of(FilmWear wear, int drawings = 0)
-        => new(
-            [.. wear.Marks.Zip(wear.Marks.Scan(0u, static (first, marks) => first + (uint)marks.Points.Count)).Map(static row => row.First.Parameters(row.Second, (uint)row.First.Points.Count))
-                .Map(marks => marks with { drawing = marks.drawing is 0u ? 0u : marks.drawing + (uint)drawings })],
-            [.. wear.Events.Map(static held => held.Parameters())],
-            [.. wear.Marks.Bind(static marks => marks.Points).Map(static point => point.Parameters())]);
-
-    internal unsafe imaging_film_wear Pinned(PinnedMemory pins)
-        => new() {
-            marks = pins.Of<imaging_film_marks>(Marks), mark_count = (nuint)Marks.Length, events = pins.Of<imaging_film_event>(Events), event_count = (nuint)Events.Length,
-            points = pins.Of<imaging_film_point>(Points), point_count = (nuint)Points.Length,
-        };
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Films {
+[Mapper(EnumMappingStrategy = EnumMappingStrategy.ByName, EnumMappingIgnoreCase = true, RequiredEnumMappingStrategy = RequiredMappingStrategy.Source, AutoUserMappings = false)]
+internal static partial class Films {
     internal static ColorStep Grained(PictureGrain grain)
         => ColorStep.Of(imaging_color_step_code.picture_grain, bind => new imaging_picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(shading_texture_table)), chroma = grain.Chroma,
@@ -52,7 +38,7 @@ internal static class Films {
         imaging_film_frame placed = Placed(film.Gauge, run, film.Stop, film.First, film.Negative ? imaging_film_stage_kind.camera : imaging_film_stage_kind.print);
         return new() {
             frame = placed, stock = pins.Of<imaging_film_stock>(film.Stock.Parameters()), leaks = Leaked(pins, film.Leaks, worn.Working), leak_count = (nuint)film.Leaks.Count,
-            damage = Damaged(pins, film.Wear), wear = MarkRows.Of(film.Wear).Pinned(pins),
+            damage = Damaged(pins, film.Wear), wear = Pinned(pins, film.Wear),
             gate = pins.Of(film.Wear.Gate.Map(gate => gate.Parameters(placed, 0u, 0u, stood: 0)).Map(running => film.Stop
                 .Map(stop => FilmTypes.imaging_film_gate_stopped(running, stop.Parameters(), placed.gauge.rate, run.Time.TotalSeconds)).IfNone(running)).ToNullable()),
         };
@@ -64,20 +50,8 @@ internal static class Films {
             (imaging_film_role.guide, film.Run.Guide), (imaging_film_role.dodging, film.Dodging), .. film.Held.AsIterable().Map(static row => (Stated(row.Key), new PlannedSource(row.Value))),
         ]).Asking(beside: [imaging_film_role.drawings]) with { Resizes = film.Wanted is FilmRole.Heat or FilmRole.Returned or FilmRole.PrintReturned };
 
-    private static imaging_film_role Stated(FilmRole role)
-        => role switch {
-            FilmRole.Exposed => imaging_film_role.exposed,
-            FilmRole.Table => imaging_film_role.table,
-            FilmRole.Light => imaging_film_role.light,
-            FilmRole.Negative => imaging_film_role.negative,
-            FilmRole.Print => imaging_film_role.print,
-            FilmRole.Transmitted => imaging_film_role.transmitted,
-            FilmRole.Projected => imaging_film_role.projected,
-            FilmRole.Picture => imaging_film_role.picture,
-            FilmRole.Heat => imaging_film_role.heat,
-            FilmRole.Returned => imaging_film_role.returned,
-            FilmRole.PrintReturned => imaging_film_role.print_returned,
-        };
+    [MapEnumValue(FilmRole.PrintReturned, imaging_film_role.print_returned)]
+    private static partial imaging_film_role Stated(FilmRole role);
 
     private static unsafe imaging_film_photograph Photograph(PinnedMemory pins, FilmFilter pass) {
         (FilmPhotograph film, FilmRun run) = (pass.Film, pass.Run);
@@ -103,7 +77,7 @@ internal static class Films {
     }
 
     private static unsafe (imaging_film_strip Strip, imaging_film_passage Passage) Stated(PinnedMemory pins, FilmWear wear, Vector3 grain, uint reel, int drawings) {
-        imaging_film_wear rows = MarkRows.Of(wear, drawings).Pinned(pins);
+        imaging_film_wear rows = Pinned(pins, wear, drawings);
         return (
             new imaging_film_strip {
                 grain = grain, reel = reel, wear = rows,
@@ -123,6 +97,16 @@ internal static class Films {
         double stood = stop.Map(held => FilmTypes.imaging_film_stood(held.Parameters(), run.Time.TotalSeconds)).IfNone(0d);
         imaging_film_frame shown = FilmTypes.imaging_film_frame_shown(gauge.Parameters(), (uint)run.Extent.Width, (uint)run.Extent.Height, run.Time.TotalSeconds - stood);
         return shown with { index = int.CreateSaturating((long)shown.index + first), stage = stage, reel = run.Reel, origin = run.Origin.Parameters() };
+    }
+
+    private static unsafe imaging_film_wear Pinned(PinnedMemory pins, FilmWear wear, int drawings = 0) {
+        imaging_film_marks[] marks = [.. wear.Marks.Offsets(0u, static (first, mark) => first + (uint)mark.Points.Count, static (mark, first) => mark.Parameters(first, (uint)mark.Points.Count))
+            .Map(mark => mark.drawing is 0u ? mark : mark with { drawing = mark.drawing + (uint)drawings })];
+        imaging_film_point[] points = [.. wear.Marks.Bind(static mark => mark.Points).Map(static point => point.Parameters())];
+        return new() {
+            marks = pins.Of<imaging_film_marks>(marks), mark_count = (nuint)marks.Length, points = pins.Of<imaging_film_point>(points), point_count = (nuint)points.Length,
+            events = pins.Of<imaging_film_event>(wear.Events.Map(static held => held.Parameters()).ToArray()), event_count = (nuint)wear.Events.Count,
+        };
     }
 
     private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)

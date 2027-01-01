@@ -7,11 +7,11 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parsing;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
-using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
@@ -34,9 +34,7 @@ public sealed record CanvasCommand {
 
     private CanvasCommand(Nomen nomen, CanvasAction action) => (Nomen, Action) = (nomen, action);
 
-    internal Seq<CanvasCommand> Children => Action is CanvasAction.Group group ? group.Commands.Map(child => child.Under(this)).Strict() : [];
-
-    internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group ? Children.Bind(static child => child.Leaves).Strict() : [this];
+    internal Seq<CanvasCommand> Leaves => Action is CanvasAction.Group group ? group.Commands.Bind(static child => child.Leaves).Strict() : [this];
 
     public Seq<CanvasCommand> Options => Action is CanvasAction.Choice choice
         ? choice.Items.Map((item, index) => this with {
@@ -46,8 +44,6 @@ public sealed record CanvasCommand {
             Shortcut = Keys.None,
         }).Strict()
         : [];
-
-    private Image? Image => Icon.Map<Image>(Rendered).ValueUnsafe();
 
     // --- [KINDS]
 
@@ -65,7 +61,7 @@ public sealed record CanvasCommand {
 
     public static CanvasCommand Choose<T>(Nomen nomen, Preference<T> state, params Seq<(Nomen Nomen, T Value)> choices) where T : notnull
         => Choose(nomen, choices.Map(choice => (choice.Nomen, state.Write(choice.Value))).Strict(),
-            new(state.Read.Map(held => fun((int index) => Conversions.Same(held, choices[index].Value))), state.State.Changed));
+            new(state.Read.Map(held => fun((int index) => Conversions.Same(held, choices[index].Value))), state.Signal.Feed));
 
     public static CanvasCommand Choose(Nomen nomen, Seq<(Nomen Nomen, IO<Unit> Select)> choices, StateReading<Func<int, bool>> chosen)
         => new(nomen, new CanvasAction.Choice(choices, chosen));
@@ -83,10 +79,15 @@ public sealed record CanvasCommand {
             EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
         };
 
-    internal Option<CanvasCommand> Placed(Func<CanvasCommand, bool> included)
-        => Action is CanvasAction.Group
-            ? Children.Choose(child => child.Placed(included)).Strict() switch { [] => None, var children => Some(this with { Action = new CanvasAction.Group(children) }) }
-            : Conversions.Present(included(this), this);
+    internal CanvasCommand Resolved()
+        => Action is CanvasAction.Group group
+            ? this with { Action = new CanvasAction.Group(group.Commands.Map(child => child.Under(this).Resolved()).Strict()) }
+            : this;
+
+    internal Option<CanvasCommand> Placed(Option<SelectionResult> pick = default)
+        => Action is CanvasAction.Group group
+            ? group.Commands.Choose(child => child.Placed(pick)).Strict() switch { [] => None, var children => Some(this with { Action = new CanvasAction.Group(children) }) }
+            : Conversions.Present(pick.Match(Some: hit => Context.Exists(matches => matches(hit)), None: () => Menu), this);
 
     // --- [EFFECT]
 
@@ -105,8 +106,8 @@ public sealed record CanvasCommand {
     public IO<Unit> Apply(Canvas canvas, Option<SelectionResult> pick = default)
         => IO.lift(() => Fault.Unless(Available(canvas, pick), RhinoReason.Declined, Nomen.Name)).Bind(_ => Effect(canvas, pick)).OnMainThread;
 
-    internal Unit Execute(Canvas canvas, Option<SelectionResult> pick, Option<IO<Unit>> refresh = default)
-        => Ran(canvas, pick, () => Effect(canvas, pick), refresh, Keys.None);
+    internal Unit Execute(Canvas canvas, Option<SelectionResult> pick, Keys accelerator = default)
+        => Ran(canvas, pick, () => Effect(canvas, pick), None, accelerator);
 
     private IO<Unit> Effect(Canvas canvas, Option<SelectionResult> pick)
         => Action switch {
@@ -125,16 +126,9 @@ public sealed record CanvasCommand {
 
     private Unit Ran(Canvas canvas, Option<SelectionResult> pick, Func<IO<Unit>> effect, Option<IO<Unit>> refresh, Keys accelerator) {
         Document? document = canvas.Document;
-        bool consumed = accelerator is not Keys.None && Optional(document).Bind(current =>
-            Optional(current.Objects.Forwards.Select(static item => item.Attributes).OfType<IResponsive>().FirstOrDefault(static item => item.Responder.HasFocus)))
-            .Exists(target => {
-                KeyEventArgs args = new(accelerator, KeyEventType.KeyDown);
-                Response response = target.Responder.KeyDown(args);
-                _ = Conversions.Present(response is Response.Release, target).Iter(canvas.PopFocus);
-                return args.Handled || response is Response.Handled or Response.Capture;
-            });
+        bool consumed = CanvasOperations.Forwarded(canvas, accelerator);
         IO<Unit> command = IO.lift(() => !consumed && ReferenceEquals(document, canvas.Document) && Available(canvas, pick))
-            .Bind(allowed => when(allowed, IO.lift(effect).Bind(static body => body)).As())
+            .Bind(allowed => when(allowed, IO.lift(effect).Flatten()).As())
             .Ensuring(refresh.IfNone(unitIO).OnMainThread);
         return ignore(Session.StartAsync((command | @catch(
             static error => !error.Is(Errors.Cancelled),
@@ -168,18 +162,20 @@ public sealed record CanvasCommand {
                 .Map(item => Run(new Nomen($"{verb} {item.Name}", $"{info} the {item.Name} of the selected objects"), canvas =>
                     ObjectQuery.Selected().Related(item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit))).Strict()) with {
                 Menu = true,
-                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is { Objects.SelectedCount: > 0 },
+                Requires = static actions => actions.AllowObjectSelect,
+                Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },
             };
         }).Strict() + Seq(
             Run(new Nomen("Select Connected Objects", "Selects both objects connected by this wire"), static (canvas, hit) =>
                 new ObjectQuery(ObjectQuery.Picked(hit).Find(canvas.Document).Map(Connectivity.GetConnectiveId).Strict()).Select(canvas.Document, SelectionMode.Include).Map(unit)) with {
                 Context = Some<Func<SelectionResult, bool>>(static hit => hit.Kind is Pick.Wire),
-                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect,
+                Requires = static actions => actions.AllowObjectSelect,
             },
             Run(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), Searching) with {
                 Shortcut = Application.Instance.CommonModifier | Keys.F,
                 Menu = true,
-                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is not null,
+                Requires = static actions => actions.AllowObjectSelect,
+                Enabled = static canvas => canvas.Document is not null,
             });
 
     private static IO<Unit> Searching(Canvas canvas)
@@ -187,7 +183,7 @@ public sealed record CanvasCommand {
             Document document = canvas.Document;
             ObjectQuery prior = ObjectQuery.Selected(secondary: true).Find(document).Map(static member => member.InstanceId).Strict();
             RectangleF frame = canvas.VisibleFrame;
-            float screenScale = 1f / canvas.Projection.Zoom;
+            float screenScale = canvas.Projection.ZoomInverse;
             SizeF size = new(StandardLayout.LargeObjectWidth * screenScale, StandardLayout.ParameterMinHeight * screenScale);
             canvas.ShowInlineEditor(
                 new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size),
@@ -206,79 +202,80 @@ public sealed record CanvasCommand {
 
     // --- [MENUS]
 
-    internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh = default)
-        => Action switch {
-            CanvasAction.Group =>
-                from parent in IO.lift(() => new SubMenuItem { Text = Nomen.Name, ToolTip = Nomen.Info, Image = Image })
-                from nested in Children.MapM(command => command.Items(canvas, pick, menu.Map(_ => parent), refresh))
+    internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick, Option<HostEvent<Unit>> menu = default) {
+        Keys shortcut = menu.IsSome ? Shortcut : Keys.None;
+        return Icon.Traverse(icon => Rendered(canvas, icon)).As().Bind(image => Action switch {
+            CanvasAction.Group group =>
+                from parent in Scopes.Acquired(IO.lift(() => new SubMenuItem { Text = Nomen.Name, ToolTip = Nomen.Info, Image = image.ValueUnsafe() }))
+                let changed = menu.Map(source => source + Opening(parent))
+                from nested in group.Commands.MapM(command => command.Items(canvas, pick, changed))
                 from added in IO.lift(() => parent.Items.AddRange(nested.Flatten()))
-                from watched in EnabledOn(value => parent.Enabled = value, canvas, pick, menu, refresh)
+                from watched in EnabledOn(value => parent.Enabled = value)
                 select Seq<MenuItem>(parent),
             CanvasAction.Choice choice =>
-                from radios in Radios(choice, canvas, pick, (name, active, choose) => {
-                    RadioCommand radio = new() { MenuText = name.Name, ToolTip = name.Info, Checked = active };
-                    radio.Executed += (_, _) => choose(true);
-                    return radio;
-                }, static (radio, active) => radio.Checked = active, menu.IsSome)
+                from radios in Radios(choice, canvas, pick, static (name, active, choose) => Cmd.CreateRadio(name.Name, name.Info, active, (_, _) => choose(true)),
+                    static (radio, active) => radio.Checked = active, menu.IsSome)
                 from grouped in IO.lift(() => radios.Skip(1).Iter(radio => radio.Controller = radios[0]))
-                from items in radios.MapM(radio => Item(radio, canvas, pick, menu, refresh, Keys.None))
+                from items in radios.MapM(radio => Item(radio, Keys.None, image))
                 select items,
             CanvasAction.Toggle toggle =>
-                from command in Toggled(toggle, canvas, pick, (active, choose) => {
-                    CheckCommand check = new() { MenuText = Nomen.Name, ToolTip = Nomen.Info, Checked = active };
-                    check.Executed += (_, _) => choose(check.Checked);
-                    return check;
-                }, static (check, active) => check.Checked = active, menu.IsSome, Accelerator(menu))
-                from item in Item(command, canvas, pick, menu, refresh, Accelerator(menu))
+                from command in Toggled(toggle, canvas, pick,
+                    (active, choose) => Cmd.CreateCheck(Nomen.Name, Nomen.Info, active, (sender, _) => choose(sender is CheckCommand { Checked: true })),
+                    static (check, active) => check.Checked = active, menu.IsSome, shortcut)
+                from item in Item(command, shortcut, image)
                 select Seq(item),
             CanvasAction.Run or CanvasAction.Picked or CanvasAction.Number =>
-                IO.lift(() => Cmd.Create(Nomen.Name, Nomen.Info, (_, _) => Ran(canvas, pick, () => Effect(canvas, pick), None, Accelerator(menu)), canvas))
-                    .Bind(command => Item(command, canvas, pick, menu, refresh, Accelerator(menu)))
+                IO.lift(() => Cmd.Create(Nomen.Name, Nomen.Info, (_, _) => Execute(canvas, pick, shortcut), canvas))
+                    .Bind(command => Item(command, shortcut, image))
                     .Map(static item => Seq(item)),
-        };
+        });
+
+        IO<MenuItem> Item(Command command, Keys accelerator, Option<Icon> image)
+            => from shown in IO.lift(() => (command.Image, command.Shortcut) = (image.ValueUnsafe(), accelerator))
+               from item in Scopes.Acquired(IO.lift(command.CreateMenuItem))
+               from watched in EnabledOn(value => command.Enabled = value)
+               select item;
+
+        IO<Unit> EnabledOn(Action<bool> set) {
+            IO<Unit> update = IO.lift(() => set(Available(canvas, pick)));
+            return update >> menu.Map(source => source.Within(_ => update)).IfNone(unitIO);
+        }
+    }
+
+    internal static HostEvent<Unit> Opening(SubMenuItem menu)
+        => HostEvent.Of<EventArgs>(handler => menu.Opening += handler, handler => menu.Opening -= handler).Signal().Shared();
 
     internal IO<T> Toggled<T>(CanvasAction.Toggle toggle, Canvas canvas, Option<SelectionResult> pick,
         Func<bool, Action<bool>, T> create, Action<T, bool> show, bool follow = false, Keys accelerator = default) where T : notnull
-        => Bound(toggle.Reading, canvas, pick, (active, set) => create(active, value => set(toggle.State.Write(value))), show, follow, accelerator);
+        => Bound(toggle.State.Read, canvas, pick, (active, set) => create(active, value => set(toggle.State.Write(value))), show,
+            follow ? Some(toggle.State.Signal) : None, accelerator);
 
     internal IO<Seq<T>> Radios<T>(CanvasAction.Choice choice, Canvas canvas, Option<SelectionResult> pick,
         Func<Nomen, bool, Action<bool>, T> create, Action<T, bool> show, bool follow = false)
-        => Bound(choice.Checked, canvas, pick, (selected, set) => choice.Items.Map((item, index) =>
+        => Bound(choice.Checked.Read, canvas, pick, (selected, set) => choice.Items.Map((item, index) =>
                 create(item.Nomen, selected(index), active => ignore(Conversions.Present(active || choice.Items.Count is 1, item.Select)
                     .Iter(change => set(active ? change : unitIO))))).Strict(),
-            (radios, selected) => toSeq(radios.AsEnumerable().Index()).Iter(row => show(row.Item, selected(row.Index))), follow, Keys.None);
+            (radios, selected) => toSeq(radios.AsEnumerable().Index()).Iter(row => show(row.Item, selected(row.Index))),
+            follow ? Some(HostEvent.Of(choice.Checked.Changed)) : None);
 
-    internal IO<T> Bound<T, TValue>(StateReading<TValue> state, Canvas canvas, Option<SelectionResult> pick,
-        Func<TValue, Action<IO<Unit>>, T> create, Action<T, TValue> show, bool follow = false, Keys accelerator = default) where T : notnull where TValue : notnull
-        => from initial in state.Read
+    internal IO<T> Bound<T, TValue>(IO<TValue> read, Canvas canvas, Option<SelectionResult> pick,
+        Func<TValue, Action<IO<Unit>>, T> create, Action<T, TValue> show, Option<HostEvent<Unit>> changes = default, Keys accelerator = default) where T : notnull where TValue : notnull
+        => from initial in read
            from control in IO.lift(static () => Ref(Option<T>.None))
-           let refresh = state.Read.Bind(current => control.Exchange(static _ => None).Bind(held =>
+           let refresh = read.Bind(current => control.Exchange(static _ => None).Bind(held =>
                IO.lift(() => held.Iter(item => show(item, current))).Ensuring(control.Exchange(_ => held).Map(unit))))
            from item in IO.lift(() => create(initial, change => control.Value.Iter(_ => Ran(canvas, pick, () => change, Some(refresh), accelerator))))
            from held in control.Exchange(_ => Some(item))
-           from followed in when(follow, HostEvent.Of(state.Changed).Within(_ => refresh)).As()
+           from followed in changes.Map(changed => changed.Within(_ => refresh)).IfNone(unitIO)
            select item;
 
-    private IO<MenuItem> Item(Command command, Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh, Keys accelerator)
-        => from shown in IO.lift(() => (command.Image, command.Shortcut) = (Image, accelerator))
-           from item in IO.lift(command.CreateMenuItem)
-           from watched in EnabledOn(value => command.Enabled = value, canvas, pick, menu, refresh)
-           select item;
-
-    private Keys Accelerator(Option<SubMenuItem> menu) => menu.IsSome ? Shortcut : Keys.None;
-
-    private IO<Unit> EnabledOn(Action<bool> set, Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh) {
-        IO<Unit> update = IO.lift(() => set(Available(canvas, pick)));
-        return update >> menu.Map(parent => HostEvent.Of<EventArgs>(handler => parent.Opening += handler, handler => parent.Opening -= handler)
-            .Within(_ => update)).IfNone(unitIO) >> refresh.Map(notice => notice.Within(_ => update)).IfNone(unitIO);
-    }
-
-    private static Icon Rendered(IIcon icon) {
-        float side = float.Ceiling(SystemFonts.Default().LineHeight);
-        return new Icon(toSeq(Screen.Screens).Map(static screen => screen.LogicalPixelSize).Add(1f).Distinct().Map(scale => {
+    private static IO<Icon> Rendered(Canvas canvas, IIcon icon) {
+        float side = float.Ceiling(SystemFonts.Menu().LineHeight);
+        return toSeq(Screen.Screens).Map(static screen => screen.LogicalPixelSize).Add(1f).Distinct().MapM(scale => {
             int pixels = int.CreateSaturating(float.Ceiling(side * scale));
-            return new IconFrame(scale, icon.DrawToBitmap(new Size(pixels, pixels), 0, Colors.Transparent));
-        }));
+            return Scopes.Acquired(icon.Raster(canvas.Skin, new Size(pixels, pixels), SystemColors.ControlBackground))
+                .Map(bitmap => new IconFrame(scale, bitmap));
+        }).Bind(frames => Scopes.Acquired(IO.lift(() => new Icon(frames))));
     }
 }
 
@@ -286,12 +283,9 @@ internal closed record CanvasAction {
     internal sealed record Run(Func<Canvas, IO<Unit>> Body) : CanvasAction;
     internal sealed record Picked(Func<Canvas, SelectionResult, IO<Unit>> Body) : CanvasAction;
 
-    internal sealed record Toggle(Preference<bool> State) : CanvasAction {
-        internal StateReading<bool> Reading => new(State.Read, State.State.Changed);
-    }
+    internal sealed record Toggle(Preference<bool> State) : CanvasAction;
 
     internal sealed record Number(Preference<UiNumber> State, GripShape Grip, Option<Color> GripColour, Option<string> Format, Option<string> IconState) : CanvasAction {
-        internal StateReading<UiNumber> Reading => new(State.Read, State.State.Changed);
         internal IO<Unit> Set(decimal value) => State.Read.Bind(current => State.Write(current.WithValue(value)));
     }
 

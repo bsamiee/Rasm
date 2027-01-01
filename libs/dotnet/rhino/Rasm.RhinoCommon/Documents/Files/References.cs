@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -32,18 +33,10 @@ public static class References {
                 + Conversions.Rows(materials).Filter(static row => !row.IsDeleted).Bind(Textures)
                 + Conversions.Rows(bitmaps).Filter(static row => !row.IsDeleted).Choose(row => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(row)), row.FileName));
 
-        private Seq<ExternalReference> Textures(Material material) {
-            Texture[] textures = material.GetTextures();
-            try {
-                return Conversions.Rows(textures).Choose(texture => {
-                    using FileReference reference = texture.FileReference;
-                    return Locate(Some<ReferenceOwner>(ComponentIdentity.Of(material)), reference.FullPath is { Length: > 0 } full ? full : texture.FileName, reference.RelativePath)
-                        .Map(found => found with { Slot = Some(texture.TextureType) });
-                }).Strict();
-            } finally {
-                System.Array.ForEach(textures, static texture => texture?.Dispose());
-            }
-        }
+        private Seq<ExternalReference> Textures(Material material)
+            => MaterialTexture.Read(material, (texture, reference) => Locate(Some<ReferenceOwner>(ComponentIdentity.Of(material)),
+                    reference?.FullPath is { Length: > 0 } full ? full : texture.FileName, reference?.RelativePath)
+                .Map(found => found with { Slot = Some(texture.TextureType) })).Somes();
     }
 
     // --- [RESOLUTION]

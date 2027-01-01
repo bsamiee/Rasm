@@ -54,10 +54,10 @@ public static class Commits {
         IO<Committed<T>> Run(EnvIO scope)
             => (from docSerial in IO.lift(() => doc.RuntimeSerialNumber)
                 from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
-                from attempt in EditTransaction.Owned(doc, IO.liftVAsync(() => edit.RunAsync(scope)))
+                from attempt in EditTransaction.Owned(doc, edit.Scoped(Some(scope)))
                 from committed in IO.lift(() => Finish(docSerial, serial, attempt.Outcome, attempt.Shared)).OnMainThread
                     .Ensuring(outcome => outcome.IsFail ? attempt.Settled.OnMainThread : unitIO)
-                select committed).Uninterrupted;
+                select committed).Bracket().Uninterrupted;
 
         static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome, bool shared)
             => RhinoDoc.Live(document).Map(open => Complete(open, serial, outcome, shared))
@@ -97,52 +97,33 @@ public static class Commits {
             from pending in IO.lift(static () => Ref(Seq<T>()))
             let drain = pending.Exchange(static _ => [])
             let followed = drain.Bind(rows => when(!rows.IsEmpty, Commit(doc, name, change(rows).Ensuring(drain.Map(unit)))).As())
-            from gathered in touched.Within(row => when(doc is { UndoActive: false, RedoActive: false }, pending.Exchange(rows => rows.Add(row)).Map(unit)).As())
+            let changes = touched.Shared()
+            from gathered in changes.Within(row => when(doc is { UndoActive: false, RedoActive: false }, pending.Exchange(rows => rows.Add(row)).Map(unit)).As())
             from closed in Closing(doc).Within(_ => followed)
-            from later in touched.Signal(perTurn: true).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
+            from later in changes.Signal(perTurn: true).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
             select unit);
 
     // --- [REDRAW]
 
     public static IO<T> Drawn<T>(RhinoDoc doc, Redraw redraw, IO<T> body) {
-        return redraw switch {
-            Redraw.Silent => body,
-            Redraw.View view => WithRedraw(_ => IO.lift(view.Target.Redraw)),
-            Redraw.AllViews all => WithRedraw(open => IO.lift(() => open.Views.Redraw(all.Deferred))),
-            Redraw.Overlays overlays => WithRedraw(open => RedrawOverlays(open, overlays.Target)),
-            Redraw.Suppressed suppressed => IO.env.Bind(scope => WithoutRedraw(scope, suppressed)),
-        };
+        return redraw is Redraw.Silent ? body : IO.env.Bind(scope =>
+            IO.lift(() => (doc.RuntimeSerialNumber, Enabled: redraw is Redraw.Suppressed && doc.Views.RedrawEnabled)).OnMainThread
+                .Bind(prior => (when(redraw is Redraw.Suppressed,
+                    IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)).OnMainThread).As()
+                    >> body.Scoped(Some(scope))).Ensuring(outcome => IO.lift(() => RhinoDoc.Live(prior.RuntimeSerialNumber))
+                        .Bind(live => live.Map(open => Finish(open, prior.Enabled, outcome.IsSucc)).IfNone(unitIO)).OnMainThread)).Uninterrupted);
 
-        IO<T> WithRedraw(Func<RhinoDoc, IO<Unit>> repaint) {
-            return IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(Ensure);
-
-            IO<T> Ensure(uint serial) => body.Ensuring(Found(serial).Bind(live => live.Map(repaint).IfNone(unitIO)).OnMainThread);
-        }
-
-        static IO<Unit> RedrawOverlays(RhinoDoc open, Option<RhinoView> target)
-            => IO.lift(() => target.Match(Some: static view => Seq(view), None: () => toSeq(open.Views.GetViewList(ViewTypeFilter.All)))
-                .Iter(static view => view.RedrawOverlays()));
-
-        IO<T> WithoutRedraw(EnvIO scope, Redraw.Suppressed suppressed) {
-            IO<T> work = IO.liftVAsync(() => body.RunAsync(scope));
-            IO<(uint Serial, bool Enabled)> read = IO.lift(() => (doc.RuntimeSerialNumber, doc.Views.RedrawEnabled));
-            IO<Unit> disable = IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false));
-            return read.OnMainThread.Bind(prior => {
-                K<IO, Unit> Finish(Fin<T> outcome)
-                    => Found(prior.Serial).Bind(live => live.Match(
-                        Some: open => {
-                            Action enable = () => open.Views.EnableRedraw(prior.Enabled, redrawDocument: false, suppressed.RepaintLayers);
-                            Action repaint = () => open.Views.Redraw(suppressed.Deferred);
-                            return prior.Enabled && outcome.IsSucc
-                                ? Calls.Each(Seq(IO.lift(enable), IO.lift(repaint))).Map(unit)
-                                : IO.lift(enable);
-                        },
-                        None: static () => unitIO)).OnMainThread;
-
-                return disable.OnMainThread.Bind(_ => work.Ensuring(Finish));
-            }).Uninterrupted;
-        }
+        IO<Unit> Finish(RhinoDoc open, bool enabled, bool success)
+            => redraw switch {
+                Redraw.Silent => unitIO,
+                Redraw.View view => IO.lift(view.Target.Redraw),
+                Redraw.AllViews all => IO.lift(() => open.Views.Redraw(all.Deferred)),
+                Redraw.Overlays overlays => IO.lift(() => overlays.Target.Match(
+                        Some: static view => Seq(view), None: () => toSeq(open.Views.GetViewList(ViewTypeFilter.All)))
+                    .Iter(static view => view.RedrawOverlays())),
+                Redraw.Suppressed suppressed => IO.lift(() => open.Views.EnableRedraw(enabled, redrawDocument: false, suppressed.RepaintLayers))
+                    .Ensuring(when(enabled && success, IO.lift(() => open.Views.Redraw(suppressed.Deferred))).As()),
+            };
     }
 
-    private static IO<Option<RhinoDoc>> Found(uint serial) => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread;
 }

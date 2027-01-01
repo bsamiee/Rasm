@@ -27,7 +27,7 @@ internal sealed record PaneTree {
 
     internal Key Pane { get; }
     internal Tier Tier { get; }
-    internal ResourceCache<OutlineKey, Outline> Outlines { get; }
+    internal ResourceCache<HitShape, Outline> Outlines { get; }
     internal LayoutNode Layout { get; }
     internal LayoutPass Pass { get; }
     internal HashMap<Seq<Key>, LayoutNode> Index { get; }
@@ -55,9 +55,9 @@ internal sealed record PaneTree {
     }
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
-        Option<ResourceCache<OutlineKey, Outline>> outlines = default) {
-        (Pane, Tier, Pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass,
-            outlines.IfNone(static () => new ResourceCache<OutlineKey, Outline>(static value => value.Dispose())), layout, index, fragments);
+        Option<ResourceCache<HitShape, Outline>> outlines = default) {
+        (Pane, Tier, Pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass.Retained(),
+            outlines.IfNone(static () => new ResourceCache<HitShape, Outline>(static value => value.Dispose())), layout, index, fragments);
         Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets))
             .Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
             .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
@@ -219,13 +219,13 @@ internal sealed record PaneTree {
             => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
                 flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
                     || node.View.Behavior.Interaction.Exists(static part => part is Interaction.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
-                    | (node.View.Behavior.Interaction.Exists(static part => part is Interaction.Navigate) ? Touches.Scroll | Touches.Magnify
+                    | (node.View.Behavior.Interaction.Exists(static part => part is Interaction.Navigate or Interaction.Drag) ? Touches.Scroll | Touches.Magnify
                         : node.View is View.Scroll ? Touches.Scroll : Touches.None));
     }
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
     internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
-    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass with { Prior = [] }, Layout, new SKSize(float.Max(Layout.MinimumWidth, offered.Width), offered.Height));
+    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass, Layout, new SKSize(float.Max(Layout.MinimumWidth, offered.Width), offered.Height)).Size;
     internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
 
     internal Option<Scroller> ScrollerAt(Seq<Key> path)
@@ -329,8 +329,8 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
     // --- [PAIRING]
 
     internal static Fin<Reconciliation> Of(Option<PaneTree> prior, PaneContent content, Cascade root, SKSize size, LayoutPass pass,
-        HashMap<Seq<Key>, Fin<ImageSource>> pictures) {
-        LayoutNode arranged = Layouts.Arrange(pass, root, content.Pane, root.Theme.Grounded(content.Tier, content.Content), size);
+        HashMap<Seq<Key>, Fin<ImageSource>> pictures, Option<LayoutNode> measured = default) {
+        LayoutNode arranged = Layouts.Arrange(pass, root, content.Pane, root.Theme.Grounded(content.Tier, content.Content), size, measured);
         LayoutNode resolved = arranged.HasTrait(NodeTrait.LivePicture) ? Pictured(arranged, None).Cornered() : arranged;
         return Layouts.Unique(resolved, pass.Prior).Map(main => prior
             .Filter(tree => tree.Tier == content.Tier && ReferenceEquals(tree.Layout, main)).Map(Unchanged)
@@ -374,7 +374,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
         SKRect was = prior.Map(static held => held.Window).IfNone(window);
         HashMap<Seq<Key>, float> previous = prior.Map(static held => held.Offsets).IfNone([]);
         HashMap<Seq<Key>, LayoutNode> existing = prior.Map(static held => held.Index).IfNone([]);
-        HashMap<Seq<Key>, float> offsets = Scroller.Anchored(existing, main, previous);
+        HashMap<Seq<Key>, float> offsets = Scroller.Anchored(existing, pass.Shown, main, previous);
         WalkState walked = Matched(prior.Map(static held => held.Layout).ToSeq(), [main], layout => NodePlace.Root(layout, was), layout => NodePlace.Root(layout, window),
             new WalkState(previous, offsets, prior.Exists(held => !held.Layout.Cascade.Theme.Equals(main.Cascade.Theme)), Covered: false, existing, []));
         Seq<(Seq<Key> Plot, Option<SKRect> Was, LayoutNode Laid)> fragments = prior.Map(held => toSeq(held.Fragments.AsIterable()).Choose(entry =>

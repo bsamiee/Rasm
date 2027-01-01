@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum ValueFormat { Json = 0, Archive = 1 }
+public enum ValueFormat { Json = 0, Archive = 1 }
 
 internal sealed record ArchiveWire(ReadOnlyMemory<byte>? Data = null);
 
@@ -29,17 +29,7 @@ internal sealed record SolveWire(
     string[]? Warnings = null,
     string[]? Errors = null);
 
-file sealed record PortsWire(
-    string? Description = null,
-    string? CacheKey = null,
-    string? Icon = null,
-    DefinitionInput[]? Inputs = null,
-    DefinitionInput[]? Outputs = null,
-    ValueFormat[]? SupportedDataFormats = null,
-    string[]? Warnings = null,
-    string[]? Errors = null);
-
-public sealed record DefinitionInput(
+public sealed record DefinitionPort(
     string Name,
     string ParamType,
     Option<string> Nickname = default,
@@ -50,6 +40,8 @@ public sealed record DefinitionInput(
     Option<JsonElement> Default = default,
     Option<JsonElement> Minimum = default,
     Option<JsonElement> Maximum = default) {
+    public Option<string> Description { get; init; } = Description.Bind(Conversions.Present);
+
     internal Fin<TreeWire> Wire(GrasshopperTree values, int rhinoVersion)
         => (Minimum.Traverse(static bound => ComputeJson.Read<double>(bound)).As(), Maximum.Traverse(static bound => ComputeJson.Read<double>(bound)).As())
             .Apply(static (least, most) => (Least: least, Most: most)).As()
@@ -65,18 +57,22 @@ public sealed record SolveContext(UnitSystem Units, Tolerances Tolerances) {
 }
 
 public sealed record GrasshopperDefinition {
+    private sealed record Ports(string? Description = null, string? CacheKey = null, string? Icon = null,
+        Seq<DefinitionPort>? Inputs = null, Seq<DefinitionPort>? Outputs = null, Seq<ValueFormat>? SupportedDataFormats = null, Seq<string>? Warnings = null, Seq<string>? Errors = null);
+
     private readonly SolveWire _source;
-    private readonly Option<string> _cacheKey;
+    private readonly Ports _ports;
 
-    public Option<string> Description { get; private init; }
-    public Option<string> Icon { get; private init; }
-    public Seq<DefinitionInput> Inputs { get; private init; }
-    public Seq<(string Name, string ParamType)> Outputs { get; private init; }
-    public bool TakesArchives { get; private init; }
-    public Seq<string> Warnings { get; private init; }
-    public Seq<string> Errors { get; private init; }
+    private GrasshopperDefinition(SolveWire source, Ports ports) => (_source, _ports) = (source, ports);
 
-    private GrasshopperDefinition(SolveWire source, Option<string> cacheKey) => (_source, _cacheKey) = (source, cacheKey);
+    public Option<string> Description => Conversions.Present(_ports.Description);
+    public Option<string> Icon => Conversions.Present(_ports.Icon);
+    public Seq<DefinitionPort> Inputs => _ports.Inputs ?? [];
+    public Seq<DefinitionPort> Outputs => _ports.Outputs ?? [];
+    public Seq<ValueFormat> SupportedDataFormats => _ports.SupportedDataFormats ?? [];
+    public bool TakesArchives => SupportedDataFormats.Exists(static format => format is ValueFormat.Archive);
+    public Seq<string> Warnings => _ports.Warnings ?? [];
+    public Seq<string> Errors => _ports.Errors ?? [];
 
     // --- [READING]
 
@@ -86,23 +82,13 @@ public sealed record GrasshopperDefinition {
     public static ComputeCall<GrasshopperDefinition> Read(string pointer, Option<string> fileName = default) => Read(new SolveWire(Pointer: pointer, FileName: fileName.ValueUnsafe()));
 
     private static ComputeCall<GrasshopperDefinition> Read(SolveWire source)
-        => new(new Request("io", (version, _) => ComputeJson.Written(source, version).Map(static json => (json, 0))), (answer, _) => ComputeJson.Read<PortsWire>(answer).Map(read => {
-            Seq<ValueFormat> formats = toSeq(read.SupportedDataFormats ?? []);
-            return new GrasshopperDefinition(source, Conversions.Present(read.CacheKey)) {
-                Description = Conversions.Present(read.Description),
-                Icon = Conversions.Present(read.Icon),
-                Inputs = toSeq(read.Inputs ?? []).Map(static port => port with { Description = port.Description.Filter(static text => text.Length > 0) }).Strict(),
-                Outputs = toSeq(read.Outputs ?? []).Map(static port => (port.Name, port.ParamType)).Strict(),
-                TakesArchives = formats.Exists(static format => format is ValueFormat.Archive),
-                Warnings = toSeq(read.Warnings ?? []),
-                Errors = toSeq(read.Errors ?? []),
-            };
-        }));
+        => new(new Request("io", (version, _) => ComputeJson.Written(source, version).Map(static json => (json, 0))),
+            (answer, _) => ComputeJson.Read<Ports>(answer).Map(ports => new GrasshopperDefinition(source, ports)));
 
     // --- [SOLVING]
 
     public ComputeCall<DefinitionResult> Solve(SolveContext context, params Seq<(string Name, GrasshopperTree Values)> inputs) {
-        ILookup<string, DefinitionInput> ports = Inputs.ToLookup(static port => port.Name, StringComparer.Ordinal);
+        ILookup<string, DefinitionPort> ports = Inputs.ToLookup(static port => port.Name, StringComparer.Ordinal);
         FrozenSet<string> supplied = inputs.Map(static input => input.Name).ToFrozenSet(StringComparer.Ordinal);
         return Solve(context, inputs.Fold(0, static (release, input) => int.Max(release, input.Values.Release)), version => (
                 Conversions.Unique(inputs, static input => input.Name, StringComparer.Ordinal),
@@ -124,7 +110,7 @@ public sealed record GrasshopperDefinition {
                     given(version))
                 .Apply((_, wire) => wire with {
                     Algo = whole ? _source.Algo : null,
-                    Pointer = whole ? _source.Pointer : _cacheKey.ValueUnsafe(),
+                    Pointer = whole ? _source.Pointer : _ports.CacheKey,
                     FileName = _source.FileName,
                     AbsoluteTolerance = context.Tolerances.Absolute,
                     AngleTolerance = double.RadiansToDegrees(context.Tolerances.Angle),
@@ -134,7 +120,7 @@ public sealed record GrasshopperDefinition {
                     RecursionLevel = context.RecursionLevel,
                 })
                 .As().Bind(wire => ComputeJson.Written(wire, version)).Map(json => (json, release))) {
-                Shortens = _source.Algo is not null && _cacheKey.IsSome,
+                Shortens = _source.Algo is not null && !string.IsNullOrEmpty(_ports.CacheKey),
                 Explained = static reply => reply.Json.Bind(json => Solved(json, reply.Timing)).Match(
                     Succ: static _ => None, Fail: static error => error.HasReason(RhinoReason.Raised) ? Some(error) : None),
             },
@@ -148,10 +134,8 @@ public sealed record GrasshopperDefinition {
            let solved = new DefinitionResult(toMap(unique), archive, toSeq(wire.Warnings ?? []), toSeq(wire.Errors ?? []),
                toSeq(Conversions.Unset(timing).Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
                    ? toSeq(metric.Parameters).Find(static held => string.Equals(held.Name, "dur", StringComparison.OrdinalIgnoreCase))
-                       .Bind(static held => double.TryParse(held.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double span) && span is >= 0d and < double.PositiveInfinity
-                           ? Some(span)
-                           : None)
-                       .Map(span => (metric.Name, Span: NodaTime.Duration.FromMilliseconds(span)))
+                       .Bind(static held => double.TryParse(held.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double span) ? ComputeJson.Elapsed(span) : None)
+                       .Map(span => (metric.Name, Span: span))
                    : None).Fold(Map<string, NodaTime.Duration>(), static (held, step) => held.AddOrUpdate(step.Name, step.Span)))
            from clean in Fault.Unless(solved.Errors.IsEmpty, RhinoReason.Raised, solved)
            select solved;

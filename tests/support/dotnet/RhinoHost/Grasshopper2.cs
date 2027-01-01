@@ -7,7 +7,7 @@ namespace Rasm.RhinoCommon.Host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class GrasshopperHost {
+internal static class GrasshopperHost {
     private static readonly Lazy<Fin<Seq<Fin<Type>>>> s_registered =
         new(static () => Try.lift(static () => PluginShell.Registered(GrasshopperDefinitions.Hosted
             .Filter(static item => !item.Marker.IsAssignableTo(typeof(IDefined<ObjectDefinition>)) || item.Check().IsSucc))).Run());
@@ -20,7 +20,7 @@ public static class GrasshopperHost {
                 return Startup(loaded, PluginServer.State, stage, stage >= LoadState.Core ? s_registered.Value : Seq<Fin<Type>>());
             })).OnMainThread;
 
-    public static IO<Document> Inert
+    internal static IO<Document> Inert
         => Scopes.Acquired(
             IO.lift(Document.NewInertDocument).OnMainThread,
             static document => IO.lift(document.Close).OnMainThread);

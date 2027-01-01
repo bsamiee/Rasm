@@ -67,13 +67,6 @@ internal sealed class EnginePipeline : RenderPipeline {
             reuseRenderWindow: false, clearLastRendering: false, ref handed)
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 
-    private IO<Guid> Viewport
-        => _source.Crop.Match(
-            Some: static crop => IO.lift(() => crop.View.ActiveViewportID),
-            None: () => (from source in use(() => new RenderSourceView(_source.Document))
-                         from view in use(Calls.Of(source.GetViewInfo))
-                         select view.Viewport.Id).Bracket());
-
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, Option<RenderCrop> crop, RunMode mode, bool preview)
         => crop.Traverse(held => CameraView.Read(doc, ViewportTarget.Of(held.View)).Bind(view => IO.lift(held.Placed(view)))).As()
         .Bind(camera => Run(new RenderSource(doc, camera, crop), engine, mode, preview, IO.pure));
@@ -104,22 +97,19 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "")
         => Session.Run(Calls.Of(() => Rhino.Render.RenderWindow.FromSessionId(RenderSessionId))
-            .Bind(window => _source.WithCamera(camera => _context.Start(Opened(window, camera, quiet)))), member).IsSucc;
+            .Bind(window => _context.Start(Opened(window, quiet))), member).IsSucc;
 
-    private IO<RenderOpening> Opened(RenderWindow window, CameraView camera, Option<Size> quiet)
-        => from sized in IO.lift(camera.Sized(window.Size()))
+    private IO<RenderOpening> Opened(RenderWindow window, Option<Size> quiet)
+        => from source in _source.Opening
+           from sized in IO.lift(source.Camera.Sized(window.Size()))
            from view in use(IO.lift(sized.Info))
-           from shown in Viewport
            from applied in IO.lift(() => {
-               view.Viewport.Id = shown;
+               view.Viewport.Id = source.Viewport;
                window.SetView(view);
            })
            from wired in when(_engine.HostWireframe, Calls.Accepted(() =>
                window.AddWireframeChannel(_source.Document, view.Viewport, sized.Pixels, new Rectangle(System.Drawing.Point.Empty, sized.Pixels)))).As()
-           let frame = RenderFrame.Of(window)
            select new RenderOpening(_engine, _source.Document, new RenderTarget.Window(_preview) {
                Region = _source.Crop.Map(static crop => crop.Output), Quiet = quiet, Previous = _source.Previous,
-           }, window, view, sized) {
-               Shown = progress => frame.Progress(progress.Status.IfNone(_engine.Caption.Local), (float)progress.Share.IfNone(0d)),
-           };
+           }, window, view, sized);
 }

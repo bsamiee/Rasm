@@ -54,7 +54,7 @@ Inputs draw from `new Random(seed)`, as both builds of a comparison run on one r
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
 - Category `Interface` marks Rhino cases needing a visible window and an awake display
 - On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process
-- Synchronous workloads dispatching to other threads use `CpuCounterDiagnoser.ProcessCounters`
+- Synchronous workloads dispatching to other threads use `BenchHost.ProcessCounters`
 - Cases counted on one thread refuse a run with under 98% of cycles on performance cores
 - Metal cases state command buffers through `MetalGpuDiagnoser.ExpectCommandBuffers`, a missing or failed buffer fails the case, and a wait past 8 seconds ends the run
 

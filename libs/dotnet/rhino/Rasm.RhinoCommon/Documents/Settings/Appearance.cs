@@ -57,26 +57,26 @@ public static class Appearance {
             IO.lift(static () => OperatingSystem.IsWindows() ? Some(AppearanceSettings.MenuVisible) : None),
             static shown => IO.lift(() => Fault.Unless(shown.IsNone || OperatingSystem.IsWindows(), RhinoReason.Unsupported, nameof(ChromeOptions.FileMenu))
                 .Map(_ => shown.Iter(static visible => AppearanceSettings.MenuVisible = visible))))),
-        Preference.Member(static (ChromeOptions held) => held.TitleBar, AppSettings.Setting(static () => AppearanceSettings.ShowTitleBar, static shown => AppearanceSettings.ShowTitleBar = shown)),
-        Preference.Member(static (ChromeOptions held) => held.StatusBar, AppSettings.Setting(static () => AppearanceSettings.ShowStatusBar, static shown => AppearanceSettings.ShowStatusBar = shown)),
+        Preference.Member(static (ChromeOptions held) => held.TitleBar, AppSettings.Setting(static () => AppearanceSettings.ShowTitleBar)),
+        Preference.Member(static (ChromeOptions held) => held.StatusBar, AppSettings.Setting(static () => AppearanceSettings.ShowStatusBar)),
         Preference.Member(static (ChromeOptions held) => held.ViewportTitles,
-            AppSettings.Setting(static () => AppearanceSettings.ShowViewportTitles, static shown => AppearanceSettings.ShowViewportTitles = shown)),
-        Preference.Member(static (ChromeOptions held) => held.ObjectSnapBar, AppSettings.Setting(static () => AppearanceSettings.ShowOsnapBar, static shown => AppearanceSettings.ShowOsnapBar = shown)),
+            AppSettings.Setting(static () => AppearanceSettings.ShowViewportTitles)),
+        Preference.Member(static (ChromeOptions held) => held.ObjectSnapBar, AppSettings.Setting(static () => AppearanceSettings.ShowOsnapBar)),
         Preference.Member(static (ChromeOptions held) => held.SelectionFilterBar,
-            AppSettings.Setting(static () => AppearanceSettings.ShowSelectionFilterBar, static shown => AppearanceSettings.ShowSelectionFilterBar = shown)),
+            AppSettings.Setting(static () => AppearanceSettings.ShowSelectionFilterBar)),
         Preference.Member(static (ChromeOptions held) => held.LayoutShadow, AppSettings.ShowLayoutDropShadow));
 
     public static Preference<CrosshairOptions> Crosshair { get; } = Preference.Joined(new CrosshairOptions(),
         Preference.Member(static (CrosshairOptions held) => held.ScreenAxes,
-            AppSettings.Setting(static () => AppearanceSettings.CrosshairsAlignedToScreen, static aligned => AppearanceSettings.CrosshairsAlignedToScreen = aligned)),
+            AppSettings.Setting(static () => AppearanceSettings.CrosshairsAlignedToScreen)),
         Preference.Member(static (CrosshairOptions held) => held.CursorVisible,
-            AppSettings.Setting(static () => AppearanceSettings.ShowCursorWhenCrosshairsVisible, static shown => AppearanceSettings.ShowCursorWhenCrosshairsVisible = shown)),
+            AppSettings.Setting(static () => AppearanceSettings.ShowCursorWhenCrosshairsVisible)),
         Preference.Member(static (CrosshairOptions held) => held.Pixels, AppSettings.Of(
             IO.lift(static () => AppearanceSettings.CrosshairScreenLength),
             static pixels => IO.lift(() => Fault.Unless(pixels is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, pixels).Map(_ => ignore(AppearanceSettings.CrosshairScreenLength = pixels))))),
         Preference.Member(static (CrosshairOptions held) => held.Color,
-            AppSettings.Setting(static () => AppearanceSettings.CrosshairColor, static color => AppearanceSettings.CrosshairColor = color).Map(RhinoTheme.ToUnicolour, RhinoTheme.ToColor)),
-        Preference.Member(static (CrosshairOptions held) => held.Visible, AppSettings.Setting(static () => AppearanceSettings.ShowCrosshairs, static shown => AppearanceSettings.ShowCrosshairs = shown)));
+            AppSettings.Setting(static () => AppearanceSettings.CrosshairColor).Map(RhinoTheme.ToUnicolour, RhinoTheme.ToColor)),
+        Preference.Member(static (CrosshairOptions held) => held.Visible, AppSettings.Setting(static () => AppearanceSettings.ShowCrosshairs)));
 
     // --- [PROMPT]
 

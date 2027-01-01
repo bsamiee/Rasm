@@ -68,10 +68,9 @@ public sealed class StackRunTests(Fixtures fixtures) {
     [Fact]
     public async Task GlareDrawnInWindowsMatchesTheWholeGradeAndRefusesNoLargeFrame() {
         const int Strip = 11;
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PixelFrame light = Light(static at => new Vector4(at.X / 320f, at.Y / 200f, at is { X: > 150 and < 156, Y: > 90 and < 96 } ? 40f : 0.2f, 1f));
 
-        _ = await RhinoHost.RunAsync(RhinoHost.Native(
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
             from camera in CameraView.Read(doc, ViewportTarget.Active)
             from source in IO.lift(FrameSource.Of(light))
             let run = new StackRun(Some(doc), Chain(typeof(GlareScene))) { Camera = Some(camera) }
@@ -84,7 +83,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
                 Assert.True(drawn.Value);
                 Assert.All(strips, strip => Matches(whole, strip, 0.03f));
             })
-            select unit));
+            select unit, RhinoProcess.Native);
     }
 
     [Fact]

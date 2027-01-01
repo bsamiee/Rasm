@@ -78,7 +78,7 @@ internal sealed class TieredCacheInterpreter(
             => adaptive.Match(
                 Some: stated => {
                     Option<CacheEntryPolicy> merged = Required(context, CacheTiers.MergePolicy(policy, adaptive, allowSize: tiers.Valkey.IsNone));
-                    CacheTiers.ApplyPolicy(context.Options, stated);
+                    _ = CacheTiers.ApplyPolicy(context.Options, stated);
                     return stated.Tags.IsEmpty ? null : Tags(merged);
                 },
                 None: static () => null);
@@ -98,14 +98,9 @@ internal sealed class TieredCacheInterpreter(
     // --- [SCOPES]
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
-        => batch.IsSome
-            ? IO.fail<TResult>(Fault.Of(StorageReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))
-            : scope switch {
-                Scope.Batch => tiered.Valkey.Match(
-                    Some: connection => connection.RunBatch(pending => plan(new TieredCacheInterpreter(Now, tiered, batch: Some(pending)))),
-                    None: () => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))),
-                Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope))),
-            };
+        => tiered.Valkey.Filter(_ => batch.IsNone && scope is Scope.Batch).Match(
+            Some: connection => connection.RunBatch(pending => plan(new TieredCacheInterpreter(Now, tiered, batch: Some(pending)))),
+            None: () => IO.fail<TResult>(Fault.Of(batch.IsSome ? StorageReason.Invalid : StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope))));
 
     // --- [CACHE]
 
@@ -147,21 +142,18 @@ internal sealed class TieredCacheInterpreter(
         => CacheKey(entry.Region, entry.Key).Bind(key => Resolve(entry.Region, key, entry.Codec, entry.WireIdentity));
 
     private Fin<Entry<TValue>> Resolve<TValue>(string region, string key, Option<StoreCodec<TValue>> codec, Option<string> wireIdentity) {
-        string scoped = CacheTiers.Scoped(region, key);
-        return tiered.Valkey.IsSome
-            ? wireIdentity.IsNone ? codec.Match(Some: stated => Encoded(scoped, stated), None: MissingCodec) : MissingCodec()
-            : tiered.FindCodec<TValue>(region).Match(
-                Some: registration => wireIdentity.ForAll(identity => string.Equals(identity, registration.Identity, StringComparison.Ordinal))
-                    && codec.ForAll(stated => Equals(stated, registration.Codec))
-                        ? Encoded(CacheTiers.RegisteredKey(region, registration.Identity, key), registration.Codec)
-                        : Fault.Of(StorageReason.Invalid, (Region: region, Expected: registration.Identity, Supplied: wireIdentity)),
-                None: () => wireIdentity.IsSome ? MissingCodec() : codec.Match(
-                    Some: stated => tiered.AcceptsUnregistered(stated.Kind)
-                        ? Encoded(CacheTiers.AdHocKey(region, stated.Kind, key), stated)
-                        : Fault.Of(StorageReason.Unsupported, (Region: region, Codec: stated.Kind)),
-                    None: () => tiered.Cache.HasDistributedCache ? MissingCodec() : Direct()));
-
-        Entry<TValue> Direct() => new Entry<TValue, TValue>(tiered, region, key, scoped, static value => value, static value => value);
+        return tiered.FindCodec<TValue>(region).Match(
+            Some: registration => wireIdentity.ForAll(identity => string.Equals(identity, registration.Identity, StringComparison.Ordinal))
+                && codec.ForAll(stated => Equals(stated, registration.Codec))
+                    ? Encoded(CacheTiers.RegisteredKey(region, registration.Identity, key), registration.Codec)
+                    : Fault.Of(StorageReason.Invalid, (Region: region, Expected: registration.Identity, Supplied: wireIdentity)),
+            None: () => wireIdentity.IsSome ? MissingCodec() : codec.Match(
+                Some: stated => tiered.AdHocKey(region, stated.Kind, key).Match<Fin<Entry<TValue>>>(
+                    Some: target => Encoded(target, stated),
+                    None: () => Fault.Of(StorageReason.Unsupported, (Region: region, Codec: stated.Kind))),
+                None: () => tiered.Cache.HasDistributedCache || tiered.Valkey.IsSome
+                    ? MissingCodec()
+                    : new Entry<TValue, TValue>(tiered, region, key, CacheTiers.Scoped(region, key), static value => value, static value => value)));
 
         Entry<TValue> Encoded(string target, StoreCodec<TValue> stated)
             => new Entry<TValue, EncodedBytes>(tiered, region, key, target, stated.Encode, stated.Decode);

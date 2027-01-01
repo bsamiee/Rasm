@@ -68,10 +68,10 @@ public closed record ColorScale {
         return scale.Within(below ? low - room : low, above ? high + room : high);
     }
 
-    internal static Option<Interval> Spanned<T>(Option<Interval> held, ReadOnlySpan<T> values) where T : unmanaged, IFloatingPointIeee754<T> {
+    internal static Option<Interval> Spanned<T>(Option<Interval> held, ReadOnlySpan<T> values, Func<T, bool> valid) where T : unmanaged, IFloatingPointIeee754<T> {
         (double low, double high) = held.Map(static span => (span.Min, span.Max)).IfNone((double.PositiveInfinity, double.NegativeInfinity));
         foreach (T value in values)
-            if (T.IsFinite(value))
+            if (valid(value))
                 (low, high) = (double.Min(low, double.CreateTruncating(value)), double.Max(high, double.CreateTruncating(value)));
         return Conversions.Present(low <= high, new Interval(low, high));
     }

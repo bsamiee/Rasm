@@ -18,54 +18,34 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="HyperJet" />
         <PackageReference Include="ini-parser-netstandard" />
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.Extensions.Configuration" />
         <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Logging" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="NetTopologySuite" />
-        <PackageReference Include="NodaTime" />
         <PackageReference Include="OpenTelemetry" />
         <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
         <PackageReference Include="OpenTelemetry.Resources.OperatingSystem" />
         <PackageReference Include="OpenTelemetry.Resources.Process" />
         <PackageReference Include="OpenTelemetry.Resources.ProcessRuntime" />
-        <PackageReference Include="PolyType" />
-        <PackageReference Include="QuikGraph" />
         <PackageReference Include="RectangleBinPack.CSharp" />
         <PackageReference Include="Riok.Mapperly" />
-        <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="UnitsNet" />
         <PackageReference Include="UUIDNext" />
-        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
-        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
-        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Sources">
@@ -89,79 +69,42 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BasePanel" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.StatusBar" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.IToolbarSettings" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.OldCodeExtensions" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelDockSites" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelSettings" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarButtonSettings" />
-        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarSettings" />
-        <Publicize Include="Rhino.UI:Rhino.UI.ThemeSettings.GetPaintColorHook" />
-        <Publicize Include="RhinoCommon:Rhino.Display.DisplayModeDescription.NonConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Display.DisplayPipeline..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.Display.DisplayPipelineAttributes..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.Display.DrawEventArgs..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.Display.InitFrameBufferEventArgs.m_pDisplayPipeline" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.ClassIdAttribute.GetGuid" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.SharedUserDictionary" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Font.ConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.ReplayHistoryData.m_pObjectPairArray" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_edited_geometry" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_pRhinoObject" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_rhinoobject_serial_number" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Tables.ObjectTable.AddCustomObjectForTracking" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.Tables.ObjectTable.m_custom_objects" />
-        <Publicize Include="RhinoCommon:Rhino.DocObjects.ViewInfo.NonConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBoolean" />
-        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBooleanResult" />
-        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBooleanResults" />
-        <Publicize Include="RhinoCommon:Rhino.Geometry.ClippingDrawingTags" />
-        <Publicize Include="RhinoCommon:Rhino.Geometry.MeshingParameters.ConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Input.Custom.GetBaseClass.NonConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManager" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerExtension" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNode" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeCommand" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeDropTarget" />
-        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
-        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
-        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.FileImportPlugIn.MakeReferenceTableName" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.AskUserForLicense" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.GetLicense" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.GetLicenseOwner" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.RegisterCommand" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.ReturnLicense" />
-        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.SetLicenseCapabilities" />
-        <Publicize Include="RhinoCommon:Rhino.Render.FreeFloatingBase.CppPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectChannel.CppPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectCollection.FindPostEffect" />
-        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectPipeline.CppPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderContent.AutoDelete" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderContent.RuntimeSerialNumber" />
-        <Publicize Include="RhinoCommon:Rhino.Render.Rendering" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderPanelData" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderPanelInstances" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderPanels.FindExistingPanelData" />
-        <Publicize Include="RhinoCommon:Rhino.Render.RenderWindow+Channel.ConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
-        <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
-        <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
-        <Publicize Include="RhinoCommon:Rhino.Runtime.CloudHostUtils.IsStartupDenied" />
-        <Publicize Include="RhinoCommon:Rhino.Runtime.CommonObject.ConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Runtime.CommonObject.NonConstPointer" />
-        <Publicize Include="RhinoCommon:Rhino.Runtime.HostUtils._namedCallbacks" />
-        <Publicize Include="RhinoCommon:Rhino.SettingValue" />
-        <Publicize Include="RhinoCommon:UnsafeNativeMethods.ON_Object_Delete" />
-        <Publicize Include="RhinoCommon:UnsafeNativeMethods.ON_UserData_RegisterCustomUserData" />
-        <Publicize Include="RhinoCommon:UnsafeNativeMethods.RHC_RhinoUnWeldMeshVertexes" />
+        <_RhinoUI Scope="Internal.TabPanels.Controls" Include="BasePanel;BaseTabControlItem;DockSiteResizer;StatusBar" />
+        <_RhinoUI Scope="Internal.TabPanels" Include="IToolbarSettings;OldCodeExtensions;TabPanelDockSites;TabPanelSettings;ToolbarButtonSettings;ToolbarSettings" />
+        <_RhinoUI Scope="ThemeSettings" Include="GetPaintColorHook" />
+        <_RhinoCommon Scope="Rhino.Display" Include="DisplayModeDescription.NonConstPointer;InitFrameBufferEventArgs.m_pDisplayPipeline" />
+        <_RhinoCommon Scope="Rhino.Display" Include="DisplayPipeline..ctor;DisplayPipelineAttributes..ctor;DrawEventArgs..ctor" />
+        <_RhinoCommon Scope="Rhino.DocObjects.Custom" Include="ClassIdAttribute.GetGuid;SharedUserDictionary;UserData.RegisterType" />
+        <_RhinoCommon Scope="Rhino.DocObjects" Include="Font..ctor;Font.ConstPointer;Layer+PerViewportSettings;ReplayHistoryData.m_pObjectPairArray;ViewInfo.NonConstPointer" />
+        <_RhinoCommon Scope="Rhino.DocObjects.ObjRef" Include="ConstPointer;NonConstPointer" />
+        <_RhinoCommon Scope="Rhino.DocObjects.RhinoObject" Include="m_edited_geometry;m_pRhinoObject;m_rhinoobject_serial_number" />
+        <_RhinoCommon Scope="Rhino.DocObjects.Tables.ObjectTable" Include="AddCustomObjectForTracking;m_custom_objects" />
+        <_RhinoCommon Scope="Rhino.FileIO" Include="BinaryArchiveReader..ctor;BinaryArchiveWriter.NonConstPointer" />
+        <_RhinoCommon Scope="Rhino.Geometry" Include="BrepBoolean;BrepBooleanOutcome;BrepBooleanResult;BrepBooleanResults" />
+        <_RhinoCommon Scope="Rhino.Geometry" Include="Brep.ComputeDeviation;BrepDeviation;BrepDeviationMeasure;BrepDeviationOptions;BrepDeviationSample" />
+        <_RhinoCommon Scope="Rhino.Geometry" Include="ClippingDrawingTags;MeshingParameters.ConstPointer;SubDSurfaceInterpolator.NonConstPointer" />
+        <_SpaceMorph Include="BendSpaceMorph;FlowSpaceMorph;MaelstromSpaceMorph;MeshCageMorph;SplopSpaceMorph;SporphSpaceMorph;StretchSpaceMorph;TaperSpaceMorph;TwistSpaceMorph" />
+        <_RhinoCommon Scope="Rhino.Geometry.Morphs" Include="@(_SpaceMorph->'%(Identity).m_space_morph')" />
+        <_RhinoCommon Scope="Rhino.Input" Include="CommandLineEventArgs.m_doc_sn;Custom.CommandLineOptionSnapshot..ctor;Custom.GetBaseClass.NonConstPointer" />
+        <_RhinoCommon Scope="Rhino.ObjectManager" Include="ObjectManager;ObjectManagerExtension;ObjectManagerImageUsage;ObjectManagerNode" />
+        <_RhinoCommon Scope="Rhino.ObjectManager" Include="ObjectManagerNodeCommand;ObjectManagerNodeDropTarget;ObjectManagerNodeQuickAccessProperty" />
+        <_RhinoCommon Scope="Rhino" Include="PersistentSettings.GetValue;PersistentSettings.TryGetSettingsValue;SettingValue" />
+        <_RhinoCommon Scope="Rhino.PlugIns" Include="FileImportPlugIn.MakeReferenceTableName;PlugIn.RegisterCommand" />
+        <_RhinoCommon Scope="Rhino.PlugIns.PlugIn" Include="AskUserForLicense;GetLicense;GetLicenseOwner;ReturnLicense;SetLicenseCapabilities" />
+        <_RhinoCommon Scope="Rhino.Render" Include="FreeFloatingBase.CppPointer;RenderWindow+Channel.ConstPointer;RenderWindow.ConstPointer" />
+        <_RhinoCommon Scope="Rhino.Render.PostEffects" Include="PostEffectChannel.CppPointer;PostEffectCollection.FindPostEffect;PostEffectPipeline.CppPointer" />
+        <_RhinoCommon Scope="Rhino.Render" Include="RenderContent.AutoDelete;RenderContent.RuntimeSerialNumber;Rendering;Variant" />
+        <_RhinoCommon Scope="Rhino.Render" Include="RenderPanelData;RenderPanelInstances;RenderPanels.FindExistingPanelData" />
+        <_RhinoCommon Scope="Rhino.RhinoApp" Include="add_SettingsSaved;remove_SettingsSaved" />
+        <_RhinoCommon Scope="Rhino.Runtime" Include="CloudHostUtils.IsStartupDenied;HostUtils._namedCallbacks" />
+        <_RhinoCommon Scope="Rhino.Runtime.CommonObject" Include="ConstPointer;NonConstPointer;_GetUserString;_GetUserStrings;_SetUserString" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="CRhinoHistory_SetObjRefs;CRhinoPageViewGroupTable_UpdateSortIndices" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="ON_Layer_HasPerViewportSettings;ON_Object_AttachUserData;ON_Object_Delete;ON_Object_FirstUserData" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="IRhRdkPostEffectPipeline_ReportProgress;IRhRdkRenderWindow_IChannelEx_GetMinMaxValues;Rdk_RenderWindow_AddChannel" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="ON_SubD_SubDSurfaceInterpolator_CreateFromVertexIdList;ON_UserData_RegisterCustomUserData" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="RHC_RhinoReadFile;RHC_RhinoUnWeldMeshVertexes" />
+        <Publicize Include="@(_RhinoUI->'Rhino.UI:Rhino.UI.%(Scope).%(Identity)')" />
+        <Publicize Include="@(_RhinoCommon->'RhinoCommon:%(Scope).%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Metadata">

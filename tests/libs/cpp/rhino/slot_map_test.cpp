@@ -190,6 +190,31 @@ TEST_CASE("entries lend mutable values on a mutable map and read-only values on 
     CHECK(slots.find(*last) == 90);
 }
 
+TEST_CASE("A callback visiting saved keys skips a replaced peer and keeps its own value alive through removal") {
+    Slot_map<std::shared_ptr<int>> slots{31U};
+    const auto current = slots.emplace(std::make_shared<int>(17));
+    const auto peer = slots.emplace(std::make_shared<int>(23));
+    REQUIRE(current.has_value());
+    REQUIRE(peer.has_value());
+    const auto saved = slots.keys();
+    REQUIRE(saved == std::vector{*current, *peer});
+    std::weak_ptr<int> lifetime;
+    {
+        const auto held = slots.copy(saved.front());
+        REQUIRE(held.has_value());
+        lifetime = *held;
+        REQUIRE(slots.remove(saved.front()).has_value());
+        REQUIRE(slots.remove(saved.back()).has_value());
+        const auto replacement = slots.emplace(std::make_shared<int>(41));
+        REQUIRE(replacement.has_value());
+        CHECK(replacement->index == peer->index);
+        CHECK(slots.copy(saved.back()) == std::unexpected{Rhino_error::missing});
+        CHECK(slots.keys() == std::vector{*replacement});
+        CHECK(**held == 17);
+    }
+    CHECK(lifetime.expired());
+}
+
 TEST_CASE("teardown closes the map before the first value is destroyed") {
     std::array<int, 2UZ> resources{};
     std::vector<Closing> seen;

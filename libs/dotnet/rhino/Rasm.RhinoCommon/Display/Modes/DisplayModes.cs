@@ -40,14 +40,13 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
     internal HashMap<ModeKey, ModeValue> Registration
         => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
 
-    internal Fin<ModePatch> Overrides(HashMap<ModeKey, ModeValue> styled, ModeTable current, Option<FolderPath> package) {
-        HashMap<ModeKey, ModeValue> offered = toHashMap(Seq(
-            AllowObjectAssignment.Map(static on => (ModeKey.AllowObjectAssignment, (ModeValue)on)),
-            SupportsShadeCommand.Map(static on => (ModeKey.SupportsShadeCommand, (ModeValue)on))).Somes());
-        return from appearance in ModePatch.Of(ModeValue.Overlaid(ModeValue.Overlaid(styled, offered), ModeValue.Stated(Rows)), current, package)
-               from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
-               select appearance.WithoutRegistration.With(pipeline);
-    }
+    internal Fin<ModePatch> Overrides(HashMap<ModeKey, ModeValue> styled, ModeTable current, Option<FolderPath> package)
+        => ModePatch.Of(styled.AddOrUpdateRange(Seq(
+                AllowObjectAssignment.Map(static on => (ModeKey.AllowObjectAssignment, (ModeValue)on)),
+                SupportsShadeCommand.Map(static on => (ModeKey.SupportsShadeCommand, (ModeValue)on))).Somes())
+            .AddOrUpdateRange(ModeValue.Stated(Rows).AsIterable())
+            .Filter(static (key, _) => !key.IsRegistration)
+            .AddOrUpdateRange(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()), current, package);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,7 +62,10 @@ public static class DisplayModes {
 
     // --- [LISTING]
 
-    public static IO<Guid> Concept => ModeStore.Concept;
+    public static unsafe IO<Guid> Concept
+        => (Native.Available
+            ? IO.lift(static () => Native.Value<Guid>(nameof(Concept), NativeMethods.rhino_display_mode_concept_read))
+            : use(Calls.Of(static () => DisplayModeDescription.FindByName(nameof(Concept)))).Map(static mode => mode.Id).Bracket()).OnMainThread;
 
     public static IO<Seq<DisplayModeInfo>> Catalog
         => Scopes.Acquired(Calls.Many(DisplayModeDescription.GetDisplayModes))
@@ -102,8 +104,7 @@ public static class DisplayModes {
     public static IO<HashMap<ModeKey, string>> Rows(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ModeStore.Rows).Map(static table => table.Rows);
 
     public static IO<DisplayModeDefinition> Definition(Guid mode)
-        => With(mode, static draft => from rows in ModeStore.Rows(draft) from style in ModeStore.Style(draft) select (Rows: rows, Style: style))
-            .Bind(read => ModeStore.Defined(mode, read.Rows, read.Style)).OnMainThread;
+        => With(mode, static draft => ModeStore.Shown(draft)).Bind(read => ModeStore.Defined(mode, read.Rows, read.Style)).OnMainThread;
 
     public static IO<DisplayModeDefinition> Definition(FilePath file)
         => (from read in IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())))
@@ -152,22 +153,23 @@ public static class DisplayModes {
         => Viewports.Member(doc, target, static viewport => use(Calls.Of(() => viewport.DisplayMode)).Map(static mode => mode.Id).Bracket(), Select);
 
     internal static IO<Unit> Select(RhinoViewport viewport, Guid id)
-        => from held in IO.lift(() => Viewports.Mode(viewport).Filter(mode => mode != id))
-           from shown in With(id, mode => IO.lift(() => {
-               viewport.DisplayMode = mode;
-               return Fault.Unless(Viewports.Mode(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
-           }))
-           from stale in Native.Available ? held.ToSeq().Bind(prior => Seq(prior, id)).MapM(KeepsPipeline) : IO.pure(Seq<bool>())
-           from renewed in when(stale.Exists(identity), IO.lift(() => Optional(viewport.ParentView?.Document).Traverse(static doc =>
-               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => NativeMethods.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).As().Map(static _ => unit))).As().OnMainThread
-           select renewed;
+        => With(id, mode =>
+            from reset in IO.lift(() => Native.Available && viewport.ParentView is { Document: { } doc }
+                ? Viewports.Mode(viewport).Filter(prior => prior != id).Map(prior => (Document: doc.RuntimeSerialNumber, Mode: prior)) : None)
+            from stale in reset.Traverse(held => With(held.Mode, previous => KeepsPipeline(previous, mode))).As()
+            from shown in IO.lift(() => {
+                viewport.DisplayMode = mode;
+                return Fault.Unless(Viewports.Mode(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
+            })
+            from renewed in IO.lift(() => reset.Filter(_ => stale == Some(value: true)).Traverse(held =>
+                Native.Value<Unit>(held.Document, _ => NativeMethods.rhino_display_pipelines_reset(held.Document))).As())
+            select unit);
 
-    private static IO<bool> KeepsPipeline(Guid mode)
-        => With(mode, static held => IO.lift(() => held.IsTechnical)).Bind(technical => technical ? IO.pure(value: true)
-            : (from concept in Concept
-               from table in ModeStore.Existing(mode)
-               select mode == concept || table.Bind(static rows => rows.Id(ModeKey.DerivedFrom)) == Some(concept))
-                | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported), static _ => IO.pure(value: false)));
+    private static IO<bool> KeepsPipeline(DisplayModeDescription previous, DisplayModeDescription next)
+        => previous.IsTechnical || next.IsTechnical ? IO.pure(value: true)
+            : Concept.Bind(concept => Seq(previous, next).ExistsM(mode => mode.Id == concept ? IO.pure(value: true)
+                : ModeStore.Rows(mode).Map(rows => rows.Id(ModeKey.DerivedFrom) == Some(concept))))
+            | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported), static _ => IO.pure(value: false));
 
     // --- [FILES]
 

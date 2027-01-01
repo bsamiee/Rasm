@@ -36,7 +36,7 @@ namespace Darkroom.Tests;
 
 [Collection<Studio>]
 public sealed class PictureTests(Studio studio, Fixtures fixtures) {
-    private static readonly PixelExtent s_extent = PixelExtent.Validated(96, 64).ThrowIfFail();
+    private static readonly PixelExtent s_extent = PixelExtent.Validated(Studio.Print.Width, Studio.Print.Height).ThrowIfFail();
 
     private static PixelFrame Painted(Vector4 color)
         => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, color));
@@ -58,11 +58,10 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
 
     [Fact]
     public async Task IsolatingOneFilmUsesItsObjectMaskEvenWhenAnotherCopyIsOpenOnAMaterial() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<Guid> doors = [Guid.NewGuid(), Guid.NewGuid()];
         Effect first = EffectSamples.Entry(SceneExposure.Default) with { Where = new CoverageSource.Objects(doors) };
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
-        Workspace room = Studio.Room(doc) with {
+        Workspace room = (await Studio.RoomAsync(fixtures)) with {
             Stack = EffectChain.Validated([first, last]).ThrowIfFail(),
             View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, new CoverageSource.Objects())) },
         };
@@ -79,11 +78,10 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task MovingTheComparisonLineRevealsThePriorRenderOnlyOnItsSide() {
         const int Signal = 137;
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Size size = new(s_extent.Width, s_extent.Height);
+        Size size = Studio.Print.Size;
         SessionView session = new(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
-        Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
+        Seq<Seq<SKColor>> samples = await RhinoHost.InDocumentAsync(fixtures, doc => (
             from camera in CameraView.Read(doc, ViewportTarget.Active)
             from tolerances in Tolerances.Read(doc)
             from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
@@ -94,7 +92,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
                 WorkspaceView view = new() { Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) };
                 Workspace room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = pair.Picture, View = view };
                 return use(RenderPicture.Shown(room, pair.Current, room.Shown(session))(size)).Bind(Sampled);
-            }))).OnMainThread);
+            }))));
 
         IO<Seq<SKColor>> Sampled(CameraFrame drawn)
             => from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))

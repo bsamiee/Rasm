@@ -15,43 +15,53 @@ public sealed partial class ResponseMeasure {
 }
 
 public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Response<T>> where T : notnull {
+    private static readonly Func<Response<double>, int, double, double> s_scalar = static (curve, right, at) => curve.Across(right, curve.Blend.Span).At(at);
+
     public Seq<Knot<T>> Knots { get; init => field = Placed(value); } = Placed(Knots);
     public ResponseBlend Blend { get; init; } = ResponseBlend.Of<T>()[0];
     public ResponseMeasure Measure { get; init; } = ResponseMeasure.Value;
 
-    private static Seq<Knot<T>> Placed(Seq<Knot<T>> knots)
-        => toSeq(knots.Filter(static knot => double.IsFinite(knot.At)).OrderBy(static knot => knot.At)).Strict();
+    private static Seq<Knot<T>> Placed(Seq<Knot<T>> knots) {
+        Seq<Knot<T>> finite = knots.Filter(static knot => double.IsFinite(knot.At)).Strict();
+        return finite.Zip(finite.Tail).ForAll(static pair => pair.First.At <= pair.Second.At)
+            ? finite : toSeq(finite.OrderBy(static knot => knot.At)).Strict();
+    }
 
     private Option<Numbers<T>> Channels(T value)
         => value is Unicolour { Configuration: var shared } && Blend.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
 
     // --- [EVALUATION]
 
-    public Option<T> At(double driver)
-        => (Knots, Knots.Reached(driver, static knot => knot.At)) switch {
+    internal TResult Across<TResult>(int right, Func<Knot<T>, Knot<T>, Knot<T>, Knot<T>, TResult> span)
+        => span(Knots[int.Max(0, right - 2)], Knots[right - 1], Knots[right], Knots[int.Min(right + 1, Knots.Count - 1)]);
+
+    public Option<T> At(double driver) {
+        return (Knots, Knots.Reached(driver, static knot => knot.At)) switch {
             _ when double.IsNaN(driver) => None,
             ([], _) => Domain<T>.Numbered(None, driver).Bind(static made => made.ToOption()),
             ([var first, ..], 0) => first.Value,
             ([.., var last], var reached) when reached == Knots.Count => last.Value,
-            (_, var reached) => Between(reached, driver),
+            (_, var reached) when s_scalar is Func<Response<T>, int, double, T> sample => sample(this, reached, driver),
+            (_, var reached) => Across(reached, Mixed),
         };
 
-    private T Between(int reached, double driver) {
-        Seq<Knot<T>> span = Seq(int.Max(0, reached - 2), reached - 1, reached, int.Min(reached + 1, Knots.Count - 1)).Map(index => Knots[index]).Strict();
-        return Channels(span[1].Value).Bind(Mixed).IfNone(span[1].Value);
-
-        Option<T> Mixed(Numbers<T> channels) {
-            Seq<Seq<double>> numbers = span.Map(knot => channels.Read(knot.Value).Strict()).Strict();
-            return numbers.ForAll(held => held.Count == numbers[1].Count)
-                ? channels.Written(span[1].Value, numbers[1].Map((_, lane) =>
-                    Blend.Span(Lane(0, lane), Lane(1, lane), Lane(2, lane), Lane(3, lane)).At(driver)).Strict()).ToOption()
-                : None;
-
-            Knot<double> Lane(int place, int lane) => new(span[place].At, numbers[place][lane]);
-        }
+        T Mixed(Knot<T> before, Knot<T> low, Knot<T> high, Knot<T> after)
+            => Channels(low.Value).Bind(channels => {
+                Seq<double> first = channels.Read(before.Value).Strict();
+                Seq<double> start = channels.Read(low.Value).Strict();
+                Seq<double> end = channels.Read(high.Value).Strict();
+                Seq<double> last = channels.Read(after.Value).Strict();
+                return first.Count == start.Count && end.Count == start.Count && last.Count == start.Count
+                    ? channels.Written(low.Value, start.Map((value, lane) => Blend.Span(new(before.At, first[lane]), new(low.At, value),
+                        new(high.At, end[lane]), new(after.At, last[lane])).At(driver)).Strict()).ToOption()
+                    : None;
+            }).IfNone(low.Value);
     }
 
     // --- [CHANGES]
+
+    public Response<TResult> Map<TResult>(Func<T, TResult> transform) where TResult : notnull
+        => new(Knots.Map(knot => new Knot<TResult>(knot.At, transform(knot.Value)))) { Blend = Blend, Measure = Measure };
 
     public Option<Response<T>> Toward(Response<T> to, float progress) {
         return float.IsFinite(progress) && Knots.Count == to.Knots.Count && Blend == to.Blend && Measure == to.Measure
@@ -108,8 +118,11 @@ public sealed record Driven<T>(T Value) : IDriven where T : notnull {
 
     public Driven<T> Hold(Option<T> value = default) => this with { Value = value.IfNone(Value), Follows = false };
 
+    private Option<Response<T>> Saved(Key driver, Option<ResponseMeasure> measure = default)
+        => Followed.Find(held => held.Driver == driver && measure.ForAll(required => held.Response.Measure == required)).Map(static held => held.Response);
+
     public Driven<T> Follow(Key driver, Option<Response<T>> response = default) {
-        Response<T> next = (response || Followed.Find(held => held.Driver == driver).Map(static held => held.Response)).IfNone(static () => new Response<T>());
+        Response<T> next = (response || Saved(driver)).IfNone(static () => new Response<T>());
         return this with {
             Followed = new Following<T>(driver, next).Cons(Followed.Filter(held => held.Driver != driver || held.Response.Measure != next.Measure)).Strict(),
             Follows = true,
@@ -117,12 +130,11 @@ public sealed record Driven<T>(T Value) : IDriven where T : notnull {
     }
 
     public Driven<T> Follow(Driver driver, Domain<T> domain)
-        => Follow(driver.Key, Followed.Find(held => held.Driver == driver.Key).Map(static held => held.Response).IfNone(() => driver.Started(domain, Value)));
+        => Follow(driver.Key, Saved(driver.Key).IfNone(() => driver.Started(domain, Value)));
 
     public Driven<T> Measured(Driver driver, ResponseMeasure measure)
         => Following.Filter(held => held.Driver == driver.Key && held.Response.Measure != measure)
-            .Map(current => Follow(driver.Key, Followed.Find(held => held.Driver == driver.Key && held.Response.Measure == measure).Map(static held => held.Response)
-                .IfNone(() => driver.Measured(current.Response, measure)))).IfNone(this);
+            .Map(current => Follow(driver.Key, Saved(driver.Key, measure).IfNone(() => driver.Measured(current.Response, measure)))).IfNone(this);
 
     // --- [NUMBERS]
 
@@ -152,23 +164,23 @@ public sealed record Driver(Key Key, string Name) {
             .IfNone(() => Reach is var (low, high) && low < high ? double.Clamp((value - low) / (high - low), 0d, 1d) : 0d);
 
     public double ValueAt(double share)
-        => Distribution.Map(held => held.ValueAt(share)).IfNone(() => double.Lerp(Reach.Low, Reach.High, double.Clamp(share, 0d, 1d)));
+        => Distribution.Map(held => held.ValueAt(share)).IfNone(() => {
+            (double low, double high) = Reach;
+            return double.Lerp(low, high, double.Clamp(share, 0d, 1d));
+        });
 
     // --- [RESPONSES]
 
     public Response<T> Started<T>(Domain<T> domain, T value) where T : notnull {
         (T low, T high) = domain.Spread(value, 2) is [var first, var last] ? (first, last) : (value, value);
-        return new(new Knot<T>(Reach.Low, low), new Knot<T>(Reach.High, high));
+        (double start, double end) = Reach;
+        return new(new Knot<T>(start, low), new Knot<T>(end, high));
     }
 
     public Response<T> Measured<T>(Response<T> response, ResponseMeasure measure) where T : notnull {
         bool valued = response.Measure == ResponseMeasure.Value;
-        return response with {
-            Measure = measure,
-            Knots = valued == (measure == ResponseMeasure.Value)
-                ? response.Knots
-                : response.Knots.Map(knot => knot with { At = valued ? ShareBelow(knot.At) : ValueAt(knot.At) }),
-        };
+        return valued == (measure == ResponseMeasure.Value) ? response with { Measure = measure }
+            : response with { Measure = measure, Knots = response.Knots.Map(knot => knot with { At = valued ? ShareBelow(knot.At) : ValueAt(knot.At) }) };
     }
 }
 
@@ -188,20 +200,19 @@ public static class DrivenValues {
 
     extension(Response<double> response) {
         public Seq<CurveSpan> Spans
-            => response.Knots.Zip(response.Knots.Tail).Map((pair, at) => (From: pair.First, To: pair.Second, At: at))
-                .Filter(static span => span.To.At > span.From.At)
-                .Map(span => response.Blend.Span(response.Knots[int.Max(0, span.At - 1)], span.From, span.To, response.Knots[int.Min(span.At + 2, response.Knots.Count - 1)]))
-                .Strict();
+            => response.Knots.Tail.Choose((left, to) => response.Knots[left].At < to.At ? Some(response.Across(left + 1, response.Blend.Span)) : None).Strict();
     }
 
     extension<T>(Bound<Response<T>> bound) where T : notnull {
         public Option<Bound<Response<double>>> Curve
             => Domain<T>.Crossed.Map(crossing => bound.Focused(
-                held => Some(new Response<double>(held.Knots.Map(knot => new Knot<double>(knot.At, crossing.Read(knot.Value)))) { Blend = held.Blend, Measure = held.Measure }),
-                (held, next) => next.Knots
-                    .Traverse(knot => crossing.Written((held.Knots.Find(other => other.At.Equals(knot.At)) || held.Knots.Head).Map(static other => other.Value), knot.Value)
-                        .Map(value => new Knot<T>(knot.At, value))).As()
-                    .Map(knots => held with { Knots = knots, Blend = next.Blend, Measure = next.Measure })));
+                held => Some(held.Map(crossing.Read)),
+                (held, next) => {
+                    HashMap<double, T> values = HashMap<double, T>().TryAddRange(held.Knots.Map(static knot => (knot.At, knot.Value)));
+                    Option<T> first = held.Knots.Head.Map(static knot => knot.Value);
+                    return next.Knots.Traverse(knot => crossing.Written(values.Find(knot.At) || first, knot.Value).Map(value => new Knot<T>(knot.At, value))).As()
+                        .Map(knots => held with { Knots = knots, Blend = next.Blend, Measure = next.Measure });
+                }));
     }
 
     extension<T>(Bound<Driven<T>> bound) where T : notnull {

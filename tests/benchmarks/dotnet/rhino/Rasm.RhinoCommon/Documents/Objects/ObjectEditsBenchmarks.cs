@@ -18,18 +18,17 @@ public enum ObjectCommitKind {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Objects")]
-public class ObjectEditsBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
+public class ObjectEditsBenchmarks : RhinoBenchmark {
+    private sealed record Edit(IO<Committed<Seq<Guid>>> Apply, Vector3d Shift, int Layer);
+
     private RhinoDoc? _document;
     private int _layerA;
-    private int _layerB;
     private Seq<Guid> _ids;
     private Seq<(Guid Id, Line Baseline)> _edited;
     private Option<(Guid Id, Line Baseline)> _untouched;
-    private IO<Committed<Seq<Guid>>>? _forward;
-    private IO<Committed<Seq<Guid>>>? _backward;
+    private Edit? _next;
+    private Edit? _prior;
     private Committed<Seq<Guid>>? _last;
-    private bool _toBackward;
 
     [Params(1_000, 4_000, 16_000, 64_000)]
     public int Objects { get; init; }
@@ -40,14 +39,11 @@ public class ObjectEditsBenchmarks {
     [ParamsAllValues]
     public ObjectCommitKind Kind { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        => _ = Open(HeadlessDocument, (document, cancellation) => {
             _document = document;
-            (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.Run(IO.lift(() => {
+            (_layerA, int layerB, _edited, _untouched) = Run(IO.lift(() => {
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
                 DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);
@@ -70,50 +66,43 @@ public class ObjectEditsBenchmarks {
             }).OnMainThread, cancellation);
             _ids = _edited.Map(static row => row.Id).Strict();
             ObjectTarget target = new ObjectTarget.Ids(_ids);
-            Transform shiftForward = Transform.Translation(Vector3d.YAxis);
-            Transform shiftBackward = Transform.Translation(-Vector3d.YAxis);
-            (_forward, _backward) = Kind switch {
-                ObjectCommitKind.TransformCurves => (
-                    Commits.Record(document, "Shift forward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftForward)]), new Redraw.Silent()),
-                    Commits.Record(document, "Shift backward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftBackward)]), new Redraw.Silent())),
-                ObjectCommitKind.AssignLayers => (
-                    Commits.Record(document, "Assign layer B",
-                        ObjectEdits.Attributes(document, target, _ => [
-                            Step.Set(static (ObjectAttributes a) => a.LayerIndex, _layerB),
-                        ]),
-                        new Redraw.Silent()),
-                    Commits.Record(document, "Assign layer A",
-                        ObjectEdits.Attributes(document, target, _ => [
-                            Step.Set(static (ObjectAttributes a) => a.LayerIndex, _layerA),
-                        ]),
-                        new Redraw.Silent())),
+            (_next, _prior) = Kind switch {
+                ObjectCommitKind.TransformCurves => (Shift("Shift forward", Vector3d.YAxis, Vector3d.YAxis), Shift("Shift backward", -Vector3d.YAxis, Vector3d.Zero)),
+                ObjectCommitKind.AssignLayers => (Assign("Assign layer B", layerB), Assign("Assign layer A", _layerA)),
             };
-            _toBackward = false;
             _ = Commit(cancellation);
             ValidateAndPurge(cancellation);
             _ = Commit(cancellation);
             ValidateAndPurge(cancellation);
-        }, Cancellation).Scope;
+
+            Edit Shift(string name, Vector3d by, Vector3d expected) {
+                Transform move = Transform.Translation(by);
+                return new(Commits.Record(document, name, ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(move)]), new Redraw.Silent()), expected, _layerA);
+            }
+
+            Edit Assign(string name, int layer)
+                => new(Commits.Record(document, name, ObjectEdits.Attributes(document, target, _ => [
+                    Step.Set(static (ObjectAttributes a) => a.LayerIndex, layer),
+                ]), new Redraw.Silent()), Vector3d.Zero, layer);
+        });
 
     [Benchmark]
     public Committed<Seq<Guid>> Commit() => Commit(Cancellation);
 
     private Committed<Seq<Guid>> Commit(CancellationToken cancellation) {
-        IO<Committed<Seq<Guid>>> step = _toBackward ? DigestValidator.Required(_backward) : DigestValidator.Required(_forward);
-        Committed<Seq<Guid>> committed = RhinoBenchHost.Run(step, cancellation);
-        _toBackward = !_toBackward;
+        Committed<Seq<Guid>> committed = Run(DigestValidator.Required(_next).Apply, cancellation);
+        (_next, _prior) = (_prior, _next);
         return _last = committed;
     }
 
     private void ValidateAndPurge(CancellationToken cancellation) {
         RhinoDoc document = DigestValidator.Required(_document);
         Committed<Seq<Guid>> committed = DigestValidator.Required(_last);
-        Vector3d shift = _toBackward && Kind is ObjectCommitKind.TransformCurves ? Vector3d.YAxis : Vector3d.Zero;
-        int layer = _toBackward && Kind is ObjectCommitKind.AssignLayers ? _layerB : _layerA;
+        Edit applied = DigestValidator.Required(_prior);
         DigestValidator.Require(nameof(Commit), committed.Recording is Recording.Own && committed.Value == _ids
-            && RhinoBenchHost.Run(IO.lift(() => _edited.ForAll(row => Matches(row, shift, layer))
+            && Run(IO.lift(() => _edited.ForAll(row => Matches(row, applied.Shift, applied.Layer))
                 && _untouched.ForAll(row => Matches(row, Vector3d.Zero, _layerA))).OnMainThread, cancellation));
-        _ = RhinoBenchHost.Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }), cancellation);
+        _ = Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }), cancellation);
 
         bool Matches((Guid Id, Line Baseline) row, Vector3d offset, int expectedLayer)
             => document.Objects.FindId(row.Id) is CurveObject curve
@@ -130,5 +119,5 @@ public class ObjectEditsBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Close() => RhinoBenchHost.CloseSession(ref _scope);
+    public void Close() => CloseSession();
 }

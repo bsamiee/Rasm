@@ -21,32 +21,24 @@ internal sealed record ControlBay(double Span);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Widgets", "Interface", "macOS")]
+[BenchmarkCategory("Widgets", nameof(RhinoMode.Interface), "macOS")]
 [SupportedOSPlatform("macos")]
-public class ShownWidgetBenchmarks {
+public class ShownWidgetBenchmarks : OperationBenchmark<Unit> {
     private static readonly TimeSpan s_frameTimeout = TimeSpan.FromSeconds(2d);
-
-    private RhinoBenchHost.Scope? _scope;
-    private IO<Unit>? _redraw;
-    private IO<Unit>? _verify;
 
     [Params(4, 16, 64, 256)]
     public int Widgets { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => PrepareWork(
             DisplayBenchHarness.InDocument(document => IO.lift(environment =>
                     new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32).Populate(document, environment.Token))
                 .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
-                    view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
-            cancellationToken: Cancellation);
+                    view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds)))));
 
     [Benchmark]
-    public Unit RedrawToOverlay() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_redraw));
+    public Unit RedrawToOverlay() => Measure();
 
     private IO<(IO<Unit> Redraw, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view, BoundingBox scene)
         => from warmed in DisplayBenchHarness.WarmUp(view)
@@ -118,7 +110,4 @@ public class ShownWidgetBenchmarks {
             return DigestValidator.HashSpan(actual);
         }
     }
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

@@ -65,6 +65,7 @@ typedef enum __attribute__((flag_enum)) rhino_event_flags : uint64_t {
     rhino_event_flags_render_window_post_effect_progress = 1ULL << 43U,
     rhino_event_flags_render_window_histogram = 1ULL << 44U,
     rhino_event_flags_render_window_post_effect_on_off = 1ULL << 45U,
+    rhino_event_flags_modified_changed = 1ULL << 46U,
     rhino_event_flags_clear_object_selection = 1ULL << 47U
 } rhino_event_flags;
 
@@ -144,7 +145,8 @@ typedef struct rhino_document_event {
     uint32_t previous;
     rhino_rendering_info setting;
     bool merge;
-    uint8_t reserved[3];
+    bool modified;
+    uint8_t reserved[2];
 } rhino_document_event;
 
 typedef struct rhino_content_event {

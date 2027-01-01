@@ -71,7 +71,7 @@ public sealed class ArchiveRule() : CompilationStartAnalyzer(Descriptors.Archive
         return [
             new AnalyzerAction.MemberReference([.. GetMethods(archive, "Read", "ReadWithLog", "ReadSettings")], (operation, analysis)
                 => operation is IInvocationOperation read
-                    && (AccessedProperty(read) ?? LocalProjection(read, host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken))) is { } part
+                    && (AccessedProperty(read) ?? LocalProjection(read, host.Flow(analysis))) is { } part
                     && readers.TryGetValue(part.Property.OriginalDefinition, out IMethodSymbol? reader)
                     ? [Diagnostic.Create(Descriptors.ArchivePart, read.Syntax.GetLocation(), read.Syntax, Remedy(read, part, reader))]
                     : []),

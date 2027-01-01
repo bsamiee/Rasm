@@ -30,7 +30,7 @@ public sealed class LateRangeTestRule() : CompilationStartAnalyzer(Descriptors.L
                     && Usages(conversion) is { IsEmpty: false } reads && !reads.Any(IsWrite)
                     && reads.Select(RangeTest).FirstOrDefault(static test => test is not null) is { } test
                     && !IsCapturedAsSyntax(conversion, host) && FirstAncestor<ITryOperation>(conversion, static attempt => !attempt.Catches.IsEmpty) is null
-                    && host.Flow(conversion, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && flow.ReachingDefinitions(source, RoundedOperand).OfType<IParameterReferenceOperation>().FirstOrDefault() is { Parameter: var parameter }
                     && source.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().Append(parameter).ToImmutableArray() is var variables
                     && !variables.Any(variable => Numeric.IsValidated(conversion, variable, exception))

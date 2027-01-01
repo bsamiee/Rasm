@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Interop;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Interop;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PrivatePointerTests : CodeFixVerifier<PrivatePointerRule, RhinoCodeFix, CSharpCodeFixTest<PrivatePointerRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class PrivatePointerTests : RhinoRuleTest<PrivatePointerRule> {
     [Fact]
     public Task LookingUpAFieldDoesNotReadItsValue()
         => VerifyAnalyzerAsync("""

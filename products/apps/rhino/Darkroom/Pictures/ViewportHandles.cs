@@ -249,10 +249,11 @@ internal static class ViewportHandles {
         return state.View.Scope.Plane.IsNone ? Widget.Empty
             : (from levels in state.Picture.Levels
                from held in state.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(cell => state.View.Scope == cell.Scope)
-               from cell in ToneScope.WaveformAt(levels, held.Scope, (cells, plane) => held.FromPicture ? cells.At(state.View.Spot, plane) : held.Index)
+               from sample in ToneScope.WaveformAt(levels, held.Scope, (cells, plane) => held.FromPicture ? cells.At(state.View.Spot, plane) : held.Index)
+               let cell = sample.Cell
                select new Widget(Seq(cell.Left, cell.Right).Distinct().Map(edge =>
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
-                   + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
+                   + sample.Cells.Parts(cell.Index, sample.Plane, cell.Columns).Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
                        Role = WidgetRole.Guide,
                        Style = style with { Fill = Some(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
                    }))).IfNone(Widget.Empty)
@@ -261,8 +262,8 @@ internal static class ViewportHandles {
                         View = held.View with {
                             Spot = at,
                             Tool = Some<PictureTool>(new PictureTool.Stops(from levels in held.Picture.Levels
-                                                                           from cell in ToneScope.WaveformAt(levels, held.View.Scope, (cells, plane) => cells.At(at, plane))
-                                                                           select cell with { FromPicture = true })),
+                                                                           from sample in ToneScope.WaveformAt(levels, held.View.Scope, (cells, plane) => cells.At(at, plane))
+                                                                           select sample.Cell with { FromPicture = true })),
                         },
                     });
     }

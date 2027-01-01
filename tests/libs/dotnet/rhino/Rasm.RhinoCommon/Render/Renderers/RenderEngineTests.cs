@@ -1,7 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Renderers;
-using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -38,13 +37,12 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task StoppingACaptureKeepsTheLiveViewportRendererRegistered() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Size size = new(64, 48);
         ViewportRenderer<Probe> live = new();
         ViewportRenderer<Probe> capture = new();
 
-        Option<RenderProgress> found = await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, nameof(RenderEngineTests), DefinedViewportProjection.Perspective, size)
+        Option<RenderProgress> found = await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from view in RhinoProcess.Floating(doc, nameof(RenderEngineTests), DefinedViewportProjection.Perspective, size)
             let port = view.ActiveViewport
             from info in use(() => new ViewInfo(port))
             from camera in use(() => new ViewportInfo(port))
@@ -57,7 +55,7 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
             from stopped in IO.lift(() => Assert.False(capture.IsRendererStarted()))
             from held in ViewportRender.In(doc, port.Id)
             from progress in held.Traverse(static render => render.Progress).As()
-            select progress));
+            select progress, RhinoProcess.Native);
 
         Assert.False(Assert.Single(found.ToSeq()).ForCapture);
     }

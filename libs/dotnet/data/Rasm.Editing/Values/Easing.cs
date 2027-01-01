@@ -20,6 +20,8 @@ public sealed partial class Easing {
     public double X2 { get; }
     public double Y2 { get; }
 
+    internal bool IsLinear => X1.Equals(Y1) && X2.Equals(Y2);
+
     [MethodShape]
     public static Fin<Easing> Validated(double x1, double y1, double x2, double y2) => TryCreate(x1, y1, x2, y2, out Easing? made, out Fault<EditingReason>? fault) ? made : fault;
 
@@ -30,11 +32,7 @@ public sealed partial class Easing {
     public Option<(double Progress, double Slope)> At(double time) {
         bool reversed = time > 0.5d;
         (double x1, double x2, double y1, double y2, double elapsed) = reversed ? (1d - X2, 1d - X1, 1d - Y2, 1d - Y1, 1d - time) : (X1, X2, Y1, Y2, time);
-        return (elapsed, x1.CompareTo(y1), x2.CompareTo(y2)) switch {
-            (_, 0, 0) => Some((time, 1d)),
-            (0d, _, _) => Some((time, AtStart(x1, x2, y1, y2))),
-            _ => Parameter().Map(Sample),
-        };
+        return IsLinear ? Some((time, 1d)) : elapsed is 0d ? Some((time, AtStart(x1, x2, y1, y2))) : Parameter().Map(Sample);
 
         Option<double> Parameter() {
             double accuracy = double.Max(double.Epsilon, Precision.DoublePrecision * elapsed);

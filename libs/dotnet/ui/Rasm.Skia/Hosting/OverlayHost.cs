@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -97,19 +98,27 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     public IO<Unit> Cover(Seq<CoveredView> views)
         => Acting(() => Changing(() => Covered(views)).Map(_ => {
-            HashMap<Key, Underlay> uncovered = _underlays.Filter((key, _) => !views.Exists(view => view.Key == key));
+            HashSet<Key> covered = toHashSet(views.Map(static view => view.Key));
+            HashMap<Key, Underlay> uncovered = _underlays.Filter((key, _) => !covered.Contains(key));
             _underlays = _underlays.RemoveRange(uncovered.Keys);
-            return uncovered.Iter(static (_, held) => held.Dispose());
+            Disposables.DisposeAll(toSeq(uncovered.Values).Map<Action>(static held => held.Dispose));
+            return unit;
         }));
 
     public IO<Unit> Beneath(Key view, Underlay underlay)
         => IO.lift(() => thread.Run(() => {
             if (Disposed) return fun(underlay.Dispose)();
             Option<Underlay> prior = _underlays.Find(view);
+            if (prior == Some(underlay)) return unit;
             _underlays = _underlays.AddOrUpdate(view, underlay);
-            prior.Iter(static held => held.Dispose());
-            _ = Changing(() => Panes.Filter(held => held.Pane.Region == Some(view) && held.Pane.Samples).Iter(static (_, held) => held.Underlaid()));
-            return prior.Bind(static held => held.Tones) == underlay.Tones ? unit : Restaged();
+            try {
+                prior.Iter(static held => held.Dispose());
+                _ = Changing(() => Panes.Filter(held => held.Pane.Region == Some(view) && held.Pane.Samples).Iter(static (_, held) => held.Underlaid()));
+                return prior.Bind(static held => held.Tones) == underlay.Tones ? unit : Restaged();
+            } catch {
+                if (_underlays.Find(view) == Some(underlay)) _underlays = _underlays.Remove(view);
+                throw;
+            }
         }));
 
     protected abstract Fin<Unit> Covered(Seq<CoveredView> views);
@@ -118,11 +127,11 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
     protected bool Pictured(PresentedPane pane) => pane.Region.Bind(_underlays.Find).Exists(static held => held.Pictured);
     protected Option<ToneField> Tones(Key region) => _underlays.Find(region).Bind(held => Origin(region).Bind(held.TonesFrom));
 
-    protected Option<(SKImage Picture, SKRect Frame)> Behind(PresentedPane pane, PaintDevice device)
+    protected Option<(ImageSource Source, SKRect Frame)> Behind(PresentedPane pane)
         => from key in pane.Region
            from held in _underlays.Find(key)
            from origin in Origin(key)
-           from picture in held.Behind(pane, origin, device)
+           from picture in held.Behind(pane, origin)
            select picture;
 
     // --- [PRESENTING]
@@ -133,12 +142,12 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
             Shown = next;
             Seq<IPaneView> gone = toSeq(Panes.Values).Filter(held => !next.Find(held.Pane.Key).Exists(pane => pane.Plane == held.Pane.Plane)).Strict();
             Panes = Panes.RemoveRange(gone.Map(static held => held.Pane.Key));
-            HashSet<Key> kept = toHashSet(Panes.Keys);
-            bool asked = Typing(prior) != Typing(next) || next.KeyboardOwner.Exists(key => next.Find(key).IsSome && !kept.Contains(key));
+            HashMap<Key, IPaneView> kept = Panes;
+            bool asked = Typing(prior) != Typing(next) || next.KeyboardOwner.Exists(key => next.Find(key).IsSome && !kept.ContainsKey(key));
             return (next.Panes.Map(pane => Forgetting(pane.Key, Updated(pane)))
                 + Seq(IO.lift(Stacked))
                 + next.Panes.Map(pane => Forgetting(pane.Key, IO.lift(() => Panes.Find(pane.Key)).Bind(found => found
-                    .Map(held => held.Fill(next.Notices(kept.Contains(pane.Key) ? prior : Presentation.Empty, pane.Key))).IfNone(unitIO))))
+                    .Map(held => held.Fill(next.Notices(kept.ContainsKey(pane.Key) ? prior : Presentation.Empty, pane.Key))).IfNone(unitIO))))
                 + Seq(IO.lift(() => Focused(asked)))
                 + gone.Map(static held => held.Closed)
                 + Seq(when(prior.Cursor != next.Cursor, IO.lift(Pointed)).As(), IO.lift(Paced))).RunEvery();
@@ -163,11 +172,12 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
            select unit;
 
     private IO<Unit> Forgetting(Key pane, IO<Unit> step)
-        => step.Catch(error => IO.lift(() => {
+        => step.Ensuring(outcome => {
+            if (outcome.IsSucc) return unitIO;
             Option<IPaneView> failed = Panes.Find(pane);
             Panes = Panes.Remove(pane);
             return failed.Map(static held => held.Closed).IfNone(unitIO);
-        }).Flatten().Bind(_ => IO.fail<Unit>(error))).As();
+        });
 
     private void Prefetch(IPaneView view) {
         PresentedPane pane = view.Pane;

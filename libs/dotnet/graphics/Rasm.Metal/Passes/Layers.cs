@@ -1,9 +1,11 @@
+using System.Collections.Generic;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -39,20 +41,19 @@ internal static class Layers {
         => new() { blending = space.Parameters(mode), opacity = 1f, alpha = shading_blend_operator.source_over };
 
     internal static unsafe PlannedOperation Stated(Picture backdrop, Seq<LaidPicture> layers) {
-        Picture[] named = [.. layers.Bind(static layer => layer.Named).Distinct()];
+        Seq<Picture> named = layers.Bind(static layer => layer.Named).Distinct().Strict();
+        Dictionary<Picture, shading_texture_table> slots = named.Map(static (picture, index) => (picture, new shading_texture_table { handle = (ulong)index + 1UL })).ToDictionary();
         Seq<FieldChain> chains = layers.Choose(static layer => layer.Fields).Strict();
-        imaging_layer[] records = [.. layers.Zip(layers.Scan(0u, static (count, layer) => count + layer.Fields.IsSome.Flag).Tail, (layer, count) => layer.Settings with {
-            picture = Number(layer.Picture), transmission = layer.Transmission.Map(Number).IfNone(default(shading_texture_table)), mask = layer.Mask.Map(Number).IfNone(default(shading_texture_table)),
-            fields = layer.Fields.IsSome ? count : 0u,
+        imaging_layer[] records = [.. layers.Offsets(1u, static (next, layer) => next + layer.Fields.IsSome.Flag, (layer, next) => layer.Settings with {
+            picture = slots[layer.Picture], transmission = layer.Transmission.Map(picture => slots[picture]).IfNone(default(shading_texture_table)), mask = layer.Mask.Map(picture => slots[picture]).IfNone(default(shading_texture_table)),
+            fields = layer.Fields.Map(_ => next).IfNone(0u),
         })];
         return PlannedOperation.Of(nameof(Planners.imaging_layers_plan), pins => new imaging_layers {
             layers = pins.Of<imaging_layer>(records), layer_count = (nuint)records.Length,
             fields = (void**)pins.Of<nint>(chains.Map(chain => (nint)pins.Of(chain.Bytes)).ToArray()), field_count = (nuint)chains.Count,
         }, imaging_layers_role.picture, [
             (imaging_layers_role.ground, backdrop),
-            .. (toSeq(named) + chains.Bind(static chain => chain.Pictures)).Map(static (picture, index) => (imaging_layers_role.laid + (uint)index, new PlannedSource(picture))),
+            .. (named + chains.Bind(static chain => chain.Pictures)).Map(static (picture, index) => (imaging_layers_role.laid + (uint)index, new PlannedSource(picture))),
         ]);
-
-        shading_texture_table Number(Picture picture) => new() { handle = (ulong)System.Array.IndexOf(named, picture) + 1UL };
     }
 }

@@ -13,10 +13,10 @@ namespace Rasm.Skia.Controls.Images;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ImageRegistration {
-    private static readonly HashMap<(int XX, int XY, int YX, int YY), SKEncodedOrigin> s_axes = toHashMap(
-        Enum.GetValues<SKEncodedOrigin>().Distinct().Select(static origin => (Axes(ImageSource.Encoded.Oriented(origin, new SKSizeI(1, 1)).Matrix), origin)));
+    private static readonly FrozenDictionary<SKEncodedOrigin, SKMatrix> s_origins = Enum.GetValues<SKEncodedOrigin>().Distinct()
+        .ToFrozenDictionary(static origin => origin, static origin => ImageSource.Encoded.Oriented(origin, new SKSizeI(1, 1)).Matrix);
+    private static readonly HashMap<(int XX, int XY, int YX, int YY), SKEncodedOrigin> s_axes = toHashMap(s_origins.Select(static pair => (Axes(pair.Value), pair.Key)));
 
-    internal static SKRect Unit { get; } = SKRect.Create(1f, 1f);
     internal static Entrance Cut { get; } = new Entrance.Cut();
 
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
@@ -30,21 +30,21 @@ public sealed record ImageRegistration {
 
     public static ImageRegistration Whole { get; } = new();
 
-    public SKRect Window { get; init => field = value.Standardized; } = Unit;
+    public SKRect Window { get; init => field = value.Standardized; } = ImageFit.Unit;
     public SKEncodedOrigin Orientation { get; init; } = SKEncodedOrigin.TopLeft;
     public Option<SKMatrix> Transform { get; init => field = value.Filter(static matrix => !matrix.IsIdentity); }
 
     public bool Transposed => Origin.SkewX is not 0f;
-    public bool IsIdentity => Window == Unit && Orientation is SKEncodedOrigin.TopLeft && Transform.IsNone;
+    public bool IsIdentity => Window == ImageFit.Unit && Orientation is SKEncodedOrigin.TopLeft && Transform.IsNone;
 
-    public bool IsValid => ImageRules.FinitePositive(Window.Size) && Enum.IsDefined(Orientation)
+    public bool IsValid => ImageRules.FinitePositive(Window.Size) && s_origins.ContainsKey(Orientation)
         && Transform.ForAll(static matrix => matrix.Finite && matrix.IsInvertible);
 
     public Option<SKMatrix> Matrix
         => Some(Transform.Fold(Origin with { TransX = 0f, TransY = 0f }, static (orientation, extra) => orientation.PostConcat(extra)))
             .Filter(static matrix => !matrix.IsIdentity);
 
-    private SKMatrix Origin => ImageSource.Encoded.Oriented(Orientation, new SKSizeI(1, 1)).Matrix;
+    private SKMatrix Origin => s_origins.TryGetValue(Orientation, out SKMatrix matrix) ? matrix : SKMatrix.Identity;
 
     // --- [COORDINATES]
 
@@ -52,19 +52,19 @@ public sealed record ImageRegistration {
 
     public static Option<ImageRegistration> FromPixels(SKRect bounds, SKSize sourceSize)
         => ImageRules.FinitePositive(sourceSize)
-            ? Some(new ImageRegistration { Window = ImageFit.Mapping(SKRect.Create(sourceSize), Unit).MapRect(bounds.Standardized) })
+            ? Some(new ImageRegistration { Window = ImageFit.Mapping(SKRect.Create(sourceSize), ImageFit.Unit).MapRect(bounds.Standardized) })
                 .Filter(static registration => registration.IsValid)
             : None;
 
     public Option<Vector2> ToSource(Vector2 displayed, Option<SKSize> displayPoints = default)
-        => Projection(displayPoints.IfNone(Unit.Size)).Bind(static projection => projection.Inverse).Bind(matrix => Mapped(matrix, displayed));
+        => Projection(displayPoints.IfNone(ImageFit.Unit.Size)).Bind(static projection => projection.Inverse).Bind(matrix => Mapped(matrix, displayed));
 
     public Option<Vector2> FromSource(Vector2 source, Option<SKSize> displayPoints = default)
-        => Projection(displayPoints.IfNone(Unit.Size)).Bind(matrix => Mapped(matrix, source));
+        => Projection(displayPoints.IfNone(ImageFit.Unit.Size)).Bind(matrix => Mapped(matrix, source));
 
     public Option<ImageRegistration> Subregion(SKRect displayed)
         => from projection in Transform.ForAll(static turn => turn is { SkewX: 0f, SkewY: 0f, TransX: 0f, TransY: 0f, Persp0: 0f, Persp1: 0f })
-                ? Projection(Unit.Size) : None
+                ? Projection(ImageFit.Unit.Size) : None
            from orientation in s_axes.Find(Axes(projection))
            from inverse in projection.Inverse
            let bounds = displayed.Standardized
@@ -75,7 +75,7 @@ public sealed record ImageRegistration {
 
     public Option<SKMatrix> Projection(SKSize displayPoints)
         => IsValid && ImageRules.FinitePositive(displayPoints)
-            ? Some(Transform.Fold(ImageFit.Mapping(Window, Unit).PostConcat(Origin), (mapped, extra) => {
+            ? Some(Transform.Fold(ImageFit.Mapping(Window, ImageFit.Unit).PostConcat(Origin), (mapped, extra) => {
                 SKMatrix centered = SKMatrix.CreateScaleTranslation(displayPoints.Width, displayPoints.Height, -displayPoints.Width / 2f, -displayPoints.Height / 2f);
                 return mapped.PostConcat(centered).PostConcat(extra).PostConcat(centered.Invert());
             })).Filter(static matrix => matrix.Finite)
@@ -86,7 +86,7 @@ public sealed record ImageRegistration {
 
     internal ImageRegistration Cropped(SKRect crop, SKSizeI sourcePixels)
         => !ImageRules.FinitePositive(crop.Size) || crop == SKRect.Create(sourcePixels) ? this
-            : this with { Window = ImageFit.Mapping(Unit, ImageFit.Mapping(SKRect.Create(sourcePixels), Unit).MapRect(crop)).MapRect(Window) };
+            : this with { Window = ImageFit.Mapping(ImageFit.Unit, ImageFit.Mapping(SKRect.Create(sourcePixels), ImageFit.Unit).MapRect(crop)).MapRect(Window) };
 
     private static Option<Vector2> Mapped(SKMatrix matrix, Vector2 point)
         => Some<Vector2>(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(Figure.Placeable);
@@ -105,31 +105,15 @@ public sealed record ImageRegistration {
         => SourceCrop(sourcePixels, rules).Map(crop => Oriented(crop.Size)).Map(static size => new Vector2(size.Width, size.Height));
 
     public SKSize NaturalSize(SKSizeI sourcePixels, Option<ImageRules> rules = default)
-        => SourceCrop(sourcePixels, rules).Map(crop => Points(Oriented(crop.Size), rules.IfNone(ImageRules.Default).Density)).IfNone(SKSize.Empty);
+        => SourceCrop(sourcePixels, rules).Map(crop => rules.IfNone(ImageRules.Default).Points(Oriented(crop.Size))).IfNone(SKSize.Empty);
 
-    public SKRect Fitted(SKRect bounds, SKSizeI sourcePixels, Option<ImageRules> rules = default) {
-        ImageRules effective = rules.IfNone(ImageRules.Default);
-        SKSize natural = NaturalSize(sourcePixels, effective);
-        return !natural.IsEmpty && ImageRules.FinitePositive(bounds.Size) && effective.Fit.Fitted(bounds, natural) is var fit
-            && ImageRules.FinitePositive(fit.Size) ? fit : SKRect.Empty;
-    }
+    public SKRect Fitted(SKRect bounds, SKSizeI sourcePixels, Option<ImageRules> rules = default)
+        => rules.IfNone(ImageRules.Default).Placed(bounds, NaturalSize(sourcePixels, rules));
 
     public SKSizeI ResolvePixels(SKSize targetPoints, float scale, ImageRules rules, Option<SKSizeI> sourcePixels = default) {
-        SKSize target = Oriented(rules.Footprint.IfNone(targetPoints));
-        SKSize magnification = Transform.Bind(turn => Magnified(turn, Oriented(target))).Map(Oriented).IfNone(Unit.Size);
-        ImageRules placed = rules with { Footprint = None };
-        return (sourcePixels.Filter(FootprintPolicy.Positive) || rules.FootprintPolicy.IntrinsicLimit.Filter(FootprintPolicy.Positive)).Match(
-            Some: pixels => (from framing in Framing(pixels, rules)
-                             from registered in Registered(placed, framing)
-                             select magnification == Unit.Size ? registered.ResolvePixels(target, scale, pixels)
-                                 : (registered with { Fit = ImageFit.Stretch }).ResolvePixels(Demand(registered.Fitted(SKRect.Create(target), pixels).Size, Unit.Size), scale, pixels))
-                .IfNone(SKSizeI.Empty),
-            None: () => IsValid && ImageRules.FinitePositive(SKRect.Intersect(Window, Unit).Size)
-                ? placed.ResolvePixels(Demand(target, Window.Size), scale) : SKSizeI.Empty);
-
-        SKSize Demand(SKSize size, SKSize window)
-            => new((float)double.Min((double)size.Width * magnification.Width / window.Width, float.MaxValue),
-                (float)double.Min((double)size.Height * magnification.Height / window.Height, float.MaxValue));
+        SKSize shown = rules.Footprint.IfNone(targetPoints);
+        return IsValid ? rules.ResolvePixels(Oriented(shown), scale, sourcePixels,
+            Transform.Bind(turn => Magnified(turn, shown)).Map(Oriented).IfNone(ImageFit.Unit.Size), Window) : SKSizeI.Empty;
     }
 
     private static Option<SKSize> Magnified(SKMatrix turn, SKSize shown) {
@@ -140,39 +124,16 @@ public sealed record ImageRegistration {
         return at.W * turn.Persp2 > 0f ? Some(new SKSize(Scale(Vector2.UnitX), Scale(Vector2.UnitY))).Filter(ImageRules.FinitePositive) : None;
     }
 
-    private Option<(SKRect Source, SKRect Window)> Framing(SKSizeI pixels, ImageRules rules) {
-        SKRect source = rules.SourceCrop(pixels);
-        return IsValid && !source.IsEmpty
-            ? Some(Window == Unit ? source : ImageFit.Mapping(Unit, source).MapRect(Window))
-                .Filter(held => ImageRules.FinitePositive(held.Size)).Map(held => (source, held))
-            : None;
-    }
-
-    private static Option<ImageRules> Registered(ImageRules rules, (SKRect Source, SKRect Window) framing) {
-        SKRect visible = SKRect.Intersect(framing.Source, framing.Window);
-        SKSize natural = Points(framing.Window.Size, rules.Density);
-        return !ImageRules.FinitePositive(visible.Size) || natural.IsEmpty ? None
-            : Some(rules with {
-                Source = visible,
-                Fit = visible == framing.Window ? rules.Fit : new ImageFit((bounds, _) => {
-                    SKRect fitted = rules.Fit.Fitted(bounds, natural);
-                    return ImageRules.FinitePositive(fitted.Size) ? ImageFit.Mapping(framing.Window, fitted).MapRect(visible) : SKRect.Empty;
-                }),
-            });
-    }
+    private Option<(SKRect Window, SKRect Visible)> Framing(SKSizeI pixels, ImageRules rules)
+        => IsValid ? Some(rules.Framed(pixels, Window)).Filter(static framing => ImageRules.FinitePositive(framing.Window.Size)) : None;
 
     private SKSize Oriented(SKSize size) => Transposed ? new SKSize(size.Height, size.Width) : size;
-
-    private static SKSize Points(SKSize pixels, Factor density) {
-        SKSize natural = new(pixels.Width / (float)density, pixels.Height / (float)density);
-        return ImageRules.FinitePositive(natural) ? natural : SKSize.Empty;
-    }
 
     // --- [PLACEMENT]
 
     public View Place(View content, Option<SKSize> sourceSize = default)
         => !IsValid ? View.Empty : IsIdentity ? content
-            : Turned(Window == Unit ? content : ImageView.Projected(content, Window).IfNone(View.Empty).Grown(),
+            : Turned(Window == ImageFit.Unit ? content : ImageView.Projected(content, Window).IfNone(View.Empty).Grown(),
                 sourceSize.Map(size => new SKSize(size.Width * Window.Width, size.Height * Window.Height)).Filter(ImageRules.FinitePositive));
 
     internal View Place(ItemPicture picture, ImageRules rules, Option<ElementStyle> backing = default) {
@@ -185,18 +146,21 @@ public sealed record ImageRegistration {
         };
 
         View Drawn(ItemPicture.Drawn drawn) {
-            ImageRules inherited = rules with {
-                Footprint = drawn.Footprint.Filter(ImageRules.FinitePositive) || rules.Footprint.Filter(ImageRules.FinitePositive),
-                FootprintPolicy = drawn.FootprintPolicy.Inherit(rules.FootprintPolicy),
-            };
+            ImageRules inherited = (rules with { Footprint = drawn.Footprint, FootprintPolicy = drawn.FootprintPolicy }).Inherit(rules);
             return backing.IfNone(ElementStyle.None).Behind(Place(LivePicture.Propagate(drawn.View, inherited), inherited.Footprint));
         }
     }
 
     internal View Place(ImageSource source, ImageRules rules, Option<Entrance> entrance = default)
         => (from framing in Framing(source.Info.Size, rules)
-            from registered in Registered(rules with { Footprint = rules.Footprint.Map(Oriented) }, framing)
-            let image = new View.Image(source) { Rules = registered with { Source = registered.Source.Filter(crop => crop != source.Info.Rect) } }
+            where ImageRules.FinitePositive(framing.Visible.Size) && !rules.Points(framing.Window.Size).IsEmpty
+            let image = new View.Image(source) {
+                Rules = rules with {
+                    Footprint = rules.Footprint.Map(Oriented),
+                    Source = Some(framing.Visible).Filter(crop => crop != source.Info.Rect),
+                    Fit = framing.Visible == framing.Window ? rules.Fit : new ImageFit((bounds, _) => rules.Placed(bounds, framing)),
+                }
+            }
             let placed = Turned(Transposed || Transform.IsSome ? image with { Entrance = Cut } : image, framing.Window.Size)
             select entrance.Map(entered => placed with { Entrance = entered }).IfNone(placed)).IfNone(View.Empty);
 

@@ -44,7 +44,7 @@ public closed partial record OutputFolder : IConvertible<string> {
             Absolute { Folder: var folder } => folder,
             BesideDocument { Segments: var segments } => document
                 .ToFin(Fault.Of(RhinoReason.Missing, this))
-                .Bind(path => FolderPath.From(Path.Join([path.Folder.To(), .. segments.Map(static segment => segment.To())]))),
+                .Bind(path => path.Folder.Subfolder(segments)),
         };
 }
 
@@ -79,9 +79,7 @@ public closed partial record Stem : IConvertible<string> {
             Literal { Value: var part } => part.To(),
         };
 
-    public Fin<NamePart> Of(Option<FilePath> document) => Of(document, None);
-
-    public Fin<NamePart> Of(Option<FilePath> document, Option<string> title)
+    public Fin<NamePart> Of(Option<FilePath> document, Option<string> title = default)
         => this switch {
             DocumentName name => (document.Map(static path => path.To()) || title.Filter(_ => name.FallbackToTitle))
                 .ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static path => NamePart.From(Path.GetFileNameWithoutExtension(path))),

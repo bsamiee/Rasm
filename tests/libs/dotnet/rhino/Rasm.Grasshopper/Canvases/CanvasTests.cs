@@ -18,7 +18,7 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 public sealed class CanvasTests {
     [Fact]
     public Task AnInlineEditCannotTargetAnObjectFromAPreviousCanvasDocument()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from previous in GrasshopperHost.Inert
             from current in GrasshopperHost.Inert
             from canvas in use(() => new Canvas { Document = current })
@@ -31,11 +31,11 @@ public sealed class CanvasTests {
                 Assert.Empty(previous.Undo.CentralUndoSequence);
                 Assert.Empty(current.Undo.CentralUndoSequence);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task AColourCycleRollsBackEarlierRestrictionsAndFloatingButtonsAndLeavesBothCanvasSkinsIntact()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from canvas in use(static () => new Canvas { WindowSelectObjects = true, WindowSelectGroups = false, WindowSelectWires = true })
             let lit = canvas.SkinLit
             let dim = canvas.SkinDim
@@ -58,31 +58,44 @@ public sealed class CanvasTests {
                 Assert.Equal((true, false, true), (canvas.WindowSelectObjects, canvas.WindowSelectGroups, canvas.WindowSelectWires));
                 Assert.False(canvas.FloatingButtons.IsDefined(floating.Id));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task CommandsRequiringADeniedAllowanceStayUnavailableThroughNestedGroupsUntilTheDenialReleases()
-        => RhinoHost.RunAsync((
-            from canvas in use(static () => new Canvas())
-            let child = CanvasCommand.Run(new("Pan", "Pan the view"), static _ => unitIO)
+        => RhinoHost.RunOnMainThreadAsync(
+            from document in GrasshopperHost.Inert
+            from canvas in use(() => new Canvas { Document = document })
+            let relay = new Relay { UserName = "width" }
+            from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
+            let child = CanvasCommand.Edit(new("Rename", "Rename the relay"), DocumentEdit.Rename(relay, "depth"))
             let menu = CanvasCommand.Group(new("Arrange", "Arrange objects"), child) with { Requires = static actions => actions.AllowDrag }
             let nested = child.Under(menu)
+            let queued = nested.Apply(canvas)
             from denied in (
                 from attached in canvas.Deny(static actions => actions.AllowDrag)
+                from refused in queued.Try().Run().As()
                 from observed in IO.lift(() => {
                     Assert.False(canvas.AllowedActions.AllowDrag);
                     Assert.Equal((false, false, true), (menu.Available(canvas, None), nested.Available(canvas, None), child.Available(canvas, None)));
+                    Assert.Equal(child.Nomen.Name, Expect.FailedReason(refused, RhinoReason.Declined).Subject);
+                    Assert.Equal("width", relay.UserName);
+                    Assert.Empty(document.Undo.CentralUndoSequence);
                 })
                 select unit).Bracket()
+            from applied in queued
             from released in IO.lift(() => {
                 Assert.True(canvas.AllowedActions.AllowDrag);
                 Assert.Equal((true, true), (menu.Available(canvas, None), nested.Available(canvas, None)));
+                Assert.Equal("depth", relay.UserName);
+                Assert.Single(document.Undo.CentralUndoSequence);
+                document.Undo.Undo();
+                Assert.Equal("width", relay.UserName);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task TwoPlugInsReleaseOneDenialInAnyOrderAndTheLastOneHandsTheCanvasBack()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from canvas in use(static () => new Canvas { WindowSelectWires = true })
             let denied = canvas.Deny(static actions => actions.AllowDrag, static actions => actions.AlloWireSelect)
             let held = fun(() => (canvas.AllowedActions.AllowDrag, canvas.WindowSelectWires))
@@ -92,11 +105,11 @@ public sealed class CanvasTests {
             from still in IO.lift(held)
             from ended in second.Release
             from observed in IO.lift(() => Assert.Equal(((false, false), (true, true)), (still, held())))
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task ScopedWiringHonoursEitherVetoAtBothEndsAndRestoresTheOriginalFilters()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from canvas in use(static () => new Canvas())
             let actions = canvas.AllowedActions
             let locked = new Relay()
@@ -126,5 +139,5 @@ public sealed class CanvasTests {
                 Assert.True(actions.AllowModifyWire);
                 Assert.True(actions.AllowWireMenu);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

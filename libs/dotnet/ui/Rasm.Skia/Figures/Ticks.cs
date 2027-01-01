@@ -132,10 +132,17 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
     private Seq<Tick> Marked(Seq<Tick> ticks, float least) {
         Seq<float> marks = _scale.Detents.Bind(mark => _scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
             .Map(static at => Samples.Canonical((float)at)).Map(at => axis.Periodic ? axis.Constrained(at) : at).Filter(axis.Domain.Contains).Distinct().Strict();
-        return marks.IsEmpty ? ticks : toSeq((marks.Map(static at => new Tick(at, Major: true)) + ticks.Filter(Clears))
-            .DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value).ToArray());
+        if (marks.IsEmpty) return ticks;
+        float[] shares = [.. marks];
+        axis.Fractions(shares).Sort();
+        double distance = Share(least);
+        Seq<Tick> spaced = axis.Projected(ticks).Choose(row => !row.Tick.Major || Clears(row.Share) ? Some(row.Tick) : None);
+        return toSeq((marks.Map(static at => new Tick(at, Major: true)) + spaced).DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value)).Strict();
 
-        bool Clears(Tick tick) => !tick.Major || marks.ForAll(at => Math.Abs((double)axis.Fraction(tick.Value) - axis.Fraction(at)) >= Share(least));
+        bool Clears(float share) {
+            int next = ~shares.AsSpan().BinarySearch(share);
+            return next >= 0 && (next is 0 || (double)share - shares[next - 1] >= distance) && (next == shares.Length || (double)shares[next] - share >= distance);
+        }
     }
 
     private Seq<Tick> Regular(float least)

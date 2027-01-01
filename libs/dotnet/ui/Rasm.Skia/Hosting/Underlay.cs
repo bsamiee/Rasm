@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.Skia.Media;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -15,8 +14,6 @@ public sealed record CoveredView(Key Key, nint View) {
 }
 
 public sealed class Underlay(Option<ToneField> tones = default, Option<(ImageSource Source, SKRect Frame)> picture = default) : IDisposable {
-    private Option<(PaintDevice Device, SKImage Image)> _opened;
-
     public Option<ToneField> Tones { get; } = tones;
 
     public bool Pictured => picture.IsSome;
@@ -24,32 +21,13 @@ public sealed class Underlay(Option<ToneField> tones = default, Option<(ImageSou
     public Option<ToneField> TonesFrom(SKPoint view)
         => Tones.Map(field => field is ToneField.Grid grid ? grid with { Bounds = SKRect.Create(grid.Bounds.Location + view, grid.Bounds.Size) } : field);
 
-    public Option<(SKImage Picture, SKRect Frame)> Behind(PresentedPane pane, SKPoint view, PaintDevice device) {
+    public Option<(ImageSource Source, SKRect Frame)> Behind(PresentedPane pane, SKPoint view) {
         SKRect clip = pane.LocalClip;
         return from held in picture
                let frame = SKRect.Create(pane.Local(held.Frame.Location + view), held.Frame.Size)
                where pane.Backdrops.Exists(shape => shape.Sampling(clip).Exists(frame.IntersectsWith))
-               from image in _opened.Filter(opened => opened.Device == device).Map(static opened => opened.Image) || held.Source switch {
-                   ImageSource.Still still => Some(still.Image),
-                   ImageSource.Backed backed => Opened(device, backed.Open(device).ToOption()),
-                   ImageSource.Encoded encoded => Opened(device, Optional(SKImage.FromEncodedData(encoded.Data))),
-               }
-               select (image, frame);
+               select (held.Source, frame);
     }
 
-    private Option<SKImage> Opened(PaintDevice device, Option<SKImage> image) {
-        Closed();
-        _opened = image.Map(opened => (device, opened));
-        return image;
-    }
-
-    private void Closed() {
-        _opened.Iter(static held => held.Image.Dispose());
-        _opened = None;
-    }
-
-    public void Dispose() {
-        Closed();
-        picture.Iter(static held => held.Source.Dispose());
-    }
+    public void Dispose() => picture.Iter(static held => held.Source.Dispose());
 }

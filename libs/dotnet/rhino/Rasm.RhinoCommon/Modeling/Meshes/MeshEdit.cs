@@ -342,7 +342,7 @@ public closed record MeshEdit : GeometryEdit {
     internal static Seq<int> VerticesAt(Mesh mesh, ComponentIndex vertex)
         => vertex.ComponentIndexType is ComponentIndexType.MeshVertex ? [vertex.Index] : toSeq(mesh.TopologyVertices.MeshVertexIndices(vertex.Index));
 
-    internal static unsafe Fin<Mesh> Edited(GeometryEdit subject, Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
+    internal static unsafe Fin<Mesh> Edited(object subject, Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
         => Native.Geometry<Mesh>(subject, made => {
             rhino_mesh_edit edit = new() { kind = kind, data = data };
             return NativeMethods.rhino_mesh_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), &edit, (ON_Geometry**)made);

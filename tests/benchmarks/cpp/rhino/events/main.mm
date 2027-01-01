@@ -65,14 +65,14 @@ struct Selection_tally {
         std::ranges::for_each(added, [&](const CRhinoCurveObject& curve) {
             const Selection_tally empty{.object = curve.RuntimeSerialNumber(), .document = serial};
             std::vector received(subscribers, empty);
-            with_session(state, [&](const test::Library_session& library) {
+            with_session(state, [&](const auto& session) {
                 const rhino_watch watch{.kinds = rhino_event_flags_change_object_select_state, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted};
                 const auto subscribe = [&](Selection_tally& total) {
                     const rhino_watch_callbacks callbacks{
                         .on = [](void* context, const rhino_event* event) static { return static_cast<Selection_tally*>(context)->receive(*event); }, .released = [](void*) {}, .context = &total
                     };
                     rhino_handle subscription{};
-                    return rhino_watch_register(library.ownership.get(), &watch, callbacks, &subscription) == rhino_status_done;
+                    return rhino_watch_register(session.get(), &watch, callbacks, &subscription) == rhino_status_done;
                 };
                 ON_SimpleArray<const CRhinoObject*> selected;
                 selected.Append(&curve);

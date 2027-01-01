@@ -52,13 +52,12 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
     private static Seq<DesignChange> Listed(MaterialDesign mine, MaterialDesign theirs, string section, Differences<MaterialDesign> part) {
         Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> rows = part.Rows.Map(row => (Row: row, Color: Colored(theirs, row))).Strict();
         Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> colors = rows.Filter(static row => row.Color.IsSome).Strict();
-        return Together(colors, "All {count, number} colors") + (colors.Count < rows.Count ? Together(rows, "All {count, number} settings") : [])
+        return Together(colors.Map(static row => row.Row).Strict(), "All {count, number} colors", colors.Head.Bind(static row => row.Color))
+            + (colors.Count < rows.Count ? Together(part.Rows, "All {count, number} settings") : [])
             + rows.Map(row => new DesignChange(section, Named(row.Row), part with { Rows = [row.Row] }) { Color = row.Color });
 
-        Seq<DesignChange> Together(Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> held, string all)
-            => held.Count > 1 ? [new DesignChange(section, LocalText.Write(all, ("count", held.Count)), part with { Rows = held.Map(static row => row.Row).Strict() }) {
-                Color = held.ForAll(static row => row.Color.IsSome) ? held[0].Color : None,
-            }] : [];
+        Seq<DesignChange> Together(Seq<Difference<MaterialDesign>> held, string all, Option<Unicolour> color = default)
+            => held.Count > 1 ? [new DesignChange(section, LocalText.Write(all, ("count", held.Count)), part with { Rows = held }) { Color = color }] : [];
 
         string Named(Difference<MaterialDesign> row)
             => row.Place is [var only] ? (theirs.Step(only) || mine.Step(only)).Map(static step => step.Title).IfNone(only) : row.Place.Last.IfNone(section);
@@ -127,8 +126,9 @@ internal sealed record Comparison(Subject Other) {
 
         return Placement.Asked(state, "Pick the wall for the other candidate", hit => Placement.Takes(hit, faces) && !state.Targets.Exists(target => target == Wall(hit)), hit =>
             from first in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)), None: () => Placement.Existing(state))
-            from both in first.Traverse(held => held.With(state.Document, state.Units, [Wall(hit)])).As()
-            let wall = (MaterialTarget)new MaterialTarget.Surfaces(Wall(hit))
+            let neighbor = Wall(hit)
+            from both in first.Traverse(held => held.With(state.Document, state.Units, [neighbor])).As()
+            let wall = (MaterialTarget)new MaterialTarget.Surfaces(neighbor)
             from shown in state.Bring(bench => bench.Divided(Some<Division>(wall)) with { SettingOut = both.Bind(identity) })
             select unit);
     }
@@ -136,22 +136,14 @@ internal sealed record Comparison(Subject Other) {
     // --- [DECIDING]
 
     private static Fin<IO<Unit>> Kept(StudioState state, Candidate candidate)
-        => (state.Bench.SettingOut.IsSome, state.Reach.Target(state)) switch {
-            (true, _) => Placement.Kept(state, candidate),
-            (false, { IsSome: true }) => state.Target.Map(reach => state.Assign(candidate, Together(reach, state.Beside))),
-            (false, _) when candidate == state.Held => state.Bring(static bench => bench.With(bench.Subject)),
-            (false, _) => state.Take($"Keep {candidate.Title}", candidate.Subject),
-        };
-
-    private static MaterialTarget Together(MaterialTarget reach, Option<MaterialTarget> beside)
-        => (reach, beside.Map(static wall => wall is MaterialTarget.Surfaces { Rows: var rows } ? rows : []).IfNone([])) switch {
-            (MaterialTarget.Surfaces { Rows: var own } surfaces, { IsEmpty: false } more) => surfaces with { Rows = (own + more).Distinct().Strict() },
-            (MaterialTarget.Surfaces or MaterialTarget.Pieces or MaterialTarget.ByLayer or MaterialTarget.Ground or MaterialTarget.Uses, _) => reach,
-        };
+        => state.Bench.SettingOut.IsSome ? Placement.Kept(state, candidate) : state.Reach.Target(state).Match(
+            Some: reach => state.Assign(candidate, state.Beside.Map(wall => (reach, wall) is (MaterialTarget.Surfaces own, MaterialTarget.Surfaces other)
+                ? own with { Rows = (own.Rows + other.Rows).Distinct().Strict() } : reach).IfNone(reach)),
+            None: () => candidate == state.Held ? state.Bring(static bench => bench.With(bench.Subject)) : state.Take($"Keep {candidate.Title}", candidate.Subject));
 
     private static Fin<StudioState> Exchanged(StudioState state)
         => (state.Bench.Compared, state.Held.Subject).Apply((compared, mine) =>
-                state.With(bench => bench.With(compared.Other) with { Compared = Some(compared with { Other = mine }) })).As()
+                state.With(bench => bench.With(compared.Other, Some(compared with { Other = mine })))).As()
             .ToFin(Fault.Of(RhinoReason.Missing, nameof(Other)));
 
     // --- [DIFFERENCES]
@@ -162,8 +154,8 @@ internal sealed record Comparison(Subject Other) {
     private static Seq<DesignChange> Differences(StudioState state) => Between(state).Bind(static read => read.ToOption()).IfNone([]);
 
     private static IO<Unit> Taken(StudioState state, DesignChange change)
-        => StudioState.Source(state.Document).Write(new Commit<StudioState>($"{change.Name} from {state.Rival.Map(static other => other.Title).IfNone("the other")}",
-            now => StudioState.Designed.Changed(now, design => change.Change.Over(design))));
+        => state.Commit($"{change.Name} from {state.Rival.Map(static other => other.Title).IfNone("the other")}",
+            now => StudioState.Designed.Changed(now, design => change.Change.Over(design)));
 
     // --- [CONTROLS]
 

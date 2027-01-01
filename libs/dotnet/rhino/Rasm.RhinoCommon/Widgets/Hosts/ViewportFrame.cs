@@ -89,9 +89,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     // --- [PLACEMENT]
 
     internal bool Live(WidgetPart part)
-        => Presence is { Visible: true, Enabled: true } && part.Enabled && part.Group.ForAll(static group => group.Enabled)
-            && part.Input.Held.ForAll(static bound => bound.Settable)
-            && part.Interactive;
+        => Presence is { Visible: true, Enabled: true } && part.EnabledForInput && part.Interactive;
 
     internal bool Accepts(RhinoViewport viewport, Func<WidgetPart, bool> accepts)
         => viewport.ParentView?.DisplayPipeline is { DpiScale: > 0f } pipeline
@@ -115,6 +113,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 from place in Client(model * at)
                 select place.DistanceTo(pointing) / dpi).IfNone(double.MaxValue);
         bool Fits(WidgetPart part) => Origin(part).Exists(viewport.IsVisible);
+        Lazy<Func<Point3d, bool>> visibility = new(() => Visibility(viewport, pipeline,
+            PartsIn(viewport.Id).Bind(static part => part.Group.ToSeq().Add(part)).Choose(Origin).Filter(static point => point.IsValid).Distinct()));
         return standing with {
             PointSize = pointSize,
             In = (part, state) => (!complete || state == WidgetStyleState.Disabled || state == WidgetStyleState.Selected) && stated(viewport.Id, part, state),
@@ -123,7 +123,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             ProximityAt = Distance,
             PointAt = part => Origin(part).Map(place => viewport.GetWorldToScreenScale(place, out double pixels) && pixels is > 0d and < double.PositiveInfinity
                 ? dpi / pixels : 0d).IfNone(0d),
-            Seen = part => Origin(part).Map(place => Seen(viewport, pipeline, place) ? 1d : 0d).IfNone(0d),
+            Seen = part => Origin(part).Exists(visibility.Value) ? 1d : 0d,
             Taken = (first, second) => !Fits(first) && Fits(second) ? 1d : 0d,
         };
     }
@@ -222,9 +222,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Nearest(ViewportScreen screen, Line sight) {
             using PickContext pick = new() { View = viewport.ParentView, PickStyle = PickStyle.CrossingPick, PickLine = sight };
             Fin<Tolerances> units = Tolerance(viewport);
+            Func<Point3d, bool> visible = Visibility(viewport, pipeline);
             return Ranked.First(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
                     && (Live(part) || (observe && (part.Interactive || part.Tooltip.IsSome || part.Scrollable)))))
-                .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline, units)),
+                .Choose(row => Pick(row, viewport, screen, at, dpi, pick, visible, units)),
                 row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth));
         }
     }
@@ -236,8 +237,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static bool DetailContains(RhinoPageView page, Guid viewport, Point2d parent) {
         RhinoViewport sheet = page.MainViewport;
-        DetailViewObject? detail = Conversions.Rows(page.GetDetailViews()).Find(item => item.DetailGeometry.Viewport.Id == viewport).ValueUnsafe();
-        using NurbsCurve? boundary = detail?.DetailGeometry.Boundary;
+        using NurbsCurve? boundary = Viewports.Detail(page, viewport).Bind(static detail => Optional(detail.DetailGeometry.Boundary)).ValueUnsafe();
         return boundary is not null && page.Document is { } doc && sheet.Unproject(Viewports.ToLocal(sheet.Bounds, parent), Plane.WorldXY).Exists(point => {
             double millimeters = LengthUnit.Scale(doc.PageUnits, in LengthUnit.Millimeters);
             return boundary.Contains(Transform.Scale(Point3d.Origin, millimeters) * point, Plane.WorldXY, doc.PageAbsoluteTolerance * millimeters)
@@ -278,7 +278,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     }
 
     private Option<(WidgetPart Part, Point3d Anchor, double Distance, double Depth, Option<Point3d> Surface, Option<Point3d> Image, bool Background)> Pick(
-        Placement row, RhinoViewport viewport, ViewportScreen screen, Point2d pointer, double dpi, PickContext pick, DisplayPipeline? pipeline, Fin<Tolerances> units) {
+        Placement row, RhinoViewport viewport, ViewportScreen screen, Point2d pointer, double dpi, PickContext pick, Func<Point3d, bool> visible, Fin<Tolerances> units) {
         (WidgetPart part, WidgetAppearance appearance, Option<WidgetAppearance> focused, _, Transform model) = row;
         WidgetStyle style = appearance.Style;
         ScalarScope evaluated = appearance.Scope;
@@ -299,7 +299,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
         bool Admitted(Point3d point, Primitive primitive)
             => Layer(row, primitive) is DrawFrameStages.DrawOverlay || appearance.Underlay.IsSome
-                ? viewport.IsVisible(point) : Seen(viewport, pipeline, point);
+                ? viewport.IsVisible(point) : visible(point);
 
         double Distance(Point3d point, Primitive primitive)
             => screen.Project(point).Filter(_ => Admitted(point, primitive)).Map(at => at.DistanceTo(pointer)).IfNone(double.PositiveInfinity);
@@ -379,22 +379,32 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     // --- [DRAWING]
 
-    private static bool Seen(RhinoViewport viewport, DisplayPipeline? pipeline, Point3d world)
-        => pipeline is { Viewport: { } serving } && serving.Id == viewport.Id && !pipeline.IsCapturing
-            && pipeline.ModelTransform.TryGetInverse(out Transform model) ? Sighted(pipeline, model * world) : viewport.IsVisible(world);
+    private static Func<Point3d, bool> Visibility(RhinoViewport viewport, DisplayPipeline? pipeline, Seq<Point3d> world = default) {
+        if (pipeline is not { Viewport: { } serving } || serving.Id != viewport.Id || pipeline.IsCapturing || !pipeline.ModelTransform.TryGetInverse(out Transform model))
+            return viewport.IsVisible;
+        bool[] seen = new bool[world.Count];
+        HashMap<Point3d, bool> known = !world.IsEmpty && Sighted(pipeline, world.Map(point => model * point).AsSpan(), seen)
+            ? toHashMap(world.Map((point, index) => (point, seen[index]))) : default;
+        return point => known.Find(point).IfNone(() => {
+            Point3d place = model * point;
+            Span<bool> result = stackalloc bool[1];
+            return Sighted(pipeline, [place], result) ? result[0] : pipeline.IsVisible(place);
+        });
+    }
 
     internal Unit Paint(DisplayPipeline pipeline, Option<DrawFrameStages> stage = default)
         => Presence.Visible && pipeline is { DpiScale: > 0f, Viewport: { } viewport }
             ? Painted(pipeline, viewport, stage, pipeline.IsCapturing) : unit;
 
-    private static unsafe bool Sighted(DisplayPipeline pipeline, Point3d place)
-        => Native.Available
-            ? Native.Value<bool>(place, seen => {
-                Point3d at = place;
-                return NativeMethods.rhino_visible_points_read((CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &at, seen, 1);
-            }, pipeline)
-                .IfFail(_ => pipeline.IsVisible(place))
-            : pipeline.IsVisible(place);
+    private static unsafe bool Sighted(DisplayPipeline pipeline, ReadOnlySpan<Point3d> places, Span<bool> seen) {
+        fixed (Point3d* points = places)
+        fixed (bool* visible = seen) {
+            bool sampled = Native.Available && NativeMethods.rhino_visible_points_read(
+                (CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), points, visible, (nuint)places.Length) is rhino_status.done;
+            GC.KeepAlive(pipeline);
+            return sampled;
+        }
+    }
 
     private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete) {
         bool overlay = stage.ForAll(static pass => pass is DrawFrameStages.DrawOverlay);

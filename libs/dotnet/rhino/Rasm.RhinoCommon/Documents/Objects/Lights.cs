@@ -276,12 +276,23 @@ public static class Lights {
         });
     }
 
-    public static IO<float> PreProcessGamma(RhinoDoc doc)
+    public static IO<float> PreProcessGamma(RhinoDoc doc) => PreProcessGammas(doc).Map(static gamma => gamma.Color);
+
+    public static IO<(float Color, float Texture)> PreProcessGammas(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
-            let gamma = flow.PreProcessColors && flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f
-            from valid in IO.lift(Fault.Unless(gamma is > 0f and < float.PositiveInfinity, RhinoReason.OutOfRange, gamma))
+            from gamma in PreProcessGammas(flow)
             select gamma).Bracket().OnMainThread;
+
+    public static IO<(float Color, float Texture)> PreProcessGammas(LinearWorkflow flow)
+        => IO.lift(() => {
+            bool enabled = flow.PreProcessGammaOn;
+            bool colors = enabled && flow.PreProcessColors;
+            bool textures = enabled && flow.PreProcessTextures;
+            float gamma = colors || textures ? flow.PreProcessGamma : 1f;
+            return Fault.Unless(gamma is > 0f and < float.PositiveInfinity, RhinoReason.OutOfRange, gamma)
+                .Map(_ => (Color: colors ? gamma : 1f, Texture: textures ? gamma : 1f));
+        }).OnMainThread;
 
     // --- [READS]
 

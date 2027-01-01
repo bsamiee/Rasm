@@ -1,7 +1,7 @@
 {
   "version": 2,
   "dependencies": {
-    "net11.0-macos27.3": {
+    "net11.0-macos27.2": {
       "BenchmarkDotNet": {
         "type": "Direct",
         "requested": "[0.16.0-nightly.20261217.711, 0.16.0-nightly.20261217.711]",
@@ -279,6 +279,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -290,6 +291,7 @@
           "BitFaster.Caching": "[2.6.1, )",
           "BitMiracle.LibTiff.NET": "[2.4.660, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "DotNext": "[6.18.1, )",
           "Egami": "[1.8.0, )",
           "Egami.Formats.Extended": "[1.8.0, )",
           "Egami.Heic": "[1.8.0, )",
@@ -307,6 +309,7 @@
           "Sep": "[0.19.0, )",
           "ShimSkiaSharp": "[6.0.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
+          "SuperLinq": "[6.6.0, )",
           "Svg.Custom": "[6.0.0, )",
           "Svg.Model": "[6.0.0, )",
           "Svg.SceneGraph": "[6.0.0, )",
@@ -338,6 +341,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SharpGLTF.Core": "[1.0.7, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -363,6 +367,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Riok.Mapperly": "[5.0.0-next.15, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -428,6 +433,15 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "DotNext": {
+        "type": "CentralTransitive",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "bB8kfRKBXtoIISSD6mp\u002BDq7vNGm2sLOtBLET5qfv9fpxAjv6seh9lDde0/7Gw68iU/OXHpYFWG5iDwMEFq3nRw==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.16"
+        }
       },
       "Egami": {
         "type": "CentralTransitive",
@@ -883,7 +897,7 @@
         }
       }
     },
-    "net11.0-macos27.3/osx-arm64": {
+    "net11.0-macos27.2/osx-arm64": {
       "bblanchon.PDFium.Linux": {
         "type": "Transitive",
         "resolved": "160.0.8193",

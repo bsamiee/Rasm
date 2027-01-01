@@ -128,7 +128,7 @@ public sealed class AnalysisField {
 
     internal AnalysisField(Seq<(Mesh Mesh, double[] Values)> parts, ColorScale colors) {
         (_parts, Colors) = (parts, colors);
-        Domain = parts.Fold(Option<Interval>.None, static (held, part) => ColorScale.Spanned(held, part.Values));
+        Domain = parts.Fold(Option<Interval>.None, static (held, part) => ColorScale.Spanned(held, part.Values, RhinoMath.IsValidDouble));
     }
 
     public Seq<(Mesh Mesh, ReadOnlyMemory<double> Values)> Parts => _parts.Map(static part => (part.Mesh, (ReadOnlyMemory<double>)part.Values)).Strict();

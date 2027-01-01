@@ -37,7 +37,6 @@ internal static class QueueCommands {
 
     private static IO<Unit> Queued(RhinoDoc doc)
         => from menu in Reload(doc, None)
-           from shown in Shown(menu.Queue)
            from looks in LookLibrary.Read(doc)
            from quality in RenderQuality.Of(doc)
            from environments in Contents.Rows<RenderEnvironment>(doc)
@@ -87,16 +86,12 @@ internal static class QueueCommands {
            from reading in QueueRun.Reading.Read(doc)
            let entry = draft.IfNone(() => queue.Draft(RenderView.Active))
            from camera in QueuePlan.Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None)
+           from shown in IO.lift(() => queue.Entries.ToIterable().Iter((listed, index) => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Views.Listed",
+               ("index", index + 1), ("view", EntryTitle(listed)))))).OnMainThread
            select new Menu(entry, queue, reading) { Camera = camera };
 
     private static IO<Next<Menu, Func<RhinoDoc, IO<Unit>>>> Refreshed(RhinoDoc doc, QueuedRender draft)
-        => from menu in Reload(doc, Some(draft))
-           from shown in Shown(menu.Queue)
-           select Next.Loop<Menu, Func<RhinoDoc, IO<Unit>>>(menu);
-
-    private static IO<Unit> Shown(ViewList queue)
-        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Views.Listed",
-            ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
+        => Reload(doc, Some(draft)).Map(static menu => Next.Loop<Menu, Func<RhinoDoc, IO<Unit>>>(menu));
 
     // --- [COMMANDS]
 
@@ -115,7 +110,7 @@ internal static class QueueCommands {
             Row.Change<Menu>("SourceFraming", static held => held with { Draft = held.Draft with { Framing = None } }) with { Shown = static held => held.Draft.Framing.IsSome },
             Row.Choose<Menu, FrameRatio>("Format", static _ => FrameRatio.Formats, static (held, ratio) => held.Pixels.ToFin(Fault.Of(RhinoReason.Unavailable, held.Draft.Label))
                     .Map(size => held.Draft.InFormats(size, ratio)).Map(copies => held with {
-                        Queue = held.Queue.Entries.Exists(entry => entry.Id == held.Draft.Id) ? held.Queue.Inserted(held.Draft.Id, copies)
+                        Queue = held.Queue.Find(held.Draft.Id).IsSome ? held.Queue.Inserted(held.Draft.Id, copies)
                             : held.Queue.Added(copies.Map(static copy => copy with { Id = Guid.CreateVersion7() })),
                     })) with {
                 Face = static (_, ratio) => new Item<FrameRatio>(ratio is FrameRatio.Proportion { Wide: var wide, Tall: var tall }
@@ -148,12 +143,7 @@ internal static class QueueCommands {
             Ending("RenderView", static (doc, menu) => RenderPreview.Render(doc, menu.Draft)),
             Row.Choose<Menu, QueueTarget>(nameof(QueueRun.Start), static menu => QueueTarget.All(menu.Queue.Output),
                 static (menu, target) => menu with { Act = Some<Func<RhinoDoc, IO<Unit>>>(doc => QueueRun.Start(doc, target)) }) with {
-                Face = static (_, target) => new Item<QueueTarget>(target switch {
-                    QueueTarget.Here => nameof(QueueTarget.Here),
-                    QueueTarget.JobFile => "OtherFolder",
-                    QueueTarget.OtherRhino { Quits: true } => "OtherRhinoQuitThis",
-                    QueueTarget.OtherRhino => nameof(QueueTarget.OtherRhino),
-                }),
+                Face = static (_, target) => new Item<QueueTarget>(target.Choice.Command),
             },
             Ending(nameof(QueueRun.Pause), static (doc, _) => QueueRun.Pause(doc)),
             Ending(nameof(QueueRun.RenderFolder), static (doc, _) => QueueRun.RenderFolder(doc)),

@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Amazon.S3;
 using Amazon.S3.Model;
 using NodaTime;
 using Rasm.Storage.Digests;
@@ -14,21 +13,16 @@ namespace Rasm.S3.Tests;
 
 [Collection<RustFsFixture>]
 public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
-    private static readonly IO<Instant> s_now = IO.lift(TimeProvider.System.GetCurrentInstant);
-
     // --- [STAGES]
 
     [Fact]
     public async Task RecoveryKeepsAnAlreadyPublishedDestinationAndFinishesTheMissingCopiesInManifestOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
-        _ = await server.Client.PutBucketVersioningAsync(new PutBucketVersioningRequest {
-            BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
-        }, token);
+        S3Address address = await server.VersionedBucketAsync(token);
         Guid stage = Guid.NewGuid();
         string pending;
         StagedSet batch;
-        await using (Store writer = await address.Open(s_now).RunAsync(token)) {
+        await using (Store writer = await address.Open(Buckets.Now).RunAsync(token)) {
             batch = await writer.Run(StagedSet.Prepare(stage, "work", [("a", "second"), ("b", "first")])).RunAsync(token);
             pending = batch.Entries[1].StagedKey;
             _ = await writer.Run(Blob.Write(new BlobTarget.Named(batch.Entries[0].StagedKey), new BlobSource.Bytes("A"u8.ToArray()))).RunAsync(token);
@@ -69,12 +63,10 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task RecoveryKeepsAnActiveStageAndDiscardsItWhenAbandonedAndOldEnough() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = (await server.BucketAsync(token)) with { StageLeaseDuration = TimeSpan.FromSeconds(6) };
-        await using (Store writer = await address.Open(s_now).RunAsync(token)) {
+        await using (Store writer = await address.Open(Buckets.Now).RunAsync(token)) {
             StagedSet stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
-            _ = await server.Client.PutObjectAsync(new PutObjectRequest {
-                BucketName = address.Bucket, Key = Assert.Single(stage.Entries).StagedKey, ContentBody = "pending", UseChunkEncoding = false,
-            }, token);
-            await using Store concurrent = await address.Open(s_now).RunAsync(token);
+            _ = await server.PutAsync(address, Assert.Single(stage.Entries).StagedKey, "pending", token);
+            await using Store concurrent = await address.Open(Buckets.Now).RunAsync(token);
             await Task.Delay(address.StageLeaseDuration, TimeProvider.System, token);
             Assert.Empty(await concurrent.Run(StagedSet.Recover("work", NodaTime.Duration.Zero)).RunAsync(token));
             _ = await server.Client.GetObjectMetadataAsync(address.Bucket, stage.Entries[0].StagedKey, token);
@@ -95,18 +87,14 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task ReplacingOneSealedObjectPreventsEveryCopyAndLeavesTheStageDiscardable() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        await using Store writer = await address.Open(s_now).RunAsync(token);
+        await using Store writer = await address.Open(Buckets.Now).RunAsync(token);
         StagedSet batch = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("x", "public/x"), ("y", "public/y")])).RunAsync(token);
-        await Task.WhenAll(batch.Entries.Select(entry => server.Client.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = entry.StagedKey, ContentBody = "made", UseChunkEncoding = false,
-        }, token)));
+        await Task.WhenAll(batch.Entries.Select(entry => server.PutAsync(address, entry.StagedKey, "made", token)));
         StagedSet sealedSet = await writer.Run(batch.Seal(DigestKind.Sha256)).RunAsync(token);
-        _ = await server.Client.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = batch.Entries[1].StagedKey, ContentBody = "edit", UseChunkEncoding = false,
-        }, token);
+        _ = await server.PutAsync(address, batch.Entries[1].StagedKey, "edit", token);
         _ = await Expect.FailReasonAsync(writer.Run(sealedSet.Commit()), StorageReason.Corrupt);
         Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket, Prefix = "public/" }, token)).S3Objects ?? []);
-        await using Store other = await address.Open(s_now).RunAsync(token);
+        await using Store other = await address.Open(Buckets.Now).RunAsync(token);
         _ = await other.Run(batch.Discard()).RunAsync(token);
         Assert.Empty((await server.Client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token)).S3Objects ?? []);
     }
@@ -140,7 +128,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             }, token)
             : Task.FromResult(new UploadPartResponse()));
 
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         WriteOutcome<FileReceipt> outcome = await store.Run(S3Address.ResumeUpload(upload.UploadId, new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
             new BlobSource.File(FilePath.From(file).ThrowIfFail()), new BlobHeaders())).RunAsync(token);
         using GetObjectResponse saved = await server.Client.GetObjectAsync(address.Bucket, key, token);
@@ -157,10 +145,8 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         S3Address address = await server.BucketAsync(token);
         byte[] input = "good"u8.ToArray();
         string key = $"objects/{Convert.ToHexStringLower(SHA256.HashData(input))}";
-        PutObjectResponse existing = await server.Client.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = key, ContentBody = "evil", UseChunkEncoding = false,
-        }, token);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        PutObjectResponse existing = await server.PutAsync(address, key, "evil", token);
+        await using Store store = await address.Open(Buckets.Now).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.ContentAddressed("objects", DigestKind.Sha256),
             new BlobSource.Bytes(input))), StorageReason.Corrupt);
         Assert.Equal(existing.ETag, (await server.Client.GetObjectMetadataAsync(address.Bucket, key, token)).ETag);

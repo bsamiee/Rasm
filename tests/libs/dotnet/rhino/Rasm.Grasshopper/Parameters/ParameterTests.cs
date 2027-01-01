@@ -47,7 +47,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
     public async Task OneDragMovesOnlyTheNearestVisibleSiteAcrossHolesAndUndoesBothMotionsTogether() {
         RhinoDoc rhino = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(rhino, nameof(ParameterTests), DefinedViewportProjection.Top, new System.Drawing.Size(480, 320))
+            from view in RhinoProcess.Floating(rhino, nameof(ParameterTests), DefinedViewportProjection.Top, new System.Drawing.Size(480, 320))
             from document in GrasshopperHost.Inert
             from observed in IO.lift(() => {
                 IParameter<double> parameter = Definition.Create<Doubled, IParameter<double>>();

@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Grasshopper.Registration;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Grasshopper.Registration;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class UnstoredObjectTests : CodeFixVerifier<RegistrationRule, RhinoCodeFix, CSharpCodeFixTest<RegistrationRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnstoredObjectTests : RhinoRuleTest<RegistrationRule> {
     public static TheoryData<string, string> BrokenRoundTrips
         => new() {
             { "", "base.Store(writer);" },

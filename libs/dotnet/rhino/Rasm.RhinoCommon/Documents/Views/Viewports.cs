@@ -64,7 +64,7 @@ public static class Viewports {
         HostEvent.Of<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
             .Documented(static args => Conversions.Present(args.DocumentSerialNumber));
 
-    private static DocumentEvent<ViewEventArgs> Modified { get; } =
+    internal static DocumentEvent<ViewEventArgs> Modified { get; } =
         HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)
             .Documented(static args => Conversions.Serial(args.View?.Document));
 
@@ -133,6 +133,14 @@ public static class Viewports {
     private static ViewportRef Detailed(RhinoPageView page, DetailViewObject detail)
         => detail.IsActive ? new(page, page.ActiveViewport, Some(detail)) : new(page, detail.Viewport, Some(detail), pending: true);
 
+    internal static Guid Id(DetailViewObject detail) {
+        using ViewportInfo view = new(detail.Viewport);
+        return view.Id;
+    }
+
+    internal static Option<DetailViewObject> Detail(RhinoPageView page, Guid id)
+        => Conversions.Rows(page.GetDetailViews()).Find(detail => Id(detail) == id);
+
     private static Option<ViewportRef> Found(RhinoDoc doc, ViewportTarget target)
         => target switch {
             Guid id => Conversions.Present(id).Bind(held => Found(doc, held)),
@@ -142,12 +150,9 @@ public static class Viewports {
 
     private static Option<ViewportRef> Found(RhinoDoc doc, Guid id)
         => Optional(doc.Views.Find(id)).Map(Main)
-            || (from detail in Optional(doc.Objects.FindId(id) as DetailViewObject)
+            || (from detail in Optional(doc.Objects.FindId(id) as DetailViewObject) || Conversions.Rows(doc.Views.GetPageViews()).Choose(layout => Detail(layout, id)).Head
                 from page in Optional(detail.ParentPageView)
-                select Detailed(page, detail))
-            || Conversions.Rows(doc.Views.GetPageViews())
-                .Choose(page => Conversions.Rows(page.GetDetailViews()).Find(detail => detail is { DetailGeometry.Viewport.Id: var port } && port == id)
-                    .Map(detail => (Page: page, Detail: detail))).Head.Map(static row => Detailed(row.Page, row.Detail));
+                select Detailed(page, detail));
 
     // --- [FOCUS]
 
@@ -160,6 +165,14 @@ public static class Viewports {
     public static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
         => detail.Match(Some: id => Calls.Accepted(() => page.ActiveDetailId == id || (page.SetActiveDetail(id) && page.ActiveDetailId == id)),
             None: () => IO.lift(page.SetPageAsActive) >> IO.lift(() => Fault.Unless(page.PageIsActive, RhinoReason.Declined, page.RuntimeSerialNumber))).OnMainThread;
+
+    internal static IO<T> InViewport<T>(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail, IO<T> body)
+        => view switch {
+            RhinoPageView page when page.ActiveViewportID != viewport.Id
+                => IO.lift(() => Conversions.Present(page.ActiveDetailId))
+                    .Using(_ => Activate(page, detail.Map(static held => held.Id)) >> body, prior => Activate(page, prior)),
+            _ => body,
+        };
 
     private static IO<Unit> Refocus(RhinoDoc doc, ViewportTarget target)
         => With(doc, target, row =>
@@ -206,7 +219,7 @@ public static class Viewports {
         => Scopes.Owned(Resolve(doc, set).Bind(rows => rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))))
             .Map(held => new DocumentHold(
                 Commits.Drawn(doc, new Redraw.AllViews(Deferred: true),
-                    Calls.Each(held.Value.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))).Map(unit)),
+                    held.Value.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit)).RunEvery()),
                 held.Release));
 
     // --- [VIEW_INFO]

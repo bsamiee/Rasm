@@ -61,10 +61,11 @@ internal sealed class BarColumns(Figure.Bars bars, PlotFrame frame) {
         float half = (float)(count * (double)(float)bars.Width * frame.Plane.Bandwidth * double.Abs(bars.Values.Spacing(bars.Domain)) / 2d);
         float center = float.Lerp(bars.Values.Across(bars.Domain, index), bars.Values.Across(bars.Domain, index + count - 1), 0.5f);
         return from floor in bars.Floor.At(index).Filter(float.IsFinite).ToSeq()
-               from side in Seq(-1, 1)
-               from peak in bars.Values.PeakAt(index, index + count, minimum: side < 0).ToSeq()
-               let bar = new SKRect(center - half, floor, center + half, peak.Value)
-               where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == side
-               select (bar, new DataPoint(peak.Index, new Vector2(bars.Values.Across(bars.Domain, peak.Index), peak.Value)));
+               let peaks = bars.Values.Spread(index, index + count)
+               from peak in Seq((Index: peaks.Low, Side: -1), (Index: peaks.High, Side: 1))
+               where peak.Index >= 0
+               let bar = new SKRect(center - half, floor, center + half, bars.Values.Items[peak.Index])
+               where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == peak.Side
+               select (bar, new DataPoint(peak.Index, new Vector2(bars.Values.Across(bars.Domain, peak.Index), bar.Bottom)));
     }
 }

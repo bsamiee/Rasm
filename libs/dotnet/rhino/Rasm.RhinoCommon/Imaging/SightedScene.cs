@@ -9,12 +9,12 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Imaging;
 
@@ -81,17 +81,15 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
     internal static IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Read(RhinoDoc doc, Seq<SceneSight> sights)
         => (from scene in (from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(),
                     static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.None)
-                           from shapes in placed.MapM(static piece => Scopes.Acquired(Calls.Copied(piece.Object.Geometry, shape => _ = piece.Placement.IsIdentity || shape.Transform(piece.Placement)))
-                               .Map(shape => (Shape: shape, Glass: IsGlass(piece))))
+                           from shapes in placed.MapM(static piece =>
+                               from shape in Scopes.Acquired(piece.Geometry())
+                               from glass in Optional(new ReachedSurface(piece, []).Wearer.GetRenderMaterial(ComponentIndex.Unset))
+                                   .Traverse(static material => MaterialSampling.Simulated(material, static simulated =>
+                                       simulated.Transparency > 0.5d || simulated is { IsPhysicallyBased: true, PhysicallyBased.Opacity: < 0.5d })).As()
+                               select (Shape: shape, Glass: glass.IfNone(noneValue: false)))
                            select new SightedScene(shapes, shapes.Fold(BoundingBox.Empty, static (held, row) => BoundingBox.Union(held, row.Shape.GetBoundingBox(accurate: false))), doc.ModelUnits)).OnMainThread
             from seen in (scene.Extent.IsValid ? sights : []).MapM(sight => scene.Drawn(sight).Map(seen => (sight, seen)))
             select toHashMap(seen)).Bracket();
-
-    private static bool IsGlass(PlacedObject piece)
-        => Optional(new ReachedSurface(piece, []).Wearer.GetRenderMaterial(ComponentIndex.Unset)).Exists(static material => {
-            using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
-            return simulated.Transparency > 0.5d || simulated is { IsPhysicallyBased: true, PhysicallyBased.Opacity: < 0.5d };
-        });
 
     // --- [SIGHTS]
 
@@ -103,14 +101,14 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
         };
 
         IO<(Camera Camera, Picture Depth)> From(Point3d eye) {
-            double far = 1.01d * toSeq(Extent.GetCorners()).Map(corner => eye.DistanceTo(corner)).Max(0d);
+            double far = 1.01d * eye.DistanceTo(Extent.FurthestPoint(eye));
             return Outside(eye, far).Match(Some: view => Seen(shapes, view), None: () => Around(shapes, eye, far));
         }
     }
 
     private CameraView Along(Vector3d back) {
         Plane frame = new(Extent.Center, back);
-        BoundingBox box = new(Corners(frame).AsEnumerable());
+        BoundingBox box = new(Extent.GetCorners(), Transform.PlaneToPlane(frame, Plane.WorldXY));
         double rim = 0.01d * Extent.Diagonal.Length;
         FrustumWindow window = new(box.Min.X - rim, box.Max.X + rim, box.Min.Y - rim, box.Max.Y + rim, rim, box.Max.Z - box.Min.Z + 3d * rim);
         return Placed(frame with { Origin = frame.PointAt(0d, 0d, box.Max.Z + 2d * rim) }, new CameraLens.Parallel(window.ShorterHalf), window, Side);
@@ -119,8 +117,8 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
     private Option<CameraView> Outside(Point3d eye, double far) {
         const double Widest = 2d;
         Plane frame = new(eye, eye - Extent.Center);
-        Seq<Point3d> corners = Corners(frame);
-        BoundingBox slopes = new(corners.Map(static corner => new Point3d(corner.X / -corner.Z, corner.Y / -corner.Z, corner.Z)).AsEnumerable());
+        Point3d[] corners = Transform.PlaneToPlane(frame, Plane.WorldXY).TransformList(Extent.GetCorners());
+        BoundingBox slopes = new(corners.Select(static corner => new Point3d(corner.X / -corner.Z, corner.Y / -corner.Z, corner.Z)));
         return frame.IsValid && slopes is { Max: { X: < Widest, Y: < Widest, Z: < 0d }, Min: { X: > -Widest, Y: > -Widest } }
             ? Some(Opened(frame, double.Max(1e-4d * far, -0.99d * slopes.Max.Z), far, (slopes.Min.X - 0.01d, slopes.Max.X + 0.01d), (slopes.Min.Y - 0.01d, slopes.Max.Y + 0.01d), Side))
             : None;
@@ -149,11 +147,6 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
     }
 
     // --- [CAMERAS]
-
-    private Seq<Point3d> Corners(Plane frame) {
-        Transform local = Transform.PlaneToPlane(frame, Plane.WorldXY);
-        return toSeq(Extent.GetCorners()).Map(corner => local * corner).Strict();
-    }
 
     private CameraView Opened(Plane frame, double near, double far, (double Least, double Most) across, (double Least, double Most) up, int side) {
         FrustumWindow window = new(near * across.Least, near * across.Most, near * up.Least, near * up.Most, near, far);

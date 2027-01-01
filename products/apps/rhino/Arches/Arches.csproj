@@ -13,6 +13,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
 

@@ -96,31 +96,21 @@ public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, Componen
             .Filter(static item => !item.Row.IsDeleted && (!item.Row.IsSystemComponent || (item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type)))).Strict();
         Seq<(ComponentIdentity Identity, ModelComponent Row)> active = rows.Filter(static item => !item.Row.IsSystemComponent).Strict();
         FrozenSet<ComponentIdentity> vertices = rows.Select(static item => item.Identity).ToFrozenSet();
-        FrozenSet<ComponentIdentity> activeIds = active.Select(static item => item.Identity).ToFrozenSet();
-        Seq<((ModelComponentType Type, int Index) Key, Seq<(ComponentIdentity Identity, ModelComponent Row)> Rows)> grouped = toSeq(
-            from item in rows
-            where item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type)
-            group item by (item.Identity.Type, item.Row.Index) into slot
-            select (slot.Key, toSeq(slot.OrderBy(static item => item.Row.IsSystemComponent)).Strict())).Strict();
-        FrozenDictionary<(ModelComponentType Type, int Index), ComponentIdentity> indexed = grouped
-            .ToFrozenDictionary(static slot => slot.Key, static slot => slot.Rows[0].Identity);
-        Seq<DuplicateIndex> duplicates = grouped.Bind(static slot => {
-            Guid first = slot.Rows[0].Identity.Id;
-            return slot.Rows.Tail.Filter(item => !item.Row.IsSystemComponent && item.Identity.Id != first)
-                .Map(item => new DuplicateIndex(slot.Key.Type, slot.Key.Index, first, item.Identity.Id));
-        });
+        FrozenDictionary<(ModelComponentType Type, int Index), ComponentIdentity> indexed = rows
+            .Filter(static item => item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type))
+            .GroupBy(static item => (item.Identity.Type, item.Row.Index))
+            .ToFrozenDictionary(static slot => slot.Key, static slot => slot.MinBy(static item => item.Row.IsSystemComponent).Identity);
         Seq<(DanglingLink Link, Option<ComponentRelation> Edge)> links = active
             .Bind(item => Relations(item.Identity, item.Row, model.AllDimStyles.FindId).Map(link => (link, Resolve(item.Identity, link)))).Strict();
-        BidirectionalGraph<ComponentIdentity, ComponentRelation> graph = new(allowParallelEdges: true, vertices.Count);
-        _ = graph.AddVertexRange(vertices);
-        _ = graph.AddEdgeRange(links.Choose(static row => row.Edge));
+        ILookup<ComponentIdentity, ComponentRelation> outgoing = links.Choose(static row => row.Edge).ToLookup(static edge => edge.Source);
         return new(
-            graph,
+            vertices.ToBidirectionalGraph(row => outgoing[row], allowParallelEdges: true),
             links.Filter(static row => row.Edge.IsNone).Map(static row => row.Link),
             toHashMap(active.Choose(static item => item.Row is InstanceDefinitionGeometry { IsLinkedType: true } definition
                 ? Conversions.Present(definition.SourceArchive).Map(path => (item.Identity.Id, path)) : None))) {
-            Supplied = vertices.Where(id => !activeIds.Contains(id)).ToFrozenSet(),
-            Duplicates = duplicates.Strict(),
+            Supplied = vertices.Except(active.Select(static item => item.Identity)).ToFrozenSet(),
+            Duplicates = active.Choose(item => indexed.TryGetValue((item.Identity.Type, item.Row.Index), out ComponentIdentity? first) && first != item.Identity
+                ? Some(new DuplicateIndex(first.Type, item.Row.Index, first.Id, item.Identity.Id)) : None).Strict(),
         };
 
         Option<ComponentRelation> Resolve(ComponentIdentity origin, DanglingLink link)

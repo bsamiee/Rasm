@@ -58,7 +58,7 @@
         "@rasm/nx-docker",
         { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headerRoots": ["tests/libs/cpp", "tests/support/cpp"], "cmakePreset": "xcode", "textures": ".config/metal-textures" } }
     ],
-    "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" }, "@rasm/nx": { "cacheDirectory": ".cache/.build", "hostChannels": { "appkit": ["display"], "metal": ["gpu", "display"], "rhino": ["profile", "display"], "vision": ["gpu"], "wpf": ["display"] } } },
+    "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" }, "@rasm/nx": { "cacheDirectory": ".cache/.build", "hostChannels": { "appkit": ["display"], "metal": ["gpu", "display"], "rhino": ["profile", "gpu", "display"], "vision": ["gpu"], "wpf": ["display"] } } },
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],

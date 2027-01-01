@@ -102,10 +102,9 @@ public sealed class StoreTests {
             static value => value < 3 ? value * 2 : Fault.Of(EditingReason.Range, value));
 
         _ = await Expect.FailReasonAsync(deferred.Write(refusedAtThree), EditingReason.Range);
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await (source.Write(new Commit<int>(nameof(StateSource.Held), static _ => 2)) >> deferred.Accept).RunAsync(token);
+        await (source.Write(new Commit<int>(nameof(StateSource.Held), static _ => 2)) >> deferred.Accept).RunTestAsync();
 
-        Assert.Equal(2, Assert.Single(await source.Read.RunAsync(token)));
+        Assert.Equal(2, Assert.Single(await source.Read.RunTestAsync()));
     }
 
     [Fact]
@@ -179,7 +178,7 @@ public sealed class StoreTests {
             Expect.RunSafeAsync(source.Write(new Commit<int>(nameof(ConcurrentRelativeEditsAgreeWithTheirSerialSum), value => value + delta))))]);
 
         Assert.All(completed, static result => Assert.True(result.IsSucc));
-        Assert.Equal(deltas.Sum(), Assert.Single(await source.Read.RunAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal(deltas.Sum(), Assert.Single(await source.Read.RunTestAsync()));
     }
 
     // --- [MAPPING]

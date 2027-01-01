@@ -27,7 +27,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
             Domain = _ => new Domain<string>.Text(new TextRules { Secret = byRule }),
         };
         Field<Login, string> field = new Field<Login, string>(password).Styled(control: byRule ? ControlKind.Text : ControlKind.Secret);
-        Snapshot<Login> state = new([new Login(Secret)], static (_, _) => unitIO);
+        Snapshot<Login> state = Held(new Login(Secret));
         Search filter = Search.Of(Secret);
         Form<Login> form = new(state, new Group<Login>(field)) { Filter = filter };
         CollectionView<Login> table = new(Bound.ReadOnly(Pane, nameof(Login), state.Targets), Item.Of, static _ => Pane) {

@@ -39,7 +39,7 @@ public static class Soundings {
             effect_cloud_deck stated = deck.Parameters(pins: pins, volume_lane: 0u, volume_scale: 0f, volume_z_up: 0u, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: 0u);
             shading_weather_level[] rows = [.. levels.Map(static level => level.Parameters())];
             effect_cloud_deck formed = ((delegate* unmanaged[Cdecl]<effect_cloud_deck*, shading_weather_level*, nuint, effect_cloud_derived_flags, effect_cloud_deck>)
-                NativeMethods.Export(nameof(Planners.effect_cloud_formed)))(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
+                GraphicsSession.Export(nameof(Planners.effect_cloud_formed)).ThrowIfFail())(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
             Vector2 bend = formed.streaks.bend;
             return deck with {
                 BaseHeight = UnitsNet.Length.FromMeters(formed.base_height),

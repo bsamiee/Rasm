@@ -133,13 +133,11 @@ public sealed record PagePrint {
                 .Map(static row => row.Id).Strict())
             from details in Details.Read(new DetailSource.Page(page))
             let scales = details.Map(static row => (Detail: row.Id, Scale: row.State.Scale.Filter(_ => row.Viewport.IsParallelProjection))).Strict()
-            from hatches in details.MapM(row => Details.Hatches(doc, row.Id).Map(found =>
-                found.Filter(static hatch => hatch.FollowsPaper).Map(hatch => (Detail: row.Id, Hatch: hatch)).Strict()))
-            from pens in print.Reduced.IsFull ? IO.pure(Seq<Guid>()) : SectionPens.Of(doc, page).Map(static pens => pens.Kept)
+            from shown in print.Hatches(doc, details.Map(static row => row.Id))
             select new PrintPreflight(cropped,
                 scales.Filter(static row => row.Scale.IsNone).Map(static row => row.Detail).Strict(),
                 scales.Choose(row => row.Scale.Map(print.Dot).Filter(dot => finest.Exists(size => size < dot)).Map(dot => (row.Detail, Dot: dot))).Strict(),
-                hatches.Flatten().Strict(), pens)).Bracket().OnMainThread;
+                shown.Hatches.Filter(static row => row.Hatch.FollowsPaper).Strict(), shown.Pens.Filter(static row => row.Pen.IsNone).Map(static row => row.Object).Strict())).Bracket().OnMainThread;
 
     private static SheetBounds Bounds(BoundingBox box, LengthUnit units)
         => new(Quantities.From(box.Min.X, units), Quantities.From(box.Min.Y, units), Quantities.From(box.Max.X, units), Quantities.From(box.Max.Y, units));
@@ -182,8 +180,9 @@ public sealed record PagePrint {
     internal IO<T> Held<T>(RhinoPageView page, double standard, IO<T> body)
         => Reduced.IsFull ? body : (
             from doc in Calls.Of(() => page.Document)
-            from pens in SectionPens.Of(doc, page)
-            from thinned in IO.lift(() => toHashMap(pens.Held.Map(pen => (pen.Object, Seq(AttributeSteps.SectionStyle(doc, Thinned(pen.Style, pen.Width, standard)))))))
+            from details in IO.lift(() => Conversions.Rows(page.GetDetailViews()).Map(static detail => detail.Id).Strict())
+            from shown in Hatches(doc, details)
+            from thinned in IO.lift(() => toHashMap(shown.Pens.Choose(row => row.Pen.Map(pen => (row.Object, Seq(AttributeSteps.SectionStyle(doc, Thinned(pen.Style, pen.Width, standard))))))))
             from value in thinned.IsEmpty ? body : new StyleOverride(Objects: thinned).Within(doc, body)
             select value).OnMainThread;
 
@@ -195,20 +194,16 @@ public sealed record PagePrint {
         };
         return style;
     }
-}
 
-internal sealed record SectionPens(Seq<(Guid Object, SectionStyle Style, double Width)> Held, Seq<Guid> Kept) {
-    internal static IO<SectionPens> Of(RhinoDoc doc, RhinoPageView page)
-        => (from details in IO.lift(() => Conversions.Rows(page.GetDetailViews()))
-            from hatches in details.MapM(detail => Details.Hatches(doc, detail.Id))
-            from planes in IO.lift(() => toSeq(details.Bind(detail => Details.Cutting(doc, detail)).DistinctBy(static plane => plane.Id)).Strict())
-            let cut = hatches.Flatten().Filter(static hatch => hatch.Pattern.FillType is HatchPatternFillType.Lines)
-                .Choose(static hatch => hatch.SectionPen.Map(pen => (hatch.Object, Pen: pen)))
-            from styled in toSeq(cut.GroupBy(static row => row.Object, static row => row.Pen)).Strict()
-                .MapM(rows => Styled(doc, rows.Key, toSeq(rows).Distinct().Strict(), planes).Map(pen => (Object: rows.Key, Pen: pen)))
-            select new SectionPens(
-                styled.Choose(static row => row.Pen.Map(pen => (row.Object, pen.Style, pen.Width))).Strict(),
-                styled.Filter(static row => row.Pen.IsNone).Map(static row => row.Object).Strict())).OnMainThread;
+    private IO<(Seq<(Guid Detail, DetailHatch Hatch)> Hatches, Seq<(Guid Object, Option<(SectionStyle Style, double Width)> Pen)> Pens)> Hatches(RhinoDoc doc, Seq<Guid> details)
+        => from shown in details.MapM(detail => Details.Seen(doc, detail).Map(seen => (Detail: detail, seen.Hatches, seen.Planes)))
+           let hatches = shown.Bind(static row => row.Hatches.Map(hatch => (row.Detail, Hatch: hatch))).Strict()
+           let planes = toSeq(shown.Bind(static row => row.Planes).DistinctBy(static plane => plane.Id))
+           let cut = Reduced.IsFull ? [] : hatches.Filter(static row => row.Hatch.Pattern.FillType is HatchPatternFillType.Lines)
+               .Choose(static row => row.Hatch.SectionPen.Map(pen => (row.Hatch.Object, Pen: pen)))
+           from pens in toSeq(cut.GroupBy(static row => row.Object, static row => row.Pen))
+               .MapM(rows => Styled(doc, rows.Key, toSeq(rows).Distinct().Strict(), planes).Map(pen => (Object: rows.Key, Pen: pen)))
+           select (hatches, pens);
 
     private static IO<Option<(SectionStyle Style, double Width)>> Styled(RhinoDoc doc, Guid id, Seq<PlotWeight> pens, Seq<ClippingPlaneObject> planes)
         => Scopes.Acquired(IO.lift(() => Optional(doc.Objects.FindId(id))

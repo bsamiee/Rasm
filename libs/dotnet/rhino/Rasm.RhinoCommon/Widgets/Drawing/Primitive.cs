@@ -106,6 +106,8 @@ public closed record Primitive {
     public sealed record Built(object Identity, Func<Conditions, IO<Seq<GeometryBase>>> Make) : Primitive {
         public Quality Quality { get; init; } = Quality.Draft;
         public bool RequiredForPresentation { get; init; } = true;
+        public Option<object> Retain { get; init; }
+        public Option<Action<Seq<GeometryBase>>> Presented { get; init; }
         public Func<GeometryBase, Option<Primitive>> Project { get; init; } = static geometry => new Geometry(geometry);
     }
 

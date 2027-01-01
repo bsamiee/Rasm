@@ -30,7 +30,7 @@ public static class Effects {
             => IO.liftVAsync(async scope => {
                 Seq<TItem> rows = toSeq(items).Strict();
                 TResult[] results = new TResult[rows.Count];
-                await Parallel.ForEachAsync(Enumerable.Range(0, rows.Count), new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = scope.Token },
+                await Parallel.ForAsync(0, rows.Count, new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = scope.Token },
                     async (index, token) => {
                         using EnvIO worker = EnvIO.New(scope.Resources, token, scope.Source, scope.SyncContext);
                         results[index] = await step(rows[index]).RunAsync(worker).ConfigureAwait(false);
@@ -104,14 +104,26 @@ public static class Effects {
 }
 
 public static class IOResources {
+    extension<T>(Fin<T> acquired) where T : IDisposable {
+        public Fin<TResult> Transferring<TResult>(Func<T, Fin<TResult>> take)
+            => acquired.Bind(resource => Try.lift(() => take(resource)).Run()
+                .MapFail(error => Try.lift(resource.Dispose).Run().Match(_ => error, cleanup => error + cleanup)));
+    }
+
     extension<T>(K<IO, T> body) {
         public IO<IDisposable> Retained
-            => IO.lift(env => {
-                EnvIO scope = EnvIO.New(token: env.Token);
-                return body.As().RunSafe(scope).Map<IDisposable>(_ => scope).MapFail(error => fun(scope.Dispose)().Return(error));
+            => IO.liftVAsync(scope => {
+                EnvIO local = scope.LocalResources;
+                return FinishAsync(() => body.As().Map<IDisposable>(_ => local).RunAsync(local),
+                    outcome => outcome.IsSucc ? unitIO : IO.lift(local.Dispose), scope);
             });
 
         public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
+
+        public IO<T> OffUi
+            => IO.liftVAsync(scope => SynchronizationContext.Current is null
+                ? body.RunAsync(scope)
+                : new ValueTask<T>(Task.Run(() => body.RunAsync(scope).AsTask(), scope.Token)));
 
         public IO<T> Holding<TValue>(AsyncLocal<TValue?> cell, TValue value)
             => IO.liftVAsync(async scope => {

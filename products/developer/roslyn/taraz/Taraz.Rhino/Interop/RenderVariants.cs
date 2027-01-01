@@ -56,7 +56,7 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
                 OperationKind.ConstantPattern, OperationKind.RelationalPattern,
             ], (operation, analysis) => TypeTest(operation) is ({ } value, { } target, var throws) && sdk.ExcludesVariant(target)
                 && (value is IPatternOperation pattern ? pattern.InputType : value.Type) is { SpecialType: SpecialType.System_Object } or { TypeKind: TypeKind.Interface }
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(value) is [IInvocationOperation call, ..] origins && origins.All(IsVariant)
                 && (throws
                     ? !flow.Guarded(operation, (condition, outcome) => outcome && TestedValue(condition) is { } tested && flow.SameOrigin(tested, value, static _ => false))

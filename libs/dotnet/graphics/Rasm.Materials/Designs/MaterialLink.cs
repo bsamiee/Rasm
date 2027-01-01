@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -37,7 +36,7 @@ internal sealed record StageRow(string List, string Place, Option<string> Name, 
             .AsEnumerable().OrderBy(static list => list.StartsWith("chains.", StringComparison.Ordinal))).Bind(Listed).Strict();
 
         Seq<StageRow> Listed(string list)
-            => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map((node, index) => (Node: node, Place: string.Create(CultureInfo.InvariantCulture, $"{list}[{index}]"))).Choose(row => {
+            => design.Entries(list).Map((node, index) => (Node: node, Place: MaterialPath.Indexed(list, index))).Choose(row => {
                 Option<string> chain = Text(row.Node, "chain").Map(static name => $"chains.{name}.stages");
                 string inside = chain.IfNone(row.Place);
                 Seq<MaterialStep> held = steps.Filter(step => MaterialPath.Within(step.Place, inside)).Strict();
@@ -151,7 +150,7 @@ internal sealed record MaterialRewiring(Seq<(string From, string To, string Inpu
             && !After.Exists(other => (other.To, other.Input) == (link.To, link.Input))).Strict();
         return from led in After.Filter(link => !MaterialLinks.Orders(link.Input) && !Before.Exists(link.Equals)).FoldM(design, static (held, link) => Following(held, $"{link.To}.{link.Input}", Some(link.From))).As()
                from held in ended.FoldM(led, static (held, link) => Following(held, $"{link.To}.{link.Input}", None)).As()
-               from freed in held.Edit([.. toSeq((held.Steps + held.Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Filter(step => !Gone.Contains(step.Key))
+               from freed in held.Edit([.. held.Members.Filter(step => !Gone.Contains(step.Key))
                    .Bind(step => step.Keeping(Gone.Contains).Map(path => MaterialEdit.Remove($"{step.Key}.{path}.field")))])
                select freed;
     }
@@ -195,19 +194,16 @@ internal static class MaterialLinks {
     // --- [READING]
 
     internal static Seq<MaterialLink> Of(MaterialDesign design)
-        => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => Surfaces(step).Choose(input => input.Source.Map(from => new MaterialLink(from.Key, step.Key, input.Input)))
+        => design.Dependencies.Bind(step => step.SurfaceInputs.Choose(surface => surface.Source.Map(from => new MaterialLink(from.Key, step.Key, surface.Input)))
             + (step.Reads + step.Surfaces).Choose(read => MaterialEditor.Field(step, read.Path).Map(field => new MaterialLink(read.Field, step.Key, Input(step, field)) {
                 Lane = step.Numbers(read.Path).Bind(static held => held.Curves.Find(static curve => curve.InUse)).Bind(static curve => FieldDriver.Read(curve.Driver)).Bind(static driver => driver.Lane),
             }))).Strict();
 
     internal static Seq<MaterialInput> Inputs(MaterialStep step)
-        => (Surfaces(step).Map(static input => input.Input) + MaterialEditor.Leaves(step, step.Stage, "").Map(static leaf => leaf.Field)
+        => (step.SurfaceInputs.Map(static surface => surface.Input) + MaterialEditor.Leaves(step, step.Stage, "").Map(static leaf => leaf.Field)
             .Filter(field => field is Field<MaterialDesign, Driven<double>> or Field<MaterialDesign, Driven<Unicolour>> or Field<MaterialDesign, Driven<MaterialCase>>
                 || Is(step, field, static parameter => parameter is MaterialParameter.Surface or MaterialParameter.Field))
             .Map(field => Input(step, field))).Strict();
-
-    private static Seq<(MaterialInput Input, Option<MaterialStep> Source)> Surfaces(MaterialStep step)
-        => MaterialStep.Inputs.Take(step.Stage.Surfaces).Zip(Seq(Lies, Joins), (input, path) => (Input: new MaterialInput(path, input.Title) { IsSurface = true }, Source: input.Source(step)));
 
     private static MaterialInput Input(MaterialStep step, Field<MaterialDesign> field)
         => new(step.Called(MaterialPath.PathOf(field.Property.Key)), field.Property.Name) {

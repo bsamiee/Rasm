@@ -828,9 +828,8 @@ auto lending(Protocol* kind) -> Lending {
 
 // --- [TIMING]
 
-auto Workloads::add(const std::shared_ptr<Timing>& timing, double work) -> void {
-    std::ranges::for_each(data::outcomes::borrowed(timing.get()), [&](const Timing& sample) {
-        const auto expected = scheduling_cost_estimate(sample.read(), work);
+auto Workloads::add(const std::shared_ptr<Timing>& timing, double work, double expected) -> void {
+    std::ranges::for_each(data::outcomes::borrowed(timing.get()), [&](const Timing&) {
         auto& entry = entries[timing];
         entry = {.work = entry.work + work, .predicted = entry.predicted + expected, .largest = std::fmax(entry.largest, work), .dispatches = entry.dispatches + 1U};
         predicted += expected;
@@ -1031,20 +1030,16 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
 
 auto Work::cost() const -> scheduling_cost { return timing != nullptr ? timing->read(constrained) : scheduling_cost{}; }
 
-auto Work::needs_trial(const scheduling_cost& price, bool preparing) const -> bool {
-    return tried && (!known(price) || (preparing && !kernel.empty() && amount(simd_min(extent, least)) > price.proven));
+auto Work::needs_trial(const scheduling_cost& price) const -> bool {
+    return tried && (!known(price) || (!kernel.empty() && amount(simd_min(extent, least)) > price.proven));
 }
 
-auto Work::admitted(double timeout, bool recording) const -> std::expected<void, Failure> {
-    const auto refused = [&](std::string_view reason) { return failure(Cause::unsupported, std::format("'{}' {}", kernel, reason)); };
-    const auto allowed = [&] {
+auto Work::admitted(double timeout) const -> std::expected<void, Failure> {
+    const auto exceeds = [&] {
         const auto price = cost();
-        const auto work = amount(simd_min(extent, finest));
-        return recording && !known(price)                                                      ? refused("has no measurement on this device. Prepare or run the operation first")
-               : !recording && known(price) && scheduling_cost_estimate(price, work) > timeout ? refused("cannot be divided to finish before the timeout")
-                                                                                               : std::expected<void, Failure>{};
+        return known(price) && scheduling_cost_estimate(price, amount(simd_min(extent, finest))) > timeout;
     };
-    return !kernel.empty() && (recording || timeout > 0.0) ? allowed() : std::expected<void, Failure>{};
+    return !kernel.empty() && timeout > 0.0 && exceeds() ? failure(Cause::unsupported, std::format("'{}' cannot be divided to finish before the timeout", kernel)) : std::expected<void, Failure>{};
 }
 
 auto Work::record(Command_slot& slot, simd_ulong3 first, simd_ulong3 part) const -> std::expected<void, Failure> {
@@ -1187,22 +1182,18 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
         });
 }
 
-auto time_of(std::span<const Work> works, bool preparing) -> Demand {
-    return std::ranges::fold_left(works, Demand{}, [preparing](const Demand& held, const Work& work) {
+auto demand(std::span<const Work> works) -> Demand {
+    auto needed = std::ranges::fold_left(works, Demand{}, [](const Demand& held, const Work& work) static {
         const auto price = work.cost();
         const auto seconds = [&](simd_ulong3 part) { return known(price) ? scheduling_cost_estimate(price, work.amount(part)) : 0.0; };
         return Demand{
             .seconds = held.seconds + seconds(work.extent),
             .indivisible = std::fmax(held.indivisible, seconds(simd_min(work.extent, work.finest))),
-            .unmeasured = held.unmeasured + (work.needs_trial(price, preparing) ? 1U : 0U),
+            .unmeasured = held.unmeasured + (work.needs_trial(price) ? 1U : 0U),
             .constrained = held.constrained || work.constrained
         };
     });
-}
-
-auto demand(std::span<const Work> works) -> Demand {
     Residents together{};
-    auto needed = time_of(works, true);
     std::ranges::for_each(works, [&](const Work& work) {
         std::ranges::for_each(work.accesses, [&](const Storage& storage) { together.add(storage); });
         needed.largest = std::max(needed.largest, Residents{}.with(work.accesses));

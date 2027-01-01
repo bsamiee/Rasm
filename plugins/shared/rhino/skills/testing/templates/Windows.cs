@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
@@ -16,50 +17,60 @@ public static partial class RhinoProcess {
     // --- [LIFECYCLE]
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static partial void Pump(RhinoCore core, Task tests) {
+    private static void Pump(RhinoCore core, Task tests) {
         DispatcherFrame frame = new();
-        EventHandler idle = (_, _) => _ = IdleAsync(core);
+        bool pumping = true;
         tests.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
-        ComponentDispatcher.ThreadIdle += idle;
+        ComponentDispatcher.ThreadIdle += Idle;
         try {
             Dispatcher.PushFrame(frame);
         } finally {
-            ComponentDispatcher.ThreadIdle -= idle;
+            pumping = false;
+            ComponentDispatcher.ThreadIdle -= Idle;
         }
-    }
 
-    private static async Task IdleAsync(RhinoCore core) {
-        try {
-            while (core.DoIdle())
-                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        } catch (Exception exception) {
-            RhinoFaults.Report($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", exception);
+        async void Idle(object? sender, EventArgs args) {
+            ComponentDispatcher.ThreadIdle -= Idle;
+            try {
+                while (pumping && !tests.IsCompleted && frame.Continue && core.DoIdle())
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            } catch (Exception exception) {
+                RhinoTestHost.Report(exception);
+            } finally {
+                if (pumping)
+                    ComponentDispatcher.ThreadIdle += Idle;
+            }
         }
     }
 
     // --- [PROFILE]
 
-    private static partial DirectoryInfo? CreateProfile() => null;
-
-    private static partial void Prepare(string application) {
+    private static int Run(string application, string[] args) {
         Resolver.Initialize(Path.GetFullPath(Path.Join(application, "..")));
         string[] runtimes = Directory.GetDirectories(
             Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")),
             "net*.*",
             new EnumerationOptions { RecurseSubdirectories = true });
-        AssemblyLoadContext.Default.Resolving += (context, name) =>
-            runtimes.Select(folder => Path.Combine(folder, $"{name.Name}.dll")).Where(File.Exists).Select(context.LoadFromAssemblyPath).FirstOrDefault();
+        AssemblyLoadContext.Default.Resolving += Resolve;
+        try {
+            return RunTests(args);
+        } finally {
+            AssemblyLoadContext.Default.Resolving -= Resolve;
+        }
+
+        Assembly? Resolve(AssemblyLoadContext context, AssemblyName name)
+            => runtimes.Select(folder => Path.Combine(folder, $"{name.Name}.dll")).FirstOrDefault(File.Exists) is { } path ? context.LoadFromAssemblyPath(path) : null;
     }
 
-    internal static partial string[] TakeRefusals() => [];
+    internal static string[] TakeRefusals() => [];
 
     // --- [DOCUMENTS]
 
-    private static partial RhinoDoc Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
+    private static RhinoDoc Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
-    private static partial void Close(RhinoDoc doc) {
+    private static void Close(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;
-        using RhinoDoc replacement = RhinoDoc.Create(modelTemplateFileName: null);
+        using RhinoDoc replacement = Untitled();
         Assert.DoesNotContain(RhinoDoc.OpenDocuments(), open => open.RuntimeSerialNumber == serial);
     }
 }

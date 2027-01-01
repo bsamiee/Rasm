@@ -26,13 +26,12 @@ internal sealed record BaySpan(Seq<BaySlot> Slots);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Widgets", "Interface", "macOS")]
+[BenchmarkCategory("Widgets", nameof(RhinoMode.Interface), "macOS")]
 [SupportedOSPlatform("macos")]
-public class DisplayListBenchmarks {
+public class DisplayListBenchmarks : RhinoBenchmark {
     private const double MarkerElevation = 20d;
     private const double DragShift = 6d;
 
-    private RhinoBenchHost.Scope? _scope;
     private WidgetPeer<BaySpan>? _peer;
     private ShownWidget? _shown;
     private Store<BaySpan>? _store;
@@ -47,15 +46,12 @@ public class DisplayListBenchmarks {
     [ParamsAllValues]
     public DragFrameRegime Regime { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         Random random = new(352);
         BaySpan initial = new(toSeq(Enumerable.Range(0, Grips)).Map(_ => new BaySlot(double.Lerp(1d, 2.5d, random.NextDouble()))).Strict());
         _initialOffset = initial.Slots[0].Offset;
-        _scope = RhinoBenchHost.OpenSession(
+        _ = Open(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
                 from store in Scopes.Acquired(source.Open(RhinoQuantities.Of(document)))
@@ -69,7 +65,7 @@ public class DisplayListBenchmarks {
                     select (Build(state), state)
                 from first in defined
                 from cameras in CameraPresentation.Open(document)
-                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, cameras, unitIO, store, static (_, _) => { })
+                from peer in WidgetPeer<BaySpan>.Mount(new WidgetHost.Mount<BaySpan>(drawn, document, store, cameras, defined, unitIO, static (_, _) => { }), first)
                 select (peer, peer.Widget, store)),
             (prepared, cancellation) => {
                 (_peer, _shown, _store) = prepared;
@@ -80,7 +76,7 @@ public class DisplayListBenchmarks {
                 _boundsA = CurrentBounds(_initialOffset, cancellation);
                 DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
                     && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
-            }, Cancellation).Scope;
+            });
     }
 
     [Benchmark]
@@ -99,11 +95,11 @@ public class DisplayListBenchmarks {
                 parts = &component,
                 part_count = 1u,
             };
-            rhino_status status = RhinoBenchHost.Run(peer.On(moved), cancellation);
+            rhino_status status = Run(peer.On(moved), cancellation);
             DigestValidator.Require(nameof(Drag), status is rhino_status.done);
         }
 
-        return RhinoBenchHost.Run(peer.Refreshed, cancellation);
+        return Run(peer.Refreshed, cancellation);
     }
 
     private Widget Build(WidgetState<BaySpan> state) {
@@ -133,17 +129,17 @@ public class DisplayListBenchmarks {
     }
 
     private BoundingBox CurrentBounds(double expectedOffset, CancellationToken cancellation) {
-        Snapshot<BaySpan> snapshot = RhinoBenchHost.Run(DigestValidator.Required(_store).Now, cancellation);
+        Snapshot<BaySpan> snapshot = Run(DigestValidator.Required(_store).Now, cancellation);
         DigestValidator.Require(nameof(Drag), !snapshot.Targets.IsEmpty
             && double.Abs(snapshot.Targets[0].Slots[0].Offset - expectedOffset) <= 1e-9d);
         ShownWidget shown = DigestValidator.Required(_shown);
         DigestValidator.Require(nameof(Drag), shown.IsPresented);
-        return RhinoBenchHost.Run(shown.Bounds, cancellation);
+        return Run(shown.Bounds, cancellation);
     }
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
+        => CloseSession(IO.lift(environment => {
             ValidateCurrent(environment.Token);
             _ = Drag(environment.Token);
             ValidateCurrent(environment.Token);

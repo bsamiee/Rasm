@@ -75,7 +75,7 @@ public sealed class FieldTextTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ABlockFieldReadsItsSavedInstanceOverrideAfterReopening() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("Door tag.3dm")).ThrowIfFail();
+        FilePath path = await fixtures.FileAsync("Door tag.3dm");
         string formula = FieldText.Of(static () => $"{TextFields.BlockAttributeText("Tag", "Door tag", "Unset")}").ThrowIfFail();
         Guid id = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from text in use(() => TextEntity.Create(formula, Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))

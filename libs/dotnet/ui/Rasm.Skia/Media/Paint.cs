@@ -150,10 +150,13 @@ public closed record Paint {
             SKMatrix matrix = Transform.IsSome
                 ? Region.Map(region => ImageFit.Mapping(region, origin)).IfNone(SKMatrix.Identity).PostConcat(Placed(frame, origin, Transform))
                 : ImageFit.Mapping(shown, Fit.Fitted(frame, shown.Size));
-            SKShaderTileMode vertical = Vertical.IfNone(Tile);
-            SKSamplingOptions effective = RawSamples && Sampling.UseCubic ? new(SKFilterMode.Linear) : Sampling;
-            return Optional(RawSamples ? Source.ToRawShader(Tile, vertical, effective, matrix) : Source.ToShader(Tile, vertical, effective, matrix));
+            return Optional(Sampled(Source, matrix, Sampling, RawSamples, Tile, Vertical.IfNone(Tile)));
         }
+
+        internal static SKShader? Sampled(SKImage image, SKMatrix matrix, SKSamplingOptions sampling, bool raw,
+            SKShaderTileMode horizontal = SKShaderTileMode.Clamp, SKShaderTileMode vertical = SKShaderTileMode.Clamp)
+            => raw ? image.ToRawShader(horizontal, vertical, sampling.UseCubic ? new SKSamplingOptions(SKFilterMode.Linear) : sampling, matrix)
+                : image.ToShader(horizontal, vertical, sampling, matrix);
     }
 
     public sealed record Art(Icon Icon) : Paint {

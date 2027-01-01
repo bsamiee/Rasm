@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
@@ -64,11 +63,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
         IO<(KernelBuffer Buffer, Seq<IMTLTexture> Textures)> Bound(KernelBuffer buffer)
             => buffer is BoundRecord { Handles.IsEmpty: false } record
-                ? record.Handles.MapM(handle => scope.Texture(handle.Source)).Map(textures => {
-                    byte[] bytes = record.Bytes.ToArray();
-                    record.Handles.AsIterable().Iter((handle, index) => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(handle.Offset), textures[index].GpuResourceId.Impl));
-                    return (new KernelBuffer(record with { Bytes = bytes }), textures);
-                })
+                ? record.Handles.MapM(handle => scope.Texture(handle.Source)).Map(textures => (new KernelBuffer(record with { Bytes = record.Named(textures) }), textures))
                 : IO.pure((buffer, Seq<IMTLTexture>()));
     }
 
@@ -81,7 +76,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                None: () => drawn).ToFin(Fault.Of(MetalReason.Missing, (Function, nameof(Grid)))))
            let work = Work(textures.Map(static bound => bound.Held))
            from pieces in IO.lift(Pieces(stream, program, work, size))
-           from arguments in buffers.MapM(bound => Argument(program.State.Device, bound.Held, bound.Binding.Slot))
+           from arguments in buffers.MapM(bound => Argument(stream, bound.Held, bound.Binding.Slot))
            let touched = (textures.Map(static bound => ((IMTLResource)bound.Held, bound.Binding.Written))
                + buffers.Choose(static bound => bound.Held is BufferRange range ? Some(((IMTLResource)range.Buffer, bound.Binding.Written)) : None)
                + tables.Map(static table => ((IMTLResource)table, Written: false))).ToArray()
@@ -92,14 +87,13 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     private IO<(nuint Slot, IMTLTexture Held)> Viewed((ProgramBinding Binding, IMTLTexture Held) bound)
         => bound.Held.TextureType is MTLTextureType.k2D && bound.Binding.Layered
-            ? use(IO.lift(() => Optional(bound.Held.CreateTextureView(bound.Held.PixelFormat, MTLTextureType.k2DArray, new NSRange(0, 1), new NSRange(0, 1)))
-                .ToFin(Fault.Of(MetalReason.Refused, (Function, bound.Binding.Slot))))).Map(view => (bound.Binding.Slot, Held: view))
+            ? bound.Held.Viewed(MTLTextureType.k2DArray, 0, (Function, bound.Binding.Slot)).Map(view => (bound.Binding.Slot, Held: view))
             : IO.pure((bound.Binding.Slot, bound.Held));
 
-    private static IO<Action<IMTLComputeCommandEncoder>> Argument(IMTLDevice device, KernelBuffer held, nuint slot)
+    private static IO<Action<IMTLComputeCommandEncoder>> Argument(CommandStream stream, KernelBuffer held, nuint slot)
         => held switch {
             BoundRecord { Bytes: { Length: <= InlineBytes } bytes } => IO.pure<Action<IMTLComputeCommandEncoder>>(pass => Inline(pass, bytes.Span, slot)),
-            BoundRecord { Bytes: var bytes } => use(IO.lift(() => Shared(device, bytes.Span))).Map<Action<IMTLComputeCommandEncoder>>(buffer => pass => pass.SetBuffer(buffer, 0, slot)),
+            BoundRecord { Bytes: var bytes } => stream.Cache.Uploaded(bytes).Map<Action<IMTLComputeCommandEncoder>>(lease => pass => pass.SetBuffer(lease.Buffer, 0, slot)),
             BufferRange range => IO.pure<Action<IMTLComputeCommandEncoder>>(pass => pass.SetBuffer(range.Buffer, range.Offset, slot)),
         };
 
@@ -107,13 +101,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         unsafe {
             fixed (T* start = values)
                 pass.SetBytes((nint)start, (nuint)values.Length * (nuint)sizeof(T), slot);
-        }
-    }
-
-    private static Fin<IMTLBuffer> Shared(IMTLDevice device, ReadOnlySpan<byte> bytes) {
-        unsafe {
-            fixed (byte* start = bytes)
-                return Optional(device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, (long)bytes.Length));
         }
     }
 

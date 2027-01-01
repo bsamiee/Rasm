@@ -15,18 +15,16 @@ namespace Rasm.Skia.Text;
 public sealed class TextGeometry {
     private readonly SKPoint _origin;
     private readonly NodePlace _place;
-    private readonly Lazy<Seq<(int Start, int End, SKRect Bounds)>> _lines;
 
     internal TextLayout Set { get; }
     internal int Start { get; }
-
-    private TextGeometry(TextLayout set, SKPoint origin, NodePlace place, int start) {
-        (Set, Start, _origin, _place) = (set, start, origin, place);
-        _lines = new(() => set.Lines.Map(line => (start + line.Range.Start, start + line.Range.End, ToPane(line.Bounds))).Strict());
-    }
-
     internal int End => Start + Set.Text.Length;
-    public Seq<(int Start, int End, SKRect Bounds)> VisualLines => _lines.Value;
+    public Seq<(int Start, int End, SKRect Bounds)> VisualLines { get; }
+
+    internal TextGeometry(TextLayout set, SKPoint origin, NodePlace place, int start = 0) {
+        (Set, Start, _origin, _place) = (set, start, origin, place);
+        VisualLines = set.Lines.Map(line => (start + line.Range.Start, start + line.Range.End, ToPane(line.Bounds)));
+    }
 
     internal static Option<TextGeometry> Of(PaneTree tree, LayoutNode.Text node, TextLayout set, int start = 0)
         => tree.At(node.Path).Map(placed => new TextGeometry(set, placed.Frame.Location + node.Origin, placed.Place, start));
@@ -44,15 +42,15 @@ public sealed class TextGeometry {
     // --- [POINTS]
 
     public Option<TextCaret> CaretAt(SKPoint at) => ToText(at).Map(point => Placed(Set.Caret(point)));
-    public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(Set.CharacterAt).Map(index => Start + index);
+    public Option<int> CharacterAt(SKPoint at) => _place.Unclipped(at) ? ToText(at).Bind(Set.CharacterAt).Map(index => Start + index) : None;
 
     internal static Option<(TextGeometry Text, TextCaret Caret)> Nearest(Seq<TextGeometry> texts, SKPoint at) {
-        return toSeq(texts.OrderBy(Distance)).Choose(text => text.CaretAt(at).Map(caret => (text, caret))).Head;
+        Option<TextGeometry> nearest = texts is [var only] ? Some(only) : Optional(texts.AsEnumerable()
+            .Where(text => text.ToText(at).IsSome)
+            .MinBy(text => text.VisualLines.IsEmpty ? Distance(text.CaretAt(text.Start).Primary) : text.VisualLines.AsEnumerable().Min(line => Distance(line.Bounds))));
+        return nearest.Bind(text => text.CaretAt(at).Map(caret => (text, caret)));
 
-        (float Down, float Across) Distance(TextGeometry text) {
-            SKRect frame = text.ToPane(SKRect.Create(text.Set.Size));
-            return (Outside(frame.Top, frame.Bottom, at.Y), Outside(frame.Left, frame.Right, at.X));
-        }
+        (float Down, float Across) Distance(SKRect frame) => (Outside(frame.Top, frame.Bottom, at.Y), Outside(frame.Left, frame.Right, at.X));
 
         static float Outside(float low, float high, float at) => float.Max(0f, float.Max(low - at, at - high));
     }
@@ -65,21 +63,31 @@ public sealed class TextGeometry {
     public Seq<SKRect> SelectionRects(int start, int end) => Set.Selection(start - Start, end - Start).Map(ToPane).Strict();
     public SKRect FirstVisualLine(int start, int end) => ToPane(Set.FirstLine(start - Start, end - Start));
 
-    public SKRect CharacterBounds(int character)
-        => FirstVisualLine(character, Start + Set.CharacterRange(character - Start).End);
+    public SKRect CharacterBounds(int character) {
+        (int start, int end) = Set.CharacterRange(character - Start);
+        return ToPane(Set.FirstLine(start, end));
+    }
 
     public (int Start, int End) LineRange(int offset, CaretAffinity affinity = CaretAffinity.Leading)
         => Shifted(Set.LineRange(offset - Start, affinity));
 
     public (int Start, int End) WordRange(int offset) => Shifted(Set.WordRange(offset - Start));
 
-    public Seq<(int Start, int End)> VisibleRanges(SKRect viewport)
-        => viewport.IsEmpty ? [] : toSeq(VisualLines.AsEnumerable().Index()
-            .Where(line => line.Item.Bounds is { Width: 0f } caret
-                ? caret.IntersectsWithInclusive(viewport) && caret.Bottom > viewport.Top && caret.Top < viewport.Bottom
-                : line.Item.Bounds.IntersectsWith(viewport))
-            .Select(static (line, index) => (Gap: line.Index - index, line.Item.Start, line.Item.End))
-            .GroupAdjacent(static range => range.Gap, static (_, rows) => (rows[0].Start, rows[^1].End))).Strict();
+    public Seq<(int Start, int End)> VisibleRanges(SKRect viewport) {
+        return viewport is not { Width: > 0f, Height: > 0f } ? [] : toSeq(VisualLines.Map(static (line, index) => (Line: line, Index: index))
+            .Filter(held => Visible(held.Line.Bounds)).Bind(held => Set.Truncated && held.Index == Set.Lines.Count - 1
+                ? Set.Boxes.Filter(box => Start + box.Range.Start >= held.Line.Start && Visible(ToPane(box.Box)))
+                    .Map(box => (held.Index, Start: Start + box.Range.Start, End: Start + box.Range.End))
+                : Seq((held.Index, held.Line.Start, held.Line.End)))
+            .Segment(static (current, previous, _) => current.Index > previous.Index + 1 || (current.Index == previous.Index && current.Start > previous.End))
+            .Select(static rows => (rows[0].Start, rows[^1].End))).Strict();
+
+        bool Visible(SKRect bounds) => bounds switch {
+            { Width: 0f } => bounds.IntersectsWithInclusive(viewport) && bounds.Bottom > viewport.Top && bounds.Top < viewport.Bottom,
+            { Height: 0f } => bounds.IntersectsWithInclusive(viewport) && bounds.Right > viewport.Left && bounds.Left < viewport.Right,
+            _ => bounds.IntersectsWith(viewport),
+        };
+    }
 
     private (int Start, int End) Shifted((int Start, int End) range) => (Start + range.Start, Start + range.End);
 }

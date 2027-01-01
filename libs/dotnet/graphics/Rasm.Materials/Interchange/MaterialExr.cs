@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using SuperLinq;
 
 namespace Rasm.Materials.Interchange;
 
@@ -54,14 +55,9 @@ public sealed record MaterialExr : MaterialFormat {
     // --- [WRITING]
 
     public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
-        => IO.lift(() => Image(maps).Map(image => {
-            Seq<PropertyPlane> planes = toSeq(maps.Planes);
-            string next = image.Fields[RangesAttribute];
-            return Seq((file, (from mapped in maps.File.Filter(lanes => Compression == ExrCompression.Uncompressed && lanes.DisplayOrigin == maps.DisplayOrigin && lanes.Holds(planes))
-                               from held in mapped.Fields.Find(RangesAttribute).Filter(ranges => ranges.Length == next.Length && mapped.Fields.SetItem(RangesAttribute, next) == image.Fields)
-                               select (BlobSource)new BlobSource.PathWriter(target => mapped.Save(target, planes, (held, next))))
-                .IfNone(() => new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))));
-        }));
+        => IO.lift(() => Image(maps).Map(image => Seq((file, maps.File.Filter(lanes => Compression == ExrCompression.Uncompressed && lanes.DisplayOrigin == maps.DisplayOrigin)
+            .Bind(mapped => mapped.Patched(toSeq(maps.Planes), image.Fields, RangesAttribute))
+            .IfNone(() => new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))))));
 
     public Fin<PictureFile.Exr> Image(MaterialMaps maps)
         => from planes in toSeq(maps.Planes) switch {
@@ -102,7 +98,7 @@ public sealed record MaterialExr : MaterialFormat {
     private static Map<string, string> Stated(
         Map<string, string> fields, MapPlacement placement, Option<UnitsNet.Length> pitch, Seq<(TexelChannel Channel, int Lane, float Value)> stated) {
         (Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> whole, Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> parts)
-            = toSeq(stated.GroupBy(static row => row.Channel.Property)).Partition(static rows => rows.Take(rows.Key.Lanes + 1).Count() == rows.Key.Lanes);
+            = toSeq(stated.GroupBy(static row => row.Channel.Property)).Partition(static rows => rows.Exactly(rows.Key.Lanes));
         Seq<(string, string)> rows = [
             (TexelAttribute, JsonSerializer.Serialize(whole.ToDictionary(static rows => rows.Key.Exchange, static rows => rows.Select(static row => row.Value).ToArray(), StringComparer.Ordinal), JsonSerializerOptions.Strict)),
             .. parts.IsEmpty ? Seq<(string, string)>() : Seq((ComponentsAttribute, JsonSerializer.Serialize(
@@ -166,7 +162,9 @@ public sealed record MaterialExr : MaterialFormat {
         => file.Planes.Choose(static plane => plane.Name).Filter(static name => MaterialListing.Channel(name).IsNone).Distinct().Strict();
 
     private static IO<MaterialMaps> Read(ExrSource file, string path)
-        => from layers in IO.lift(() => toSeq(MaterialListing.Current.Channels).Traverse(channel => Found(channel, file.Planes)).As().Map(static found => found.Somes().Strict()))
+        => from layers in IO.lift(() => toSeq(MaterialListing.Current.Channels.GroupJoin(file.Planes, static channel => Some(channel.Exchange), static plane => plane.Name,
+               static (channel, planes) => (Channel: channel, Planes: toSeq(planes).Strict()))).Filter(static row => !row.Planes.IsEmpty)
+               .Traverse(static row => Fault.Unless(row.Planes.Count is 1, ImagingReason.Repeated, row.Channel.Exchange).Map(_ => (row.Channel, Plane: row.Planes[0]))).As())
            from origin in IO.lift(Origin(layers.Map(static layer => layer.Plane)))
            from description in IO.lift(Read(file.Metadata.Fields))
            from lanes in IO.lift(() => MappedLanes.Reaches(path) ? layers.Traverse(layer => Plain(file, layer.Channel, layer.Plane)).As().Map(static found => found.Flatten().Strict()) : None)
@@ -195,13 +193,6 @@ public sealed record MaterialExr : MaterialFormat {
     private static Option<Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, TexelChannel channel, ExrPlane plane)
         => file.Rows(plane).Bind(rows => Layout(channel).Names.Map(static (name, lane) => (Name: name, Lane: lane)).Traverse(row =>
             plane.Components.Zip(rows).Find(held => string.Equals(held.First, row.Name, StringComparison.Ordinal)).Map(held => (channel.Property, row.Lane, held.Second))).As());
-
-    private static Fin<Option<(TexelChannel Channel, ExrPlane Plane)>> Found(TexelChannel channel, Seq<ExrPlane> planes)
-        => planes.Filter(plane => plane.Name == Some(channel.Exchange)).Strict() switch {
-            [] => Option<(TexelChannel Channel, ExrPlane Plane)>.None,
-            [var plane] => Some((channel, plane)),
-            _ => Fault.Of(ImagingReason.Repeated, channel.Exchange),
-        };
 
     private static Fin<Point> Origin(Seq<ExrPlane> planes)
         => planes.Choose(static plane => from display in plane.DisplayWindow from data in plane.DataWindow select (Display: display, Data: data)).Distinct().Strict() switch {

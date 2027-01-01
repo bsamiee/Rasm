@@ -1,7 +1,6 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 
@@ -20,7 +19,6 @@ namespace rhino::widgets {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Components solved from a drag place their part where the drag took it", "[rhino][input][motion]") {
-    ON::Begin();
     const auto rows = std::make_shared<Rows>();
     auto& part = rows->parts.emplace_back();
     part.xaxis.x = part.yaxis.y = 1.0;
@@ -32,17 +30,18 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
     Drag drag{};
     drag.base.snapshot.rows = rows;
     drag.geared = drag.start = ON_3dPoint{1.0, 2.0, 3.0};
-    const Reader reader{drag.base.snapshot, drag.base.evaluation, 0U};
+    const Reader reader = drag.reader();
     const auto placed = [&](rhino_motion_kind kind, std::uint32_t axes, std::span<const double> initial, const Sample& sample, double increment = 0.0) {
         motion.kind = kind;
         motion.axes = axes;
         motion.components.count = static_cast<std::uint32_t>(initial.size());
         rows->components.resize(initial.size());
         drag.initials.assign_range(initial);
+        drag.workspace = drag.initials;
         drag.motions = {Motion_start::at(reader, motion, drag.initials)};
+        drag.track_candidates.resize(drag.motions.size());
         auto requested = drag.initials;
-        std::array<std::optional<Track_position>, 1> track_candidates{};
-        REQUIRE(invert(reader, drag, sample, drag.initials, requested, {{0U, increment}}, track_candidates).has_value());
+        REQUIRE(invert(drag, sample, requested, {{0U, increment}}).has_value());
         drag.base.snapshot.values.assign_range(requested | std::views::transform([](double value) static { return Value{}.rested(value); }));
         return part_frame_of(reader, {}).xform;
     };
@@ -78,7 +77,6 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
 }
 
 TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchors when any input they read changes", "[rhino][input][magnet]") {
-    ON::Begin();
     const auto rows = std::make_shared<Rows>();
     rows->styles.emplace_back().pickbox_radius = 2.0;
     rows->parts.emplace_back().motions.count = 1U;
@@ -112,7 +110,7 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     first.stations = {{.value = -5.0, .major = false}, {.value = 10.0, .major = false}};
     const auto snap = [&](double x, double y = 0.0, double maximum = 25.0) {
         std::array trial{x, y};
-        const auto pull = attract(reader, reader, drag, 0U, trial, ON_Interval{-10.0, maximum});
+        const auto pull = attract(reader, drag, drag.sampled, 0U, trial, ON_Interval{-10.0, maximum});
         CHECK(trial == std::array{x, y});
         return pull;
     };

@@ -3,6 +3,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon;
@@ -27,7 +28,18 @@ internal static class Definition {
            select (document, component);
 
     internal static IO<Seq<T>> Solved<T>((Document Document, Component Component) graph) where T : notnull
-        => graph.Document.Solve(SolutionMode.Headless).Map(_ => toSeq(Output<T>(graph.Component).AllItems).Strict());
+        => from report in graph.Document.Solve(SolutionMode.Headless)
+           from values in IO.lift(() => report.Valid().Map(_ => toSeq(Output<T>(graph.Component).AllItems).Strict())).OnMainThread
+           select values;
+
+    internal static IO<(Seq<T> Edited, Seq<T> Original, Seq<T> Replayed)> Replayed<T>((Document Document, Component Component) graph) where T : notnull
+        => from edited in Solved<T>(graph)
+           from undone in graph.Document.Undo()
+           from original in Solved<T>(graph)
+           from redone in graph.Document.Redo()
+           from replayed in Solved<T>(graph)
+           from moved in IO.lift(() => Assert.Equal((true, true), (undone, redone)))
+           select (edited, original, replayed);
 
     internal static Tree<T> Output<T>(Component component, int index = 0) where T : notnull
         => component.Parameters.Output(index).Solved<T>(TestContext.Current.CancellationToken).ThrowIfFail();

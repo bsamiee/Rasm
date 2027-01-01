@@ -38,11 +38,12 @@ public sealed partial class KeyName {
 
     internal static bool Qualified(string value)
         => value.Length > 0 && !value.Contains(Separator, StringComparison.Ordinal) && !value.Contains('\0', StringComparison.Ordinal);
+
+    internal static string Path(Option<KeyName> section, string entry) => section.Map(name => $"{name}{Separator}{entry}").IfNone(entry);
 }
 
 public readonly union TextOwner(
-    RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,
-    InstanceDefinitionGeometry, File3dmNamedSnapshot, (SnapshotTable Table, string Snapshot));
+    RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, ModelComponent, File3dmNamedSnapshot, (SnapshotTable Table, string Snapshot));
 
 public sealed record UserTextAddress(TextOwner Owner, Option<KeyName> Section = default) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift<StoreInterpreter>(() => new UserTextInterpreter(now, Owner, Section));
@@ -158,7 +159,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => Placed(channel, "").Bind(place => {
-            string root = place.Section.Map(static name => $"{name}{KeyName.Separator}").IfNone("") + place.Entry;
+            string root = KeyName.Path(place.Section, place.Entry);
             Fin<IO<HostEvent<Seq<(string Key, ChangeKind Kind)>>>> changes = owner switch {
                 RhinoDoc doc => IO.lift<HostEvent<Seq<(string Key, ChangeKind Kind)>>>(() => DocumentEvents.UserTextChanged.In(doc).Choose(args =>
                     args.Key is not { Length: > 0 } ? Some(Seq(("", ChangeKind.Invalidated)))
@@ -166,8 +167,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                         ? Some(Seq((args.Key[root.Length..], Kind(Conversions.Present(args.Document.Strings.GetValue(args.Key)).IsSome))))
                         : None)),
                 RhinoObject held => IO.lift(() => ObjectChanges(held, root)),
-                File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                    or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
+                File3dm or ObjectAttributes or GeometryBase or RhinoViewport or ModelComponent or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
                     => Fault.Of(StorageReason.Unsupported, (owner, Channel: channel)),
             };
 
@@ -211,10 +211,8 @@ public static class UserText {
 
     private static Fin<Entries> Opened(TextOwner owner, Option<KeyName> section) {
         return owner switch {
-            RhinoDoc doc => Strings(doc.Strings.Count, doc.Strings.GetKey, doc.Strings.GetValue, doc.Strings.GetValue,
-                doc.Strings.GetEntryNames, doc.Strings.GetValue, doc.Strings.SetString, doc.Strings.SetString, doc.Strings.Delete, doc.Strings.Delete),
-            File3dm file => Strings(file.Strings.Count, file.Strings.GetKey, file.Strings.GetValue, file.Strings.GetValue,
-                file.Strings.GetEntryNames, file.Strings.GetValue, file.Strings.SetString, file.Strings.SetString, file.Strings.Delete, file.Strings.Delete),
+            RhinoDoc { Strings: var table } => Strings(() => table.Count, table.GetKey, table.GetValue, table.GetValue, table.SetString, table.Delete),
+            File3dm { Strings: var table } => Strings(() => table.Count, table.GetKey, table.GetValue, table.GetValue, table.SetString, table.Delete),
             RhinoObject held => (held is not GripObject && held.Document is { } doc
                     ? Optional(doc.Objects.FindId(held.Id)).Map(static live => live.Attributes)
                     : Optional(held.Attributes))
@@ -226,14 +224,7 @@ public static class UserText {
                 held.SetUserStrings(changes.Map(static edit => KeyValuePair.Create(edit.Key, edit.Value.ValueUnsafe())), replace: false))),
             ObjectAttributes held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             GeometryBase held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            Layer held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            Group held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            PageViewGroup held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            DimensionStyle held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            HatchPattern held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            Linetype held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            Material held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            InstanceDefinitionGeometry held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            ModelComponent held => Component(held),
             File3dmNamedSnapshot held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             ValueTuple<SnapshotTable, string>(var table, var name) => Fault.Unless(table.Contains(name), RhinoReason.Missing, name).Bind(_ => Bag(
                 key => table.GetUserString(name, key), () => table.GetUserStrings(name),
@@ -243,6 +234,14 @@ public static class UserText {
 
         static IO<Unit> Texted(SnapshotTable table, string name, string key, Option<string> text) => Calls.Accepted(() => table.SetUserString(name, key, text.ValueUnsafe()));
 
+        Fin<Entries> Component(ModelComponent held)
+            => Row(held._GetUserString, held._GetUserStrings, held switch {
+                Layer layer => layer.SetUserString,
+                Group group => group.SetUserString,
+                PageViewGroup pages => pages.SetUserString,
+                _ => held._SetUserString,
+            });
+
         Fin<Entries> Bag(Func<string, string?> get, Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
             => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))
                 .Map(_ => new Entries(key => Conversions.Present(get(key)), () => Of(read()), write));
@@ -251,30 +250,23 @@ public static class UserText {
             => Bag(get, read, changes => IO.lift(() => Calls.Each(changes, (edit, index) =>
                 Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(static _ => unit)));
 
-        Entries Strings(
-            int count, Func<int, string> key, Func<int, string> value, Func<string, string?> rootValue,
-            Func<string, string[]?> entryNames, Func<string, string, string?> sectionValue,
-            Func<string, string, string> setRoot, Func<string, string, string, string> setSection,
-            Action<string> deleteRoot, Action<string, string> deleteSection)
-            => section.Match(
-                Some: name => new Entries(
-                    entry => Qualified(entry).Map(_ => Conversions.Present(sectionValue(name, entry))),
-                    () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                        Conversions.Rows(entryNames(name)).Choose(entry => Conversions.Present(sectionValue(name, entry)).Map(found => (entry, found)))),
-                    changes => Written(changes, (entry, text) => ignore(setSection(name, entry, text)), entry => fun(deleteSection)(name, entry))),
-                None: () => new Entries(
-                    entry => Qualified(entry).Map(_ => Conversions.Present(rootValue(entry))),
-                    () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                        toSeq(Enumerable.Range(0, count)).Choose(index => key(index) is var full && !full.Contains(KeyName.Separator, StringComparison.Ordinal)
-                            ? Conversions.Present(value(index)).Map(found => (full, found))
-                            : None)),
-                    changes => Written(changes, (entry, text) => ignore(setRoot(entry, text)), fun(deleteRoot))));
-
-        static Fin<Unit> Qualified(string key) => Fault.Unless(KeyName.Qualified(key), RhinoReason.Unqualified, key);
-
-        static IO<Unit> Written(Seq<(string Key, Option<string> Value)> changes, Func<string, string, Unit> set, Func<string, Unit> delete)
-            => IO.lift(() => changes.Traverse(static edit => Qualified(edit.Key)).As()
-                .Map(_ => changes.Iter(edit => ignore(edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key))))));
+        Entries Strings(Func<int> count, Func<int, string> key, Func<int, string> value, Func<string, string?> get, Func<string, string, string> set, Action<string> delete) {
+            string prefix = KeyName.Path(section, "");
+            return new(
+                entry => Fault.Unless(KeyName.Qualified(entry), RhinoReason.Unqualified, entry).Map(_ => Conversions.Present(get(prefix + entry))),
+                () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(toSeq(Enumerable.Range(0, count())).Choose(index => {
+                    string full = key(index);
+                    return full.Length > prefix.Length && (section.IsSome
+                        ? full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        : !full.Contains(KeyName.Separator, StringComparison.Ordinal))
+                        ? Conversions.Present(value(index)).Map(found => (full[prefix.Length..], found))
+                        : None;
+                })),
+                changes => IO.lift(() => changes.Iter(edit => {
+                    string path = prefix + edit.Key;
+                    edit.Value.Match(Some: text => { _ = set(path, text); }, None: () => delete(path));
+                })));
+        }
     }
 
     // --- [MAPS]
@@ -292,8 +284,7 @@ public static class UserText {
         => Hosted(owner, IO.lift(() => owner switch {
             RhinoDoc doc => Conversions.Rows(doc.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
             File3dm file => Conversions.Rows(file.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
-            RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
+            RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or ModelComponent or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
                 => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
         }));
 
@@ -317,24 +308,20 @@ public static class UserText {
 
     public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
         => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
-            Holds = target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty),
+            Holds = target => Opened(owner(target), None).Bind(entries => Changed(entries, edits)).Exists(static changes => changes.IsEmpty),
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
         => Hosted(owner,
             from entries in IO.lift(() => Opened(owner, section))
-            from held in IO.lift(entries.Read)
-            let changes = Changed(held, edits)
-            let write = entries.Write(changes)
+            from changes in IO.lift(() => Changed(entries, edits))
+            let write = entries.Write(changes.Map(static edit => (edit.Key, edit.After)).Strict())
             from written in unless(changes.IsEmpty, owner is RhinoDoc
-                ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(edit => (edit.Key, held.Find(edit.Key))).Strict()))
+                ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(static edit => (edit.Key, edit.Before)).Strict()))
                 : write).As()
             select !changes.IsEmpty);
 
-    private static Seq<(string Key, Option<string> Value)> Changed(
-        HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => toSeq<(string Key, Option<string> Value)>(edits)
-            .Map(static edit => (edit.Key, Value: edit.Value.Bind(Conversions.Present)))
-            .Filter(edit => held.Find(edit.Key) != edit.Value)
-            .Strict();
+    private static Fin<Seq<(string Key, Option<string> Before, Option<string> After)>> Changed(Entries entries, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => edits.ToSeq().Traverse(edit => entries.Get(edit.Key).Map(before => (edit.Key, Before: before, After: edit.Value.Bind(Conversions.Present)))).As()
+            .Map(static rows => rows.Filter(static edit => edit.Before != edit.After).Strict());
 }

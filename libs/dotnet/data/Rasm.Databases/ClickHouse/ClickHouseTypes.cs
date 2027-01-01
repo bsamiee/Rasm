@@ -24,39 +24,30 @@ internal static partial class ClickHouseTypes {
 
     internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
 
-    internal static MappingSchema Schema { get; } = Seq(
-            Scalar(new DbDataType(typeof(DateTime), DataType.DateTime64, Instants)),
-            Scalar(new DbDataType(typeof(DateTimeOffset), DataType.DateTime64, Instants)),
-            Literal(static (DateTime at) => at, Timestamp),
-            Literal(static (DateTimeOffset at) => at.UtcDateTime, Timestamp),
-            Scalar(new DbDataType(typeof(decimal), DataType.Decimal256, dbType: null, length: null, precision: null, scale: 28)),
-            Scalar(new DbDataType(typeof(float[]), DataType.Vector32, "Array(Float32)")),
-            Literal(static (float[] vector) => (ReadOnlyMemory<float>)vector, Vector),
-            Stored(
-                DataType.DateTime64,
-                Instants,
-                static at => at.ToDateTimeUtc(),
-                static (DateTime read) => Instant.FromDateTimeUtc(DateTime.SpecifyKind(read, DateTimeKind.Utc)),
-                static (sql, at) => Timestamp(sql, at.ToDateTimeUtc())),
-            Stored(
-                DataType.Date32,
-                "Date32",
-                static date => date.ToDateOnly(),
-                static (DateTime read) => LocalDate.FromDateTime(read),
-                static (sql, date) => sql.Append(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')")),
-            Stored(
-                DataType.Int128,
-                "Int128",
-                static span => span.ToBigIntegerNanoseconds(),
-                static (BigInteger read) => NodaTime.Duration.FromNanoseconds(read),
-                static (sql, span) => sql.Append(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')")),
-            Stored(
-                DataType.Vector32,
-                "Array(Float32)",
-                static vector => vector.ToArray(),
-                static (float[] read) => new ReadOnlyMemory<float>(read),
-                Vector))
-        .Fold(new MappingSchema(), static (schema, register) => register(schema));
+    internal static MappingSchema Schema { get; } = new();
+
+    static ClickHouseTypes() {
+        Scalar(new DbDataType(typeof(DateTime), DataType.DateTime64, Instants));
+        Scalar(new DbDataType(typeof(DateTimeOffset), DataType.DateTime64, Instants));
+        Scalar(new DbDataType(typeof(decimal), DataType.Decimal256, dbType: null, length: null, precision: null, scale: 28));
+        Scalar(new DbDataType(typeof(float[]), DataType.Vector32, "Array(Float32)"));
+        _ = Schema
+            .SetValueToSqlConverter(typeof(DateTime), static (sql, _, _, value) => Timestamp(sql, (DateTime)value))
+            .SetValueToSqlConverter(typeof(DateTimeOffset), static (sql, _, _, value) => Timestamp(sql, ((DateTimeOffset)value).UtcDateTime))
+            .SetValueToSqlConverter(typeof(float[]), static (sql, _, _, value) => Vector(sql, (float[])value));
+        Stored(DataType.DateTime64, Instants, static at => at.ToDateTimeUtc(),
+            static (DateTime read) => Instant.FromDateTimeUtc(DateTime.SpecifyKind(read, DateTimeKind.Utc)),
+            static (sql, at) => Timestamp(sql, at.ToDateTimeUtc()));
+        Stored(DataType.Date32, "Date32", static date => date.ToDateOnly(), static (DateTime read) => LocalDate.FromDateTime(read), Date);
+        Stored(DataType.Int128, "Int128", static span => span.ToBigIntegerNanoseconds(), static (BigInteger read) => NodaTime.Duration.FromNanoseconds(read), Nanoseconds);
+        Stored(DataType.Vector32, "Array(Float32)", static vector => vector.ToArray(), static (float[] read) => new ReadOnlyMemory<float>(read), Vector);
+
+        static void Scalar(DbDataType type) => Schema.AddScalarType(type.SystemType, new SqlDataType(type));
+
+        static void Stored<TValue, TBound, TRead>(DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read, Action<StringBuilder, TValue> write)
+            => Schema.Stored(new SqlDataType(new DbDataType(typeof(TValue), kind, name)), bind, read)
+                .SetValueToSqlConverter(typeof(TValue), (sql, _, _, value) => write(sql, (TValue)value));
+    }
 
     [GeneratedRegex(@"\A" + Segment + @"(?:\." + Segment + @")?\z", RegexOptions.CultureInvariant)]
     private static partial Regex Reference { get; }
@@ -115,6 +106,10 @@ internal static partial class ClickHouseTypes {
 
     private static void Timestamp(StringBuilder sql, DateTime utc) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc:yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})");
 
+    private static void Date(StringBuilder sql, LocalDate date) => sql.Append(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')");
+
+    private static void Nanoseconds(StringBuilder sql, NodaTime.Duration span) => sql.Append(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')");
+
     private static void Vector(StringBuilder sql, ReadOnlyMemory<float> vector)
         => sql.Append("CAST([")
             .AppendJoin(", ", MemoryMarshal.ToEnumerable(vector).Select(static value => value.ToString("R", s_numbers)))
@@ -157,25 +152,18 @@ internal static partial class ClickHouseTypes {
             decimal exact => exact.ToString(CultureInfo.InvariantCulture),
             string text => StringLiteral(text),
             Guid id => $"toUUID('{id:D}')",
-            Instant at => string.Create(CultureInfo.InvariantCulture, $"CAST('{at.ToDateTimeUtc():yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})"),
-            LocalDate date => string.Create(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')"),
-            FilterValue.Binary { Value: var bytes } => $"unhex('{Convert.ToHexStringLower(bytes.IsDefault ? [] : bytes.AsSpan())}')",
+            Instant at => Render(at.ToDateTimeUtc(), Timestamp),
+            LocalDate date => Render(date, Date),
+            FilterValue.Binary { Value: var bytes } => $"unhex('{Convert.ToHexStringLower(bytes.AsSpan())}')",
             FilterValue.Choice { Name: var name, Ordinal: var ordinal } => column.GetDbDataType(completeDataType: true).DataType is DataType.VarChar or DataType.NVarChar or DataType.Text
                 ? StringLiteral(name)
                 : ordinal.ToString(CultureInfo.InvariantCulture),
-            NodaTime.Duration span => string.Create(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')"),
+            NodaTime.Duration span => Render(span, Nanoseconds),
         };
 
-    // --- [MAPPINGS]
-
-    private static Func<MappingSchema, MappingSchema> Literal<TValue, TBound>(Func<TValue, TBound> bind, Action<StringBuilder, TBound> write)
-        => schema => schema.SetValueToSqlConverter(typeof(TValue), (sql, _, _, value) => write(sql, bind((TValue)value)));
-
-    private static Func<MappingSchema, MappingSchema> Scalar(DbDataType type) => schema => fun(() => schema.AddScalarType(type.SystemType, new SqlDataType(type)))().Return(() => schema);
-
-    private static Func<MappingSchema, MappingSchema> Stored<TValue, TBound, TRead>(
-        DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read, Action<StringBuilder, TValue> write)
-        => schema => schema
-            .Stored(new SqlDataType(new DbDataType(typeof(TValue), kind, name)), bind, read)
-            .SetValueToSqlConverter(typeof(TValue), (sql, _, _, value) => write(sql, (TValue)value));
+    private static string Render<T>(T value, Action<StringBuilder, T> write) {
+        StringBuilder sql = new();
+        write(sql, value);
+        return sql.ToString();
+    }
 }

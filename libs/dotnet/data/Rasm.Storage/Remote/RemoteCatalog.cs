@@ -65,10 +65,12 @@ public sealed class RemoteCatalog {
 
     // --- [REGISTRATION]
 
-    public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => WithType(typeof(T).FullName ?? typeof(T).Name, codec);
+    public Fin<RemoteCatalog> WithType<T>(StoreCodec<T> codec) where T : class => WithType(typeof(T).FullName ?? typeof(T).Name, codec);
 
-    public RemoteCatalog WithType<T>(string name, StoreCodec<T> codec) where T : class
-        => new(_entries.Filter(static (_, entry) => entry is not Entry<T>).AddOrUpdate(name, new Entry<T>(codec)), _limits);
+    public Fin<RemoteCatalog> WithType<T>(string name, StoreCodec<T> codec) where T : class
+        => Fault.Unless(!string.IsNullOrWhiteSpace(name), StorageReason.Invalid, name)
+            .Bind(_ => Fault.Unless(_entries.Find(name).ForAll(static entry => entry is Entry<T>), StorageReason.Taken, name))
+            .Map(_ => new RemoteCatalog(_entries.Filter(static (_, entry) => entry is not Entry<T>).Add(name, new Entry<T>(codec)), _limits));
 
     public Fin<RemoteCatalog> WithLimits(RemoteLimits limits) => limits.Validated().Map(valid => new RemoteCatalog(_entries, valid));
 
@@ -106,7 +108,7 @@ public sealed class RemoteCatalog {
                     .Bind(values => new Frame.Ran(values).Written(output, sending)),
                 Frame.Open { Stream: StreamRequest.ReadBlob read } => target.Run(Blob.Read(
                         read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, sending,
-                            () => Frame.Pump(content, output, sending).Map(static pumped => pumped.Open)), read.Read, read.Revision))
+                            () => Frame.Pump(content, output, sending)), read.Read, read.Revision))
                     .Bind(found => found.Match(Some: IO.pure, None: () => Ack(new Reply.Blobs([])).Written(output, sending))),
                 Frame.Open { Stream: StreamRequest.WriteBlob write } => target.Run(Blob.Write(
                         write.Target,

@@ -18,7 +18,7 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
     private ImmutableArray<ISymbol> Streams { get; } = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
     private ImmutableArray<ISymbol> Pairs { get; } = host.Members(MemberRole.PairedCallbacks);
 
-    internal IMethodSymbol? EndEncoding { get; } = host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
+    internal IMethodSymbol? EndEncoding { get; } = host.Member("M:Metal.IMTLCommandEncoder.EndEncoding") as IMethodSymbol;
 
     internal ImmutableArray<ISymbol> Encoders { get; } = [
         .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
@@ -30,21 +30,25 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
     ];
 
     internal ImmutableDictionary<ISymbol, ISymbol> ClosingMembers => field ??= (
-        from open in host.Members("T:Rhino.Display.DisplayPipeline", "T:Rhino.Runtime.ViewCaptureWriter", "T:Rhino.FileIO.TextLog",
+        from open in Streams.Concat(host.Members("T:Rhino.Display.DisplayPipeline", "T:Rhino.Runtime.ViewCaptureWriter",
                 "T:Rhino.Render.RenderContent", "T:Rhino.Render.PostEffects.PostEffect", "T:Rhino.Render.RenderMaterialTable",
-                "T:Rhino.Render.RenderEnvironmentTable", "T:Rhino.Render.RenderTextureTable", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader")
+                "T:Rhino.Render.RenderEnvironmentTable", "T:Rhino.Render.RenderTextureTable"))
             .OfType<INamedTypeSymbol>().SelectMany(static owner => owner.GetMembers())
-            .Concat(sdk.UndoRecords).Concat(host.Members("O:Rhino.Display.RhinoView.BeginDynamicViewChange"))
-        let end = open switch {
-            IMethodSymbol { Name: "Push2dProjection" } => "PopProjection",
-            IMethodSymbol { Name: ['P', 'u', 's', 'h', .. var suffix] } => $"Pop{suffix}",
-            IMethodSymbol { Name: ['B', 'e', 'g', 'i', 'n', .. var suffix] } => $"End{suffix}",
+            .Concat(sdk.UndoRecords).Concat(host.Members("O:Rhino.Display.RhinoView.BeginDynamicViewChange")).OfType<IMethodSymbol>()
+        let end = open.Name switch {
+            "Push2dProjection" => "PopProjection",
+            ['P', 'u', 's', 'h', .. var suffix] => $"Pop{suffix}",
+            ['B', 'e', 'g', 'i', 'n', .. var suffix] => $"End{suffix}",
             _ => null,
         }
-        where end is not null
-        let close = open.ContainingType.GetMembers(end).OfType<IMethodSymbol>().FirstOrDefault(candidate => candidate.DeclaredAccessibility == open.DeclaredAccessibility)
-        where close is not null
-        select (Open: open, Close: (ISymbol)close)).Concat(
+        from close in end is null ? [] : GetMethods(open.ContainingType, end)
+            .Where(candidate => candidate.DeclaredAccessibility == open.DeclaredAccessibility && candidate.IsStatic == open.IsStatic && candidate.Arity == open.Arity
+                && (IsOneOf(open, sdk.UndoRecords)
+                    ? candidate.Parameters is [{ RefKind: RefKind.None, Type: var serial }] && IsSame(serial, open.ReturnType)
+                    : candidate.Parameters.IsEmpty || (IsOneOf(open.ContainingType, Streams)
+                        && candidate.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }])))
+            .OrderBy(static method => method.Parameters.Length).Take(1)
+        select (Open: (ISymbol)open, Close: (ISymbol)close)).Concat(
             RedrawState.Concat(host.Members("P:Rhino.RhinoDoc.UndoRecordingEnabled", "P:Grasshopper2.Doc.SolutionServer.EnableSolutions"))
                 .Select(static property => (Open: property, Close: property)))
         .Concat(from method in RedrawMethods from property in RedrawState select (Open: method, Close: property))
@@ -55,30 +59,35 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
     internal ISymbol? Close(ISymbol? open)
         => OverriddenMembersAndSelf(open).Select(member => ClosingMembers.GetValueOrDefault(member)).OfType<ISymbol>().FirstOrDefault();
 
-    internal static Diagnostic Finding(IOperation site, ISymbol open, ISymbol close) => Diagnostic.Create(Descriptors.OpenHostState, site.Syntax.GetLocation(), DisplayName(open), DisplayName(close));
+    internal static Diagnostic Finding(SyntaxNode site, ISymbol open, ISymbol close) => Diagnostic.Create(Descriptors.OpenHostState, site.GetLocation(), DisplayName(open), DisplayName(close));
 
-    internal static bool IsSameReceiver(DataFlow flow, IOperation? left, IOperation? right) => flow.SameOrigin(left, right, static property => !IsInSource(property));
+    private static bool IsSameReceiver(DataFlow flow, IOperation? left, IOperation? right) => flow.SameOrigin(left, right, static property => !IsInSource(property));
 
-    internal bool IsDrawCall(IOperation operation, ISymbol container, DataFlow flow, ImmutableArray<ISymbol> callbacks)
-        => container is IMethodSymbol { IsOverride: true } method && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, callbacks))
-        && operation is IInvocationOperation { Instance: { } pipeline } && CallGraph.EnclosingFunction(operation) is null
+    internal bool IsDrawCall(IInvocationOperation operation, IMethodSymbol method, DataFlow flow)
+        => operation.Instance is { } pipeline && CallGraph.EnclosingFunction(operation) is null
         && flow.ReachingDefinitions(pipeline) is [IPropertyReferenceOperation { Instance: { } receiver } property]
         && IsOneOf(property.Property, DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
         && IsSame(argument.Parameter.ContainingSymbol, method);
 
     // --- [LEAKS]
 
-    internal IOperation? OpenedState(IOperation operation, ISymbol container, DataFlow flow)
-        => (operation is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } && write.Target == operation ? write : operation) switch {
+    internal bool OpensState(IOperation operation, ISymbol container, DataFlow flow)
+        => operation switch {
             var step when SwitchWrite(step) is (var property, var instance, var value) => flow.ReachingDefinitions(value) is { IsEmpty: false } origins
                 && origins.All(static origin => origin.ConstantValue.Value is false)
-                && !flow.Guarded(step, (test, outcome) => !outcome && ReadsSwitch(flow, property, instance, test)) ? step : null,
-            IInvocationOperation call when !IsDrawCall(call, container, flow, BeforeDraw) => call,
-            _ => null,
+                && !flow.Guarded(step, (test, outcome) => !outcome && ReadsSwitch(flow, property, instance, test)),
+            IInvocationOperation call => container is not IMethodSymbol { IsOverride: true } method
+                || !OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, BeforeDraw)) || !IsDrawCall(call, method, flow),
+            _ => false,
         };
 
+    internal bool Closes(DataFlow flow, IOperation open, ISymbol close, IOperation step, IOperation? result = null)
+        => (result is null || step is IInvocationOperation) && OverriddenMembersAndSelf(TargetSymbol(step)).Any(member => IsSame(member, close))
+        && IsSameReceiver(flow, CallGraph.Instance(open), CallGraph.Instance(step))
+        && (result is null || !IsOneOf(TargetSymbol(open), sdk.UndoRecords)
+            || (Argument(step, 0) is { } serial && flow.ReachingDefinitions(serial) is [var origin] && origin.Syntax == result.Syntax));
+
     internal bool Leaks(DataFlow flow, IOperation open, ISymbol close) {
-        bool isUndoRecord = open is IInvocationOperation record && IsOneOf(record.TargetMethod, sdk.UndoRecords);
         (ISymbol Property, IOperation? Instance, IOperation Value)? suspended = SwitchWrite(open);
 
         bool IsResult(IOperation value) => flow.ReachingDefinitions(value) is [var source] && source.Syntax == open.Syntax;
@@ -98,14 +107,10 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
                     : ReadsSwitch(flow, property, instance, origin)
                         && flow.Before(open, prior => prior.Syntax == origin.Syntax || WrittenValue(prior) is not null) is ([var captured], false)
                         && captured.Syntax == origin.Syntax)
-                : (open, step) switch {
-                    (IInvocationOperation start, IInvocationOperation end) when OverriddenMembersAndSelf(end.TargetMethod).Any(member => IsSame(member, close))
-                        => IsSameReceiver(flow, start.Instance, end.Instance) && (!isUndoRecord || (Argument(end, 0) is { } serial && IsResult(serial))),
-                    _ => false,
-                };
+                : Closes(flow, open, close, step, open);
 
-        return isUndoRecord
-            ? flow.Escapes(open, IsClosed, rejected: (condition, outcome) => DataFlow.NonzeroTest(condition, outcome) is (var value, false) && IsResult(value))
+        return open is IInvocationOperation record && IsOneOf(record.TargetMethod, sdk.UndoRecords)
+            ? IsResultDiscarded(record) || flow.Escapes(open, IsClosed, rejected: (condition, outcome) => DataFlow.NonzeroTest(condition, outcome) is (var value, false) && IsResult(value))
             : IsOneOf(close.ContainingType, Streams) ? flow.Exits(open, IsClosed, IsNested,
                 rejected: open.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && IsResult(tested) : null)
             : flow.Escapes(open, IsClosed, suspended is null ? IsNested : null);
@@ -133,12 +138,6 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         bool DeclaresPair(IInvocationOperation call, IParameterSymbol opening, IParameterSymbol closing)
             => opening.Ordinal is 0 && closing.Ordinal is 1 && call.TargetMethod.Parameters.Length is 2 && IsOneOf(call.TargetMethod, Pairs);
 
-        bool ClosesAfterRun(IInvocationOperation run, IOperation step)
-            => step is IInvocationOperation end && OverriddenMembersAndSelf(end.TargetMethod).Any(member => IsSame(member, close))
-            && IsSameReceiver(flow, CallGraph.Instance(open), end.Instance)
-            && (!IsOneOf(TargetSymbol(open), sdk.UndoRecords)
-                || (Argument(end, 0) is { } serial && flow.ReachingDefinitions(serial) is [var origin] && origin.Syntax == run.Syntax));
-
         bool PairsArguments(IAnonymousFunctionOperation lambda, IInvocationOperation call, IParameterSymbol opening, IArgumentOperation other)
             => other.Parameter is { } closing && !IsSame(opening, closing)
             && flow.ReachingDefinitions(other.Value, effects.Prepared) is { IsEmpty: false } ends
@@ -153,7 +152,7 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         return CallGraph.EnclosingFunction(open) is IAnonymousFunctionOperation lambda && ExplicitParent(lambda) is IDelegateCreationOperation creation
             && ExplicitParent(creation) is IArgumentOperation { Parameter: { } opening, Parent: IInvocationOperation call }
             && ((IsOneOf(call.TargetMethod, effects.EffectLifts)
-                && (effects.ImmediateRun(call) is not { } run || !flow.Exits(run, step => ClosesAfterRun(run, step))))
+                && (effects.ImmediateRun(call) is not { } run || !flow.Exits(run, step => Closes(flow, open, close, step, run))))
                 || (!IsOneOf(TargetSymbol(open), sdk.UndoRecords)
                 && call.Arguments.Any(other => PairsArguments(lambda, call, opening, other))));
     }

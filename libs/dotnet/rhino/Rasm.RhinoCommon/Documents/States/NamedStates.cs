@@ -39,7 +39,8 @@ public abstract record NamedState {
             from free in IO.lift(() => Fault.Unless(rows.ForAll(row => row == found || !Kind.Names.Equals(row.Name, name)), RhinoReason.Taken, name))
             from renamed in Kind.RecordsRename
                 ? EditTransaction.Recorded(RenameCore(doc, found.Name, name), _ => RenameCore(doc, name, found.Name))
-                : UndoRecords.Write(doc, $"{nameof(Rename)} {found.Name}", IO.pure((From: name, To: found.Name)), names => RenameCore(doc, names.From, names.To), (From: found.Name, To: name))
+                : UndoRecords.Write(doc, $"{nameof(Rename)} {found.Name}", IO.pure((From: name, To: found.Name)),
+                    names => RenameCore(doc, names.From, names.To), (From: found.Name, To: name), Delivery.Posted)
             select renamed);
 
     public IO<Unit> Delete(RhinoDoc doc) => Edited(doc, Kind.Rows(doc).Bind(rows => IO.lift(() => Kind.Found(rows, this))).Bind(found => found.DeleteCore(doc)));
@@ -81,11 +82,14 @@ public abstract record NamedState {
     internal static bool Stands(NamedState row) => !row.Name.StartsWith(s_aside, StringComparison.Ordinal);
 
     private protected IO<Unit> SetAside(RhinoDoc doc, Func<string, bool> holds, Func<string, IO<Unit>> delete)
-        => IO.lift(Aside).Bind(aside => EditTransaction.Held(
-            IO.pure(new DocumentHold(
-                when(IO.lift(() => holds(aside)), RenameCore(doc, aside, Name)).As(),
-                when(IO.lift(() => holds(aside)), delete(aside)).As())),
-            RenameCore(doc, Name, aside)));
+        => IO.lift(Aside).Bind(aside => {
+            IO<bool> present = IO.lift(() => doc.IsLive && holds(aside));
+            IO<Unit> restore = when(IO.lift(() => doc.IsLive && (holds(aside) || !holds(Name))), RenameCore(doc, aside, Name)).As();
+            IO<Unit> move = RenameCore(doc, Name, aside);
+            return EditTransaction.SetAside(Kind.RecordsRename ? move : UndoRecords.Register(doc, $"{nameof(Delete)} {Name}", restore,
+                    when(IO.lift(() => doc.IsLive && holds(Name) && !holds(aside)), move).As(), Delivery.Posted) >> move,
+                restore, when(present, delete(aside)).As());
+        });
 }
 
 public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, IO<Seq<NamedState>>> rows) {
@@ -124,6 +128,12 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
 
     internal Fin<Unit> Accepted(string name)
         => Fault.Unless(name.Length > 0 && !name.Contains('\0', StringComparison.Ordinal) && Accepts(name), RhinoReason.Unqualified, name);
+
+    internal Fin<FrozenSet<string>> Selected(Seq<string> filed, Seq<string> wanted) {
+        FrozenSet<string> available = filed.ToFrozenSet(Names);
+        return toSeq(wanted.Distinct(Names)).Traverse(name => available.TryGetValue(name, out string? found)
+            ? Fin.Succ(found) : Fault.Of(RhinoReason.Missing, name)).As().Map(chosen => chosen.ToFrozenSet(Names));
+    }
 
     // --- [WRITES]
 

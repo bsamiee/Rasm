@@ -39,25 +39,25 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     public Option<Coverage> Cover { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Cover.Map(static cover => cover.Needs).IfNone(EffectNeeds.None) + (Clock.Needs with { OptionalGuides = [PlaneRole.Depth] });
+    public EffectNeeds Needs => Cover.IfNone(Coverage.Whole).Needs + (Clock.Needs with { OptionalGuides = [PlaneRole.Depth] });
 
     public Seq<SceneSight> Sights(EffectContext context) => Sheltered ? [Storm.Sight(Start + Clock.At(context).Time)] : [];
 
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
-           from place in Cover.Traverse(held => held.Reach(context)).As()
+           from place in Cover.IfNone(Coverage.Whole).Reach(context)
            from ground in Settled(new Picture.Frame(), context, (Some<Picture>(new Picture.Frame()), context.Guide(PlaneRole.Depth))).ToOption()
            from reach in reads(ground).ToOption()
-           select reach | place.IfNone(new EffectReach(0));
+           select reach | place;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Mirrored(ColorEncoding.LinearSrgb).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Generated(ground).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     private Fin<GroundWeatherView> Settled(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
         => from camera in context.View
-           from cover in Cover.Traverse(held => held.Plane(input, context)).As()
+           from cover in Cover.IfNone(Coverage.Whole).Plane(input, context)
            select new GroundWeatherView(this, input.Converted(context.Encoding, ColorEncoding.LinearSrgb), camera, (Start + Clock.At(context).Time).TotalSeconds) {
-               Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
+               Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover, Surroundings = context.Surroundings, Window = context.Window,
                Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(context.Sights.Find).Head,
            };
 }

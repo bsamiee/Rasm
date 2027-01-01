@@ -1,22 +1,30 @@
 <Project>
     <Import Project="RhinoInstallation.targets" />
+    <Import Project="RhinoHost.targets" Condition="'$(RhinoInProcess)' != 'false'" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Runtime Assets">
+    <PropertyGroup Label="Runtime Assets" Condition="'$(TargetFramework)' != '' and '$(_RhinoPlatform)' == ''">
         <RuntimeIdentifiers>$(MacOSRuntimeIdentifier)</RuntimeIdentifiers>
-        <RuntimeIdentifier />
         <RuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup>
+    <ItemGroup Label="Runtime Configuration">
+        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(_RhinoApplicationPath)" Condition="'$(_RhinoApplicationPath)' != ''" />
+        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Installed Application" Condition="'$(RhinoInProcess)' == 'false'">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" LinkBase="Host" />
         <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="RequireRhinoApplication" />
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" Condition="'$(RhinoInProcess)' == 'false' or '$(_IsHostTargetFramework)' == 'true'">
+        <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
+        <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
+    </Target>
 </Project>

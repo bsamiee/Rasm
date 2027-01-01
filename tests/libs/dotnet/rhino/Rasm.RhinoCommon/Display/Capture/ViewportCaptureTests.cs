@@ -22,9 +22,8 @@ namespace Rasm.RhinoCommon.Tests.Display.Capture;
 [SupportedOSPlatform("macos")]
 public sealed class ViewportCaptureTests(Fixtures fixtures) {
     [Fact]
-    public async Task LightPassesOneAndIsTheSameWhateverGammaTheViewIsShownWith() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task LightPassesOneAndIsTheSameWhateverGammaTheViewIsShownWith() {
+        return RhinoHost.InDocumentAsync(fixtures, static doc =>
             from staged in Staged(doc, new Size(230, 160))
             from lamp in use(static () => new Light { LightStyle = LightStyle.WorldDirectional, Direction = -Vector3d.ZAxis, Diffuse = Color.White, Intensity = 50d })
             from lit in Calls.Accepted(() => doc.Lights.Add(lamp) >= 0)
@@ -35,7 +34,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
                 Assert.True(greens[0] > 1f, string.Create(CultureInfo.InvariantCulture, $"The block sends {greens[0]}"));
                 Assert.Equal(greens[0], greens[1], 1e-3f * greens[0]);
             })
-            select unit));
+            select unit, RhinoProcess.Native);
 
         static DisplayModeDefinition Shown(float gamma)
             => new(nameof(ViewportCaptureTests), DisplayModeDescription.RenderedId) {
@@ -62,9 +61,8 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ARayTracedCaptureRendersTheSamplesAskedForWhileTheViewStaysShaded() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+    public Task ARayTracedCaptureRendersTheSamplesAskedForWhileTheViewStaysShaded() {
+        return RhinoHost.InDocumentAsync(fixtures, static doc =>
             from staged in Staged(doc, new Size(120, 80))
             from read in Seq(1, 64).MapM(samples => new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.RaytracedId, Samples = Some(samples) }
                 .Whole(doc, tile => tile.Light((light, taken) => (Variation: Variation(light.ToArray()), Samples: taken, Mode: Viewports.Mode(staged.View.ActiveViewport)))))
@@ -73,7 +71,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
                 Assert.True(read[0].Variation > read[1].Variation, string.Create(CultureInfo.InvariantCulture, $"One sample varies by {read[0].Variation}, 64 samples by {read[1].Variation}"));
                 Assert.All(read, static row => Assert.Equal(Some(DisplayModeDescription.ShadedId), row.Mode));
             }).OnMainThread
-            select unit));
+            select unit, RhinoProcess.Native);
 
         static double Variation(Vector4[,] light)
             => (from y in Enumerable.Range(0, light.GetLength(0)) from x in Enumerable.Range(1, light.GetLength(1) - 1) select (double)float.Abs(light[y, x].Y - light[y, x - 1].Y)).Sum();

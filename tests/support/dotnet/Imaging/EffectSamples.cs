@@ -8,9 +8,7 @@ namespace Rasm.Testing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectSamples {
-    private static readonly EffectContext s_context = new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
-
-    public static EffectContext Context(Option<OutputDepth> depth = default) => depth.IsNone ? s_context : s_context with { Depth = depth };
+    public static EffectContext Context { get; } = new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
 
     public static Effect<T> Entry<T>(T? state = null, Option<EffectStage> stage = default, Option<string> preset = default) where T : class, IEffect<T>
         => Entry(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().First(kind => (preset.IsNone || kind.Preset == preset) && (stage.IsNone || stage == Some(kind.Stage))), state);

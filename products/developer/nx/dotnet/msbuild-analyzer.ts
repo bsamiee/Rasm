@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Cache, Config, Duration, Effect, Exit, FileSystem, flow, Iterable, Option, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { ChildProcess } from 'effect/process';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
@@ -30,11 +30,12 @@ const Marker = Schema.fromJsonString(Schema.Struct({ key: Schema.String, root: S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeMarker = Schema.decodeUnknownOption(Marker);
+const readMarker = flow(NxWorkspace.readOptional, Effect.map(Option.flatMap(Schema.decodeUnknownOption(Marker))));
 const encodeMarker = Schema.encodeEffect(Marker);
+const timeToLive = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
-const sdks = Cache.make({
-    lookup: Effect.fnUntraced(function* (cwd: string) {
+const sdks = Cache.makeWith(
+    Effect.fnUntraced(function* (cwd: string) {
         const options = { cwd, env: ENVIRONMENT };
         const version = (yield* runProcess(['dotnet', '--version'], options)).stdout.trim();
         const directory = yield* runProcess(['dotnet', '--list-sdks'], options).pipe(
@@ -44,14 +45,13 @@ const sdks = Cache.make({
                     Option.map((folder) => join(folder, version)),
                 ),
             ),
-            Effect.cached,
+            Effect.cachedWithTTL(timeToLive),
         );
         const managed = platform === 'darwin' ? Option.toArray(Option.map(yield* directory, (folder) => join(folder, 'dotnet.dll'))) : [];
         return { version, directory, cli: ['dotnet', ...managed] as const };
     }),
-    capacity: Number.POSITIVE_INFINITY,
-    requireServicesAt: 'lookup',
-}).pipe(Effect.runSync);
+    { capacity: Infinity, requireServicesAt: 'lookup', timeToLive },
+).pipe(Effect.runSync);
 
 const settingsGlobs = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((ancestor) => posix.join(escapeGlob(ancestor), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
 
@@ -76,13 +76,12 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
         const key = hashArray([host, sdk.version, platform, arch, ...options, digest]);
         const directory = join(store, key);
         const active = join(store, 'active');
-        const marker = join(active, hashArray([workspaceRoot]));
+        const checkout = hashArray([workspaceRoot]);
+        const marker = join(active, checkout);
         const binary = join(directory, basename(PACKAGED));
         const absent = Effect.map(fs.exists(binary), Boolean.not);
-        const [hasBinary, existingMarker] = yield* Effect.all([fs.exists(binary), NxWorkspace.readOptional(marker).pipe(Effect.map(Option.flatMap(decodeMarker)))], { concurrency: 'unbounded' });
-        const needsSync = !hasBinary || !Option.exists(existingMarker, (entry) => entry.key === key && entry.root === workspaceRoot);
-        const publish = Effect.gen(function* () {
-            const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
+        const stale = Effect.zipWith(absent, readMarker(marker), (missingBinary, entry) => missingBinary || !Option.exists(entry, (value) => value.key === key && value.root === workspaceRoot), { concurrent: true });
+        const publish = Effect.fnUntraced(function* (stage: string) {
             const output = join(stage, 'publish');
             yield* runProcess([...sdk.cli, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(
                 Effect.catchTag('ProcessError', (failure) => (String.hasNonWhitespace(failure.stdout) ? failure.withOutput({ stderr: failure.stdout }) : failure)),
@@ -90,32 +89,31 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
             yield* fs.remove(directory, { recursive: true, force: true });
             yield* fs.rename(output, directory);
         });
-        const prune = Effect.gen(function* () {
+        const refresh = Effect.gen(function* () {
+            const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
+            yield* Effect.when(publish(stage), absent);
             yield* fs.makeDirectory(active, { recursive: true });
-            yield* Effect.gen(function* () {
-                const staged = yield* fs.makeTempFileScoped({ directory: store });
-                yield* fs.writeFileString(staged, yield* encodeMarker({ key, root: workspaceRoot }));
-                yield* fs.rename(staged, marker);
-            }).pipe(Effect.scoped);
-            const names = yield* NxWorkspace.listOptional(active);
+            const staged = join(stage, checkout);
+            yield* fs.writeFileString(staged, yield* encodeMarker({ key, root: workspaceRoot }));
+            yield* fs.rename(staged, marker);
             const surviving = yield* Effect.forEach(
-                names,
+                (yield* NxWorkspace.listOptional(active)).filter((name) => name !== checkout),
                 Effect.fnUntraced(function* (name) {
                     const file = join(active, name);
-                    const decoded = Option.flatMap(yield* NxWorkspace.readOptional(file), decodeMarker);
+                    const decoded = yield* readMarker(file);
                     const alive = yield* Option.match(decoded, { onNone: () => Effect.succeed(false), onSome: (entry) => fs.exists(entry.root) });
                     return yield* alive ? Effect.succeed(Option.map(decoded, Struct.get('key'))) : Effect.as(fs.remove(file, { force: true }), Option.none<string>());
                 }),
                 { concurrency: 'unbounded' },
             );
-            const live = new Set([key, ...Array.getSomes(surviving)]);
-            const entries = (yield* NxWorkspace.listOptional(store)).filter((name) => name !== 'active' && name !== 'lock' && !live.has(name));
+            const live = new Set(['active', 'lock', basename(stage), key, ...Array.getSomes(surviving)]);
+            const entries = (yield* NxWorkspace.listOptional(store)).filter((name) => !live.has(name));
             yield* Effect.forEach(entries, (name) => fs.remove(join(store, name), { recursive: true, force: true }), { discard: true });
         });
-        yield* needsSync ? NxRuntime.lock(join(store, 'lock')).pipe(Effect.andThen(Effect.when(Effect.scoped(publish), absent)), Effect.andThen(prune), Effect.scoped) : Effect.void;
+        yield* Effect.when(NxRuntime.lock(join(store, 'lock')).pipe(Effect.andThen(Effect.when(refresh, stale)), Effect.scoped), stale);
         return { dotnet, binary, program, sources, installed: [] };
     });
-    return yield* editable ? Effect.scoped(published) : shipped;
+    return yield* editable ? published : shipped;
 });
 
 const MsbuildAnalyzer = {
@@ -129,12 +127,12 @@ const MsbuildAnalyzer = {
     startCompilerServer: (workspaceRoot: string) =>
         Cache.get(sdks, workspaceRoot).pipe(
             Effect.flatMap(Struct.get('directory')),
-            Effect.map((directory) =>
-                directory.pipe(
-                    Option.map((folder) => join(folder, 'Roslyn', 'bincore', 'VBCSCompiler.dll')),
-                    Option.map((server) => ({ server, pipe: hashArray([userInfo().username, server]) })),
-                    Option.map(({ server, pipe }) => ChildProcess.make('dotnet', [server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, extendEnv: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe))),
-                ),
+            Effect.map(
+                Option.map((folder) => {
+                    const server = join(folder, 'Roslyn', 'bincore', 'VBCSCompiler.dll');
+                    const pipe = hashArray([userInfo().username, server]);
+                    return ChildProcess.make('dotnet', [server, `-pipename:${pipe}`], { cwd: dirname(server), env: ENVIRONMENT, extendEnv: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).pipe(Effect.flatMap(Struct.get('unref')), Effect.as(pipe));
+                }),
             ),
             Effect.flatMap(Effect.transposeOption),
             Effect.scoped,

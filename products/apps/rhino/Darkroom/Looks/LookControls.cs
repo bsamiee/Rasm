@@ -37,20 +37,20 @@ internal closed record LookControl(string Name) {
 }
 
 internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations) {
-    private Differences<EffectChain> Strength { get; } = EffectChain.Empty.Differences(Look.Effects);
+    private Differences<EffectChain> Basis { get; } = EffectChain.Empty.Differences(Look.Effects);
 
-    internal Seq<Property<EffectChain, float>> Settings => Control(new Key.Named(nameof(Strength)), "Strength", Strength).Cons(Variations.Map(Mixed)).Strict();
+    internal Property<EffectChain, float> Strength => Control(new Key.Named(nameof(Strength)), nameof(Strength), Basis);
 
     internal Seq<LookControl> Arranged {
         get {
-            HashSet<Guid> placed = toHashSet(Look.Controls.Bind(static control => control.Variations).Distinct());
+            HashSet<Guid> placed = toHashSet(Look.Controls.Bind(static control => control.Variations));
             return (Variations.Filter(variation => !placed.Contains(variation.Id)).Map<LookControl>(static variation => new LookControl.Variation(variation.Name, variation.Id))
                 + Look.Controls).Strict();
         }
     }
 
     internal Fin<Differences<EffectChain>> Edits(EffectChain grade)
-        => from strength in Strength.Over(EffectChain.Empty, Strength.Share(grade))
+        => from strength in Basis.Over(EffectChain.Empty, Basis.Share(grade))
            from projected in Variations.Map(To).FoldM(strength, (held, change) => change.Over(held, change.Share(grade))).As()
            select projected.Differences(grade);
 
@@ -90,7 +90,7 @@ internal static class LookRows {
         CultureInfo culture = format.Culture;
         LookControls controls = workspace.Looks.Controls(active);
         (Seq<Group<EffectChain>> closed, Group<EffectChain> last) = controls.Arranged.Fold(
-            (Closed: Seq<Group<EffectChain>>(), Open: new Group<EffectChain>(Row.Of(controls.Settings[0])) { Name = active.DisplayName(culture) }),
+            (Closed: Seq<Group<EffectChain>>(), Open: new Group<EffectChain>(Row.Of(controls.Strength)) { Name = active.DisplayName(culture) }),
             (held, control) => control is LookControl.Section
                 ? (held.Closed.Add(held.Open), new Group<EffectChain> { Name = control.Name })
                 : (held.Closed, held.Open with { Rows = held.Open.Rows + Drawn(controls, control, culture).ToSeq() }));

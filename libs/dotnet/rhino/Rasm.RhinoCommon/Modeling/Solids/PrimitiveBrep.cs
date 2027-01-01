@@ -8,13 +8,14 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 [SmartEnum]
 public sealed partial class SphereSeams {
-    public static readonly SphereSeams Quads = new(static (sphere, _) => Brep.CreateQuadSphere(sphere));
+    public static readonly SphereSeams Quads = new(static (sphere, _) => Calls.Of(() => Brep.CreateQuadSphere(sphere)));
 
-    public static readonly SphereSeams Baseball = new(static (sphere, tolerance) => Brep.CreateBaseballSphere(Point3d.Origin, sphere.Radius, tolerance) is { } ball
-        && ball.Transform(Transform.PlaneToPlane(Plane.WorldXY, sphere.EquatorialPlane)) ? ball : null);
+    public static readonly SphereSeams Baseball = new(static (sphere, tolerance) => Scopes.Transfer(
+        () => Brep.CreateBaseballSphere(Point3d.Origin, sphere.Radius, tolerance),
+        ball => Calls.Of(() => ball.Transform(Transform.PlaneToPlane(Plane.WorldXY, sphere.EquatorialPlane)) ? ball : null)));
 
     [UseDelegateFromConstructor]
-    internal partial Brep? Made(Sphere sphere, double tolerance);
+    internal partial IO<Brep> Made(Sphere sphere, double tolerance);
 }
 
 public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> {
@@ -29,7 +30,7 @@ public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> 
                 from covered in IO.lift(() => round.Covered(SphereSeams))
                 from region in IO.lift(() => round.Region(Caps.Bottom, Caps.Top))
                 from made in covered.Match(
-                    Some: row => Calls.Of(() => row.Cover.Made(row.Sphere, conditions.Tolerances.Absolute)),
+                    Some: row => row.Cover.Made(row.Sphere, conditions.Tolerances.Absolute),
                     None: () => Revolved(conditions.Tolerances, region))
                 select made);
 
@@ -102,8 +103,7 @@ public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>
 
     public IO<Shapes<Brep>> Attempt(Conditions conditions, Seq<Brep> breps)
         => Operations.Abandonable(breps, held =>
-            from sorted in held.Map(static (brep, source) => (Source: source, Item: brep))
-                .Apart(conditions with { Progress = None }, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))))
+            from sorted in held.Apart(conditions with { Progress = None }, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))))
             from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
                 ? IO.pure(new Shapes<Brep>())
                 : Combined(conditions.Tolerances, sorted.Made.Map(static row => row.Made).Strict())

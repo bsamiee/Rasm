@@ -35,12 +35,13 @@ public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyMod
 
     public Grips<T> OnLattice(float along = 20f, float up = 20f) {
         Vector2 divisions = new(along, up);
-        return Landed((value, key, to, modifiers) => modifiers.StepSize == StepSize.Coarse
-            ? Vector2.ConditionalSelect(Vector2.Equals(From(value, key), to), to, Vector2.Round(to * divisions) / divisions)
-            : to);
+        return Landed((value, key, to, modifiers) => modifiers.StepSize == StepSize.Coarse ? Snapped(value, key, to) : to);
 
-        Vector2 From(T value, Option<Key> key)
-            => key.Bind(held => Read(value).Find(grip => grip.Key == held)).Map(static grip => grip.At).IfNone(new Vector2(float.NaN));
+        Vector2 Snapped(T value, Option<Key> key, Vector2 to) {
+            Vector2 rounded = Vector2.Round(to * divisions) / divisions;
+            Vector2 keep = key.Bind(held => Read(value).Find(grip => grip.Key == held)).Map(grip => Vector2.Equals(grip.At, to)).IfNone(Vector2.Zero);
+            return Vector2.ConditionalSelect(Vector2.IsFinite(rounded) & ~keep, rounded, to);
+        }
     }
 
     private Grips<T> Landed(Func<T, Option<Key>, Vector2, KeyModifiers, Vector2> land)

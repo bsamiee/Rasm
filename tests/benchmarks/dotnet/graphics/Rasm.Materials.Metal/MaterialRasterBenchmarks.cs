@@ -25,7 +25,7 @@ public abstract class MaterialBenchmarks : MetalBenchmarks<MaterialRaster> {
     private protected abstract (MaterialDesign Design, MaterialDomain.Tile Tile) Source(MetalMaterials library, PixelExtent extent);
 }
 
-[BenchmarkCategory("Metal", "MaterialRaster", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Metal", "MaterialRaster", BenchHost.ProcessCounters)]
 public class MaterialRasterBenchmarks : MaterialBenchmarks {
     private const float Below = 0.003f;
 

@@ -89,6 +89,27 @@ public closed record CurveEdit : GeometryEdit {
 
     internal override bool SelfContained => this is not (RebuildLike or Refit);
 
+    internal override Option<IO<EditShapes>> Reported(Conditions conditions, GeometryBase subject)
+        => subject is Curve curve ? this switch {
+            RebuildLike match => Modified(Calls.OnGeometry([match.Template], Calls.Of(() => (curve.RebuildToMatchTemplateCurve(
+                match.Template, match.Reversed, match.PreserveEndTangents, match.SubDFriendly, out Line between), between))))
+                .Map(static fit => Fitted(fit.Value, fit.Out)),
+            Refit fit => (
+                from settings in use(() => new NurbsCurveFitParameters(fit.Parameters))
+                from span in IO.lift(() => curve.Subdomain(fit.Domain))
+                from valid in IO.lift(Fault.Unless(
+                    NurbsCurveFitParameters.ValidInput(settings.SampleCount, settings.Degree, settings.PointCount, settings.Closed, span), RhinoReason.OutOfRange, span))
+                from made in Calls.Of(() => (Curve.CreateNurbsCurveFit(curve, span, settings, out Line between, out double source, out double fitted), (between, source, fitted)))
+                select Fitted(made.Value, made.Out.between, Conversions.Present(RhinoMath.IsValidDouble(made.Out.source) && RhinoMath.IsValidDouble(made.Out.fitted),
+                    (made.Out.source, made.Out.fitted)))).Bracket(),
+            Plain or SetEnd or Fair or Simplify or ArcsAndLines or FilletCorners or ChamferCorners or RevisionCloud or Mirrored or Symmetric or Involute => None,
+        } : None;
+
+    private static EditShapes Fitted(Curve curve, Line between, Option<(double Source, double Fitted)> parameters = default)
+        => new(curve) {
+            Findings = between.From.IsValid && between.To.IsValid ? [new Finding.Deviation(between.Length) { Between = between, Parameters = parameters }] : [],
+        };
+
     internal override unsafe Option<Step<Curve>> OnCurve(Conditions conditions)
         => this switch {
             SetEnd { End: CurveEnd.Start, At: var at, Tangent.IsNone: true, Curvature.IsNone: true } => Step.Of<Curve>(curve => curve.SetStartPoint(at)),
@@ -106,15 +127,7 @@ public closed record CurveEdit : GeometryEdit {
                     curvature.IfNone(Vector3d.Unset)), (Curve)nurbs))).BracketFail()),
             Simplify or SetEnd => Step.Then<Curve>(_ => IO.fail<Curve>(Fault.Of(RhinoReason.OutOfRange, this))),
             Plain plain => plain.Change(conditions),
-            RebuildLike { Template: var template } match => Modified<Curve>(
-                curve => curve.RebuildToMatchTemplateCurve(template, match.Reversed, match.PreserveEndTangents, match.SubDFriendly, out _), [template]),
-            Refit { Parameters: var parameters, Domain: var domain } => Step.Then<Curve>(curve =>
-                (from settings in use(() => new NurbsCurveFitParameters(parameters))
-                 from span in IO.lift(() => curve.Subdomain(domain))
-                 from valid in IO.lift(Fault.Unless(
-                     NurbsCurveFitParameters.ValidInput(settings.SampleCount, settings.Degree, settings.PointCount, settings.Closed, span), RhinoReason.OutOfRange, span))
-                 from fit in Calls.Of<Curve>(() => Curve.CreateNurbsCurveFit(curve, span, settings, out _, out _, out _))
-                 select fit).Bracket()),
+            RebuildLike or Refit => Step.Then<Curve>(curve => Alone<Curve>(Reported(conditions, curve).IfNone(() => IO.fail<EditShapes>(Fault.Of(RhinoReason.Unsupported, this))))),
             Fair fair => Modified<Curve>(curve => curve.Fair(fair.Accuracy.IfNone(conditions.Tolerances.Absolute), fair.Angle.IfNone(conditions.Tolerances.Angle),
                 fair.HeldAtStart, fair.HeldAtEnd, fair.Iterations)),
             ArcsAndLines { Lengths: var lengths } =>

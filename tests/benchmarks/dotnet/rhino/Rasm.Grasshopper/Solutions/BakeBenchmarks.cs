@@ -12,11 +12,10 @@ namespace Rasm.Grasshopper.Benchmarks.Solutions;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Documents")]
-public class BakeBenchmarks {
+public class BakeBenchmarks : RhinoBenchmark {
     private sealed record Revision(ImmutableArray<Point3d> Points, IO<Seq<Guid>> Write);
     private sealed record BakeCase(RhinoDoc Document, Seq<Guid> Original, Revision Initial, Revision Shifted);
 
-    private RhinoBenchHost.Scope? _scope;
     private BakeCase? _case;
     private (Revision Revision, Seq<Guid> Ids)? _last;
 
@@ -26,14 +25,11 @@ public class BakeBenchmarks {
     [Params(0, 8_192)]
     public int UnrelatedCurves { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         _last = null;
-        (_case, _scope) = RhinoBenchHost.OpenSession(
-            from document in GrasshopperHost.Loaded >> RhinoBenchHost.HeadlessDocument
+        _case = Open(
+            from document in GrasshopperHost.Loaded >> HeadlessDocument
             from populated in IO.lift(environment => new SceneSpec(CurveCount: UnrelatedCurves).Populate(document, environment.Token)).OnMainThread
             let revisions = Revisions(document)
             from original in revisions.Initial.Write
@@ -42,15 +38,14 @@ public class BakeBenchmarks {
             from checkedShift in Validated(fixture, revisions.Shifted, shifted)
             from restored in revisions.Initial.Write
             from checkedRestore in Validated(fixture, revisions.Initial, restored)
-            select fixture,
-            cancellationToken: Cancellation);
+            select fixture);
     }
 
     [Benchmark]
     public Seq<Guid> Update() {
         BakeCase fixture = DigestValidator.Required(_case);
         Revision revision = ReferenceEquals(_last?.Revision, fixture.Shifted) ? fixture.Initial : fixture.Shifted;
-        Seq<Guid> ids = DigestValidator.Required(_scope).Run(revision.Write);
+        Seq<Guid> ids = Run(revision.Write);
         _last = (revision, ids);
         return ids;
     }
@@ -75,9 +70,9 @@ public class BakeBenchmarks {
 
     [IterationCleanup]
     public void Cleanup()
-        => _ = _scope is { Token.IsCancellationRequested: false } scope && _last is { } latest
-            ? scope.Run(Validated(DigestValidator.Required(_case), latest.Revision, latest.Ids)) : unit;
+        => _ = IsActive && _last is { } latest
+            ? Run(Validated(DigestValidator.Required(_case), latest.Revision, latest.Ids)) : unit;
 
     [GlobalCleanup]
-    public void Close() => RhinoBenchHost.CloseSession(ref _scope);
+    public void Close() => CloseSession();
 }

@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Text.Json;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -24,12 +23,12 @@ public sealed record NoiseWarp(NoiseSource Noise, ShortSideLength Distance) {
 
 [SmartEnum<string>]
 public sealed partial class GridPattern {
-    public static readonly GridPattern Lines = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Lines)));
-    public static readonly GridPattern Checker = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Checker)));
-    public static readonly GridPattern Brick = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Brick)));
-    public static readonly GridPattern Dots = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Dots)));
-    public static readonly GridPattern Hexagon = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Hexagon)));
-    public static readonly GridPattern Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)));
+    public static readonly GridPattern Lines = new(Preset.Key());
+    public static readonly GridPattern Checker = new(Preset.Key());
+    public static readonly GridPattern Brick = new(Preset.Key());
+    public static readonly GridPattern Dots = new(Preset.Key());
+    public static readonly GridPattern Hexagon = new(Preset.Key());
+    public static readonly GridPattern Triangle = new(Preset.Key());
 }
 
 public sealed record Grid(
@@ -66,10 +65,9 @@ public sealed record Grid(
     public Fraction ColorSpread { get; init; } = Fraction.MaxValue;
     public Option<ShortSideLength> Feather { get; init; }
 
-    public EffectNeeds Needs => Widest.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
+    public EffectNeeds Needs => Widest.IfNone(Coverage.Whole).Needs + (Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
 
-    public Option<EffectReach> Reach(EffectContext context)
-        => Widest.Match(Some: held => held.Reach(context), None: static () => new EffectReach(0));
+    public Option<EffectReach> Reach(EffectContext context) => Widest.IfNone(Coverage.Whole).Reach(context);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from widths in context.Varied(input, new Varying<float>(LineWidth.Share) { Follows = Widest })
@@ -143,11 +141,10 @@ public sealed record Stripes(
     public Fraction Radial { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Square.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Speed is not 0f || Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
+    public EffectNeeds Needs => Square.IfNone(Coverage.Whole).Needs + (Speed is not 0f || Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
     private Option<Coverage> Square => Longest.Filter(_ => Profile is WaveProfile.Square);
 
-    public Option<EffectReach> Reach(EffectContext context)
-        => Square.Match(Some: held => held.Reach(context), None: static () => new EffectReach(0));
+    public Option<EffectReach> Reach(EffectContext context) => Square.IfNone(Coverage.Whole).Reach(context);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from duties in context.Varied(input, new Varying<float>((float)Duty) { Follows = Square })

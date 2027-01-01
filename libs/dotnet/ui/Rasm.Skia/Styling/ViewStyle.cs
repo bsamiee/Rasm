@@ -107,7 +107,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public Option<Factor> Aspect { get; init; }
     public HashMap<LengthProperty, StyleLength> Lengths { get; init; }
     public HashMap<StyleState, ViewStyle> States { get; init; }
-    public HashMap<StyleRole, ViewStyle> Within { get; init; }
+    public HashMap<StyleRole, ViewStyle> Within { get => Nested?.Styles ?? []; init => Nested = value.IsEmpty ? null : new(value); }
+    internal StyleSheet? Nested { get; private init; }
 
     public static ViewStyle Contrasting(ColorValue fill)
         => new() { Fills = Seq<Paint>(fill), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
@@ -138,7 +139,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
                 Aspect = rhs.Aspect | Aspect,
                 Lengths = Lengths.Union(rhs.Lengths, Merge: static (_, _, over) => over),
                 States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
-                Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
+                Nested = rhs.Nested is null ? Nested : Nested?.Combine(rhs.Nested) ?? rhs.Nested,
             };
 
     internal (ViewStyle Style, HashSet<StyleState> Matched) For(ViewPhase phase) {

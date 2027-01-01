@@ -4,7 +4,6 @@ using System.Numerics.Tensors;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
@@ -71,25 +70,15 @@ internal static partial class ProcessLists {
         public static readonly ClfNode Gamma = new("Gamma", static (node, _) => ReadExponent(node, "GammaParams", "gamma"), Dialect.Ctf);
 
         public static readonly ClfNode Cdl = new("ASC_CDL", static (node, _) =>
-            from read in (
-                    Attribute(node, Style).Match(Some: s_corrections.Read, None: static () => (Clamps: true, Inverted: false)).ToFin(Malformed(node)),
-                    CorrectionValues(node))
-                .Apply(static (style, values) => (Style: style, Values: values))
-                .As()
-            select (ColorTransform)new ColorTransform.Cdl(
-                read.Values.Slope, read.Values.Offset, read.Values.Power, read.Values.Saturation, read.Style.Clamps, read.Style.Inverted));
+            (Attribute(node, Style).Match(Some: s_corrections.Read, None: static () => (Clamps: true, Inverted: false)).ToFin(Malformed(node)), CorrectionValues(node))
+                .Apply(static (style, values) => (ColorTransform)new ColorTransform.Cdl(values.Slope, values.Offset, values.Power, values.Saturation, style.Clamps, style.Inverted)).As());
 
         public static readonly ClfNode FixedFunction = new("FixedFunction", static (node, _) =>
             from token in Attribute(node, Style).ToFin(Malformed(node))
             from inverted in s_compressions.Read(token).ToFin(Fault.Of(ImagingReason.Unsupported, token, Line(node)))
-            from compression in Attribute(node, FixedParams).Bind(static text => LutText.Numbers(text)).ToFin(Malformed(node)).Bind(Fin<GamutCompression> (values) =>
-                values is [var limitCyan, var limitMagenta, var limitYellow, var thresholdCyan, var thresholdMagenta, var thresholdYellow, var power]
-                    ? GamutCompression.TryCreate(
-                        new Vector3(thresholdCyan, thresholdMagenta, thresholdYellow), new Vector3(limitCyan, limitMagenta, limitYellow), power,
-                            out GamutCompression? held, out Fault<ImagingReason>? fault)
-                        ? held
-                        : fault
-                    : Malformed(node))
+            from values in Attribute(node, FixedParams).Bind(static text => LutText.Numbers(text)).Filter(static values => values.Length is 7).ToFin(Malformed(node))
+            from compression in GamutCompression.TryCreate(new Vector3(values.AsSpan(3, 3)), new Vector3(values.AsSpan(0, 3)), values[^1],
+                out GamutCompression? held, out Fault<ImagingReason>? fault) ? Fin.Succ(held) : fault
             select (ColorTransform)new ColorTransform.GamutCompression(compression, inverted), Dialect.Ctf);
 
         public Func<XElement, (float In, float Out), Fin<ColorTransform>> Read { get; }
@@ -171,8 +160,8 @@ internal static partial class ProcessLists {
 
     // --- [READING]
 
-    internal static Fin<XDocument> Loaded(ReadOnlyMemory<byte> bytes)
-        => Try.lift(() => XDocument.Load(bytes.AsStream(), LoadOptions.SetLineInfo)).Run()
+    internal static Fin<XDocument> Loaded(ImageBytes bytes)
+        => Try.lift(() => bytes.Read(static stream => XDocument.Load(stream, LoadOptions.SetLineInfo))).Run()
             .MapFail(static error => error.Exception.Bind(static cause => cause is XmlException xml ? Some((xml.LineNumber, xml.LinePosition)) : None)
                 .Match(Some: at => Fault.Of(ImagingReason.Malformed, at, inner: error), None: () => error));
 
@@ -293,16 +282,16 @@ internal static partial class ProcessLists {
         };
 
     private static Fin<LogCurve> Converted(XElement node, Seq<Option<XElement>> channels)
-        => from stated in channels.Traverse(held => held.Map(static element => s_cineon.Map(name => Attribute(element, name).Bind(LutText.Single<double>)).Somes())
-            .Filter(static values => values.Count is 5).ToFin(Malformed(node))
-                .Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01d && white > black && highlight > shadow
-                    ? Fin.Succ((Gamma: gamma, White: white / 1023d, Black: black / 1023d, Highlight: highlight, Shadow: shadow))
-                    : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
-            .As()
-           let parameters = stated.Map(static held => {
-               double factor = 0.002d * 1023d / held.Gamma;
-               double gain = (held.Highlight - held.Shadow) / (1d - double.Pow(10d, double.Min((held.Black - held.White) * factor, -0.0001d)));
-               return (LogSlope: 1d / factor, LogOffset: held.White, LinSlope: 1d / gain, LinOffset: (gain - held.Highlight) / gain);
+        => from stated in channels.Traverse(held => held.Bind(static element => s_cineon.Traverse(name => Attribute(element, name).Bind(LutText.Single<double>)).As())
+               .ToFin(Malformed(node)).Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01d && white > black && highlight > shadow
+                   ? Fin.Succ((Gamma: gamma, White: white, Black: black, Highlight: highlight, Shadow: shadow))
+                   : Fault.Of(ImagingReason.Range, LogParams, Line(node)))).As()
+           let peak = (double)Scale(OutputDepth.UInt10)
+           let parameters = stated.Map(held => {
+               double factor = 0.002d * peak / held.Gamma;
+               double white = held.White / peak;
+               double gain = (held.Highlight - held.Shadow) / (1d - double.Pow(10d, double.Min((held.Black / peak - white) * factor, -0.0001d)));
+               return (LogSlope: 1d / factor, LogOffset: white, LinSlope: 1d / gain, LinOffset: (gain - held.Highlight) / gain);
            }).Strict()
            select new LogCurve(
                10f, LutFormat.Across(parameters, static held => (float)held.LogSlope), LutFormat.Across(parameters, static held => (float)held.LogOffset),
@@ -415,8 +404,8 @@ internal static partial class ProcessLists {
             ColorTransform.Range range => s_clamps.Of(Style, range.Clamps).Filter(_ => Bounded(range)).Map(style => Seq(Node(
                 ClfNode.Range.Key,
                 style,
-                range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, Invariant(bound.In)), new XElement(MinOut, Invariant(bound.Out)))),
-                range.Maximum.ToSeq().Bind(static bound => Seq(new XElement(MaxIn, Invariant(bound.In)), new XElement(MaxOut, Invariant(bound.Out))))))),
+                range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, bound.In), new XElement(MinOut, bound.Out))),
+                range.Maximum.ToSeq().Bind(static bound => Seq(new XElement(MaxIn, bound.In), new XElement(MaxOut, bound.Out)))))),
             ColorTransform.Log log => s_logs.Of(Style, (None, log.Curve.Camera.IsSome, log.Inverted)).Map(style => Seq(Node(
                 ClfNode.Log.Key,
                 style,
@@ -438,8 +427,7 @@ internal static partial class ProcessLists {
                         compression.Inverted).Map(style => Seq(Node(
                     ClfNode.FixedFunction.Key,
                     style,
-                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z,
-                        held.Power).Map(Invariant)))))),
+                    new XAttribute(FixedParams, string.Create(CultureInfo.InvariantCulture, $"{LutText.Spaced(held.Limit)} {LutText.Spaced(held.Threshold)} {held.Power}"))))),
                 _ => None,
             },
             ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
@@ -454,7 +442,7 @@ internal static partial class ProcessLists {
         => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), LutText.Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), LutText.Spaced(cdl.Offset)),
             new XElement(space + nameof(cdl.Power), LutText.Spaced(cdl.Power))),
-        new(space + SatNode, new XElement(space + nameof(cdl.Saturation), Invariant(cdl.Saturation))),
+        new(space + SatNode, new XElement(space + nameof(cdl.Saturation), cdl.Saturation)),
     ];
 
     private static XElement Node(string name, params object?[] content) => new(name, new XAttribute(InBitDepth, s_float), new XAttribute(OutBitDepth, s_float), content);
@@ -462,7 +450,7 @@ internal static partial class ProcessLists {
     private static XElement Curved(string name, ColorTransform.ChannelCurve curve)
         => Node(
             name,
-            curve.Table.HalfDomain ? new XAttribute(HalfDomain, XmlConvert.ToString(value: true)) : null,
+            curve.Table.HalfDomain ? new XAttribute(HalfDomain, value: true) : null,
             curve.HueAdjust ? new XAttribute(HueAdjust, HueRestore) : null,
             Grid([curve.Table.Length, 3], at => curve.Table.Data[at]));
 
@@ -480,12 +468,10 @@ internal static partial class ProcessLists {
             length) => count * length), dimensions[^1], value)));
 
     private static Seq<XElement> Parameters(string element, Func<int, Seq<(string Name, float Value)>> channel)
-        => Seq(0, 1, 2).Map(channel).Strict() switch {
+        => s_channels.Map((_, index) => channel(index)).Strict() switch {
             var channels when channels.Distinct().Count is 1 => channels.Take(1).Map(held => new XElement(element, Attributes(held))),
             var channels => channels.Map((held, at) => new XElement(element, new XAttribute(Channel, s_channels[at]), Attributes(held))),
         };
 
-    private static Seq<XAttribute> Attributes(Seq<(string Name, float Value)> held) => held.Map(static attribute => new XAttribute(attribute.Name, Invariant(attribute.Value)));
-
-    private static string Invariant(float value) => value.ToString(CultureInfo.InvariantCulture);
+    private static Seq<XAttribute> Attributes(Seq<(string Name, float Value)> held) => held.Map(static attribute => new XAttribute(attribute.Name, attribute.Value));
 }

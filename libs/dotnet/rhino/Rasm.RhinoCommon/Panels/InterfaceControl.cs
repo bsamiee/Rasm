@@ -20,7 +20,7 @@ public sealed class InterfaceControl : Panel {
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _turn = new(1);
     private readonly CancellationTokenSource _closing = new();
-    private Option<IDisposable> _shown;
+    private IDisposable? _shown;
 
     public Func<Key, AccessibilityProperties, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
     public OverlayHost Host { get; }
@@ -46,8 +46,8 @@ public sealed class InterfaceControl : Panel {
             using EnvIO scope = EnvIO.New(environment.Resources, stopping.Token, stopping, environment.SyncContext);
             await _turn.WaitAsync(stopping.Token).ConfigureAwait(false);
             try {
-                return await EtoPaneHost.Main.RunAsync(() => IO.lift(Closed).Bind(_ => open.Transferring(Show,
-                    static session => IO.lift(() => EtoPaneHost.Main.Run(session.Dispose)))).RunAsync(scope)).ConfigureAwait(false);
+                return await Host.Invoke(IO.lift(Closed).Bind(_ => open.Transferring(Show,
+                    static session => IO.lift(session.Dispose)))).RunAsync(scope).ConfigureAwait(false);
             } finally {
                 _turn.Release();
             }
@@ -56,8 +56,8 @@ public sealed class InterfaceControl : Panel {
         Fin<Unit> Opening() => Fault.Unless(!_closing.IsCancellationRequested, SkiaReason.Refused, nameof(InterfaceControl));
 
         IO<InterfaceSession<TState>> Show(InterfaceSession<TState> session)
-            => IO.lift(() => EtoPaneHost.Main.Run(() => Opening().Map(_ => {
-                _shown = Some<IDisposable>(session);
+            => Host.Invoke(IO.lift(() => Opening().Map(_ => {
+                _shown = session;
                 return session;
             })));
     }
@@ -71,46 +71,34 @@ public sealed class InterfaceControl : Panel {
 
     [SupportedOSPlatform("macos")]
     private (OverlayHost Host, Control Docked) OnAppKit(Func<NSEvent, Option<NSResponder>, bool>? interceptsKey) {
-        AppKitPaneHost host = new(_clock) {
+        return Scopes.Transfer(() => new AppKitPaneHost(_clock) {
             Native = (key, node) => Placed(key, node).Bind(Attached),
             InterceptsKey = interceptsKey ?? AppKitPaneHost.OutsideText,
             FillsWindow = _ => Parent is Window,
-        };
-        return (host, new NativeControlHost(host.Docked));
+        }, host => IO.lift(() => (host, new NativeControlHost(host.Docked)))).Run();
 
-        static IO<(NSView View, IO<Unit> Removed)> Attached(Control control)
-            => IO.lift(() => {
-                control.AttachNative();
-                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, control.GetType().Name))
-                    .Map(view => (view, IO.lift(control.DetachNative)));
-            });
+        static IO<(NSView View, IO<Unit> Removed)> Attached(Control control) {
+            IO<Unit> detach = IO.lift(control.DetachNative);
+            return IO.lift(control.AttachNative).Transferring(_ => IO.lift(() =>
+                Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, control.GetType().Name))
+                    .Map(view => (view, detach))), _ => detach).Uninterrupted;
+        }
     }
 
-    private Unit Closed() {
-        Option<IDisposable> prior = _shown;
-        _shown = None;
-        return prior.Iter(static held => held.Dispose());
-    }
+    private void Closed() => Interlocked.Exchange(ref _shown, value: null)?.Dispose();
 
     private async Task ReleaseAsync() {
         await _turn.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        _ = EtoPaneHost.Main.Run(() => {
-            try {
-                return Closed();
-            } finally {
-                Host.Dispose();
-            }
-        });
+        Fin<Unit> released = await Host.Invoke(IO.lift(Closed).Ensuring(IO.lift(Host.Dispose)))
+            .Ensuring(IO.lift(() => Calls.Disposed<IDisposable>([_turn, _closing]))).RunSafeAsync().ConfigureAwait(false);
+        _ = HostFaults.Observed(released, nameof(ReleaseAsync), Host.Faulted);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) {
-            if (_closing.IsCancellationRequested) return;
-            _closing.Cancel();
-            Content = null;
-            _ = ReleaseAsync();
-        }
-
+        if (disposing && _closing.IsCancellationRequested) return;
+        if (disposing) _ = HostFaults.Observed(IO.lift(_closing.Cancel)
+            .Ensuring(IO.lift(() => { Content = null; }))
+            .Ensuring(IO.lift(() => ignore(ReleaseAsync()))).RunSafe(), nameof(Dispose), Host.Faulted);
         base.Dispose(disposing);
     }
 }

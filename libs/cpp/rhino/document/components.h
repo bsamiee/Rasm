@@ -101,6 +101,10 @@ typedef struct rhino_linked_layer {
 
 [[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const ON_Linetype* linetype, rhino_rows offsets);
 
+// --- [LAYERS]
+
+[[gnu::nothrow]] rhino_status rhino_layer_viewports_set(const ON_Layer* source, ON_Layer* _Nullable destination, uint32_t* crc);
+
 // --- [BLOCKS]
 
 [[gnu::nothrow]] rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers, int32_t* refused);

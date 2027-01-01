@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq.Expressions;
+using PolyType.Abstractions;
+using PolyType.ReflectionProvider;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rhino.Display;
@@ -12,9 +14,8 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 internal sealed record ModeSetting(
     Key Field,
-    Func<ViewportStyle, DisplayPipelineAttributes, ModeTable, ViewportStyle> Read,
-    Func<ViewportStyle, DisplayPipelineAttributes, Fin<HashMap<ModeKey, ModeValue>>> Write) {
-    internal bool Constant { get; init; }
+    Func<ViewportStyle, DisplayPipelineAttributes, ModeTable, Fin<ViewportStyle>> Read,
+    Func<ViewportStyle, DisplayPipelineAttributes, HashMap<ModeKey, ModeValue>, Fin<HashMap<ModeKey, ModeValue>>> Write) {
     internal Option<DomainRule<ViewportStyle>> Choices { get; init; }
 }
 
@@ -26,24 +27,22 @@ internal static class ModeSettings {
     private const string Lighting = "Lighting";
     private const string Objects = "Objects";
 
-    private static readonly HashMap<ModeKey, ModeValue> s_emptyRows = HashMap<ModeKey, ModeValue>();
-
     private static readonly Seq<(PointStyle Style, int Stored)> s_gripStyles = [
         (PointStyle.ControlPoint, 100), (PointStyle.ActivePoint, 101), (PointStyle.RoundControlPoint, 102), (PointStyle.RoundActivePoint, 103), (PointStyle.DiamondControlPoint, 104),
         (PointStyle.VariableDot, 50), (PointStyle.RoundDot, 51), (PointStyle.Diamond, 52), (PointStyle.Triangle, 2), (PointStyle.Heart, 3), (PointStyle.Chevron, 4),
         (PointStyle.Clover, 5), (PointStyle.Tag, 6), (PointStyle.X, 7), (PointStyle.Asterisk, 8), (PointStyle.Pin, 9), (PointStyle.ArrowTail, 10), (PointStyle.ArrowTip, 11),
     ];
 
-    private static readonly Seq<(Property<ViewportPainting> Field, PaintingMedium Medium, string Entry)> s_media = Property.Derived<ViewportPainting>().Choose(static field =>
-        toSeq(Enum.GetValues<PaintingMedium>()).Find(medium => field.Key.Identifier.StartsWith($"{medium}", StringComparison.Ordinal))
-            .Map(medium => (field, medium, medium is PaintingMedium.Watercolor ? $"WC{field.Key.Identifier[$"{medium}".Length..]}" : field.Key.Identifier))).Strict();
+    internal static HashMap<Key, PaintingMedium> Media { get; } = ReflectionTypeShapeProvider.Default.GetTypeShape<ViewportPainting>() is IObjectTypeShape<ViewportPainting> painting
+        ? toHashMap(toSeq(painting.Properties).Choose(static property => Optional(property.AttributeProvider.GetCustomAttribute<MediumAttribute>(inherit: false))
+            .Map(attribute => (Key: (Key)new Key.Named(property.Name), attribute.Medium)))) : [];
 
     private static readonly Seq<ModeSetting> s_stated = [
         new(new Key.Named(nameof(ViewportStyle.Background)),
             static (style, attributes, _) => style with { Background = ViewportBackground.Read(attributes) with { Renderer = style.Background.Renderer } },
-            static (change, attributes) => {
+            static (change, attributes, rows) => {
                 change.Background.Apply(attributes);
-                return s_emptyRows;
+                return rows;
             }),
         Row(static style => style.Background.Picture, new ModeKey(View, "BackgroundBitmap"), static text => Optional(text).Filter(static path => path.Length > 0),
             static path => new ModeValue.Packaged(path)),
@@ -98,6 +97,7 @@ internal static class ModeSettings {
         Member(static style => style.Visibility.TangentSeams, static host => host.ShowTangentSeams),
         Member(static style => style.Visibility.FlatFaceIsocurves, static host => host.SurfaceIsoShowForFlatFaces),
         Member(static style => style.Visibility.Lights, static host => host.ShowLights),
+        Member(static style => style.Visibility.Grips, static host => host.ShowGrips),
         Member(static style => style.Visibility.ClippingPlanes, static host => host.ShowClippingPlanes),
         Member(static style => style.Visibility.Text, static host => host.ShowText),
         Member(static style => style.Visibility.Annotations, static host => host.ShowAnnotations),
@@ -312,13 +312,10 @@ internal static class ModeSettings {
 
     private static readonly Seq<Key> s_lines = ViewportLines.Members.Map(static line => line.Under(Property.Keyed(static (ViewportStyle style) => style.Lines))).Strict();
 
-    private static readonly Seq<ModeSetting> s_settings = [
-        .. s_stated,
-        .. s_lines.Bind(static line => Seq(
-                Constant(line, static held => held.Visible, value: true), Constant(line, static held => held.ColorSource, ViewportLineSource.Fixed),
-                Constant(line, static held => held.Darkening, 0), Constant(line, static held => held.WidthSource, ViewportLineSource.Fixed)))
-            .Filter(static constant => !s_stated.Exists(setting => setting.Field == constant.Field)),
-    ];
+    private static readonly Seq<ModeSetting> s_settings = s_stated + s_lines.Bind(static line => Seq(
+            Constant(line, static held => held.Visible, value: true), Constant(line, static held => held.ColorSource, ViewportLineSource.Fixed),
+            Constant(line, static held => held.Darkening, 0), Constant(line, static held => held.WidthSource, ViewportLineSource.Fixed)))
+        .Filter(static constant => !s_stated.Exists(setting => setting.Field == constant.Field)).Strict();
 
     private static readonly Seq<Key> s_unstored = [
         Property.Keyed(static (ViewportStyle style) => style.Lighting.Lights), Property.Keyed(static (ViewportStyle style) => style.Background.Renderer),
@@ -328,7 +325,7 @@ internal static class ModeSettings {
     ];
 
     internal static Seq<Property<ViewportStyle>> Fields { get; } = Property.Derived<ViewportStyle>()
-        .Filter(static field => s_settings.Exists(setting => !setting.Constant && field.Key.Within(setting.Field)) || s_unstored.Exists(field.Key.Within)).Strict();
+        .Filter(static field => s_stated.Exists(setting => field.Key.Within(setting.Field)) || s_unstored.Exists(field.Key.Within)).Strict();
 
     internal static Seq<DomainRule<ViewportStyle>> Domains { get; } = s_settings.Choose(static setting => setting.Choices).Strict();
 
@@ -343,11 +340,6 @@ internal static class ModeSettings {
 
     // --- [MODES]
 
-    internal static Option<PaintingMedium> MediumOf(ViewportPainting painting) {
-        ViewportPainting plain = new();
-        return painting == plain ? None : s_media.Find(row => !row.Field.Differences(plain, painting).IsEmpty).Map(static row => row.Medium);
-    }
-
     internal static ViewportStyle Unstored(ViewportStyle style)
         => new() {
             Background = new() { Renderer = style.Background.Renderer },
@@ -359,13 +351,13 @@ internal static class ModeSettings {
             Rendering = style.Rendering with { Renderer = None, DynamicRange = None },
         };
 
-    internal static ViewportStyle Read(DisplayPipelineAttributes attributes, ModeTable rows, ViewportStyle onto, bool constants = false)
-        => s_settings.Filter(setting => setting.Constant == constants).Fold(onto, (style, setting) => setting.Read(style, attributes, rows));
+    internal static Fin<ViewportStyle> Read(DisplayPipelineAttributes attributes, ModeTable rows, ViewportStyle onto, bool constants)
+        => (constants ? s_settings : s_stated).FoldM(onto, (style, setting) => setting.Read(style, attributes, rows)).As();
 
     internal static Fin<HashMap<ModeKey, ModeValue>> Write(DisplayPipelineAttributes attributes, ViewportStyle change)
         => Fault.Unless(change.Changes().Rows.ForAll(static row => s_settings.Exists(setting => row.Key.Within(setting.Field)) || s_unstored.Exists(row.Key.Within)),
                 RhinoReason.Unsupported, change)
-            .Bind(_ => s_settings.FoldM(s_emptyRows, (rows, setting) => setting.Write(change, attributes).Map(next => ModeValue.Overlaid(rows, next))).As());
+            .Bind(_ => s_settings.FoldM(HashMap<ModeKey, ModeValue>(), (rows, setting) => setting.Write(change, attributes, rows)).As());
 
     // --- [KINDS]
 
@@ -373,17 +365,19 @@ internal static class ModeSettings {
         => Expression.Lambda<Func<TRoot, T>>(Expression.MakeMemberAccess(owner.Body, ((MemberExpression)member.Body).Member), owner.Parameters);
 
     private static ModeSetting Of<T>(Property<ViewportStyle, Option<T>> field, Func<DisplayPipelineAttributes, ModeTable, Option<T>> read,
-        Func<DisplayPipelineAttributes, T, Fin<HashMap<ModeKey, ModeValue>>> write) where T : notnull
+        Func<DisplayPipelineAttributes, T, HashMap<ModeKey, ModeValue>, HashMap<ModeKey, ModeValue>> write) where T : notnull
         => new(field.Key,
-            (style, attributes, rows) => field.Write.Map(set => set(style, read(attributes, rows)).ThrowIfFail()).IfNone(style),
-            (change, attributes) => field.Read(change).Flatten().Map(value => write(attributes, value)).IfNone(s_emptyRows));
+            field.Write.Match<Func<ViewportStyle, DisplayPipelineAttributes, ModeTable, Fin<ViewportStyle>>>(
+                Some: set => (style, attributes, rows) => set(style, read(attributes, rows)),
+                None: () => (_, _, _) => Fault.Of(RhinoReason.Unwritable, field.Key)),
+            (change, attributes, rows) => field.Read(change).Flatten().Fold(rows, (held, value) => write(attributes, value, held)));
 
     private static ModeSetting Limited<T>(Property<ViewportStyle, Option<T>> field, Seq<T> values, ModeSetting setting) where T : notnull
         => setting with {
             Choices = DomainRule.Of<ViewportStyle, Option<T>>(field.Key, _ => new Domain<Option<T>>.Offered([None, .. values.Map(Some)])),
-            Write = (change, attributes) => field.Read(change).Flatten().Filter(value => !values.Exists(allowed => EqualityComparer<T>.Default.Equals(allowed, value))).Match(
+            Write = (change, attributes, rows) => field.Read(change).Flatten().Filter(value => !values.Exists(allowed => EqualityComparer<T>.Default.Equals(allowed, value))).Match(
                 Some: value => Fault.Of(RhinoReason.Unsupported, (field.Key, Value: value)),
-                None: () => setting.Write(change, attributes)),
+                None: () => setting.Write(change, attributes, rows)),
         };
 
     private static ModeSetting Limited<T>(Expression<Func<ViewportStyle, Option<T>>> field, Seq<T> values, Func<Expression<Func<ViewportStyle, Option<T>>>, ModeSetting> made) where T : notnull
@@ -391,37 +385,31 @@ internal static class ModeSettings {
 
     private static ModeSetting Constant<T>(Key line, Expression<Func<ViewportLineStyle, Option<T>>> member, T value) where T : notnull {
         Property<ViewportStyle, Option<T>> field = Property.Of<ViewportStyle, Option<T>>(line, Property.Keyed(member));
-        return Limited(field, [value], Of(field, (_, _) => Some(value), static (_, _) => s_emptyRows)) with { Constant = true };
+        return Limited(field, [value], Of(field, (_, _) => Some(value), static (_, _, rows) => rows));
     }
 
     // --- [HOST_MEMBERS]
 
     private static ModeSetting Host<T>(Expression<Func<ViewportStyle, Option<T>>> field, Func<DisplayPipelineAttributes, Option<T>> read, Action<DisplayPipelineAttributes, T> write) where T : notnull
-        => Of(Property.Of(field), (attributes, _) => read(attributes), (attributes, value) => {
+        => Of(Property.Of(field), (attributes, _) => read(attributes), (attributes, value, rows) => {
             write(attributes, value);
-            return s_emptyRows;
+            return rows;
         });
 
-    private static (Func<DisplayPipelineAttributes, T> Read, Action<DisplayPipelineAttributes, T> Write) Opened<T>(Expression<Func<DisplayPipelineAttributes, T>> member) {
-        ParameterExpression value = Expression.Parameter(typeof(T));
-        return (member.Compile(preferInterpretation: true),
-            Expression.Lambda<Action<DisplayPipelineAttributes, T>>(Expression.Assign(member.Body, value), member.Parameters[0], value).Compile(preferInterpretation: true));
-    }
+    private static ModeSetting Opened<T, THost>(Expression<Func<ViewportStyle, Option<T>>> field, Expression<Func<DisplayPipelineAttributes, THost>> member,
+        Func<Func<DisplayPipelineAttributes, THost>, Action<DisplayPipelineAttributes, THost>, ModeSetting> bind) where T : notnull
+        => Step.Accessors<DisplayPipelineAttributes, THost>.Of(member).Match(
+            Some: access => bind(access.Read, access.Write),
+            None: () => new ModeSetting(Property.Keyed(field), (_, _, _) => Fault.Of(RhinoReason.Unwritable, member), (_, _, _) => Fault.Of(RhinoReason.Unwritable, member)));
 
-    private static ModeSetting Member<T>(Expression<Func<ViewportStyle, Option<T>>> field, Expression<Func<DisplayPipelineAttributes, T>> member) where T : notnull {
-        (Func<DisplayPipelineAttributes, T> read, Action<DisplayPipelineAttributes, T> write) = Opened(member);
-        return Host(field, attributes => read(attributes), write);
-    }
+    private static ModeSetting Member<T>(Expression<Func<ViewportStyle, Option<T>>> field, Expression<Func<DisplayPipelineAttributes, T>> member) where T : notnull
+        => Opened(field, member, (read, write) => Host(field, host => read(host), write));
 
-    private static ModeSetting Inverse(Expression<Func<ViewportStyle, Option<bool>>> field, Expression<Func<DisplayPipelineAttributes, bool>> member) {
-        (Func<DisplayPipelineAttributes, bool> read, Action<DisplayPipelineAttributes, bool> write) = Opened(member);
-        return Host(field, attributes => !read(attributes), (attributes, value) => write(attributes, !value));
-    }
+    private static ModeSetting Inverse(Expression<Func<ViewportStyle, Option<bool>>> field, Expression<Func<DisplayPipelineAttributes, bool>> member)
+        => Opened(field, member, (read, write) => Host(field, host => !read(host), (host, value) => write(host, !value)));
 
-    private static ModeSetting Pixels(Expression<Func<ViewportStyle, Option<float>>> field, Expression<Func<DisplayPipelineAttributes, int>> member) {
-        (Func<DisplayPipelineAttributes, int> read, Action<DisplayPipelineAttributes, int> write) = Opened(member);
-        return Host(field, attributes => read(attributes), (attributes, value) => write(attributes, PixelCount(value)));
-    }
+    private static ModeSetting Pixels(Expression<Func<ViewportStyle, Option<float>>> field, Expression<Func<DisplayPipelineAttributes, int>> member)
+        => Opened(field, member, (read, write) => Host(field, host => read(host), (host, value) => write(host, PixelCount(value))));
 
     private static int PixelCount(float width) => width > 0f ? int.Max(1, int.CreateSaturating(float.Round(width, MidpointRounding.AwayFromZero))) : 0;
 
@@ -435,10 +423,8 @@ internal static class ModeSettings {
             (attributes, value) => pairs.Find(pair => EqualityComparer<T>.Default.Equals(pair.Value, value)).Iter(pair => write(attributes, pair.Host))));
 
     private static ModeSetting Pairs<T, THost>(Expression<Func<ViewportStyle, Option<T>>> field, Expression<Func<DisplayPipelineAttributes, THost>> member,
-        params Seq<(T Value, THost Host)> pairs) where T : notnull {
-        (Func<DisplayPipelineAttributes, THost> read, Action<DisplayPipelineAttributes, THost> write) = Opened(member);
-        return Pairs(field, read, write, pairs);
-    }
+        params Seq<(T Value, THost Host)> pairs) where T : notnull
+        => Opened(field, member, (read, write) => Pairs(field, read, write, pairs));
 
     // --- [ROWS]
 
@@ -446,7 +432,7 @@ internal static class ModeSettings {
         => Row(Property.Of(field), key, read, write);
 
     private static ModeSetting Row<T>(Property<ViewportStyle, Option<T>> field, ModeKey key, Func<string, Option<T>> read, Func<T, ModeValue> write) where T : notnull
-        => Of(field, (_, rows) => rows.Rows.Find(key).Bind(read), (_, value) => HashMap((key, write(value))));
+        => Of(field, (_, rows) => rows.Rows.Find(key).Bind(read), (_, value, rows) => write(value).Over(rows, key));
 
     private static ModeSetting Flag(Expression<Func<ViewportStyle, Option<bool>>> field, ModeKey key) => Row(field, key, ModeValue.ReadFlag, static on => on);
 
@@ -467,7 +453,9 @@ internal static class ModeSettings {
     private static Seq<ModeSetting> Controls(Expression<Func<ViewportStyle, ViewportPainting>> painting) {
         Property<ViewportStyle, ViewportPainting> owner = Property.Of(painting);
         return Property.Derived<ViewportPainting>().Choose(field => {
-            ModeKey key = new(Objects, s_media.Find(row => row.Field.Key == field.Key).Map(static row => row.Entry).IfNone($"Stylize{field.Key.Identifier}"));
+            string name = field.Key.Identifier;
+            ModeKey key = new(Objects, Media.Find(field.Key).Map(medium => medium is PaintingMedium.Watercolor
+                ? $"WC{name[nameof(PaintingMedium.Watercolor).Length..]}" : name).IfNone($"Stylize{name}"));
             return field switch {
                 Property<ViewportPainting, Option<float>> number => Some(Row(number.Under(owner), key, ModeValue.Number<float>, static value => value)),
                 Property<ViewportPainting, Option<Color>> color => Some(Row(color.Under(owner), key, ModeValue.ReadColor, static value => value)),

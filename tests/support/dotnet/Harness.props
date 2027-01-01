@@ -2,17 +2,19 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Assemblies" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
-        <TestHost />
+    <PropertyGroup Label="Host">
+        <TestHost Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'" />
+        <_SuiteHost>$([MSBuild]::ValueOrDefault('$(TestHost)', '$(BenchHost)'))</_SuiteHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Host">
-        <_SuiteHost>$([MSBuild]::ValueOrDefault('$(TestHost)', '$(BenchHost)'))</_SuiteHost>
+    <PropertyGroup Label="Runtime Assets" Condition="'$(_SuiteHost)' == ''">
+        <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);$(LinuxRuntimeIdentifiers)</RuntimeIdentifiers>
+        <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Testing" Condition="$(MSBuildProjectName.EndsWith('.Tests')) and !@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp'))">
+    <ItemGroup Label="Testing" Condition="'$(_IsBenchmark)' != 'true' and !@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp'))">
         <PackageReference Include="LanguageExt.Core" />
         <ProjectReference Include="$(MSBuildThisFileDirectory)Rasm.Testing/Rasm.Testing.csproj" />
         <AssemblyAttribute Include="Xunit.AssemblyFixtureAttribute" Condition="'$(IsTestApplication)' == 'true'">
@@ -31,6 +33,5 @@
 
     <Import Project="MacOSHost/MacOSHost.props" Condition="'$(_SuiteHost)' == 'appkit' or '$(_SuiteHost)' == 'metal'" />
     <Import Project="RhinoHost/RhinoAssemblies.targets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'" />
-    <Import Project="RhinoHost/RhinoHost.targets" Condition="'$(_SuiteHost)' == 'rhino' and '$(RhinoInProcess)' != 'false'" />
-    <Import Project="RhinoHost/RhinoInstalled.targets" Condition="'$(_SuiteHost)' == 'rhino' and '$(RhinoInProcess)' == 'false'" />
+    <Import Project="RhinoHost/RhinoInstalled.targets" Condition="'$(_SuiteHost)' == 'rhino'" />
 </Project>

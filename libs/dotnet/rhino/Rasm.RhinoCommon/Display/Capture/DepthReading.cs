@@ -139,11 +139,11 @@ public sealed class DepthReading {
 
     private static unsafe Fin<DepthReading> Shown(RhinoViewport viewport, Guid id, uint document, Option<Rectangle> region, rhino_depth_view view) {
         Transform camera = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Camera);
-        return Native.Sent(region, area => Native.Rows<rhino_depth_snapshot, Fin<DepthReading>>(id, snapshot => Decoded(snapshot, camera), rows => {
+        return Native.Sent(region, area => Native.One<rhino_depth_snapshot, DepthReading>(id, snapshot => Decoded(snapshot, camera), rows => {
             rhino_depth_source source = new() { viewport = id, document = document };
             rhino_depth_view request = view with { region = area };
             return NativeMethods.rhino_depth_read(&source, &request, *rows);
-        })).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, id))).Bind(identity);
+        }));
     }
 
     private static unsafe Fin<DepthReading> Decoded(rhino_depth_snapshot snapshot, Transform worldToCamera) {

@@ -7,7 +7,6 @@ using Rasm.Drafting.Materials;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -16,7 +15,13 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     public static HatchPatterns Table { get; } = new();
 
-    private HatchPatterns() { }
+    private HatchPatterns() : base(
+        new(static doc => doc.HatchPatterns, static row => new(row), static doc => doc.HatchPatterns.GetUnusedHatchPatternName(),
+            static (doc, row) => doc.HatchPatterns.Add(row), static (doc, row, index) => doc.HatchPatterns.Modify(row, index, quiet: true)),
+        static doc => doc.HatchPatterns.CurrentHatchPatternIndex, static (doc, index) => {
+            doc.HatchPatterns.CurrentHatchPatternIndex = index;
+            return doc.HatchPatterns.CurrentHatchPatternIndex == index;
+        }) { }
 
     // --- [ROWS]
 
@@ -27,20 +32,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         }).Strict(),
             static prior => Step.Write<HatchPattern>(row => Scopes.Acquired(IO.lift(() => toSeq(prior.HatchLines).Strict()))
                 .Bind(lines => IO.lift(() => Fault.Unless(row.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, lines.Count))).Bracket())),
-        Texts(static row => row.GetUserStrings(), static row => row),
     ];
-
-    protected override RhinoDocCommonTable<HatchPattern> Host(RhinoDoc doc) => doc.HatchPatterns;
-    protected override HatchPattern Copy(HatchPattern live) => new(live);
-    protected override string FreeName(RhinoDoc doc) => doc.HatchPatterns.GetUnusedHatchPatternName();
-    protected override int Insert(RhinoDoc doc, HatchPattern row) => doc.HatchPatterns.Add(row);
-    protected override bool Write(RhinoDoc doc, HatchPattern row, int index) => doc.HatchPatterns.Modify(row, index, quiet: true);
-    protected override int CurrentIndex(RhinoDoc doc) => doc.HatchPatterns.CurrentHatchPatternIndex;
-
-    protected override bool Activate(RhinoDoc doc, int index) {
-        doc.HatchPatterns.CurrentHatchPatternIndex = index;
-        return doc.HatchPatterns.CurrentHatchPatternIndex == index;
-    }
 
     protected internal override bool Stays(RhinoDoc doc, HatchPattern row) {
         using HatchPattern solid = HatchPattern.Defaults.Solid;

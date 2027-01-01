@@ -15,35 +15,20 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class CameraFrame : IDisposable {
-    private sealed class Shares(IDisposable owner) {
-        private int _held = 1;
-
-        internal bool Taken() {
-            int held = Volatile.Read(ref _held);
-            while (held > 0 && Interlocked.CompareExchange(ref _held, held + 1, held) is var seen && seen != held)
-                held = seen;
-            return held > 0;
-        }
-
-        internal void Returned() {
-            if (Interlocked.Decrement(ref _held) is 0)
-                owner.Dispose();
-        }
-    }
-
-    private Shares? _shares;
+    private Atom<(IDisposable Owner, int Count)>? _shares;
 
     public IMTLTexture Texture { get; }
     public Option<ToneField.Grid> Tones { get; init; }
     public Option<SKColorSpace> ColorSpace { get; init; }
     public float EdrHeadroom { get; init; } = 1f;
 
-    public CameraFrame(IMTLTexture texture, IDisposable owner) : this(texture, new Shares(owner)) { }
+    public CameraFrame(IMTLTexture texture, IDisposable owner) : this(texture, Atom((owner, 1))) { }
 
-    private CameraFrame(IMTLTexture texture, Shares shares) => (Texture, _shares) = (texture, shares);
+    private CameraFrame(IMTLTexture texture, Atom<(IDisposable Owner, int Count)> shares) => (Texture, _shares) = (texture, shares);
 
     public Option<CameraFrame> Retain()
-        => Optional(Volatile.Read(ref _shares)).Filter(static shares => shares.Taken())
+        => Optional(Volatile.Read(ref _shares)).Filter(static shares => shares.Swap(static held =>
+            held.Count > 0 ? (held.Owner, checked(held.Count + 1)) : held).Count > 0)
             .Map(shares => new CameraFrame(Texture, shares) { Tones = Tones, ColorSpace = ColorSpace, EdrHeadroom = EdrHeadroom });
 
     internal static bool Readable(IMTLTexture texture)
@@ -70,7 +55,9 @@ public sealed class CameraFrame : IDisposable {
         };
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _shares, value: null)?.Returned();
+    public void Dispose() => Optional(Interlocked.Exchange(ref _shares, value: null))
+        .Map(static shares => shares.Swap(static held => (held.Owner, held.Count - 1))).Filter(static held => held.Count is 0)
+        .Iter(static held => held.Owner.Dispose());
 }
 
 public sealed record CameraSample(Guid Viewport, Option<ToneField.Grid> Tones) : IDisposable {

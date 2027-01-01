@@ -18,16 +18,11 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         INamedTypeSymbol? seq = LanguageExtSymbols.For(host).Seq;
-        INamedTypeSymbol? emptyException = host.Type(typeof(InvalidOperationException));
+        TestSymbols tests = host.Table(static start => new TestSymbols(start));
         Mutations mutations = Mutations.For(host);
         ImmutableArray<IMethodSymbol> elements = GetMethods(enumerable, nameof(Enumerable.First), nameof(Enumerable.Last), nameof(Enumerable.Single));
         ImmutableArray<IMethodSymbol> extremes = GetMethods(enumerable, nameof(Enumerable.Min), nameof(Enumerable.Max), "MinBy", "MaxBy");
-        ImmutableArray<IMethodSymbol> any = GetMethods(enumerable, nameof(Enumerable.Any));
-        ImmutableArray<IMethodSymbol> count = GetMethods(enumerable, nameof(Enumerable.Count), nameof(Enumerable.LongCount));
         ImmutableArray<IMethodSymbol> empty = [.. GetMethods(enumerable, nameof(Enumerable.Empty)), .. GetMethods(host.Type(typeof(Array)), nameof(Array.Empty))];
-        ImmutableArray<ISymbol> sizes = host.Members(
-            $"P:{typeof(Array).FullName}.{nameof(Array.Length)}", $"P:{typeof(Array).FullName}.{nameof(Array.LongLength)}",
-            "P:System.Collections.ICollection.Count", "P:System.Collections.Generic.ICollection`1.Count", "P:System.Collections.Generic.IReadOnlyCollection`1.Count");
         ImmutableArray<ISymbol> filters = [
             .. GetMethods(enumerable, nameof(Enumerable.Where), nameof(Enumerable.OfType), nameof(Enumerable.SelectMany), nameof(Enumerable.Join),
                 nameof(Enumerable.Take), nameof(Enumerable.Skip), nameof(Enumerable.TakeWhile), nameof(Enumerable.SkipWhile), nameof(Enumerable.Except),
@@ -48,18 +43,16 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
             => flow.ReachingDefinitions(source, Upstream).Any(origin => IsOneOf(TargetSymbol(origin), filters) || IsOneOf(TargetSymbol(origin), empty)
                 || origin is IArrayCreationOperation { DimensionSizes: [{ ConstantValue.Value: 0 }] }
                     or ICollectionExpressionOperation { Type: IArrayTypeSymbol, Elements.IsEmpty: true });
-        static IOperation? Predicate(IInvocationOperation call)
-            => call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)?.Value;
         (IOperation? Source, IOperation? Predicate) Evidence(IOperation condition, bool outcome)
             => (condition, outcome) switch {
-                (IInvocationOperation anyCall, true) when IsOneOf(anyCall.TargetMethod, any) => (Receiver(anyCall), Predicate(anyCall)),
+                (IInvocationOperation anyCall, true) when IsOneOf(anyCall.TargetMethod, tests.Existence) => (Receiver(anyCall), anyCall.FirstCallback),
                 (IListPatternOperation { Patterns: [] } emptyPattern, false) => (MatchedValue(emptyPattern), null),
                 (IListPatternOperation nonempty, true) when nonempty.Patterns.Any(static part => part is not ISlicePatternOperation)
                     => (MatchedValue(nonempty), null),
                 _ when DataFlow.NonzeroTest(condition, outcome) is (var tested, true) => SkipConversions(tested) switch {
-                    IInvocationOperation measure when IsOneOf(measure.TargetMethod, count) => (Receiver(measure), Predicate(measure)),
+                    IInvocationOperation measure when IsOneOf(measure.TargetMethod, tests.Counts) => (Receiver(measure), measure.FirstCallback),
                     IPropertyReferenceOperation { Instance: var receiver, Property: var property }
-                        when OverriddenOrImplementedMembers(property).Any(contract => IsOneOf(contract, sizes)) => (receiver, null),
+                        when OverriddenOrImplementedMembers(property).Any(contract => IsOneOf(contract, tests.Lengths)) => (receiver, null),
                     _ => default,
                 },
                 _ => default,
@@ -91,9 +84,9 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
                     && method.ReturnType.OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T
                     && (method.ReturnType.IsValueType || (element && method.ReturnType.IsReferenceType
                         && model.GetTypeInfo(call.Syntax, analysis.CancellationToken).Nullability.FlowState is NullableFlowState.NotNull))
-                    && Receiver(call) is { } source && !HandlesException(call, emptyException)
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && (element ? Predicate(call) : null) is var predicate
+                    && Receiver(call) is { } source && !HandlesException(call, tests.EmptyException)
+                    && host.Flow(analysis) is var flow
+                    && (element ? call.FirstCallback : null) is var predicate
                     && (predicate is not null || MayBeEmpty(source, flow))
                     && ResultReads(call, flow, model.Compilation).Any(read => ObservesNull(read) && (Variable(read) is null
                         || (flow.ReachingDefinitions(read) is [var origin] && origin.Syntax == call.Syntax)))

@@ -79,6 +79,8 @@ struct Held_part {
 
     auto row() const [[clang::lifetimebound]] -> const rhino_part& { return rows->parts[index]; }
 
+    auto available_in(const CRhinoViewport& viewport) const -> bool;
+
     auto part() const noexcept -> Part { return {.list = list->handle, .part = index}; }
 
     auto reference() const noexcept -> Part_reference { return {.at = part(), .defined = defined, .id = row().id}; }
@@ -166,7 +168,6 @@ enum class Stage : std::uint8_t { idle, commanded, held };
 
 struct Waiting {
     Held_part target;
-    unsigned int viewport;
     std::shared_ptr<Authority> authority{};
 };
 
@@ -175,8 +176,7 @@ struct Pressing {
     std::shared_ptr<Authority> authority{};
     Part_reference target;
     Pointer down;
-    unsigned int viewport;
-    Pointer_position position{};
+    Pointer_position position;
 
     auto current() const noexcept -> std::optional<std::uint32_t> {
         const auto owner = authority && !authority->finished && !authority->superseded_press ? authority->list.lock() : nullptr;
@@ -212,7 +212,6 @@ struct Pointer_drag {
 struct Step_edit {
     Hold held;
     double steps{};
-    unsigned int viewport;
     bool moved{};
     bool sampling{};
 };
@@ -220,26 +219,23 @@ struct Step_edit {
 struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::shared_ptr<Pointer_drag>, std::shared_ptr<Step_edit>> {
     using variant::variant;
 
-    template <typename Case>
-    auto held() & [[clang::lifetimebound]] -> std::optional<Case&> {
-        return data::outcomes::alternative<Case>(*this);
-    }
-
     template <typename Edit>
-    auto editing() & -> std::shared_ptr<Edit> {
-        return held<std::shared_ptr<Edit>>().value_or(nullptr);
+    auto editing() const -> std::shared_ptr<Edit> {
+        return data::outcomes::alternative<std::shared_ptr<Edit>>(*this).value_or(nullptr);
     }
 
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        return held<Case>().and_then([&](Case& active) -> std::optional<Case> {
-            auto taken = std::move(active);
+        return data::outcomes::alternative<Case>(*this).and_then([&](Case& active) {
+            auto previous = std::move(active);
             *this = std::move(next);
-            return taken;
+            return std::optional{std::move(previous)};
         });
     }
 
-    auto captures_pointer() & -> bool { return held<Pressing>() || held<std::shared_ptr<Pointer_drag>>(); }
+    auto captures_pointer() const -> bool { return data::outcomes::alternative<Pressing>(*this) || data::outcomes::alternative<std::shared_ptr<Pointer_drag>>(*this); }
+
+    auto abandon(std::shared_ptr<Authority> capture, Clock::time_point now) -> void;
 
     auto authority() const -> std::shared_ptr<Authority>;
 
@@ -310,11 +306,10 @@ public:
 
     auto clear_hover() -> void;
 
-    auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void { SetKeyboardFocus(&document, reason); }
+    using CRhinoUserInterfaceObject::SetKeyboardFocus;
+    using CRhinoUserInterfaceObject::SetMouseCapture;
 
-    auto capture_mouse(CRhinoDoc& document) -> void { SetMouseCapture(&document); }
-
-    auto release_keyboard_focus(CRhinoDoc& document) -> void { ReleaseKeyboardFocus(&document); }
+    auto release_keyboard_focus(unsigned int document, std::optional<Direction> sibling = {}) -> void;
 
 private:
     struct Mouse_key {
@@ -341,7 +336,7 @@ private:
 
     auto unpoint(Overlay& owner, Clock::time_point now, bool interrupt) -> void;
 
-    auto on_pointer(const CRhinoMouseEventArgs& mouse, Clock::time_point now, bool continuing, auto work, std::invocable auto built_in) -> void;
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, Clock::time_point now, std::invocable auto built_in, auto work, bool continuing = false) -> void;
 
     auto scroll(const CRhinoMouseEventArgs& mouse, Clock::time_point now, double fallback, bool trackpad, std::invocable auto built_in) -> void;
 
@@ -355,11 +350,22 @@ private:
 };
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
-public:
     struct Attached {
         std::shared_ptr<List> list;
         std::vector<rhino_handle> hosts;
         std::unique_ptr<Gestures> gestures;
+
+        auto current(const Scene& state) const -> std::optional<std::shared_ptr<List>> {
+            const auto registered = [&](rhino_handle host) { return state.hosts.find(host).has_value(); };
+            const auto active = [&](const std::shared_ptr<List>& found) { return found == list && std::ranges::any_of(hosts, registered); };
+            return list && list->registration.active() && state.lists.find(list->handle).transform(active).value_or(false) ? std::optional{list} : std::nullopt;
+        }
+    };
+
+public:
+    struct Navigation {
+        std::optional<Pointer_position> pointer;
+        std::optional<Part_reference> opener;
     };
 
     Overlay(std::weak_ptr<Scene> state, std::weak_ptr<const Overlays> shown, const Binding& bound, Clock::time_point now) noexcept;
@@ -378,12 +384,9 @@ public:
     auto lists() const {
         const auto snapshot = attached;
         const auto state = lock_scene(display);
-        return std::views::indices(state && snapshot ? snapshot->size() : 0UZ) | std::views::transform([snapshot, state](std::size_t index) -> std::optional<std::shared_ptr<List>> {
-            const auto& held = *(*snapshot)[index];
-            const auto registered = [&](rhino_handle host) { return state->hosts.find(host).has_value(); };
-            const auto current = [&](const std::shared_ptr<List>& list) { return list == held.list && std::ranges::any_of(held.hosts, registered); };
-            return held.list && held.list->registration.active() && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
-        }) | std::views::join;
+        return std::views::indices(state && snapshot ? snapshot->size() : 0UZ)
+               | std::views::transform([snapshot, state](std::size_t index) { return (*snapshot)[index]->current(*state); })
+               | std::views::join;
     }
 
     auto interrupt_scroll(rhino_handle list, std::uint64_t hold) const -> void;
@@ -416,12 +419,6 @@ public:
 
     auto fields(Part part, unsigned int viewport = 0U) const -> std::vector<Field>;
 
-    auto access_to(rhino_handle list) const -> std::optional<List_access> {
-        return access_of(display, list).and_then([this](List_access held) {
-            return attached && std::ranges::contains(*attached, held.list, &Attached::list) ? std::optional{std::move(held)} : std::nullopt;
-        });
-    }
-
     const std::weak_ptr<Scene> display;
     const std::weak_ptr<const Overlays> siblings;
     const Binding binding;
@@ -430,14 +427,17 @@ public:
     std::shared_ptr<Entry> entry;
     Gesture gesture;
     std::optional<Part_reference> focus;
-    std::optional<Part_reference> opener;
+    std::optional<Navigation> navigation;
     std::optional<Pointer_position> pointer;
-    std::optional<Pointer_position> navigated_at;
     Clock::time_point last_at{};
     unsigned int focus_document{};
     unsigned int focus_viewport{};
 
 private:
+    auto clear_focus() -> std::optional<unsigned int>;
+
+    auto attachment(rhino_handle list) const -> std::shared_ptr<Attached>;
+
     auto focused_part() const -> std::optional<Held_part> {
         return focus.and_then([this](const Part_reference& part) { return part_of(part); });
     }
@@ -465,6 +465,8 @@ private:
 
 struct Overlays : std::enable_shared_from_this<Overlays> {
     auto typing() const -> bool;
+
+    auto snapshot() const -> std::vector<std::shared_ptr<Overlay>>;
 
     std::vector<std::weak_ptr<Overlay>> overlays;
 };
@@ -506,8 +508,6 @@ auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optiona
 auto waits(const Overlay& overlay, const List& list, const CRhinoViewport& viewport) -> bool;
 
 auto commit(const Overlay& overlay, Hold held, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
-
-auto abandon(Overlay& overlay, Clock::time_point now, bool interrupted = true) -> void;
 
 auto interrupt(const Overlays& overlays, const std::shared_ptr<List>& list, std::uint64_t hold, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 

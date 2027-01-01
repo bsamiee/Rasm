@@ -45,9 +45,12 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
         });
 
     public static IO<CameraView> Rendering(RhinoDoc doc)
+        => Rendering(doc, view => CameraView.Of(view, doc));
+
+    internal static IO<T> Rendering<T>(RhinoDoc doc, Func<ViewInfo, Fin<T>> read)
         => (from source in use(() => new RenderSourceView(doc))
             from view in use(Calls.Of(source.GetViewInfo))
-            from camera in IO.lift(() => CameraView.Of(view, doc))
+            from camera in IO.lift(() => read(view))
             select camera).Bracket().OnMainThread;
 
     public IO<CameraView> Camera(RhinoDoc doc)
@@ -111,7 +114,7 @@ public sealed record RenderSize(Option<Size> Pixels = default) {
 
     public static IO<Seq<RenderSize>> Offered(RenderSettingsSource source) => source switch {
         RhinoDoc doc => IO.lift(() => Offered(doc.CustomRenderSizes)).OnMainThread,
-        ICollapsibleSection section => SectionModels.Read(section, Provider.RhinoSettings, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
+        ICollapsibleSection section => SectionModels.Read(section, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
         File3dm or RenderSettings => RenderSettingsSource.Read(source, static settings => IO.lift(() => Offered([settings.ImageSize]))),
     };
 }

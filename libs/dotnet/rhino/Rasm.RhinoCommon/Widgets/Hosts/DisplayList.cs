@@ -27,7 +27,7 @@ internal sealed unsafe class DisplayList {
     private readonly DisplayPrimitives _primitives;
     private readonly Pool<rhino_part> _parts;
     private readonly OrderedDictionary<StateEdit, uint> _edits;
-    private readonly List<(WidgetPart Part, Option<uint> Authored)> _laid = [];
+    private Seq<(WidgetPart Part, Option<uint> Authored)> _laid;
     private rhino_display_list _header;
     private rhino_transition _transition;
 
@@ -59,8 +59,8 @@ internal sealed unsafe class DisplayList {
            select DisplayIdentity.Site.Of(occurrence).Occurrence.Map(site => site.Under(key)).IfNone(key);
 
     internal bool Focuses(Guid viewport, Key key)
-        => AcceptsInput && _laid.Exists(row => row.Part.Input is not PartInput.Passive && row.Part.StableTarget == Some(key) && row.Part.Viewport.ForAll(viewport.Equals) && row.Part.Enabled
-                && row.Part.Group.ForAll(static group => group.Enabled) && row.Part.Input.Held.ForAll(static bound => bound.Settable));
+        => AcceptsInput && _laid.Exists(row => row.Part.Input is not PartInput.Passive && row.Part.StableTarget == Some(key)
+            && row.Part.Viewport.ForAll(viewport.Equals) && row.Part.EnabledForInput);
 
     internal Fin<Seq<uint>> Authored(Seq<uint> parts)
         => parts.TraverseM(part => (part < _laid.Count ? _laid[(int)part].Authored : None)
@@ -85,15 +85,16 @@ internal sealed unsafe class DisplayList {
         Targets = widget.Targets(ScalarScope.Still);
         ILookup<object, (WidgetPart Part, uint Offset)> ordinals = authored.Parts.Map(static (part, offset) => (Part: part, Offset: (uint)offset))
             .ToLookup(static row => row.Part.Identity, ReferenceEqualityComparer.Instance);
-        Seq<(WidgetPart Part, Option<uint> Authored)> entries = widget.Parts.Map(part => (Part: part, Authored: toSeq(ordinals[part.Identity]
-            .Where(row => DisplayIdentity.Site.Of(row.Part) == DisplayIdentity.Site.Of(part)).Take(2)) is [var match] ? Some(match.Offset) : None)).Strict();
-        _laid.AddRange(entries.Map(static row => (row.Part, row.Authored)));
-        entries.Map((row, index) => (row.Part, Index: (uint)index)).Iter(row => _programs.Register(row.Part, row.Index));
-        Dictionary<DisplayIdentity.TargetKey, int> targets = entries.Choose(static row => DisplayIdentity.Target(row.Part))
+        _laid = widget.Parts.Map(part => (part, SuperLinq.SuperEnumerable.TrySingle(ordinals[part.Identity]
+            .Where(row => DisplayIdentity.Site.Of(row.Part) == DisplayIdentity.Site.Of(part)).Select(static row => Some(row.Offset))))).Strict();
+        Seq<(WidgetPart Part, uint Index, Option<DisplayIdentity.TargetKey> Target)> entries = _laid.Map(static (row, index) =>
+            (row.Part, (uint)index, DisplayIdentity.Target(row.Part))).Strict();
+        entries.Iter(row => _programs.Register(row.Part, row.Index));
+        Dictionary<DisplayIdentity.TargetKey, int> targets = entries.Choose(static row => row.Target)
             .AsEnumerable().CountBy(static target => target).ToDictionary();
-        _parts.Add(entries.Map(static (entry, index) => (entry.Part, Index: (uint)index)), row => _programs.In(_programs.Context(row.Part, row.Index),
+        _parts.Add(entries, row => _programs.In(_programs.Context(row.Part, row.Index),
             () => Lowered(row.Part, row.Index, widget.SheetFor(row.Part, presence.StyleSheet), widget, environment, units, image)) with {
-            id = DisplayIdentity.Target(row.Part).Filter(target => targets[target] is 1).Map(_identity.Part).IfNone(0ul),
+            id = row.Target.Filter(target => targets[target] is 1).Map(_identity.Part).IfNone(0ul),
         });
         uint alternate = _styles.Rows(environment);
         rhino_range frame = widget.Frame.Map(_programs.RangeOf).IfNone(default(rhino_range));
@@ -117,7 +118,7 @@ internal sealed unsafe class DisplayList {
     internal DisplayList Cleared() {
         _rows.Clear();
         _programs.Controls(default);
-        _laid.Clear();
+        _laid = [];
         (_header, _transition, Targets) = (default, default, default);
         return this;
     }
@@ -159,7 +160,7 @@ internal sealed unsafe class DisplayList {
         uint candidate = part.Input is PartInput.Carry ? _styles.Requested(sheet, WidgetRole.Candidate, part.Series, WidgetStyle.Empty) : style;
         Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse = part.Input is PartInput.Hold hold ? hold.Transverse : None;
         return Framed(part.Frame) with {
-            flags = (part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled)
+            flags = (part.EnabledForInput ? rhino_part_flags.none : rhino_part_flags.disabled)
                 | (widget.Output || part.Output ? rhino_part_flags.output : rhino_part_flags.none)
                 | (part.IsMenu ? rhino_part_flags.menu : rhino_part_flags.none)
                 | (part.Input is PartInput.Hold { Transverse.IsSome: true } ? rhino_part_flags.transverse : rhino_part_flags.none),
@@ -297,5 +298,5 @@ internal sealed unsafe class DisplayList {
             .Find(held => row >= held.Range.first && row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
 
     private Option<string> Titled(int part)
-        => toSeq(_laid).At(part).Bind(static row => row.Part.Tooltip | row.Part.Group.IfNone(row.Part).Input.Held.Map(static bound => bound.Name));
+        => _laid.At(part).Bind(static row => row.Part.Tooltip | row.Part.Group.IfNone(row.Part).Input.Held.Map(static bound => bound.Name));
 }

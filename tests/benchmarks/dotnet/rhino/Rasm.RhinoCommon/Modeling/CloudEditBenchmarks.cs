@@ -7,11 +7,8 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Clouds")]
-public class CloudEditBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
+public class CloudEditBenchmarks : GeometryBenchmark<PointCloud> {
     private ImmutableArray<Point3d> _points;
-    private IO<PointCloud>? _estimate;
-    private PointCloud? _oriented;
     private ulong _expected;
 
     [Params(4_096, 16_384, 65_536)]
@@ -19,9 +16,6 @@ public class CloudEditBenchmarks {
 
     [Params(8, 24)]
     public int Neighbors { get; init; }
-
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -32,17 +26,14 @@ public class CloudEditBenchmarks {
             double y = index / columns;
             return new Point3d(x + Drawn(), y + Drawn(), 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d) + Drawn());
         })];
-        _scope = RhinoBenchHost.OpenSession(use(() => new PointCloud(_points)), (scan, cancellation) => {
-            _estimate = new CloudEdit.Normals(Neighbors).Run<PointCloud>(ModelGrid.Model, scan);
-            using PointCloud probe = RhinoBenchHost.Run(_estimate, cancellation);
-            _expected = Digest(probe);
-        }, Cancellation).Scope;
+        PrepareWork(use(() => new PointCloud(_points)).Map(scan => new CloudEdit.Normals(Neighbors).Run<PointCloud>(ModelGrid.Model, scan)),
+            probe => _expected = Digest(probe));
 
         double Drawn() => double.Lerp(-0.05d, 0.05d, random.NextDouble());
     }
 
     [Benchmark]
-    public PointCloud Normals() => _oriented = DigestValidator.Required(_scope).Run(DigestValidator.Required(_estimate));
+    public PointCloud Normals() => Measure();
 
     private ulong Digest(PointCloud result) {
         DigestValidator.Require(nameof(Normals), result.Count == Points && result.ContainsNormals);
@@ -61,15 +52,6 @@ public class CloudEditBenchmarks {
                 < surface.Sum(expected => axis(expected) * axis(expected));
     }
 
-    [IterationCleanup]
-    public void Verify() {
-        using PointCloud result = DigestValidator.Required(Interlocked.Exchange(ref _oriented, value: null));
-        DigestValidator.RequireEqual(nameof(Normals), _expected, Digest(result));
-    }
-
-    [GlobalCleanup]
-    public void Release() {
-        using PointCloud? remaining = Interlocked.Exchange(ref _oriented, value: null);
-        RhinoBenchHost.CloseSession(ref _scope);
-    }
+    private protected override void Validate(PointCloud result)
+        => DigestValidator.RequireEqual(nameof(Normals), _expected, Digest(result));
 }

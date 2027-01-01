@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using NCalc;
 using NCalc.Exceptions;
 using NodaTime.Text;
+using Rasm.Traversals;
 using UnitsNet;
 using UnitsNet.Units;
 
@@ -100,13 +101,16 @@ public closed record Notation {
     internal bool Uniform => UnitInfo.ForAll(static unit => unit.ConversionToBase is { Exponent: 1, NestedFunction: null });
 
     public double FromBase(double value) => Converted(Grounded(value), UnitInfo, fromBase: true);
-    public double ToBase(double value) => Converted(Converted(value, UnitInfo, fromBase: false), StoredUnit, fromBase: true);
+    public double ToBase(double value) => Kept(Converted(value, UnitInfo, fromBase: false));
 
     public double DeltaFromBase(double delta, double around = 0d)
-        => Converted(Converted(delta, StoredUnit, fromBase: false, Grounded(around)), UnitInfo, fromBase: true, Grounded(around));
+        => Delta(delta, StoredUnit, UnitInfo, Grounded(around));
 
     public double DeltaToBase(double delta, double around = 0d)
-        => Converted(Converted(delta, UnitInfo, fromBase: false, Grounded(around)), StoredUnit, fromBase: true, Grounded(around));
+        => Delta(delta, UnitInfo, StoredUnit, Grounded(around));
+
+    private static double Delta(double delta, Option<UnitInfo> source, Option<UnitInfo> target, double around)
+        => Converted(Converted(delta, source, fromBase: false, around), target, fromBase: true, around);
 
     internal double Grounded(double value) => Converted(value, StoredUnit, fromBase: false);
     internal double Kept(double value) => Converted(value, StoredUnit, fromBase: true);
@@ -149,7 +153,7 @@ public closed record Notation {
         => double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) is var nearby
             && double.Abs(value - nearby) <= 2d * double.Abs(value - double.BitDecrement(value)) ? nearby : value;
 
-    internal Notation Stepped(double step) => step > 0d ? Precise(Converted(Converted(step, StoredUnit, fromBase: false, 0d), Components.Last, fromBase: true, around: 0d)) : this;
+    internal Notation Stepped(double step) => step > 0d ? Precise(Delta(step, StoredUnit, Components.Last, 0d)) : this;
 
     internal Notation Precise(double shown) {
         return double.Abs(shown) is > 0d and < double.PositiveInfinity and var step && DecimalPlaces(step) is var places
@@ -320,13 +324,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         return Fault.Unless(parts.Count == basis.Count, EditingReason.Unreadable, text)
             .Bind(_ => parts.Zip(basis).TraverseM(part => Read(scale, part.Second, part.First)).As());
 
-        Seq<string> Components(string plain) {
-            (int cursor, Seq<string> entries) = Lexemes(plain)
-                .Filter(static token => token.TopLevel && token.Match.Groups["separator"].Success)
-                .Fold((Cursor: 0, Parts: Seq<string>()), (held, token) => (
-                    token.Match.Index + token.Match.Length, held.Parts.Add(plain[held.Cursor..token.Match.Index])));
-            return entries.Add(plain[cursor..]);
-        }
+        Seq<string> Components(string plain)
+            => Fragments(plain, Lexemes(plain).Choose(static token => token.TopLevel && token.Match.Groups["separator"].Success
+                ? Some((token.Match.Index, token.Match.Length, "")) : None));
     }
 
     private Fin<double> ReadAmount(Notation notation, double whole, string original, Option<int> direction = default) {
@@ -411,7 +411,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
                        let shown = Notation.BinaryValue(Notation.Converted(based, display, fromBase: true, around: around))
                        from value in Finite(shown, original)
                        select (match.Index, match.Length, Name: string.Create(CultureInfo.InvariantCulture, $"quantity{match.Index}"), Value: value)).As()
-               let expression = Substituted(text, fragments.Map(static atom => (atom.Index, atom.Length, atom.Name)))
+               let expression = string.Concat(Fragments(text, fragments.Map(static atom => (atom.Index, atom.Length, atom.Name))))
                let parameters = s_constants.Concat(fragments.Select(static atom => KeyValuePair.Create(atom.Name, (object?)atom.Value)))
                    .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase)
                from result in Evaluated(expression, original, parameters)
@@ -440,7 +440,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         Seq<(Match Match, bool TopLevel, bool InCall)> tokens = Lexemes(text);
         return from valid in Fault.Unless(Culture.NumberFormat.NumberDecimalSeparator is "." || tokens.ForAll(static token => !token.Match.Groups["dot"].Success),
                    EditingReason.Unreadable, original)
-               let expression = Substituted(text, tokens.Map(token => (token.Match.Index, token.Match.Length, Normalize(token.Match, token.InCall))))
+               let expression = string.Concat(Fragments(text, tokens.Map(token => (token.Match.Index, token.Match.Length, Normalize(token.Match, token.InCall)))))
                    .Replace('×', '*').Replace('·', '*').Replace('÷', '/').Replace("^", "**", StringComparison.Ordinal)
                from amount in QuantityValue.TryParse(expression, NumberStyles.Float, CultureInfo.InvariantCulture, out QuantityValue literal)
                    ? literal : EvaluateNCalc(expression, original, parameters ?? s_constants)
@@ -488,13 +488,12 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         string separator = Regex.Escape(Culture.TextInfo.ListSeparator);
         string number = $$"""(?<![\p{L}\p{N}_.])(?<number>{{AmountPattern()}})(?!\p{L})(?:\s+(?<fraction>{{RationalPattern}}))?""";
         string pattern = $$"""(?<call>[\p{L}_][\p{L}\p{N}_]*\s*\()|{{number}}|(?<separator>{{separator}})|(?<dot>\.)|[()]""";
-        return toSeq(Regex.Matches(text, pattern, RegexOptions.CultureInvariant))
-            .Fold((Scopes: default(Stck<bool>), Tokens: Seq<(Match, bool, bool)>()), static (held, token) => (
-                token.Groups["call"].Success ? held.Scopes.Push(value: true) : token.ValueSpan switch {
-                    ['('] => held.Scopes.Push(value: false),
-                    [')'] => held.Scopes.TryPop().Stack,
-                    _ => held.Scopes,
-                }, held.Tokens.Add((token, held.Scopes.IsEmpty, held.Scopes.TryPeek().Exists(identity))))).Tokens;
+        return toSeq(Regex.Matches(text, pattern, RegexOptions.CultureInvariant)).Offsets(default(Stck<bool>),
+            static (scopes, token) => token.Groups["call"].Success ? scopes.Push(value: true) : token.ValueSpan switch {
+                ['('] => scopes.Push(value: false),
+                [')'] => scopes.TryPop().Stack,
+                _ => scopes,
+            }, static (token, scopes) => (token, scopes.IsEmpty, scopes.TryPeek().Exists(identity)));
     }
 
     // --- [TEXT]
@@ -523,11 +522,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         static string Digits(int size) => string.Create(CultureInfo.InvariantCulture, $"[0-9]{{{size}}}");
     }
 
-    private static string Substituted(string text, IEnumerable<(int Index, int Length, string Value)> fragments) {
-        (int cursor, Seq<string> pieces) = fragments.Aggregate((Cursor: 0, Parts: Seq<string>()), (held, fragment) => (
-            fragment.Index + fragment.Length, held.Parts.Add(string.Concat(text.AsSpan(held.Cursor, fragment.Index - held.Cursor), fragment.Value))));
-        return string.Concat(pieces.Add(text[cursor..]));
-    }
+    private static Seq<string> Fragments(string text, Seq<(int Index, int Length, string Value)> replacements)
+        => replacements.Add((text.Length, 0, "")).Offsets(0, static (_, part) => part.Index + part.Length,
+            (part, cursor) => string.Concat(text.AsSpan(cursor, part.Index - cursor), part.Value));
 
     private string Plain(string text) {
         NumberFormatInfo format = Culture.NumberFormat;

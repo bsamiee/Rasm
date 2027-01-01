@@ -360,14 +360,16 @@ internal static class Overlays {
 
     internal static RailTool Light { get; } = Opening("Light", "Rail.Light", static _ => new PictureTool.Light());
 
-    private static RailTool Compare { get; } = Opening("Compare", "Rail.Compare",
-        static _ => new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain()));
-
     internal static RailTool Levels { get; } = Opening("Levels", "Rail.Stops", static _ => new PictureTool.Stops());
     internal static RailTool Layers { get; } = Opening("Layers", "Rail.Layers", static _ => new PictureTool.Layers(), docked: true);
 
-    private static RailTool Frame { get; } = Opening("Frame", "Rail.Frame",
-        static workspace => new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole()));
+    private static readonly Seq<RailTool> s_tools = [
+        Light,
+        Opening("Compare", "Rail.Compare", static _ => new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain())),
+        Levels,
+        Layers,
+        Opening("Frame", "Rail.Frame", static workspace => new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole())),
+    ];
 
     internal static CommandDefinition Command { get; } = new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
         Workspace.Of(run.Document), static _ => [], Commands)) { Refusal = GradeCommands.Refused };
@@ -379,7 +381,7 @@ internal static class Overlays {
             }),
             Domain = static workspace => new Domain<Option<Guid>>.Offered([None, .. workspace.Queue.Entries.Map(static entry => Some(entry.Id))]),
         }) {
-            Face = static (workspace, held) => new Item<Option<Guid>>(held.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)).Map(static entry => entry.Label)
+            Face = static (workspace, held) => new Item<Option<Guid>>(held.Bind(workspace.Queue.Find).Map(static entry => entry.Label)
                 .IfNone(static () => Wording.Write(LocalText.Culture, "Camera.Active"))),
         }.Styled(control: ControlKind.Menu),
         Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
@@ -387,7 +389,7 @@ internal static class Overlays {
         Row.Of<Workspace, Fraction>("Across", static workspace => Some(workspace.View.Spot.X), static (workspace, share) => At(workspace, new UnitPoint(share, workspace.View.Spot.Y))),
         Row.Of<Workspace, Fraction>("Down", static workspace => Some(workspace.View.Spot.Y), static (workspace, share) => At(workspace, new UnitPoint(workspace.View.Spot.X, share))),
         Row.Of(static (Workspace workspace) => workspace.View.Scope),
-        Light.Row, Compare.Row, Levels.Row, Layers.Row, Frame.Row, .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
+        .. s_tools.Map(static tool => tool.Row), .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
     ];
 
     internal static Seq<Row<Workspace>> Steps => Seq((ConsoleKey.LeftArrow, "Rail.StepLeft", -Vector2.UnitX), (ConsoleKey.RightArrow, "Rail.StepRight", Vector2.UnitX),
@@ -420,7 +422,7 @@ internal static class Overlays {
         View bare = Button("Bare", Wording.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), ToggleBare(workspace.Document)) with {
             Style = new(s_restore) { Rules = s_buttons },
         };
-        Seq<View> tools = Seq(Light, Compare, Levels, Layers, Frame).Map<View>(tool =>
+        Seq<View> tools = s_tools.Map<View>(tool =>
             Button(tool.Icon, tool.Row.Name.IfNone(tool.Icon), tool.Row.Effect(workspace), tool.Open(workspace.View)));
         float separation = theme.Points(Gap.Group);
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;

@@ -27,8 +27,8 @@ public sealed class ArchivesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ExtractionRefusesCollidingBasenamesBeforePublishingEitherAttachment() {
-        FilePath first = FilePath.From(await fixtures.PathAsync("Sheet.bin")).ThrowIfFail();
-        FilePath second = FilePath.From(await fixtures.PathAsync("sheet.bin")).ThrowIfFail();
+        FilePath first = await fixtures.FileAsync("Sheet.bin");
+        FilePath second = await fixtures.FileAsync("sheet.bin");
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         await File.WriteAllBytesAsync(first, [1], TestContext.Current.CancellationToken);
         await File.WriteAllBytesAsync(second, [2], TestContext.Current.CancellationToken);

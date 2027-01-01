@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+
 #include "data/outcomes/requirements.hxx"
 #include "rhino/errors.h"
 #include "rhino/errors.hxx"
@@ -142,6 +144,15 @@ inline auto opaque_style(double pickbox_radius) -> rhino_style {
     rhino_style style{.pickbox_radius = pickbox_radius};
     std::ranges::fill(style.states, rhino_state_style{.opacity = {.constant = 1.0}});
     return style;
+}
+
+inline auto pipeline_view(CRhinoViewport& viewport, CDisplayPipelineAttributes& attributes) -> std::optional<rhino::widgets::View> {
+    CRhinoDisplayPipeline pipeline{viewport};
+    pipeline.VP() = viewport.VP();
+    pipeline.SetDpiScale(1.0F);
+    auto* const previous = std::exchange(pipeline.m_pDisplayAttrs, &attributes);
+    const auto restore = boost::scope::make_scope_exit([&] noexcept { pipeline.m_pDisplayAttrs = previous; });
+    return viewport.VP().IsValid() ? rhino::widgets::view_of(pipeline) : std::nullopt;
 }
 
 inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius, std::span<const Placed_primitive> placed, Display_list data = {}, double dpi = 1.0)

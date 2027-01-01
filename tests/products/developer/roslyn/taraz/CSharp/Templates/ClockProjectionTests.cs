@@ -9,77 +9,45 @@ namespace Taraz.Tests.CSharp.Templates;
 public sealed class ClockProjectionTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ProjectingOneInstantReadsTheProviderExactlyOnce()
-        => VerifyCodeFixAsync(
-            """
-        using System;
-        using NodaTime;
-        using NodaTime.Extensions;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
+            using NodaTime;
+            using NodaTime.Extensions;
 
-        internal static class Timeline {
-            internal static Instant Wrapped(TimeProvider clock) => {|TNET0602:clock.ToClock().GetCurrentInstant()|};
+            internal static class Timeline {
+                internal static Instant Wrapped(TimeProvider clock) => {{edit("{|TNET0602:clock.ToClock().GetCurrentInstant()|}", "clock.GetCurrentInstant()")}};
 
-            internal static Instant Utc(TimeProvider clock) => {|TNET0602:Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime)|};
-            internal static Instant Converted(TimeProvider clock) => {|TNET0602:clock.GetUtcNow().UtcDateTime.ToInstant()|};
-            internal static Instant Static(Func<TimeProvider> acquire) => {|TNET0602:Instant.FromDateTimeOffset(acquire().GetUtcNow())|};
-        }
-        """,
-            """
-        using System;
-        using NodaTime;
-        using NodaTime.Extensions;
-
-        internal static class Timeline {
-            internal static Instant Wrapped(TimeProvider clock) => clock.GetCurrentInstant();
-
-            internal static Instant Utc(TimeProvider clock) => clock.GetCurrentInstant();
-            internal static Instant Converted(TimeProvider clock) => clock.GetCurrentInstant();
-            internal static Instant Static(Func<TimeProvider> acquire) => acquire().GetCurrentInstant();
-        }
-        """);
+                internal static Instant Utc(TimeProvider clock) => {{edit("{|TNET0602:Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime)|}", "clock.GetCurrentInstant()")}};
+                internal static Instant Converted(TimeProvider clock) => {{edit("{|TNET0602:clock.GetUtcNow().UtcDateTime.ToInstant()|}", "clock.GetCurrentInstant()")}};
+                internal static Instant Static(Func<TimeProvider> acquire) => {{edit("{|TNET0602:Instant.FromDateTimeOffset(acquire().GetUtcNow())|}", "acquire().GetCurrentInstant()")}};
+            }
+            """,
+        });
 
     [Fact]
     public Task QualifiesAnUnimportedTypeAndPreservesAReadWhenAnInstanceMethodShadowsTheExtension()
-        => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
-            TestCode = """
-        using System;
-        using NodaTime;
-        using NodaTime.Extensions;
+        => VerifyAsync(new() {
+            FixedState = { MarkupHandling = MarkupMode.Allow },
+            Rewrite = static edit => $$"""
+            using System;
+            using NodaTime;
+            using NodaTime.Extensions;
 
-        internal sealed class ReadingClock : TimeProvider {
-            public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+            internal sealed class ReadingClock : TimeProvider {
+                public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
-            internal Instant Offset() => {|TNET0602:GetUtcNow().ToInstant()|};
+                internal Instant Offset() => {|TNET0602:GetUtcNow().ToInstant()|};
 
-            internal Instant GetCurrentInstant() => Instant.MinValue;
-        }
+                internal Instant GetCurrentInstant() => Instant.MinValue;
+            }
 
-        internal static class Timeline {
-            internal static DateTimeZone Zone(TimeProvider clock) => {|TNET0602:clock.ToZonedClock().Zone|};
-        }
-        """,
-            FixedState = {
-                Sources = {
-                    """
-                using System;
-                using NodaTime;
-                using NodaTime.Extensions;
-
-                internal sealed class ReadingClock : TimeProvider {
-                    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
-
-                    internal Instant Offset() => {|TNET0602:GetUtcNow().ToInstant()|};
-
-                    internal Instant GetCurrentInstant() => Instant.MinValue;
-                }
-
-                internal static class Timeline {
-                    internal static DateTimeZone Zone(TimeProvider clock) => NodaTime.TimeZones.BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone);
-                }
-                """,
-                },
-                MarkupHandling = MarkupMode.Allow,
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            internal static class Timeline {
+                internal static DateTimeZone Zone(TimeProvider clock) => {{edit(
+                    "{|TNET0602:clock.ToZonedClock().Zone|}", "NodaTime.TimeZones.BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone)")}};
+            }
+            """,
+        });
 
     [Fact]
     public Task KeepsClockLifetimesAndZonePolicy()

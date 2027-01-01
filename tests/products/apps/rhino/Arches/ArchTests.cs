@@ -14,6 +14,8 @@ namespace Arches.Tests;
 internal static class Springings {
     internal static ArchSpan Span { get; } = ArchSpan.Create(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis);
     internal static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
+    internal static ArchState InMetres(Arch arch) => new(arch, [], 1d);
+    internal static ArchState InMetres(ArchType type, Option<ArchRing> ring = default) => InMetres(new Arch(ArchShape.First(type), Span) { Ring = ring });
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -220,7 +222,7 @@ public sealed class ArchTests {
 
     [Fact]
     public void ARowStopsAtTheMostArchesItsProfileAndStonesAllow() {
-        ArchState state = new(Springings.Semicircle, [], 1d);
+        ArchState state = Springings.InMetres(Springings.Semicircle);
         (int stopped, Option<Error> refusal) = ArchParameters.Bays.Domain(state).Nearest(int.MaxValue);
         Assert.Equal(state.Arch.RowCapacity, stopped);
         Assert.Equal(ArchReason.TooManyArches, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());

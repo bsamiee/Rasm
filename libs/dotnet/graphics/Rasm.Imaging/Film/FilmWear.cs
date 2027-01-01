@@ -4,7 +4,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 
@@ -90,16 +89,14 @@ public sealed record FilmRun(
     public Seq<Picture> Drawings { get; init; }
     public Option<Picture> Guide { get; init; }
 
-    internal static Fin<FilmRun> Of(EffectContext context, NodaTime.Duration time, HashSeed seed, Seq<string> drawings, Option<Picture> guide)
+    internal static Fin<FilmRun> Of(EffectContext context, NodaTime.Duration time, int seed, Seq<string> drawings = default, Option<Picture> guide = default)
         => from files in drawings.Traverse(context.Image).As()
            select new FilmRun(context.Canvas, time) {
-               Reel = unchecked((uint)seed.Seed) ^ seed.Stream,
+               Reel = unchecked((uint)seed) ^ context.Stream,
                Origin = context.Origin,
-               Drawings = files.Map(file => Fitted(Picture.Of(file, ColorEncoding.Linear(context.Working)).Straight, file.Extent, files[0].Extent)).Strict(),
+               Drawings = files.Map(file => Picture.Of(file, ColorEncoding.Linear(context.Working)).Straight.Scaled(file.Extent, files[0].Extent)).Strict(),
                Guide = guide,
            };
-
-    private static Picture Fitted(Picture drawing, PixelExtent held, PixelExtent wanted) => held == wanted ? drawing : new Picture.Filtered(drawing, new ImageFilter.Scale(wanted, Resampling.Linear));
 }
 
 public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm> {
@@ -133,13 +130,13 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm> {
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
            from places in Marked.Reach(context)
-           from passes in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), [], None).Bind(run => reads(new FilmWearFilter(this, run, context.Working))).ToOption()
+           from passes in FilmRun.Of(context, Clock.At(context).Held, Seed).Bind(run => reads(new FilmWearFilter(this, run, context.Working))).ToOption()
            select passes + places;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from scene in Gauge.Scene(input, context, Clock, Stop)
            from guide in Marked.Plane(scene.Input, scene.Context)
-           from run in FilmRun.Of(context, Clock.At(context).Held, context.Seeded(Seed), Wear.Drawings, guide)
+           from run in FilmRun.Of(context, Clock.At(context).Held, Seed, Wear.Drawings, guide)
            select Some<EffectResult>(context.Encoded(new Picture.Filtered(scene.Context.Decoded(scene.Input), new FilmWearFilter(this, run, context.Working))));
 }
 

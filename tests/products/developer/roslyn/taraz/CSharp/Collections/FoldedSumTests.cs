@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.Collections;
 using Xunit;
 
@@ -9,53 +8,38 @@ namespace Taraz.Tests.CSharp.Collections;
 public sealed class FoldedSumTests : CSharpRuleTest<FoldedSumRule> {
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass()
-        => new CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             NumberOfFixAllIterations = 1,
-            TestCode = """
+            Rewrite = static edit => $$"""
             using System.Collections.Generic;
             using System.Linq;
 
             internal static class Totals {
                 internal static double Read(IEnumerable<IEnumerable<double>> rows) =>
-                    rows.{|TNET0605:Aggregate(0d, static (total, row) => total + row.{|TNET0605:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|};
+                    rows.{{edit(
+                        "{|TNET0605:Aggregate(0d, static (total, row) => total + row.{|TNET0605:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|}",
+                        "Sum(static row => row.Sum(static value => value))")}};
             }
             """,
-            FixedCode = """
-            using System.Collections.Generic;
-            using System.Linq;
-
-            internal static class Totals {
-                internal static double Read(IEnumerable<IEnumerable<double>> rows) =>
-                    rows.Sum(static row => row.Sum(static value => value));
-            }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 
     [Fact]
     public Task RewritesCheckedIntegerAndDecimalFoldsToBoundSelectors()
-        => VerifyCodeFixAsync(
-            """
-        using System.Collections.Generic;
-        using System.Linq;
-        using LanguageExt;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System.Collections.Generic;
+            using System.Linq;
+            using LanguageExt;
 
-        internal static class Totals {
-            internal static int Stream(IEnumerable<string> values) => values.{|TNET0605:Aggregate(0, static (sum, item) => checked(sum + item.Length))|};
-            internal static long Reversed(IEnumerable<long> values) => values.{|TNET0605:Aggregate(0L, static (sum, item) => checked(item + sum))|};
-            internal static decimal Sequence(Seq<decimal> values) => values.{|TNET0605:Fold(0m, static (sum, item) => sum + item)|};
-        }
-        """,
-            """
-        using System.Collections.Generic;
-        using System.Linq;
-        using LanguageExt;
-
-        internal static class Totals {
-            internal static int Stream(IEnumerable<string> values) => values.Sum(static item => item.Length);
-            internal static long Reversed(IEnumerable<long> values) => values.Sum(static item => item);
-            internal static decimal Sequence(Seq<decimal> values) => values.Sum(static item => item);
-        }
-        """);
+            internal static class Totals {
+                internal static int Stream(IEnumerable<string> values) => values.{{edit(
+                    "{|TNET0605:Aggregate(0, static (sum, item) => checked(sum + item.Length))|}", "Sum(static item => item.Length)")}};
+                internal static long Reversed(IEnumerable<long> values) => values.{{edit(
+                    "{|TNET0605:Aggregate(0L, static (sum, item) => checked(item + sum))|}", "Sum(static item => item)")}};
+                internal static decimal Sequence(Seq<decimal> values) => values.{{edit("{|TNET0605:Fold(0m, static (sum, item) => sum + item)|}", "Sum(static item => item)")}};
+            }
+            """,
+        });
 
     [Fact]
     public Task ReplacingAFoldMustPreserveItsSeedPrecisionAndOverflowBehavior()

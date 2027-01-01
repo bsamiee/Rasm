@@ -36,6 +36,8 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
 
     internal static IO<Unit> DisableAutoSave => Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false);
 
+    internal static Rectangle Print => new(12, 8, 96, 64);
+
     internal static QueuedRender Shot(string name) => QueuedRender.Of(RenderView.Active) with { Name = Some(name) };
 
     internal static QueuedRender Film(string name)
@@ -43,22 +45,25 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             Series = Some(new AnimationSeries(new AnimationSequence(new AnimationKind.Orbit(Point3d.Origin, Vector3d.ZAxis, double.Tau), 4) { Quality = AnimationQuality.Draft })),
         };
 
-    internal static Workspace Room(RhinoDoc doc)
-        => new(doc, new DocumentGrade(EffectCatalog.Standard.Initial, None), LookLibrary.Empty, ViewList.Empty, new RunReading(None, [], []),
+    internal static Workspace Room(RhinoDoc doc, params Seq<QueuedRender> entries)
+        => new(doc, new DocumentGrade(EffectCatalog.Standard.Initial, None), LookLibrary.Empty, ViewList.Empty with { Entries = entries }, new RunReading(None, [], []),
             DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
+    internal static async ValueTask<Workspace> RoomAsync(Fixtures fixtures, params Seq<QueuedRender> entries)
+        => Room(await fixtures.TakeAsync(RhinoHost.Document), entries);
+
     internal static ViewRun Run(params Seq<(QueuedRender Entry, JobState State, int Saved)> views) {
+        WorkerId worker = new("studio", 1, NodaConstants.UnixEpoch);
         Guid submission = Guid.CreateVersion7();
         EncodedBytes grade = ViewWork.Effects.Encode(EffectCatalog.Standard.Initial).ThrowIfFail();
         return new(submission, views.Map(view => {
             ViewWork work = new(submission, view.Entry, grade, OutputCapture.Default);
-            Instant opened = Instant.FromUnixTimeSeconds(0);
             return new ViewJob(ViewRendering.Program.Job(view.Entry.Label, view.Entry.Frames, work).ThrowIfFail() with {
                 Id = Guid.CreateVersion7(),
                 Submission = submission,
                 State = view.State,
-                Started = Conversions.Present(view.Saved > 0, opened),
-                Rendered = toSeq(Range(0, view.Saved)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), new WorkerId("studio", 1, opened), opened)).Strict(),
+                Started = Conversions.Present(view.Saved > 0, worker.ProcessStart),
+                Rendered = toSeq(Range(0, view.Saved)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), worker, worker.ProcessStart)).Strict(),
             }, work, ViewFrames.Empty);
         }).Strict());
     }
@@ -74,18 +79,24 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
         return (folder, new OutputCapture(targets, new OutputFolder.Absolute(folder), new Stem.Literal(NamePart.Create("Study")), Overwrite: false));
     }
 
-    internal async Task<(RhinoDoc Document, CameraView Camera, Seq<KeptGeneration> Kept)> PhotographAsync(params Seq<QueuedRender> entries) {
+    internal async Task<(RhinoDoc Document, Guid Sphere)> ModelAsync() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Guid sphere = await RhinoHost.RunAsync(IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5))).OnMainThread);
+        Assert.NotEqual(Guid.Empty, sphere);
+        return (doc, sphere);
+    }
+
+    internal async Task<(RhinoDoc Document, CameraView Camera, Seq<KeptGeneration> Kept)> PhotographAsync(params Seq<QueuedRender> entries) {
+        (RhinoDoc doc, _) = await ModelAsync();
         Seq<QueuedRender> shots = await fixtures.TakeAsync(Prints(entries));
         (CameraView camera, Seq<KeptGeneration> kept) = await RhinoHost.RunAsync((
             from disabled in DisableAutoSave
             from scene in IO.lift(() => {
-                _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
                 RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
                 active.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));
                 return new RenderJob {
                     Renderer = PlugIn.IdFromName("Rhino Render"),
-                    Size = new RenderSize(new Size(96, 64)),
+                    Size = new RenderSize(Print.Size),
                     Overscan = 0.125,
                 };
             })
@@ -96,7 +107,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                  from frame in use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), session, view))
                  from saved in shots.MapM(entry => KeptFrames.Save(entry.Id, SequenceNumber.MinValue, frame, 32, Some(stamp)))
                  select (View: view, Saved: saved)).Bracket())
-            from printed in IO.lift(picture.View.Cropped(new Rectangle(12, 8, 96, 64)))
+            from printed in IO.lift(picture.View.Cropped(Print))
             select (printed, picture.Saved)).OnMainThread);
         return (doc, camera, kept);
     }

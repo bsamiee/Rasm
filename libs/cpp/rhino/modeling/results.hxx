@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -33,9 +34,16 @@ struct Geometry_output {
 
     template <typename Row = std::byte>
     auto send(const rhino_rows& receiver, const std::vector<Row>& rows = {}) -> std::expected<void, values::Rhino_error> {
-        std::vector<ON_Geometry*> slots(items.UnsignedCount());
-        std::ranges::transform(items, slots.begin(), [](auto& item) static { return std::exchange(item, nullptr); }, Geometry);
-        return values::send(receiver, std::span<const Row>{rows}, std::span{slots});
+        const auto deliver = [&](auto slots) { return values::send(receiver, std::span<const Row>{rows}, std::span{slots}); };
+        return data::outcomes::Overloaded{
+            [&](ON_SimpleArray<ON_Geometry*>& owned) { return deliver(std::move(owned)); },
+            [&](auto& records) {
+                std::vector<ON_Geometry*> pointers;
+                pointers.reserve(records.UnsignedCount());
+                std::ranges::for_each(records, [&pointers](auto& item) { pointers.push_back(std::exchange(item, nullptr)); }, Geometry);
+                return deliver(std::move(pointers));
+            }
+        }(items);
     }
 };
 

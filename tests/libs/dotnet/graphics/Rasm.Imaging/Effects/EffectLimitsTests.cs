@@ -22,8 +22,8 @@ public sealed class EffectLimitsTests {
     [Theory]
     [MemberData(nameof(Kinds), DisableDiscoveryEnumeration = true)]
     public void EveryLookAndPreviewAnEffectOffersDraws(EffectKind kind) {
-        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
-        EffectContext scene = EffectSamples.Context() with {
+        PixelExtent extent = EffectSamples.Context.Extent;
+        EffectContext scene = EffectSamples.Context with {
             Camera = Some(new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None)),
             Lights = Some(new SceneLights(Some(Vector4.UnitZ), HashMap<Guid, Vector4>())),
             Subject = Some<Picture>(new Picture.Frame()),
@@ -59,7 +59,7 @@ public sealed class EffectLimitsTests {
     [Theory]
     [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
     public void AnEffectDrawsAtItsLimitAndRefusesTheValueBeyondIt(IEffect within, IEffect beyond) {
-        static IO<EffectGraph> Drawn(IEffect state) => EffectSamples.Chain(state).Graph(new Picture.Frame(), EffectSamples.Context(), EffectFiles.Create());
+        static IO<EffectGraph> Drawn(IEffect state) => EffectSamples.Chain(state).Graph(new Picture.Frame(), EffectSamples.Context, EffectFiles.Create());
 
         Assert.Single(Drawn(within).Run().Steps);
         _ = Expect.FailedReason(Drawn(beyond).RunSafe(), ImagingReason.Range);

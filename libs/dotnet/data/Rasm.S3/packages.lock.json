@@ -78,6 +78,18 @@
         "resolved": "5.1.1",
         "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
       },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
+      },
+      "System.IO.Hashing": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+      },
       "AWSSDK.Extensions.Numerics": {
         "type": "Transitive",
         "resolved": "4.1.100",
@@ -277,23 +289,11 @@
         "resolved": "2.5.0",
         "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.6.0, )",
-        "resolved": "6.6.0",
-        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
-      },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
-      },
-      "System.IO.Hashing": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",
@@ -407,6 +407,18 @@
         "requested": "[5.1.1, )",
         "resolved": "5.1.1",
         "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
+      },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
+      },
+      "System.IO.Hashing": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "AWSSDK.Extensions.Numerics": {
         "type": "Transitive",
@@ -572,23 +584,11 @@
         "resolved": "2.5.0",
         "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.6.0, )",
-        "resolved": "6.6.0",
-        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
-      },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "8trLF3kGan4H65o4\u002BRim1nRKZ7G8asrujlhzaJHtPBsbNYhgZH90c\u002BUvimY7ctoMcXxnc/AjPzc0RB7qortkfA=="
-      },
-      "System.IO.Hashing": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

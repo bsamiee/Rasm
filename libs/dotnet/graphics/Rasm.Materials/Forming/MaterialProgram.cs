@@ -63,11 +63,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
         => (from own in IO.lift(design.Under(library))
             from held in IO.lift(own.Bound)
             from pictures in use(DesignTextures.Of(own, library, opened, known))
-            from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created((_, error) => {
+            from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created<material_program, MaterialProgram>((_, made, error) => {
                 using PinnedMemory pins = new();
                 nint[] textures = [.. pictures.Textures.Map(texture => (nint)library.Address(texture, pins))];
-                material_program* made = null;
-                return (library.Table->design_compile(held.Native, (void**)pins.Of<nint>(textures), (nuint)textures.Length, null, &made, error), (nint)made);
+                return library.Table->design_compile(held.Native, (void**)pins.Of<nint>(textures), (nuint)textures.Length, null, made, error);
             }, own.Steps.Map(static step => step.Place), made => new MaterialProgram(made, library, own, pictures, opened))))
             select program).BracketFail();
 

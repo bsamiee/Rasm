@@ -62,9 +62,7 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
                 [] => IO.pure(1),
                 _ => IO.fail<int>(Error.Many(toSeq(messages.Select(static message => Error.New(message))))),
             };
-            Fin<int> outcome = Span();
-            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
-            _stopped = null;
+            VerifySpan();
         } catch {
             Dispose();
             throw;
@@ -74,26 +72,28 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
     [Benchmark]
     public Fin<int> Span() => DigestValidator.Required(_source).Span(nameof(Span), _edit).RunSafe();
 
-    private bool Matched(Fin<int> outcome)
-        => outcome.Match(
+    private void VerifySpan() {
+        Activity? parent = Activity.Current;
+        Activity? prior = _stopped;
+        Fin<int> outcome = Span();
+        DigestValidator.Require(nameof(Span), ReferenceEquals(parent, Activity.Current) && outcome.Match(
             Succ: edits => Workload.RejectedSheets is 0 && edits is 1,
-            Fail: error => Workload.RejectedSheets > 0 && string.Equals(_expectedStatus, error.Messages(), StringComparison.Ordinal));
-
-    private bool Observed
-        => (Workload, _stopped) switch {
-            ( { Sampling: SpanSampling.Unlistened }, null) => true,
-            ( { Sampling: SpanSampling.PropagationOnly }, { IsAllDataRequested: false, Status: ActivityStatusCode.Unset }) => true,
-            ( { Sampling: SpanSampling.Recorded }, { Recorded: true, Status: ActivityStatusCode.Error, StatusDescription: var status })
+            Fail: error => Workload.RejectedSheets > 0 && string.Equals(_expectedStatus, error.Messages(), StringComparison.Ordinal)));
+        DigestValidator.Require(nameof(Workload), _stopped is null or { IsStopped: true, OperationName: nameof(Span) });
+        DigestValidator.Require(nameof(Workload), (Workload.Sampling, _stopped) switch {
+            (SpanSampling.Unlistened, null) => !DigestValidator.Required(_source).HasListeners(),
+            (_, var span) when ReferenceEquals(span, prior) => false,
+            (SpanSampling.PropagationOnly, { IsAllDataRequested: false, Status: ActivityStatusCode.Unset }) => true,
+            (SpanSampling.Recorded, { Recorded: true, Status: ActivityStatusCode.Error, StatusDescription: var status })
                 => string.Equals(_expectedStatus, status, StringComparison.Ordinal),
             _ => false,
-        };
+        });
+    }
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            _stopped = null;
-            Fin<int> outcome = Span();
-            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
+            VerifySpan();
         } finally {
             Dispose();
         }

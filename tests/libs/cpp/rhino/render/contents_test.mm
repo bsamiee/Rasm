@@ -10,16 +10,15 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/render/contents.h"
+#include "rhino/sessions.hxx"
 #include "rhino_host/headless_document.hxx"
 #include "rhino_host/library_session.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Without RDK content registration, serializer lookup and change holds publish nothing", "[rhino][render]") {
-    ON::Begin();
     REQUIRE_FALSE(RhRdkIsAvailable());
-    const test::Library_session library;
-    REQUIRE(library.opened == rhino_status_done);
+    const auto session = test::session();
     CHECK(rhino_content_data_register({.plugin = test::new_uuid(), .key = test::new_uuid()}) == rhino_status_declined);
 
     bool registered = true;
@@ -27,12 +26,11 @@ TEST_CASE("Without RDK content registration, serializer lookup and change holds 
     CHECK_FALSE(registered);
 
     auto hold = test::populated_handle;
-    CHECK(rhino_content_hold_add(library.ownership.get(), 0, false, &hold) == rhino_status_declined);
+    CHECK(rhino_content_hold_add(session.get(), 0, false, &hold) == rhino_status_declined);
     CHECK(hold == rhino_handle{});
 }
 
 TEST_CASE("Content registries and edits reject workers before accessing RDK state", "[rhino][render]") {
-    ON::Begin();
     const rhino_content_data_key key{};
     constexpr std::array invalid{rhino_status_declined, rhino_status_invalid};
     CHECK(test::worker_then_caller(rhino_content_data_register, key) == invalid);
@@ -56,7 +54,6 @@ TEST_CASE("Content registries and edits reject workers before accessing RDK stat
 }
 
 TEST_CASE("Content selection and texture baking refuse workers before resolving document objects", "[rhino][render]") {
-    ON::Begin();
     unsigned deliveries{};
     const auto rows = test::counting_rows(deliveries);
     const auto document = CRhinoDoc::NullRuntimeSerialNumber;

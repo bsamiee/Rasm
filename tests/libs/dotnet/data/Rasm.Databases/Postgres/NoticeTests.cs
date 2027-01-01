@@ -2,7 +2,6 @@ using NodaTime;
 using Npgsql;
 using Rasm.Databases.Postgres;
 using Rasm.Storage.Documents;
-using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rasm.Testing;
@@ -14,16 +13,12 @@ namespace Rasm.Databases.Tests.Postgres;
 
 [Collection<PostgresFixture>]
 public sealed class NoticeTests(PostgresCluster cluster) {
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
-
     [Fact(Timeout = 60_000)]
     public async Task AFilteredListenerReceivesChannelWideInvalidationForAnOversizedKeyAndPreservesMessageBoundaries() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store reader = await address.Open(s_now).RunAsync(token);
-        await using Store writer = await address.Open(s_now).RunAsync(token);
-        _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("edits", "a/")).RunAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync();
+        await using Store reader = await address.Open(PostgresCluster.Now).RunTestAsync();
+        await using Store writer = await address.ReconciledAsync(PostgresCluster.Now);
+        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("edits", "a/")).RunTestAsync();
         EncodedBytes json = new(CodecKind.Json, "{}"u8.ToArray());
         const string Message = "saved\nnext page";
         IO<Option<long>> edits =
@@ -42,7 +37,7 @@ public sealed class NoticeTests(PostgresCluster cluster) {
                 : Reduced.ContinueIO(heard),
             ChangeKind.Channel => Reduced.DoneIO(heard.Add(notice)),
             _ => Reduced.ContinueIO(heard.Add(notice)),
-        }).RunAsync(token);
+        }).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal([(ChangeKind.Upserted, "a/page"), (ChangeKind.Deleted, "a/page"), (ChangeKind.Invalidated, ""), (ChangeKind.Channel, "")],
             notices.Skip(1).Select(static notice => (notice.Kind, notice.Key)));
@@ -51,33 +46,30 @@ public sealed class NoticeTests(PostgresCluster cluster) {
 
     [Fact]
     public async Task AFollowOverABorrowedDataSourceIsRefusedUntilItsReplicationSettingsAreStated() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync();
         await using NpgsqlDataSource borrowed = NpgsqlDataSource.Create(direct);
         PostgresConnections connections = new(borrowed);
         Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow("audit", ["edits"]);
-        await using Store store = await (address with { Connections = connections }).Open(s_now).RunAsync(token);
+        await using Store store = await (address with { Connections = connections }).Open(PostgresCluster.Now).RunTestAsync();
         _ = Expect.FailedReason(store.Check(follow), StorageReason.Invalid);
         PostgresConnections invalid = connections with { Replication = "missing delimiter" };
-        await using Store malformed = await (address with { Connections = invalid }).Open(s_now).RunAsync(token);
+        await using Store malformed = await (address with { Connections = invalid }).Open(PostgresCluster.Now).RunTestAsync();
         _ = Expect.FailedReason(malformed.Check(follow), StorageReason.Invalid);
-        await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(s_now).RunAsync(token);
+        await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(PostgresCluster.Now).RunTestAsync();
         Assert.True(stated.Check(follow).IsSucc);
     }
 
     [Fact(Timeout = 60_000)]
     public async Task AReconnectedListenerInvalidatesItsOldViewBeforeForwardingNewChanges() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store reader = await address.Open(s_now).RunAsync(token);
-        await using Store writer = await address.Open(s_now).RunAsync(token);
-        _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync();
+        await using Store reader = await address.Open(PostgresCluster.Now).RunTestAsync();
+        await using Store writer = await address.ReconciledAsync(PostgresCluster.Now);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand disconnect = db.CreateCommand("""
             SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
             WHERE datname = current_database() AND query ILIKE 'LISTEN %'
             """);
-        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("pages")).RunAsync(token);
+        Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("pages")).RunTestAsync();
         EncodedBytes json = new(CodecKind.Json, "{}"u8.ToArray());
         Seq<ChangeNotice> changes = await watch.ReduceIO(Seq<ChangeNotice>(), (seen, notice) => (seen.Count, notice.Kind) switch {
             (0, ChangeKind.Invalidated) => writer.Run(ChangeNotice.Publish("pages", "online")).Map(_ => Reduced.Continue(seen)),
@@ -88,7 +80,7 @@ public sealed class NoticeTests(PostgresCluster cluster) {
             (1, ChangeKind.Channel) when notice.Data == Some("online") => Reduced.ContinueIO(seen),
             (1, ChangeKind.Invalidated) => writer.Run(Document.Put("pages", "next", json)).Map(_ => Reduced.Continue(seen.Add(notice))),
             _ => Reduced.DoneIO(seen.Add(notice)),
-        }).RunAsync(token);
+        }).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(Seq(ChangeKind.Channel, ChangeKind.Invalidated, ChangeKind.Upserted), changes.Map(static notice => notice.Kind));
         Assert.Equal("next", changes[2].Key);
     }
@@ -96,16 +88,15 @@ public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task AFailedConsumerGetsTheUnacknowledgedTransactionAgainButNeverTheRollback() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync();
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand clock = db.CreateCommand("SELECT clock_timestamp()");
-        await using Store writer = await address.Open(s_now).RunAsync(token);
-        _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using Store writer = await address.ReconciledAsync(PostgresCluster.Now);
         EncodedBytes json = new(CodecKind.Json, "{}"u8.ToArray());
         Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow($"reader_{Guid.NewGuid():N}", ["edits"]);
         Error interruption = Error.New("consumer failed before acknowledgement");
         Instant before = Instant.FromDateTimeUtc(Assert.IsType<DateTime>(await clock.ExecuteScalarAsync(token)));
-        await using (Store reader = await address.Open(s_now).RunAsync(token)) {
+        await using (Store reader = await address.Open(PostgresCluster.Now).RunAsync(token)) {
             Source<ChangeNotice> feed = await reader.Run(follow).RunAsync(token);
             IO<Unit> publish = IO.liftAsync(async env => {
                 _ = await Expect.FailReasonAsync(writer.Run(Operation.Transaction(transaction =>

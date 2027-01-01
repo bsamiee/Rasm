@@ -33,7 +33,7 @@ internal sealed class EditSamples(Func<IO<Unit>, IO<Unit>> together, Func<EditSa
         => from candidates in IO.lift(() => InitialSamples(parts))
            let seeded = toHashMap(candidates)
            from prior in _values.Exchange(held => ReferenceEquals(held.Owner, owner)
-               ? (owner, Added(held.Initial, candidates), Added(held.Requested, candidates))
+               ? (owner, held.Initial.TryAddRange(candidates), held.Requested.TryAddRange(candidates))
                : (owner, seeded, seeded))
            from published in when(!ReferenceEquals(prior.Owner, owner) && !prior.Initial.IsEmpty, Send(Stage.Released, [])).As()
                >> Send(Stage.Initial, ReferenceEquals(prior.Owner, owner)
@@ -44,8 +44,7 @@ internal sealed class EditSamples(Func<IO<Unit>, IO<Unit>> together, Func<EditSa
         => batch.IsEmpty ? unitIO :
             from updates in IO.lift(() => toSeq(batch.Rev().DistinctBy(static row => row.Key)).Rev().Strict())
             from prior in _values.Exchange(held => ReferenceEquals(held.Owner, owner)
-                ? (owner, held.Initial, updates.Filter(row => held.Initial.ContainsKey(row.Key))
-                    .Fold(held.Requested, static (requested, row) => requested.AddOrUpdate(row.Key, row.Values)))
+                ? (owner, held.Initial, held.Requested.AddOrUpdateRange(updates.Filter(row => held.Initial.ContainsKey(row.Key))))
                 : held)
             from holding in IO.lift(Fault.Unless(ReferenceEquals(prior.Owner, owner), RhinoReason.Declined, updates.Map(static row => row.Key)))
             from published in Send(Stage.Requested, updates.Filter(row => prior.Initial.ContainsKey(row.Key)))
@@ -60,9 +59,6 @@ internal sealed class EditSamples(Func<IO<Unit>, IO<Unit>> together, Func<EditSa
 
     private IO<Unit> Send(Stage stage, Seq<(Key Key, Seq<double> Values)> batch)
         => sent is not null && (stage is Stage.Released || !batch.IsEmpty) ? sent(stage, batch) : unitIO;
-
-    private static HashMap<Key, Seq<double>> Added(HashMap<Key, Seq<double>> values, Seq<(Key Key, Seq<double> Values)> rows)
-        => rows.Fold(values, static (held, row) => held.TryAdd(row.Key, row.Values));
 
     private static Seq<(Key Key, Seq<double> Values)> InitialSamples(Seq<WidgetPart> parts)
         => toSeq(parts.Bind(static part => part.Input switch {

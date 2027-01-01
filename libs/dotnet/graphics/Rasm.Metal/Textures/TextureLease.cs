@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging.Pixels;
@@ -15,29 +14,30 @@ internal sealed class ResourceHold<T> where T : class, IMTLResource {
 
     private readonly Func<T, bool, Unit>? _ended;
     private readonly Atom<Count> _count;
-    private int _released;
+    private T? _resource;
 
-    internal T Resource { get; }
+    internal T Resource => Volatile.Read(ref _resource) ?? throw new ObjectDisposedException(typeof(T).Name);
 
     internal ResourceHold(T resource, Func<T, bool, Unit>? ended = null) : this(resource, ended, Atom(new Count(0, 1, Reusable: true))) { }
 
-    private ResourceHold(T resource, Func<T, bool, Unit>? ended, Atom<Count> count) => (Resource, _ended, _count) = (resource, ended, count);
+    private ResourceHold(T resource, Func<T, bool, Unit>? ended, Atom<Count> count) => (_resource, _ended, _count) = (resource, ended, count);
 
     internal static ResourceHold<T> Lent(T resource, IDisposable? owner)
         => new(resource, owner is null ? null : (_, _) => fun(owner.Dispose)());
 
     internal Option<ResourceHold<T>> Retained()
-        => Volatile.Read(ref _released) is 0 && _count.Swap(static count => count.Current is > 0 and < int.MaxValue
+        => Volatile.Read(ref _resource) is { } resource && _count.Swap(static count => count.Current is > 0 and < int.MaxValue
                 ? count with { Prior = count.Current, Current = count.Current + 1 }
                 : count with { Prior = 0 }).Prior > 0
-            ? Some(new ResourceHold<T>(Resource, _ended, _count))
+            ? Some(new ResourceHold<T>(resource, _ended, _count))
             : None;
 
     internal T UsedBy<TLease>(GpuCommands commands, Option<TLease> lease) where TLease : IDisposable {
         TLease user = lease.IfNone(static () => throw new ObjectDisposedException(typeof(T).Name));
         try {
+            T resource = Resource;
             ignore(commands.Keep(user));
-            return Resource;
+            return resource;
         } catch {
             user.Dispose();
             throw;
@@ -45,20 +45,20 @@ internal sealed class ResourceHold<T> where T : class, IMTLResource {
     }
 
     internal T Detached()
-        => Volatile.Read(ref _released) is 0 && _count.Swap(static count => count with { Reusable = false }).Current > 0
-            ? Resource
+        => Volatile.Read(ref _resource) is { } resource && _count.Swap(static count => count with { Reusable = false }).Current > 0
+            ? resource
             : throw new ObjectDisposedException(typeof(T).Name);
 
     internal void Release()
-        => ignore(Interlocked.Exchange(ref _released, 1) is 0
+        => ignore(Interlocked.Exchange(ref _resource, value: null) is { } resource
             && _count.Swap(static count => count with { Prior = count.Current, Current = count.Current - 1 }) is { Prior: 1, Reusable: var reusable }
-                ? _ended?.Invoke(Resource, reusable) ?? unit
+                ? _ended?.Invoke(resource, reusable) ?? unit
                 : unit);
 }
 
 public sealed class TextureLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLTexture> _hold;
-    private readonly Lazy<(nint Start, int Stride)> _mapped;
+    private readonly Lazy<(nint Start, int Stride, int Bytes)> _mapped;
 
     public TextureShape Shape { get; }
     public Option<UInt128> Digest { get; }
@@ -68,8 +68,10 @@ public sealed class TextureLease : IGpuResource, IDisposable {
 
     internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) {
         (_hold, Shape, Digest) = (hold, shape, digest);
-        _mapped = new(() => hold.Resource is { Buffer: { } storage } texture ? (storage.Contents + (nint)texture.BufferOffset, (int)texture.BufferBytesPerRow)
-            : throw Fault.Of(MetalReason.Mismatch, (shape, hold.Resource.StorageMode)).ToErrorException());
+        IMTLTexture texture = hold.Resource;
+        _mapped = new(() => texture.Buffer is { } storage
+            ? (storage.Contents + (nint)texture.BufferOffset, (int)texture.BufferBytesPerRow, checked(shape.Extent.Width * TexturePool.TexelBytes(shape.Format).ThrowIfFail()))
+            : throw Fault.Of(MetalReason.Mismatch, (shape, texture.StorageMode)).ToErrorException());
     }
 
     private TextureLease(ResourceHold<IMTLTexture> hold, TextureLease source) => (_hold, Shape, Digest, _mapped) = (hold, source.Shape, source.Digest, source._mapped);
@@ -81,8 +83,11 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, this));
 
     public unsafe Span2D<T> Texels<T>() where T : unmanaged {
-        int width = Shape.Extent.Width * TexturePool.TexelBytes(Shape.Format).ThrowIfFail() / Unsafe.SizeOf<T>();
-        return new((void*)_mapped.Value.Start, Shape.Extent.Height, width, _mapped.Value.Stride / Unsafe.SizeOf<T>() - width);
+        _ = Texture;
+        (nint start, int stride, int bytes) = _mapped.Value;
+        return bytes % sizeof(T) is 0 && stride % sizeof(T) is 0
+            ? new((void*)start, Shape.Extent.Height, bytes / sizeof(T), (stride - bytes) / sizeof(T))
+            : throw Fault.Of(MetalReason.Mismatch, (Shape, stride, typeof(T))).ToErrorException();
     }
 
     public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands, Retain());

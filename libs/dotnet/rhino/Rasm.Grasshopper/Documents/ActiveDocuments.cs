@@ -25,29 +25,26 @@ public enum EditorVisibility {
 
 public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Grasshopper, EditorVisibility Visibility) {
     public static HostEvent<ActiveDocuments> Changed { get; } = new HostEvent<ActiveDocuments>(nameof(Changed), Observe)
-        .Distinct(static _ => unit, static open => (open.Rhino.Map(static doc => doc.RuntimeSerialNumber), open.Grasshopper.Map(static doc => doc.Identity), open.Visibility));
+        .Distinct(static _ => unit, static open => (open.Rhino.Map(static doc => doc.RuntimeSerialNumber), open.Grasshopper, open.Visibility));
 
-    public static IO<ActiveDocuments> Current => IO.lift(static () => Read(shuttingDown: false, closingSerial: None)).OnMainThread;
+    public static IO<ActiveDocuments> Current => IO.lift(static () => Read(default)).OnMainThread;
 
     private static IO<Unit> Observe(Action<ActiveDocuments> deliver)
         => Scopes.Owned(
             from scope in IO.env
             from state in atomIO((ShuttingDown: false, ClosingSerial: Option<uint>.None))
-            let emit = IO.lift(() => {
-                (bool shuttingDown, Option<uint> closingSerial) = state.Value;
-                deliver(Read(shuttingDown, closingSerial));
-            }).OnMainThread
+            let emit = IO.lift(() => deliver(Read(state.Value))).OnMainThread
             let documents = new Attachment<Document>(document =>
                 HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Within(_ => emit))
             let refresh = IO.lift(static () => ActiveDocument(Editor.Instance).ValueUnsafe()).Bind(documents.Set).Scoped(Some(scope)).OnMainThread >> emit
             let editors = new Attachment<Editor>(editor => EditorEvents(editor, refresh, emit))
             let attach = IO.lift(static () => Editor.Instance is { IsDisposed: false } editor ? editor : null)
                 .Bind(editors.Set).Scoped(Some(scope)).OnMainThread >> refresh
-            from cleanup in Scopes.Released((documents.Set(target: null) >> editors.Set(target: null)).OnMainThread)
+            from cleanup in Scopes.Released(documents.Set(target: null).Ensuring(editors.Set(target: null)).OnMainThread)
             from activated in DocumentEvents.Activated.Within(_ => state.SwapIO(static held => held with { ClosingSerial = None }).Map(unit) >> attach)
             from closing in DocumentEvents.Closing.Within(args => state.SwapIO(held => held with { ClosingSerial = Some(args.DocumentSerialNumber) }).Map(unit) >> emit)
             from shutdown in ApplicationEvents.Closing.Within(_ => state.SwapIO(static held => held with { ShuttingDown = true }).Map(unit) >> emit)
-            from ready in InstalledPlugins.Changed.Within(change => when(change.Event is PluginEvent.Stage && change.Stage >= LoadState.Editor, attach).As())
+            from ready in InstalledPlugins.StageChanged.Within(stage => when(stage >= LoadState.Editor, attach).As())
             from attached in attach
             select unit).Map(unit);
 
@@ -68,18 +65,16 @@ public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Gr
             ? Optional(bag.Current).Filter(static doc => doc.State is not (DocumentState.Closing or DocumentState.Closed))
             : None;
 
-    private static ActiveDocuments Read(bool shuttingDown, Option<uint> closingSerial) {
+    private static ActiveDocuments Read((bool ShuttingDown, Option<uint> ClosingSerial) state) {
         Editor? editor = Editor.Instance;
-        bool Opened(RhinoDoc document) => !closingSerial.Exists(serial => serial == document.RuntimeSerialNumber);
-        Option<RhinoDoc> rhino = Optional(RhinoDoc.ActiveDoc).Filter(Opened);
-        Option<Document> grasshopper = ActiveDocument(editor);
-        EditorVisibility visibility = (shuttingDown, editor) switch {
+        Option<RhinoDoc> rhino = Optional(RhinoDoc.ActiveDoc).Filter(document => state.ClosingSerial != Some(document.RuntimeSerialNumber));
+        EditorVisibility visibility = (state.ShuttingDown, editor) switch {
             (true, _) => EditorVisibility.ShuttingDown,
             (_, null or { IsDisposed: true }) => EditorVisibility.Closed,
             (_, { Visible: false } or { WindowState: WindowState.Minimized }) => EditorVisibility.Hidden,
             _ => EditorVisibility.Visible,
         };
-        return new(rhino, grasshopper, visibility);
+        return new(rhino, ActiveDocument(editor), visibility);
     }
 }
 
@@ -91,10 +86,8 @@ internal sealed class Attachment<T>(Func<T, IO<Unit>> open) where T : class {
     internal IO<Unit> Set(T? target)
         => IO.lift(() => new Mount(target)).Bind(next => _active.Exchange(held => ReferenceEquals(held.Target, target) ? held : next)
             .Bind(prior => ReferenceEquals(prior.Target, target) ? unitIO
-                : ((prior.Work?.Release ?? unitIO) >> Open(next))
-                    .Ensuring(result => result.IsFail
-                        ? _active.Exchange(held => ReferenceEquals(held, next) ? new Mount(Target: null) : held).Map(unit)
-                        : unitIO))).Uninterrupted;
+                : Scopes.Restoring((prior.Work?.Release ?? unitIO) >> Open(next),
+                    _active.Exchange(held => ReferenceEquals(held, next) ? new Mount(Target: null) : held).Map(unit)))).Uninterrupted;
 
     private IO<Unit> Open(Mount next)
         => IO.lift(() => ReferenceEquals(_active.Value, next) ? next.Target : null).Bind(target => target is null ? unitIO

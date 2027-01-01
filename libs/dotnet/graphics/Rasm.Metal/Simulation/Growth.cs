@@ -15,23 +15,24 @@ public static class Growth {
         float rise = (float)(height - clearStem).Meters;
         float radius = (float)stem.Meters / 2f;
         return baseHeight >= 0f && radius > 0f && rise > 0f && width > 0f
-            ? Branches(width, baseHeight, rise, radius, seed)
+            ? SimulationLibrary.Interface.Run(() => Branches(width, baseHeight, rise, radius, seed))
             : Fault.Of(ImagingReason.Range, (height, crown, stem, clearStem));
     }
 
     private static unsafe Fin<Seq<(Vector3 Position, float Radius, uint Parent)>> Branches(float width, float baseHeight, float rise, float radius, int seed) {
-        simulation_branch_parameters tree = SimulationNative.simulation_branch_parameters_tree;
-        float scale = float.Max(width, rise) / tree.leader;
-        tree.spacing *= scale;
-        tree.reach *= scale;
-        tree.clearance *= scale;
-        tree.persistence *= scale;
-        tree.step = float.Min(tree.step * scale, float.Min(width, rise));
-        tree.leader = rise;
-        tree.seed.seed = seed;
-        tree.pull = Vector3.UnitZ * tree.pull.Length();
-        tree.girth.tip *= radius / tree.girth.widest;
-        tree.girth.widest = radius;
+        simulation_branch_parameters form = SimulationNative.simulation_branch_parameters_tree;
+        float scale = float.Max(width, rise) / form.leader;
+        simulation_branch_parameters tree = form with {
+            spacing = form.spacing * scale,
+            reach = form.reach * scale,
+            clearance = form.clearance * scale,
+            persistence = form.persistence * scale,
+            step = float.Min(form.step * scale, float.Min(width, rise)),
+            leader = rise,
+            seed = form.seed with { seed = seed },
+            pull = Vector3.UnitZ * form.pull.Length(),
+            girth = form.girth with { tip = form.girth.tip * (radius / form.girth.widest), widest = radius },
+        };
         Vector3 foot = Vector3.UnitZ * baseHeight;
         simulation_growth_tip tip = new() { position = foot, heading = Vector3.UnitZ };
         simulation_growth_scene scene = new() {

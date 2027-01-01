@@ -170,6 +170,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -189,8 +190,8 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Meziantou.Framework.Unicode": "[2.0.21, )",
-          "Meziantou.Framework.Unicode.Dictionaries": "[1.0.10, )",
+          "Meziantou.Framework.Unicode": "[3.0.0, )",
+          "Meziantou.Framework.Unicode.Dictionaries": "[1.0.11, )",
           "SuperLinq": "[6.6.0, )"
         }
       },
@@ -202,17 +203,17 @@
       },
       "Meziantou.Framework.Unicode": {
         "type": "CentralTransitive",
-        "requested": "[2.0.21, )",
-        "resolved": "2.0.21",
-        "contentHash": "cswy/Dcg6h2\u002B1CpkKHJl4zvkTkW\u002BkCgw1XyE5uCzFZgkqzUy4KZcjVpqxJTHKLxqhRTJrTE\u002BXMOosvT1aio\u002BPg=="
+        "requested": "[3.0.0, )",
+        "resolved": "3.0.0",
+        "contentHash": "wZ/N0fTRyiwMcbiKrqA26L/fPJ34fK3WkeVWXrXXQ3vikQK8MBWBwnIJH8XMzeaQsbq6nBxtKl861wCEv5B/MA=="
       },
       "Meziantou.Framework.Unicode.Dictionaries": {
         "type": "CentralTransitive",
-        "requested": "[1.0.10, )",
-        "resolved": "1.0.10",
-        "contentHash": "FWEJMFoWbpKqpv/OthHsOMVMpo\u002BYBJufK\u002BlJd5DIboxIuP3zf8AuDG3l4VpA2KTaU4ANVdintDe0HOoFDnxnbA==",
+        "requested": "[1.0.11, )",
+        "resolved": "1.0.11",
+        "contentHash": "lZA7nWHwhjkiGlxBhCXbIwrcsZncNXf6FEQ3CJykSB3T7mWuGMoKBpNNDPZd9MqXLFDPXfSHp\u002BQzRcqGcyoSyA==",
         "dependencies": {
-          "Meziantou.Framework.Unicode": "2.0.21"
+          "Meziantou.Framework.Unicode": "2.0.22"
         }
       },
       "Microsoft.Bcl.AsyncInterfaces": {

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using LanguageExt.Traits.Domain;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
@@ -140,12 +141,12 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
         FrozenSet<string> leads = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
             .Map(row => rules.Lead(row.Stem, row.Name.Scope)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         return from entries in leads.Count > 0 || mode is FileWriteMode.CreateNew
-                   ? NativeFiles.OffUi(NativeFiles.Answered(
+                   ? NativeFiles.Answered(
                        folder,
                        IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder)).Map(static entry => Path.GetFileName(entry)).Strict())
-                           | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<string>()))))
+                           | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<string>()))).OffUi
                    : IO.pure(Seq<string>())
-               from limit in NativeFiles.OffUi(IO.lift(() => NativeFiles.MaxNameBytes(folder)))
+               from limit in IO.lift(() => NativeFiles.MaxNameBytes(folder)).OffUi
                let versions = rules.Versions(leads, entries)
                from placed in IO.lift(names.Traverse(row => row.Name.Resolved(versions, rules.Lead(row.Stem, row.Name.Scope))
                    .Bind(version => rules.Placed(folder, row.Stem, row.Name, version))).As())

@@ -1,6 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -33,37 +30,30 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             }
         }
         """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            ErrorsAt("TNET0106", (1, 0)));
 
     [Fact]
     public Task EveryCopyPointsToTheFirstDeclarationAcrossPartialFiles()
-        => new CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix> {
-            TestState = {
-                Sources = {
-                    ("Orders.cs", """
+        => VerifyFilesAsync([
+            ("Orders.cs", """
                 internal static partial class Rows {
                     private static int {|#0:Rounded|}(int position, int stride) => (position + stride - 1) / stride;
                 }
                 """),
-                    ("Routes.cs", """
+            ("Routes.cs", """
                 internal static partial class Rows {
                     private static int {|#1:Ceiling|}(int offset, int width) {
                         return (offset + width - 1) / width;
                     }
                 }
                 """),
-                    ("Totals.cs", """
+            ("Totals.cs", """
                 internal static partial class Rows {
                     private static int {|#2:Blocks|}(int count, int capacity) => (count + capacity - 1) / capacity;
                 }
                 """),
-                },
-            },
-            ExpectedDiagnostics = {
-                new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-                new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(2).WithLocation(0),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ],
+        ErrorsAt("TNET0106", (1, 0), (2, 0)));
 
     [Fact]
     public Task MatchesSwitchBindingsWithoutConfusingFields()
@@ -91,7 +81,7 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             };
         }
         """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            ErrorsAt("TNET0106", (1, 0)));
 
     [Fact]
     public Task MatchesListPatternsAndRecordCopiesWithTheSameSlots()
@@ -127,9 +117,7 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             };
         }
         """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2),
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(5).WithLocation(4));
+            ErrorsAt("TNET0106", (1, 0), (3, 2), (5, 4)));
 
     [Fact]
     public Task MatchesInterpolatedValuesAndOutVariablesWhilePreservingFormatAndDeclarationIdentity()
@@ -154,8 +142,7 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             private static string Display() => MethodBase.GetCurrentMethod()!.Name.ToUpperInvariant();
         }
         """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
+            ErrorsAt("TNET0106", (1, 0), (3, 2)));
 
     [Fact]
     public Task ProtectedImplementationsShareABodyWhileVirtualDispatchStaysDistinct()
@@ -167,7 +154,7 @@ public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
             protected virtual int Section(int index, int count) => (index - 1) / count;
         }
         """,
-            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            ErrorsAt("TNET0106", (1, 0)));
 
     [Fact]
     public Task PreservesDifferentCalleeBindingsEffectsAndContracts()

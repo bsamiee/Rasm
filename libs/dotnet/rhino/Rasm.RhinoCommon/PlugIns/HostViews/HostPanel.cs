@@ -2,6 +2,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
@@ -29,6 +30,8 @@ public sealed record HostPanel(Guid Id) {
 
     internal bool IsApplication => Kind is PanelType.System && !HostUtils.RunningOnOSX;
 
+    private static uint ActiveSerial => DocumentSource.Active.Open.Map(static current => current.RuntimeSerialNumber).IfNone(0u);
+
     private Seq<Guid> Bars() => Conversions.Rows(Rhino.UI.Panels.PanelDockBars(Id)).Filter(Available).Distinct().Strict();
 
     private static bool Available(Guid bar) => bar != Guid.Empty && (HostUtils.RunningOnOSX || Rhino.UI.Panels.DockBarIdInUse(bar));
@@ -38,7 +41,7 @@ public sealed record HostPanel(Guid Id) {
             ? Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab)
             : Native.Available && !doc.IsHeadless
                 ? Native.Value<bool>(Id, visible => NativeMethods.rhino_panel_visible(doc.RuntimeSerialNumber, Id, isSelectedTab, visible))
-                : RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab);
+                : ActiveSerial == doc.RuntimeSerialNumber && Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab);
 
     // --- [READS]
 
@@ -46,18 +49,17 @@ public sealed record HostPanel(Guid Id) {
     public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
 
     public IO<Option<T>> Instance<T>(Option<uint> serial = default) where T : class
-        => IO.lift(() => Rhino.UI.Panels.GetPanel(Id, IsApplication ? 0u : serial.IfNone(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u)) is T panel
+        => IO.lift(() => Rhino.UI.Panels.GetPanel(Id, IsApplication ? 0u : serial.IfNone(static () => ActiveSerial)) is T panel
             ? Some(panel) : None).OnMainThread;
 
-    public IO<Seq<T>> Instances<T>(uint serial) where T : class => IO.lift(() => toSeq(Rhino.UI.Panels.GetPanels(Id, serial).OfType<T>()).Strict()).OnMainThread;
+    public IO<Seq<T>> Instances<T>(uint serial) where T : class => IO.lift(() => toSeq(Rhino.UI.Panels.GetPanels(Id, IsApplication ? 0u : serial).OfType<T>()).Strict()).OnMainThread;
 
     public IO<bool> Visible(Option<RhinoDoc> doc = default, bool isSelectedTab = true)
         => IO.lift(() => doc.Match(Some: open => Visibility(open, isSelectedTab), None: () => Rhino.UI.Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
 
     public IO<Option<UnitPoint>> Side(RhinoDoc doc)
-        => Instances<Control>(doc.RuntimeSerialNumber).Bind(controls => controls.Find(static control => control is { Loaded: true, Visible: true }).Match(
-                Some: control => IO.lift(() => Edge(doc, control)),
-                None: static () => IO.pure(Option<UnitPoint>.None))).OnMainThread;
+        => Instances<Control>(doc.RuntimeSerialNumber).Map(controls => controls.Find(static control => control is { Loaded: true, Visible: true })
+            .Bind(control => Edge(doc, control))).OnMainThread;
 
     private static Option<UnitPoint> Edge(RhinoDoc doc, Control control) {
         PointF origin = control.PointToScreen(PointF.Empty);
@@ -80,13 +82,13 @@ public sealed record HostPanel(Guid Id) {
             .Documented(static args => Some(args.DocumentSerialNumber));
 
     public HostEvent<bool> Shown(RhinoDoc doc)
-        => (Changed.In(doc).Signal() + DocumentEvents.Activated.In(doc).Signal())
+        => ((IsApplication ? Changed : Changed.In(doc)).Signal() + DocumentEvents.Activated.In(doc).Signal())
             .Signal(perTurn: true).Choose(_ => Visibility(doc, isSelectedTab: true).ToOption());
 
     // --- [CHANGES]
 
     public IO<Unit> Present(Rhino.UI.Panels.FloatPanelMode mode, Option<RhinoDoc> document = default)
-        => (from owner in IO.lift(() => IsApplication ? Option<RhinoDoc>.None : Conversions.Required(document || Optional(RhinoDoc.ActiveDoc)).Map(static doc => Some(doc)))
+        => (from owner in IO.lift(() => IsApplication ? Option<RhinoDoc>.None : Conversions.Required(document || DocumentSource.Active.Open).Map(static doc => Some(doc)))
             from changed in (Placement, mode) switch {
                 (DockPlacement.Floating, _) => Float(mode, owner),
                 (_, Rhino.UI.Panels.FloatPanelMode.Show) => Restore(owner),
@@ -96,14 +98,12 @@ public sealed record HostPanel(Guid Id) {
             select unit).OnMainThread;
 
     public IO<Unit> Show(Option<RhinoDoc> doc = default, bool makeSelectedPanel = true)
-        => (from target in IO.lift(() => doc.Filter(open => !IsApplication && !open.IsHeadless && Native.Available))
-            from shown in target.Match(
-                Some: open => IO.lift(() => NativeMethods.rhino_panel_open(open.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit)),
-                None: () => WhileActive(doc, IO.lift(() => Rhino.UI.Panels.OpenPanel(Id, makeSelectedPanel))))
-            select unit).OnMainThread;
+        => IO.lift(() => doc.Filter(open => !IsApplication && !open.IsHeadless && Native.Available)).Bind(target => target.Match(
+            Some: open => IO.lift(() => NativeMethods.rhino_panel_open(open.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit)),
+            None: () => WhileActive(doc, IO.lift(() => Rhino.UI.Panels.OpenPanel(Id, makeSelectedPanel))))).OnMainThread;
 
     private IO<Unit> Restore(Option<RhinoDoc> doc)
-        => IO.lift(() => Placement is DockPlacement.Beside && (doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty))
+        => IO.lift(() => Placement is DockPlacement.Beside && (doc.Exists(static open => ActiveSerial != open.RuntimeSerialNumber) || !Bars().IsEmpty))
             .Bind(held => held ? Show(doc) : Place(Placement, doc)
                 | @catch(error => Placement is DockPlacement.Beside && error.Only(RhinoReason.Missing, RhinoReason.Unqualified), _ => Show(doc))).OnMainThread;
 
@@ -130,14 +130,12 @@ public sealed record HostPanel(Guid Id) {
         => WhileActive(doc, Calls.Accepted(() => Rhino.UI.Panels.FloatPanel(Id, mode)));
 
     private IO<Unit> WhileActive(Option<RhinoDoc> doc, IO<Unit> change)
-        => (IO.lift(() => Fault.Unless(IsApplication || doc.ForAll(static open => !open.IsHeadless && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == open.RuntimeSerialNumber),
+        => (IO.lift(() => Fault.Unless(IsApplication || doc.ForAll(static open => !open.IsHeadless && ActiveSerial == open.RuntimeSerialNumber),
             RhinoReason.Unavailable, (Id, doc))) >> change).OnMainThread;
 
     public IO<Unit> Mark(IconResource icon, Option<RhinoDoc> doc = default)
-        => (from instance in Instance<object>(doc.Map(static open => open.RuntimeSerialNumber))
-            from panel in IO.lift(instance.ToFin(Fault.Of(RhinoReason.Missing, Id)))
-            from marked in Marked(panel.GetType(), icon)
-            select unit).OnMainThread;
+        => Instance<object>(doc.Map(static open => open.RuntimeSerialNumber))
+            .Bind(instance => IO.lift(instance.ToFin(Fault.Of(RhinoReason.Missing, Id)))).Bind(panel => Marked(panel.GetType(), icon)).OnMainThread;
 
     internal static IO<Unit> Marked(Type control, IconResource icon)
         => Scopes.Replace(s_marked, control, RhinoAppearance.Applied(None, Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => {
@@ -150,44 +148,48 @@ public sealed record HostPanel(Guid Id) {
 
 internal abstract class PanelControl : HostFrame, IPanel, IHelp {
     private readonly HostView.Panel _view;
-    private readonly HostPanel _host;
     private readonly uint _serial;
-    private bool _closed;
+    private Option<bool> _visible = Some(value: false);
 
-    private protected PanelControl(HostView.Panel view, RhinoDoc document)
-        : base(() => view.Open(Optional(view.Host.IsApplication ? RhinoDoc.ActiveDoc : document))) {
-        (_view, _host, _serial) = (view, view.Host, Optional(document).Map(static open => open.RuntimeSerialNumber).IfNone(0u));
-        view.MinimumSize.Iter(size => MinimumSize = size);
-        ignore(Session.Run((_host.IsApplication
-            ? DocumentEvents.Activated.Signal(perTurn: true).Within(_ => when(RhinoDoc.ActiveDoc is not null, Hosted.Reopened).As())
-            : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, documentClosing: true))).Scoped(Hosted.Scope)));
+    private protected PanelControl(Guid id, RhinoDoc document) : this(ViewCatalog.Panel(id), document) { }
+    private protected PanelControl(HostView.Panel view, RhinoDoc document) : this((Session.Current.ToOption(), view), document) { }
+
+    private PanelControl((Option<HostSession> Owner, HostView.Panel View) panel, RhinoDoc document)
+        : base(() => panel.View.Open(panel.View.Host.IsApplication ? DocumentSource.Active.Open : Optional(document)), panel.Owner) {
+        _view = panel.View;
+        _serial = _view.Host.IsApplication ? 0u : document.RuntimeSerialNumber;
+        _view.MinimumSize.Iter(size => MinimumSize = size);
+        ignore(Session.Run((_serial is 0
+            ? DocumentEvents.Activated.Signal(perTurn: true).Within(_ => Hosted.Cleared >> Displayed)
+            : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, documentClosing: true))).Scoped(Hosted.Scope), owner: Hosted.Owner));
     }
 
-    public string HelpUrl => _view.HelpTopic;
+    public string HelpUrl => Conversions.Unset(Session.Run(IO.lift(() => _view.HelpTopic), owner: Hosted.Owner).ToOption());
 
     public void PanelShown(uint documentSerialNumber, ShowPanelReason reason) => Presented(documentSerialNumber, reason);
     public void PanelHidden(uint documentSerialNumber, ShowPanelReason reason) => Presented(documentSerialNumber, reason);
 
+    private IO<Unit> Displayed
+        => IO.lift(() => _visible.IfNone(noneValue: false) && (_serial != 0 || DocumentSource.Active.Open.IsSome)).Bind(Hosted.Showing)
+            .Ensuring(outcome => outcome.IsFail ? Hosted.Cleared : unitIO);
+
     private void Presented(uint serial, ShowPanelReason reason)
-        => ignore(Session.Run(when(Matches(serial), (
-            from visible in IO.lift(() => Rhino.UI.Panels.IsShowing(reason))
-            from recorded in IO.lift(() => { _closed = !visible && _closed; })
-            from shown in Hosted.Showing(visible).Ensuring(outcome => outcome.IsFail ? Hosted.Cleared : unitIO)
-            select unit).OnMainThread).As()));
+        => ignore(Session.Run(IO.lift(() => Rhino.UI.Panels.IsShowing(reason)).Bind(shown => when(Matches(serial) && (_visible.IsSome || shown),
+            IO.lift(() => { _visible = Some(shown); }) >> Displayed).As()).OnMainThread, owner: Hosted.Owner));
 
     public void PanelClosing(uint documentSerialNumber, bool onCloseDocument)
-        => ignore(Session.Run(when(Matches(documentSerialNumber), Closing(documentSerialNumber, onCloseDocument)).As()));
+        => ignore(Session.Run(when(Matches(documentSerialNumber), Closing(documentSerialNumber, onCloseDocument)).As(), owner: Hosted.Owner));
 
-    private bool Matches(uint serial) => !IsDisposed && (_host.IsApplication || serial is 0 || serial == _serial);
+    private bool Matches(uint serial) => !IsDisposed && (_serial is 0 || serial is 0 || serial == _serial);
 
     private IO<Unit> Closing(uint serial, bool documentClosing)
-        => IO.lift(() => _closed).Bind(closed => unless(closed,
-            IO.lift(() => { _closed = true; }) >> Hosted.Cleared.Ensuring(
-                IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial is 0 ? _serial : serial)))
-                    .Bind(doc => doc.Traverse(open => _view.Closing(open, documentClosing)).As().Map(static _ => unit)))).As()).OnMainThread;
+        => IO.lift(() => _visible.IsSome).Bind(opened => when(opened,
+            IO.lift(() => { _visible = None; }) >> Hosted.Cleared.Ensuring(
+                IO.lift(() => _serial is 0 && serial is 0 ? DocumentSource.Active.Open : Conversions.Document(serial is 0 ? _serial : serial))
+                    .Bind(doc => doc.Traverse(open => _view.Closing(open, documentClosing)).As().Map(unit)))).As()).OnMainThread;
 
     protected override void Dispose(bool disposing) {
-        ignore(when(disposing && !_closed, Closing(_serial, documentClosing: false)).As().RunSafe().IfFail(static error => Session.Failed(error)));
+        ignore(Session.With(Hosted.Owner, when(disposing, Closing(_serial, documentClosing: false)).As()).RunSafe().IfFail(static error => Session.Failed(error)));
         base.Dispose(disposing);
     }
 }

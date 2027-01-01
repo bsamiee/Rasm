@@ -8,10 +8,8 @@
 
     <ItemGroup Label="Source Analyzers"
         Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and !@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))">
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all"
-            Condition="'$(RhinoHost)' == 'true'
-                or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon'))
-                or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <_SourceAnalyzer Include="Taraz.CSharp" />
+        <_SourceAnalyzer Include="Taraz.Rhino" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <ProjectReference Include="@(_SourceAnalyzer->'$(RepositoryRoot)products/developer/roslyn/taraz/%(Identity)/%(Identity).csproj')" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
     </ItemGroup>
 </Project>

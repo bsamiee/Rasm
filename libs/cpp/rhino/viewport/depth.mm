@@ -31,6 +31,7 @@
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
+#include "rhino/enumerations.hxx"
 #include "rhino/errors.h"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
@@ -116,16 +117,13 @@ struct Depth_area {
         });
     }
 
-    auto width() const noexcept -> std::size_t { return static_cast<std::size_t>(region.width); }
-
-    auto count() const noexcept -> std::size_t { return width() * static_cast<std::size_t>(region.height); }
-
     auto samples(CRhinoDisplayPipeline& pipeline) const -> std::expected<ON_SimpleArray<float>, values::Rhino_error> {
-        ON_SimpleArray<float> storage;
-        return require(storage.Reserve(count()) != nullptr, values::Rhino_error::out_of_memory).and_then([&] {
-            storage.SetCount(static_cast<int>(count()));
-            return filled(std::move(storage), values::Rhino_error::declined, [&](ON_SimpleArray<float>& samples) {
-                return pipeline.GetDepthBuffer(samples.Array(), region.x, frame_height - region.y - region.height, region.width, region.height);
+        const auto count = region.width * region.height;
+        ON_SimpleArray<float> storage{static_cast<std::size_t>(count)};
+        return require(storage.Capacity() >= count, values::Rhino_error::out_of_memory).and_then([&] {
+            storage.SetCount(count);
+            return require(pipeline.GetDepthBuffer(storage.Array(), region.x, frame_height - region.y - region.height, region.width, region.height), values::Rhino_error::declined).transform([&] {
+                return std::move(storage);
             });
         });
     }
@@ -221,18 +219,19 @@ auto frame_pipeline(const CRhinoViewport& shown) -> std::expected<std::reference
 }
 
 auto client_region(const CRhinoViewport& shown, const ON_Viewport& drawn, const rhino_region& client) -> std::expected<rhino_region, values::Rhino_error> {
-    const auto located = [&](const rhino_frame_screen_port& port) -> std::optional<rhino_region> {
-        const auto pixel = [&](ON_2iPoint at) { return shown.ClientToScreenPort(at) ? mapped_pixel(at, shown.VP().ScreenPortSize(), drawn.ScreenPortSize()) : std::nullopt; };
-        const auto first = pixel({client.x, client.y});
-        const auto last = pixel({client.x + client.width - 1, client.y + client.height - 1});
-        return first && last ? std::optional{rhino_region{
-                                   .x = std::min(port.left, port.right) + first->x, .y = std::min(port.top, port.bottom) + first->y, .width = last->x - first->x + 1, .height = last->y - first->y + 1
-                               }}
-                             : std::nullopt;
-    };
-    return require(
-        client.width > 0 && client.height > 0 && std::in_range<int>(std::int64_t{client.x} + client.width) && std::in_range<int>(std::int64_t{client.y} + client.height), values::Rhino_error::invalid)
-        .and_then([&] { return present(screen_port_of(drawn).and_then(located), values::Rhino_error::out_of_range); });
+    return build_from(
+        [&](const ON_4iRect& rectangle, const rhino_frame_screen_port& port) {
+            const auto pixel = [&](ON_2iPoint at) { return shown.ClientToScreenPort(at) ? mapped_pixel(at, shown.VP().ScreenPortSize(), drawn.ScreenPortSize()) : std::nullopt; };
+            const auto first = pixel({rectangle.left, rectangle.top});
+            const auto last = pixel({rectangle.right - 1, rectangle.bottom - 1});
+            return require(first && last, values::Rhino_error::out_of_range).transform([&] {
+                return rhino_region{
+                    .x = std::min(port.left, port.right) + first->x, .y = std::min(port.top, port.bottom) + first->y, .width = last->x - first->x + 1, .height = last->y - first->y + 1
+                };
+            });
+        },
+        rectangle_of(client),
+        present(screen_port_of(drawn), values::Rhino_error::out_of_range));
 }
 
 auto cropped(const rhino_pixels& picture, const rhino_region& area) -> std::expected<rhino_pixels, values::Rhino_error> {
@@ -328,7 +327,7 @@ auto read_captured(const CRhinoViewport& source, const rhino_depth_view& request
                     held.emplace(std::move(sample));
                 });
         };
-        return require(ON_UuidIsNil(attributes.RealtimeDisplayId()) && attributes.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported)
+        return require(!hosts_renderer(attributes), values::Rhino_error::unsupported)
             .and_then([&] { return target.draw(document, source, {.camera = camera, .attributes = attributes, .conduits = true, .in_frame = take}); })
             .and_then([&](const CRhinoDib& picture) {
                 return present(held ? &*held : nullptr, values::Rhino_error::missing).and_then([&](const Depth_snapshot& snapshot) { return deliver(snapshot, picture, request, receiver); });
@@ -336,7 +335,7 @@ auto read_captured(const CRhinoViewport& source, const rhino_depth_view& request
     };
     return require(drawable(size), values::Rhino_error::out_of_range).and_then([&] {
         return build_from(shoot,
-            values::document_of(source.DocumentRuntimeSerialNumber()),
+            values::open_document(source.DocumentRuntimeSerialNumber()),
             buffer_projection(source.VP(), port).and_then([&](ON_Viewport camera) {
                 return require(camera.SetFrustumAspect(static_cast<double>(size.cx) / size.cy), values::Rhino_error::invalid).transform([&] { return camera; });
             }),
@@ -373,10 +372,18 @@ auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::e
             const auto distance = [&to_camera](float depth) {
                 return hit(depth) ? static_cast<float>(-(to_camera * ON_3dPoint{0.0, 0.0, static_cast<double>(depth)}).z) : std::numeric_limits<float>::infinity();
             };
+            const auto grid = std::span{depths};
+            const auto width = static_cast<std::size_t>(area.region.width);
             const auto height = static_cast<std::size_t>(area.region.height);
-            const auto row = [&](std::size_t index) { return std::span{depths}.subspan(index * area.width(), area.width()); };
-            std::ranges::for_each(std::views::indices(height / 2UZ), [&](std::size_t index) { std::ranges::swap_ranges(row(index), row(height - index - 1UZ)); });
-            std::ranges::transform(depths, depths.begin(), distance);
+            const auto row = [&](std::size_t index) { return grid.subspan(index * width, width); };
+            std::ranges::for_each(std::views::indices(height / 2UZ), [&](std::size_t index) {
+                std::ranges::for_each(std::views::zip(row(index), row(height - index - 1UZ)), [&](auto pixels) {
+                    auto [top, bottom] = pixels;
+                    std::tie(top, bottom) = std::pair{distance(bottom), distance(top)};
+                });
+            });
+            const auto middle = grid.subspan(height / 2UZ * width, height % 2UZ * width);
+            std::ranges::transform(middle, middle.begin(), distance);
             return depths;
         });
     };
@@ -400,9 +407,12 @@ auto project_visibility(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPo
 
     const auto frame = pipeline.GetFrameSize();
     const auto engine = borrowed(pipeline.Engine());
+    const auto planes = engine && engine->UseClipPlanes() ? std::span{engine->ClippingPlanes()} : std::span<const ON_ClippingPlaneInfo>{};
     const auto clipped = [&](const ON_3dPoint& placed) {
-        return engine && engine->UseClipPlanes()
-               && std::ranges::any_of(engine->ClippingPlanes(), [&](const ON_ClippingPlaneInfo& plane) { return plane.m_bEnabled && plane.m_plane_equation.ValueAt(placed) > 0.0; });
+        return std::ranges::any_of(planes, [&](const ON_ClippingPlaneInfo& plane) {
+            const double distance = plane.m_plane_equation.ValueAt(placed);
+            return plane.m_bEnabled && distance > 0.0 && distance < Clipping::depth_of(plane);
+        });
     };
     const ON_Xform model = pipeline.ModelTransform();
     const auto camera = require(!places.empty() && !pipeline.RequiresCompleteDraw(), values::Rhino_error::declined).and_then([&] { return buffer_projection(pipeline.VP()); });
@@ -434,12 +444,8 @@ auto project_visibility(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPo
         });
     };
     const auto sample = [&](std::span<const Probe> probes) { return probes.empty() ? std::expected<void, values::Rhino_error>{} : hidden(probes); };
-    const auto batch = [&] {
-        std::vector<Probe> probes;
-        std::ranges::for_each(std::views::indices(places.size()), [&](std::size_t place) { probes.append_range(probe(place)); });
-        return sample(probes);
-    };
-    std::ignore = places.size() == 1UZ ? sample(probe(0UZ)) : batch();
+    auto batch = std::views::indices(places.size()) | std::views::transform(probe) | std::views::join;
+    const auto _ = places.size() == 1UZ ? sample(probe(0UZ)) : sample(std::ranges::to<std::vector>(batch));
 }
 
 }
@@ -603,34 +609,19 @@ extern "C" void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene) no
 
 namespace {
 
-auto depth_test(rhino_depth_comparison comparison) noexcept -> ON_DepthImage::DEPTH_TEST {
-    using enum ON_DepthImage::DEPTH_TEST;
-    switch (comparison) {
-    case rhino_depth_comparison_nearer:
-        return less_passes;
-    case rhino_depth_comparison_nearer_or_equal:
-        return less_or_equal_passes;
-    case rhino_depth_comparison_farther:
-        return greater_passes;
-    case rhino_depth_comparison_farther_or_equal:
-        return greater_or_equal_passes;
-    case rhino_depth_comparison_always:
-        return always_passes;
-    }
-    return unset;
-}
+constexpr values::Correspondence depth_tests{
+    values::Row{.encoded = rhino_depth_comparison_nearer, .decoded = ON_DepthImage::DEPTH_TEST::less_passes},
+    values::Row{.encoded = rhino_depth_comparison_nearer_or_equal, .decoded = ON_DepthImage::DEPTH_TEST::less_or_equal_passes},
+    values::Row{.encoded = rhino_depth_comparison_farther, .decoded = ON_DepthImage::DEPTH_TEST::greater_passes},
+    values::Row{.encoded = rhino_depth_comparison_farther_or_equal, .decoded = ON_DepthImage::DEPTH_TEST::greater_or_equal_passes},
+    values::Row{.encoded = rhino_depth_comparison_always, .decoded = ON_DepthImage::DEPTH_TEST::always_passes}
+};
 
-auto triangle_mask(rhino_depth_facing facing) noexcept -> unsigned int {
-    switch (facing) {
-    case rhino_depth_facing_both:
-        return 0U;
-    case rhino_depth_facing_front:
-        return ON_DepthImage::tridir_cw;
-    case rhino_depth_facing_back:
-        return ON_DepthImage::tridir_ccw;
-    }
-    return ON_DepthImage::tridir_status_mask;
-}
+constexpr values::Correspondence rejected_faces{
+    values::Row{.encoded = rhino_depth_facing_both, .decoded = ON_DepthImage::unset},
+    values::Row{.encoded = rhino_depth_facing_front, .decoded = ON_DepthImage::tridir_cw},
+    values::Row{.encoded = rhino_depth_facing_back, .decoded = ON_DepthImage::tridir_ccw}
+};
 
 auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::Object> objects) -> bool {
     const bool custom = band.indexed || band.cancellation.requested != nullptr || !band.shader.m_bWriteId || band.shader.m_test_triangle_status != 0U
@@ -710,20 +701,21 @@ auto render_bands(const rhino_depth_request& request, const Pixels& output, std:
 
 auto sample_scene(const rhino_depth_scene& scene, const rhino_depth_request& request) -> std::expected<void, values::Rhino_error> {
     const auto area = request.area;
-    Band band{.cancellation = request.cancellation, .indexed = request.triangles != nullptr};
-    band.shader.m_depth_test = depth_test(request.comparison);
-    band.shader.m_test_triangle_status = triangle_mask(request.facing);
-    band.shader.m_bWriteId = band.indexed || request.ids != nullptr;
-    return require(values::fits(area, {static_cast<int>(scene.width), static_cast<int>(scene.height)}) && static_cast<std::size_t>(area.width) * static_cast<std::size_t>(area.height) == request.count
-                       && band.shader.m_depth_test != ON_DepthImage::DEPTH_TEST::unset && band.shader.m_test_triangle_status != ON_DepthImage::tridir_status_mask,
+    return require(values::fits(area, {static_cast<int>(scene.width), static_cast<int>(scene.height)}) && static_cast<std::size_t>(area.width) * static_cast<std::size_t>(area.height) == request.count,
         values::Rhino_error::invalid)
         .and_then([&] {
             return build_from(
-                [&](std::span<double> depths, std::span<std::uint32_t> ids, std::span<std::uint32_t> triangles) {
+                [&](ON_DepthImage::DEPTH_TEST comparison, ON_DepthImage::CLIP_STATUS rejected, std::span<double> depths, std::span<std::uint32_t> ids, std::span<std::uint32_t> triangles) {
                     return require(values::disjoint(depths, ids) && values::disjoint(depths, triangles) && values::disjoint(ids, triangles), values::Rhino_error::invalid).and_then([&] {
+                        Band band{.cancellation = request.cancellation, .indexed = !triangles.empty()};
+                        band.shader.m_depth_test = comparison;
+                        band.shader.m_test_triangle_status = rejected;
+                        band.shader.m_bWriteId = band.indexed || !ids.empty();
                         return render_bands(request, {.depths = depths, .ids = ids, .triangles = triangles}, std::bind_front(render_band, std::cref(scene), band));
                     });
                 },
+                depth_tests.decode(request.comparison),
+                rejected_faces.decode(request.facing),
                 values::elements_of(request.depths, request.count),
                 values::elements_of(request.ids, request.ids == nullptr ? 0U : request.count),
                 values::elements_of(request.triangles, request.triangles == nullptr ? 0U : request.count));

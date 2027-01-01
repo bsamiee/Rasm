@@ -18,12 +18,9 @@ public enum ListChange {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
-public class ContentRowsBenchmarks {
+public class ContentRowsBenchmarks : OperationBenchmark<Seq<(Guid Id, (string Name, uint Hash) Row)>> {
     private static readonly ReadModel<Seq<(Guid Id, (string Name, uint Hash) Row)>> s_materials =
         Contents.Rows<RenderMaterial, (string Name, uint Hash)>(static material => (material.Name, material.RenderHash));
-
-    private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<(Guid Id, (string Name, uint Hash) Row)>>? _read;
 
     [Params(64, 600)]
     public int Materials { get; init; }
@@ -31,38 +28,34 @@ public class ContentRowsBenchmarks {
     [ParamsAllValues]
     public ListChange Change { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(
-            from doc in RhinoBenchHost.HeadlessDocument
+        => PrepareWork(
+            from doc in HeadlessDocument
             from made in Range(0, Materials).ToSeq().MapM(index => Contents.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), Some(string.Create(CultureInfo.InvariantCulture, $"Brick {index % 8}"))))
             from added in Contents.Attach(doc, made)
             from rows in s_materials.Read(doc)
             from raised in atomIO(Seq<Func<Seq<(Guid Id, (string Name, uint Hash) Row)>, IO<Seq<(Guid Id, (string Name, uint Hash) Row)>>>>())
             from watched in s_materials.Updates(doc).Subscribe(patch => ignore(raised.Swap(held => held.Add(patch))))
             let id = rows[Materials / 2].Id
-            select (Change switch {
+            let read = (Change switch {
                 ListChange.RenameOne => IO.lift(() => Renamed(doc.RenderMaterials.Find(id))).Bind(_ => raised.ValueIO)
                     .Bind(patches => raised.SwapIO(static _ => []).Bind(_ => patches.FoldM(rows, static (held, patch) => patch(held)))),
                 ListChange.LoadAll => s_materials.Read(doc),
-            }).OnMainThread,
-            (read, cancellation) => {
-                _read = read;
-                Require(RhinoBenchHost.Run(read, cancellation));
-            }, Cancellation).Scope;
+            }).OnMainThread
+            let verify = from prior in IO.lift(() => doc.RenderMaterials.Find(id).Name).OnMainThread
+                         from actual in read
+                         from current in s_materials.Read(doc)
+                         from matched in IO.lift(() => DigestValidator.Require(nameof(Read), rows.Count == Materials && actual.Count == rows.Count && actual == current
+                             && actual.Zip(rows).ForAll(pair => pair.First.Id == pair.Second.Id && (Change is ListChange.RenameOne && pair.First.Id == id
+                                 ? pair.First.Row.Name is "Brick" or "Clay" && pair.First.Row.Name != prior
+                                 : pair.First.Row == pair.Second.Row && pair.First.Row.Name.StartsWith("Brick", StringComparison.Ordinal)))))
+                         select unit
+            from prepared in verify
+            select (read, verify));
 
     [Benchmark]
-    public Seq<(Guid Id, (string Name, uint Hash) Row)> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
-
-    private void Require(Seq<(Guid Id, (string Name, uint Hash) Row)> rows)
-        => DigestValidator.Require(nameof(Read), rows.Count == Materials
-            && rows.Filter(static row => !row.Row.Name.StartsWith("Brick", StringComparison.Ordinal)).Count <= (Change is ListChange.RenameOne ? 1 : 0));
+    public Seq<(Guid Id, (string Name, uint Hash) Row)> Read() => Measure();
 
     private static void Renamed(RenderMaterial material) => material.SetName(material.Name is "Clay" ? "Brick" : "Clay", renameEvents: true, ensureNameUnique: false);
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten().Bind(rows => IO.lift(() => Require(rows))));
 }

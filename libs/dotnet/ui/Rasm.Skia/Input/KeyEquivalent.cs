@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Typography;
 
@@ -60,7 +61,7 @@ public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent
         };
 
     public bool IsTextKey(KeyModifiers modifiers, ModifierConvention convention)
-        => (!convention.IsCommand(modifiers) || convention.Normalize(modifiers).Matches(convention.Typing, KeyModifiers.Shift)) && (Canonical switch {
+        => (!convention.IsCommand(modifiers) || convention.Normalize(modifiers).Matches(convention.Normalize(convention.Typing), KeyModifiers.Shift)) && (Canonical switch {
             char glyph => !char.IsControl(glyph) && !char.IsSurrogate(glyph),
             ConsoleKey.Decimal or ConsoleKey.Add or ConsoleKey.Subtract or ConsoleKey.Divide or ConsoleKey.Multiply => true,
             ConsoleKey and >= ConsoleKey.NumPad0 and <= ConsoleKey.NumPad9 => true,
@@ -118,9 +119,15 @@ public sealed record ModifierConvention {
     public KeyModifiers Extend { get; init; } = KeyModifiers.Shift;
     public KeyModifiers Bypass { get; init; } = KeyModifiers.Option;
     public KeyModifiers Typing { get; init; }
+    public (float Alignment, float Horizontal, float Vertical) NavigationWeights { get; init; } = (5f, 30f, 2f);
     public Seq<(KeyModifiers Flag, string Sign)> Signs { get; init => field = value.Strict(); }
     public Func<KeyEquivalent, Option<string>> KeySign { get; init; } = static _ => None;
     public Func<KeyEquivalent, KeyModifiers, Option<InputAction>> Bindings { get; init; } = InputAction.Of;
+    public Seq<((KeyEquivalent Key, KeyModifiers Modifiers) Stroke, InputEvent.TextInput Command)> Edits { get; init; } = [
+        (('z', KeyModifiers.Primary), new InputEvent.TextInput.Undo()),
+        (('z', KeyModifiers.Primary | KeyModifiers.Shift), new InputEvent.TextInput.Redo()),
+        (('y', KeyModifiers.Primary), new InputEvent.TextInput.Redo()),
+    ];
     public Func<InputAction, bool> Repeats { get; init; } = static act => act.Repeats;
 
     public static ModifierConvention Current => OperatingSystem.IsMacOS() ? Apple : Standard;
@@ -129,15 +136,15 @@ public sealed record ModifierConvention {
         => ControlIsPrimary && modifiers.HasFlag(KeyModifiers.Control) ? (modifiers & ~KeyModifiers.Control) | KeyModifiers.Primary : modifiers;
 
     internal bool IsCommand(KeyModifiers modifiers) => Normalize(modifiers).Includes(KeyModifiers.Primary);
-    internal bool Bypasses(KeyModifiers modifiers) => Normalize(modifiers).Includes(Bypass);
-    internal bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Extend);
+    internal bool Bypasses(KeyModifiers modifiers) => Normalize(modifiers).Includes(Normalize(Bypass));
+    internal bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Normalize(Extend));
 
     public string Format(KeyModifiers modifiers) {
         KeyModifiers normalized = Normalize(modifiers);
-        return string.Concat(Signs.Filter(sign => normalized.Includes(sign.Flag)).Map(static sign => sign.Sign));
+        return string.Concat(Signs.Filter(sign => normalized.Includes(Normalize(sign.Flag))).Map(static sign => sign.Sign));
     }
 
-    internal Option<(CaretDirection Direction, TextGranularity By, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
+    internal Option<InputEvent.TextInput.Move> TextMoveFor(InputAction act, KeyModifiers modifiers) {
         KeyModifiers normalized = Normalize(modifiers);
         return act.Toward.Map(toward => {
             bool horizontal = toward.Along == PhysicalAxis.Horizontal;
@@ -149,15 +156,15 @@ public sealed record ModifierConvention {
                 page: (arrow, TextGranularity.Page),
                 end: (toward.Sign > 0 ? CaretDirection.Forward : CaretDirection.Backward,
                     horizontal && !normalized.Includes(KeyModifiers.Primary) ? TextGranularity.Line : TextGranularity.Document));
-            return (direction, by, normalized.Includes(Extend));
+            return new InputEvent.TextInput.Move(direction, by, ExtendsSelection(normalized));
         });
     }
 
-    internal TextEditCommand.Delete DeleteFor(KeyModifiers modifiers, bool forward)
+    internal InputEvent.TextInput.Delete DeleteFor(KeyModifiers modifiers, bool forward)
         => new(forward ? CaretDirection.Forward : CaretDirection.Backward, Step(Normalize(modifiers), horizontal: true));
 
     private TextGranularity Step(KeyModifiers normalized, bool horizontal)
-        => (normalized.Includes(Line), normalized.Includes(Word)) switch {
+        => (normalized.Includes(Normalize(Line)), normalized.Includes(Normalize(Word))) switch {
             (true, _) => horizontal ? TextGranularity.Line : TextGranularity.Document,
             (false, true) => horizontal ? TextGranularity.Word : TextGranularity.Paragraph,
             (false, false) => TextGranularity.Character,

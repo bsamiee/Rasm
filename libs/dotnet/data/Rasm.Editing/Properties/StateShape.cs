@@ -38,7 +38,7 @@ public closed partial record StateShape {
     public sealed record Cases : StateShape {
         private sealed record Constant(ITypeShape Root, object Item) : IShapeReader<StateShape> {
             public StateShape Read<T>() where T : notnull
-                => new Record([]) { Source = Root, Make = Some<Making>(new MakingConstant<T>((T)Item)), Seeded = () => Some(Item) };
+                => new Record([]) { Source = Root, Make = Some<Making>(new Making<T>([], _ => (T)Item)), Seeded = () => Some(Item) };
         }
 
         private readonly Seq<(string Name, string Identifier, ITypeShape Shape)> _types;
@@ -80,8 +80,11 @@ public closed partial record StateShape {
         private readonly ITypeShape _element;
 
         public bool Set { get; init; }
+        public Func<object?, Fin<Seq<object?>>> ToItems { get; }
+        public Func<Seq<object?>, Fin<object>> FromItems { get; }
 
-        internal Sequence(ITypeShape element) => _element = element;
+        internal Sequence(ITypeShape element, Func<object?, Fin<Seq<object?>>> read, Func<Seq<object?>, Fin<object>> make)
+            => (_element, ToItems, FromItems) = (element, read, make);
 
         public StateShape Element => Of(_element);
     }
@@ -105,11 +108,13 @@ public closed partial record StateShape {
         private readonly ITypeShape _inner;
         private readonly Lazy<Option<object>> _instance;
 
-        internal Func<object?> Empty { get; }
-        internal Func<object, Option<object>> Lifted { get; }
+        public Func<object?> Empty { get; }
+        public Func<object, Option<object>> Lifted { get; }
+        public Func<object?, Option<object>> Present { get; }
 
-        internal Maybe(ITypeShape inner, Func<object?> empty, Func<object, Option<object>> lifted) {
+        internal Maybe(ITypeShape inner, Func<object?> empty, Func<object, Option<object>> lifted, Func<object?, Option<object>> present) {
             (_inner, _instance, Empty, Lifted) = (inner, new(() => Of(inner).Seeded()), empty, lifted);
+            Present = present;
             Seeded = () => Optional(empty());
         }
 
@@ -159,12 +164,30 @@ public closed partial record StateShape {
         public override object? VisitEnum<TEnum, TUnderlying>(IEnumTypeShape<TEnum, TUnderlying> enumShape, object? state = null)
             => Chosen(enumShape, toSeq(enumShape.Members).Map(static entry => (entry.Key, (object)Unsafe.BitCast<TUnderlying, TEnum>(entry.Value))).Strict(), enumShape.IsFlags);
 
-        public override object? VisitOptional<TOptional, TElement>(IOptionalTypeShape<TOptional, TElement> optionalShape, object? state = null)
-            => new Maybe(optionalShape.ElementType, () => optionalShape.GetNoneConstructor()(),
-                held => held is TElement item ? Optional<object>(optionalShape.GetSomeConstructor()(item)) : None) { Source = optionalShape };
+        public override object? VisitOptional<TOptional, TElement>(IOptionalTypeShape<TOptional, TElement> optionalShape, object? state = null) {
+            Func<TOptional> empty = optionalShape.GetNoneConstructor();
+            Func<TElement, TOptional> some = optionalShape.GetSomeConstructor();
+            OptionDeconstructor<TOptional, TElement> read = optionalShape.GetDeconstructor();
+            return new Maybe(optionalShape.ElementType, () => empty(), held => held is TElement item ? Optional<object>(some(item)) : None,
+                held => held is TOptional value && read(value, out TElement? item) ? Optional<object>(item) : None) { Source = optionalShape };
+        }
 
-        public override object? VisitEnumerable<TEnumerable, TElement>(IEnumerableTypeShape<TEnumerable, TElement> enumerableShape, object? state = null)
-            => new Sequence(enumerableShape.ElementType) { Source = enumerableShape, Set = enumerableShape.IsSetType };
+        public override object? VisitEnumerable<TEnumerable, TElement>(IEnumerableTypeShape<TEnumerable, TElement> enumerableShape, object? state = null) {
+            Func<TEnumerable, IEnumerable<TElement>>? read = enumerableShape.IsAsyncEnumerable ? null : enumerableShape.GetGetEnumerable();
+            Option<Func<Seq<TElement?>, TEnumerable>> build = Constructor((IEnumerableTypeShape<TEnumerable, TElement?>)enumerableShape, default);
+            return new Sequence(enumerableShape.ElementType,
+                value => value is TEnumerable collection && read is not null
+                    ? Try.lift(() => toSeq(read(collection)).Map(static object? (item) => item).Strict()).Run()
+                    : Fault.Of(EditingReason.Unfit, (value?.GetType(), typeof(TEnumerable))),
+                values => from make in build.ToFin(Fault.Of(EditingReason.Missing, typeof(TEnumerable)))
+                          from items in values.Traverse(static item => item switch {
+                              TElement element => element,
+                              null when default(TElement) is null => Fin.Succ<TElement?>(value: default),
+                              _ => Fault.Of(EditingReason.Unfit, (item?.GetType(), typeof(TElement))),
+                          }).As()
+                          from made in Try.lift(() => Optional<object>(make(items)).ToFin(Fault.Of(EditingReason.Unfit, typeof(TEnumerable)))).Run()
+                          select made) { Source = enumerableShape, Set = enumerableShape.IsSetType };
+        }
 
         public override object? VisitDictionary<TDictionary, TKey, TValue>(IDictionaryTypeShape<TDictionary, TKey, TValue> dictionaryShape, object? state = null)
             => new Mapping(dictionaryShape.KeyType, dictionaryShape.ValueType, new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape)) { Source = dictionaryShape };
@@ -219,11 +242,8 @@ public closed partial record StateShape {
 
     private sealed record Optioning(ITypeShape Shape, ITypeShape Inner) : IShapeReader<StateShape> {
         public StateShape Read<T>() where T : notnull
-            => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None) { Source = Shape };
-    }
-
-    private sealed record Held(object Value) : IShapeReader<Option<object>> {
-        public Option<object> Read<T>() where T : notnull => Value is Option<T> option ? option.Map(static object (inner) => inner) : Some(Value);
+            => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None,
+                static held => held is Option<T> option ? option.Map(static object (inner) => inner) : Optional(held)) { Source = Shape };
     }
 
     private static readonly MultiProviderTypeCache s_shapes = new() { ValueBuilderFactory = static _ => new Shaping() };
@@ -290,7 +310,7 @@ public closed partial record StateShape {
         => this switch {
             Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
             Cases cased => cased.Unmarshal(value).Bind(row => cased.Variants.At(row.Index)).Map(static held => held.Name),
-            Maybe { Inner: var inner } => inner.Read(new Held(value)).Match(Some: inner.Named, None: static () => Some(nameof(None))),
+            Maybe maybe => maybe.Present(value).Match(Some: maybe.Inner.Named, None: static () => Some(nameof(None))),
             Record when value is IDomains { Title: { IsSome: true } title } => title,
             Record { Naming.IsSome: true } => Some(Worded(Type.Name)),
             Value or Record or Sequence or Mapping => None,
@@ -315,22 +335,25 @@ public closed partial record StateShape {
 
     public static Option<(Func<T, Seq<TElement>> Items, Option<Func<Seq<TElement>, T>> Made)> Collection<T, TElement>(
         CollectionConstructionOptions<TElement> options = default) where T : notnull
-        => Of<T>() is Sequence { Source: IEnumerableTypeShape<T, TElement> shape }
+        => Of<T>() is Sequence { Source: IEnumerableTypeShape<T, TElement> { IsAsyncEnumerable: false } shape }
             ? Some<(Func<T, Seq<TElement>>, Option<Func<Seq<TElement>, T>>)>((
                 shape.GetGetEnumerable() switch { var read => held => toSeq(read(held)) },
-                shape.ConstructionStrategy switch {
-                    CollectionConstructionStrategy.Parameterized => shape.GetParameterizedConstructor() switch {
-                        var construct => Some<Func<Seq<TElement>, T>>(items => construct(items.AsSpan(), in options)),
-                    },
-                    CollectionConstructionStrategy.Mutable => (Create: shape.GetDefaultConstructor(), Append: shape.GetAppender()) switch {
-                        var mutable => Some<Func<Seq<TElement>, T>>(items => items.Fold(mutable.Create(in options), (held, item) => {
-                            mutable.Append(ref held, item);
-                            return held;
-                        })),
-                    },
-                    CollectionConstructionStrategy.None => None,
-                }))
+                Constructor(shape, options)))
             : None;
+
+    private static Option<Func<Seq<TElement>, T>> Constructor<T, TElement>(IEnumerableTypeShape<T, TElement> shape, CollectionConstructionOptions<TElement> options)
+        => shape.ConstructionStrategy switch {
+            CollectionConstructionStrategy.Parameterized => shape.GetParameterizedConstructor() switch {
+                var construct => Some<Func<Seq<TElement>, T>>(items => construct(items.AsSpan(), in options)),
+            },
+            CollectionConstructionStrategy.Mutable => (Create: shape.GetDefaultConstructor(), Append: shape.GetAppender()) switch {
+                var mutable => Some<Func<Seq<TElement>, T>>(items => items.Fold(mutable.Create(in options), (held, item) => {
+                    mutable.Append(ref held, item);
+                    return held;
+                })),
+            },
+            CollectionConstructionStrategy.None => None,
+        };
 
     public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>(IFormatProvider? provider = null) where T : notnull where TKey : notnull
         => KeyConversion<T, TKey>.For(provider ?? CultureInfo.InvariantCulture);

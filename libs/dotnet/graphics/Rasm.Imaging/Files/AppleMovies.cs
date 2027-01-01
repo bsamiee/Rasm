@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using AVFoundation;
 using CoreGraphics;
@@ -10,6 +11,7 @@ using Egami.Metadata;
 using Foundation;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Traversals;
 using UniformTypeIdentifiers;
 
 namespace Rasm.Imaging.Files;
@@ -20,16 +22,16 @@ namespace Rasm.Imaging.Files;
 internal static class AppleMovies {
     private sealed record Movie(AVAssetImageGenerator Reader, double Start, double Rate, int Count, FileMetadata Metadata);
 
-    private const int TicksPerSecond = 1_000_000_000;
     private const double SteadyWithin = 0.005d;
 
     internal static Seq<string> Extensions { get; } = toSeq(AVUrlAsset.AudiovisualContentTypes).Filter(static type => type.ConformsTo(UTTypes.Movie))
         .Choose(static type => Optional(type.PreferredFilenameExtension)).Map(static extension => $".{extension}").Strict();
 
     internal static IO<PictureSequence> Open(string path)
-        => from movie in IO.liftAsync(environment => Task.Run(() => Opened(path), environment.Token)).Bind(IO.lift)
-           from first in Decoded(movie, 0, path)
-           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelReader)frame));
+        => IO.liftAsync(environment => Task.Run(() => Opened(path), environment.Token)).Bind(IO.lift).Transferring(
+            movie => Decoded(movie, 0, path).Map(first => Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata,
+                _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelReader)frame))),
+            static movie => IO.lift(movie.Reader.Dispose));
 
     private static FileMetadata Stated(CMFormatDescription format) {
         return RasterFiles.Stated(new RasterMetadata {
@@ -59,24 +61,33 @@ internal static class AppleMovies {
     private static Fin<Movie> Opened(string path)
         => Try.lift(() => {
             using NSUrl address = NSUrl.FromFilename(path);
-            using AVUrlAsset asset = AVUrlAsset.Create(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
+            AVUrlAssetOptions options = new() { PreferPreciseDurationAndTiming = true };
+            using NSDictionary properties = options.Dictionary;
+            using AVUrlAsset asset = AVUrlAsset.Create(address, options);
             return toSeq(asset.GetTracks(AVMediaTypes.Video)).Head.ToFin(Fault.Of(ImagingReason.UnknownFormat, path)).Map(track => {
                 double shortest = 1d / track.MinFrameDuration.Seconds;
                 double rate = double.Abs(shortest - track.NominalFrameRate) <= SteadyWithin * track.NominalFrameRate ? shortest : track.NominalFrameRate;
+                CMTimeRange range = track.TimeRange;
+                int count = int.Max(1, (int)double.Round(range.Duration.Seconds * rate, MidpointRounding.ToEven));
+                FileMetadata metadata = toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty);
                 return new Movie(new AVAssetImageGenerator(asset) {
                     AppliesPreferredTrackTransform = true, RequestedTimeToleranceBefore = CMTime.Zero, RequestedTimeToleranceAfter = CMTime.Zero,
                     DynamicRangePolicy = AVAssetImageGeneratorDynamicRangePolicy.DynamicRangePolicyMatchSource,
-                }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate, MidpointRounding.ToEven)),
-                    toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty));
+                }, range.Start.Seconds, rate, count, metadata);
             });
         }).Run();
 
     private static IO<PixelFrame> Decoded(Movie movie, int index, string path)
-        => (from drawn in use(IO.liftAsync(environment => {
+        => (from drawn in use(IO.liftAsync(async environment => {
             TaskCompletionSource<CGImage> made = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            movie.Reader.GenerateCGImageAsynchronously(CMTime.FromSeconds(movie.Start + (index + 0.5d) / movie.Rate, TicksPerSecond), (image, _, error) => ignore(image is not null
-                ? made.TrySetResult(image) : made.TrySetException(exception: Fault.Of(ImagingReason.Unreadable, (path, index, error?.LocalizedDescription)).ToErrorException())));
-            return made.Task.WaitAsync(environment.Token);
+            CancellationToken token = environment.Token;
+            await using ConfiguredAsyncDisposable cancelled = token.Register(() => ignore(made.TrySetCanceled(token))).ConfigureAwait(false);
+            movie.Reader.GenerateCGImageAsynchronously(CMTime.FromSeconds(movie.Start + (index + 0.5d) / movie.Rate, (int)NodaTime.NodaConstants.NanosecondsPerSecond), (image, _, error) => {
+                if (image is null) ignore(made.TrySetException(exception: Fault.Of(ImagingReason.Unreadable, (path, index, error?.LocalizedDescription)).ToErrorException()));
+                else if (!made.TrySetResult(image)) image.Dispose();
+                GC.KeepAlive(movie.Reader);
+            });
+            return await made.Task.ConfigureAwait(false);
         }))
             from image in use(() => new CIImage(drawn))
             from space in AppleColorSpaces.Of(ColorEncoding.LinearSrgb)

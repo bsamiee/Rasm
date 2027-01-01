@@ -9,8 +9,8 @@ namespace Rasm.Materials.Forming;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed unsafe class MaterialSession : IDisposable {
-    internal delegate (scheduling_status Status, nint Made) CreateCall(
-        material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, void** error);
+    internal delegate scheduling_status CreateCall<T>(
+        material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, T** made, void** error) where T : unmanaged;
 
     internal delegate scheduling_status DesignCall(nint address, material_program* program, material_instance* instance, material_environment* surroundings, void** error);
 
@@ -49,14 +49,14 @@ internal sealed unsafe class MaterialSession : IDisposable {
     internal MaterialLibrary Library => Program.Library;
     internal Seq<SurfaceTexture> Textures => Atlas + atomic(() => _given.Value) + Program.Pictures.Textures;
 
-    internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, DesignCall edit, Action<nint> destroy)
+    internal static Fin<(MaterialSession Session, float Texel)> Of<T>(MaterialProgram program, MaterialDomain domain, CreateCall<T> create, DesignCall edit, Action<nint> destroy) where T : unmanaged
         => program.Design.Bound.Bind(design => Instanced(program, design, domain.Instance, (form, instance, pins) => {
             material_domain planned = domain.Parameters(program, pins);
-            return program.Library.Created((_, error) => {
+            return program.Library.Created<T, (MaterialSession, float)>((_, made, error) => {
                 material_domain over = planned;
                 material_environment around = domain.Surroundings.Parameters(program.Library, pins);
-                return create(form, instance, &over, &around, error);
-            }, domain, made => (new MaterialSession(made, edit, destroy, program, domain), planned));
+                return create(form, instance, &over, &around, made, error);
+            }, domain, made => (new MaterialSession(made, edit, destroy, program, domain), planned.placement.texel));
         }));
 
     private static Seq<SurfaceTexture> Kept(Seq<SurfaceTexture> textures) => textures.Choose(static texture => texture.Retain()).Strict();

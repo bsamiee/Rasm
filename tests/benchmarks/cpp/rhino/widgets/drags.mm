@@ -46,8 +46,7 @@ struct Attract_probe {
     constexpr std::uint32_t component = 0U;
     constexpr std::uint32_t component_count = 2U;
     constexpr double pixels_per_unit = 2.0;
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    std::mt19937 engine{widget_seed ^ count};
+    auto [count, engine] = Workload{state};
     auto fixture = display_list_of(1U, component_count, engine);
 
     const double radius = fixture.styles[fixture.parts[part].style].pickbox_radius / pixels_per_unit;
@@ -74,7 +73,6 @@ struct Attract_probe {
         drag.start = reader.placement().frame.origin;
         drag.part = part;
         drag.primary = component;
-        const rhino::widgets::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
         const ON_3dPoint anchor = drag.inverse * drag.start;
 
         std::array<Attract_probe, samples> probes{};
@@ -89,18 +87,14 @@ struct Attract_probe {
         });
         const auto snap = [&](const Attract_probe& probe) {
             auto trial = probe.trial;
-            drag.sampled = probe.pointer;
-            return rhino::widgets::attract(reader, base, drag, component, trial, limit).and_then(&rhino::widgets::Magnet::detent).value_or(count);
+            return rhino::widgets::attract(reader, drag, probe.pointer, component, trial, limit).and_then(&rhino::widgets::Magnet::detent).value_or(count);
         };
         const auto& warm = probes.back();
         verify(state, warm.detent, snap(warm));
 
         std::array<std::uint32_t, samples> captured{};
         const auto measured = measure_batch(state, static_cast<benchmark::IterationCount>(probes.size()), [&] {
-            std::ranges::for_each(std::views::zip(probes, captured), [&](auto row) {
-                auto& [probe, result] = row;
-                result = snap(probe);
-            });
+            std::ranges::transform(probes, captured.begin(), snap);
             return std::span<const std::uint32_t>{captured};
         });
         std::array<std::uint32_t, samples> expected{};

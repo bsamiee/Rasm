@@ -43,7 +43,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         ITestContext context = TestContext.Current;
         ITest test = context.Test is { } running && Volatile.Read(ref _taken).ContainsKey(running)
             ? running
-            : throw new InvalidOperationException($"{typeof(T).Name} fixture taken outside a running test. Take it inside the test body.");
+            : throw OutsideTest();
         Fixture<T> opened = await open(context.CancellationToken).ConfigureAwait(false);
         bool registered = ImmutableInterlocked.Update(ref _taken, static (active, entry) => active.TryGetValue(entry.Test, out Seq<Func<TestResult, IO<Unit>>> held)
             ? active.SetItem(entry.Test, entry.Settle.Cons(held))
@@ -52,7 +52,9 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
             await SettledAsync([opened.Settle]).ConfigureAwait(false);
 
         context.CancellationToken.ThrowIfCancellationRequested();
-        return opened.Value;
+        return registered ? opened.Value : throw OutsideTest();
+
+        static InvalidOperationException OutsideTest() => new($"{typeof(T).Name} fixture taken outside a running test. Take it inside the test body.");
     }
 
     public ValueTask<T> OwnAsync<T>(IO<T> open) where T : IAsyncDisposable => OwnAsync(open.RunAsync);

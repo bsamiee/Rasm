@@ -20,7 +20,16 @@
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>
 
-    <ItemGroup Label="Typed Records">
+    <ItemGroup Label="Listing" Condition="'$(RecordForm)' != ''">
+        <ListingInput Include="$(NativeSources)imaging/**/*.h;$(NativeSources)imaging/**/*.json;$(NativeSources)imaging/**/*.jq" />
+        <ListingInput Include="$(NativeSources)scheduling/*.h;$(NativeSources)scheduling/*.json;$(NativeSources)scheduling/*.jq" />
+        <ListingInput Include="$(NativeSources)vector/*.h;$(NativeSources)vector/*.json;$(NativeSources)vector/*.jq" />
+    </ItemGroup>
+
+    <ItemGroup Label="Record Headers" Condition="'$(RecordForm)' != '' and '$(RecordPackage)' == ''">
+        <ListingInput Include="$(NativeSources)effects/**/*.h;$(NativeSources)effects/**/*.json;$(NativeSources)effects/**/*.jq" />
+        <ListingInput Include="$(NativeSources)reconstruction/*.h;$(NativeSources)reconstruction/*.json;$(NativeSources)reconstruction/*.jq" />
+        <ListingInput Include="$(NativeSources)viewport/view.h;$(NativeSources)viewport/*.json;$(NativeSources)viewport/*.jq" />
         <RecordPreset Include="$(NativeSources)vector/hands.json" />
         <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/media.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/paths.h;$(NativeSources)vector/scrolls.h" Namespace="Rasm.Imaging" />
         <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/spaces.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
@@ -40,6 +49,9 @@
         <RecordHeader Include="$(NativeSources)effects/billows.h;$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/lit_scene.h;$(NativeSources)effects/volumes/steam.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
         <RecordHeader Include="$(NativeSources)effects/layers/indirect_light.h" Namespace="Rasm.Imaging.Filters" />
         <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Record Types">
         <RecordType Include="Rasm.Imaging.Color.ColorEncoding" Declaration="shading_color_encoding" />
         <RecordType Include="Rasm.Imaging.Color.Gamut" Declaration="shading_color_gamut" />
         <RecordType Include="Rasm.Imaging.Color.Transfer" Declaration="shading_transfer" Looks="true" />

@@ -4,9 +4,11 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using SuperLinq;
 
 namespace Rasm.Skia.Controls.Commands;
 
@@ -75,15 +77,20 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         StyleLength gap = stated.Gap.IfNone(Gap.Row);
         UnitPoint align = stated.Align.IfNone(UnitPoint.Start);
         bool even = stated.UniformWidth.IfNone(noneValue: false);
-        Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(held => new Slot(held.Entry, held.Separated,
-            new CommandButton<TState>(held.Entry.Row, State, grouping) { Badges = Badges, LivePreview = LivePreview })).Strict();
-        Interaction.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Button.Preview)), LivePreview);
+        Seq<Slot> slots = toSeq(CommandEntry<TState>.Shown(Rows, State, context).Bind(Expanded).Lag(1, (entry, prior) =>
+            new Slot(entry, prior is not null && (entry.Scope, entry.Section) != (prior.Scope, prior.Section),
+                new CommandButton<TState>(entry.Row, State, entry.Members, Badges, grouping) { LivePreview = LivePreview }))).Strict();
+        Option<Interaction> hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Button.Preview)), LivePreview);
         ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, gap)] });
         return (shown == LabelPresentation.Synchronized, Axis == PhysicalAxis.Horizontal) switch {
             (true, true) => Arranged(LabelPresentation.IconOnly, Seq(Inline(LabelPresentation.Labeled, wraps: false))),
             (true, false) => new Fitted(Arranged(LabelPresentation.Labeled), Arranged(LabelPresentation.IconOnly)) { Along = PhysicalAxis.Horizontal },
             (false, _) => Arranged(shown),
         };
+
+        Seq<CommandEntry<TState>> Expanded(CommandEntry<TState> entry)
+            => entry.Row is Group<TState> group && grouping.Map(inline: !group.Folded, separated: true, dropdown: false, split: false)
+                ? entry.Members.Bind(Expanded) : [entry];
 
         View Arranged(LabelPresentation labels, Seq<View> wide = default) => overflow == OverflowBehavior.Menu
             ? Fit(wide + (even && !slots.IsEmpty ? Seq(Inline(labels, wraps: false)) : []), Overflowed(labels))
@@ -94,14 +101,14 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Toolbar(View layout) => layout with {
             Style = style,
-            Behavior = layout.Behavior with { Interaction = hover.Hovered.IsSome ? Some<Interaction>(hover) : None },
+            Behavior = layout.Behavior with { Interaction = hover },
             Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = Axis },
         };
 
         View Overflowed(LabelPresentation labels) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, labels, withDivider: true)), hidden => Tabs.Overflow(() => {
             HashSet<Key> keys = toHashSet(hidden);
-            return new Menu<TState>(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
-                .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))), State) { Badges = Badges, LivePreview = LivePreview };
+            Seq<CommandEntry<TState>> entries = slots.Choose(slot => keys.Contains(slot.Entry.Key) ? Some(slot.Entry) : None);
+            return new Menu<TState>(Rows, State) { Badges = Badges, LivePreview = LivePreview }.Opened(entries);
         }, context.Format.Culture)) {
             FromStart = stated.CollapsesFromStart.IfNone(noneValue: false),
             Align = align,
@@ -140,50 +147,56 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
     internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
-    internal static Seq<Row<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state)
-        => CommandEntry<TState>.Shown(rows, state).Map(static entry => entry.Row);
+    internal static Seq<Row<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state, bool descendants = false) {
+        Seq<CommandEntry<TState>> entries = CommandEntry<TState>.Shown(rows, state);
+        return (descendants ? entries.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static entry => entry.Members))) : entries)
+            .Map(static entry => entry.Row);
+    }
 
-    internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state)
-        => commands.Filter(command => CommandState.Targets(state).ForAll(command.Shown))
-            .Bind(command => CommandState.Resolve(command, state) is CommandState<TState>.Offered { Choices: var rows }
-                ? toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>()) : [command])
-            .Map(command => (Command<Unit>)new Command<Unit>.Run(_ => CommandState.Resolve(command, state) switch {
-                CommandState<TState>.Executable { Run: var run } => run,
-                CommandState<TState>.Refused { Reason: var reason } => reason,
-                CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, command.Key),
-            }) {
+    internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state) {
+        Seq<TState> targets = CommandState.Targets(state);
+        return commands.Filter(command => targets.ForAll(command.Shown)).Bind(Actions);
+
+        Seq<Command<Unit>> Actions(Command<TState> command) => CommandState.Resolve(command, state) switch {
+            CommandState<TState>.Offered { Choices: var rows } => toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>()).Bind(Actions),
+            CommandState<TState>.Executable ready => [Offered(command, ready.Run)],
+            CommandState<TState>.Refused refused => [Offered(command, refused.Reason)],
+        };
+
+        static Command<Unit> Offered(Command<TState> command, Fin<IO<Unit>> run)
+            => new Command<Unit>.Run(_ => run) {
                 Name = command.Name,
                 Key = command.Key,
                 Terms = command.Terms,
                 Help = command.Help,
                 Appearance = new DrawnAppearance { Icon = Some(command.Icon), Picture = command.Picture, Keys = command.Keys },
                 Emphasis = command.Emphasis,
-            });
-
-    private Seq<(CommandEntry<TState> Entry, bool Separated)> Expanded(Seq<CommandEntry<TState>> rows, GroupPresentation grouping)
-        => rows.Fold((Items: Seq<(CommandEntry<TState> Entry, bool Separated)>(), LastGroup: false), (held, entry)
-            => entry.Row is Group<TState> group && grouping.Map(inline: !group.Folded, separated: true, dropdown: false, split: false)
-                ? Expanded(entry.Members(group, State), grouping) switch {
-                    { IsEmpty: true } => held,
-                    var nested => (Items: held.Items + nested.Map((item, index) => (item.Entry, Separated: index is 0 ? !held.Items.IsEmpty : item.Separated)), LastGroup: true),
-                }
-                : (Items: held.Items.Add((entry, held.LastGroup)), LastGroup: false)).Items;
+            };
+    }
 }
 
-internal readonly record struct CommandEntry<TState>(Key Key, Row<TState> Row, Option<Key> Scope, Option<string> Section) where TState : notnull {
+internal sealed record CommandEntry<TState>(Key Key, Row<TState> Row, Option<Key> Scope, Option<string> Section, Seq<CommandEntry<TState>> Members) where TState : notnull {
     internal Key Identity => Row.Key.IfNone(Key);
 
     internal bool In(HashSet<Key> keys) => keys.Contains(Key) || keys.Contains(Identity);
 
-    internal Seq<CommandEntry<TState>> Members(Group<TState> group, Snapshot<TState> state)
-        => Shown(group.Children, state, Key, group.Name || Section);
-
-    internal static Seq<CommandEntry<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state, Option<Key> scope = default, Option<string> section = default) {
+    internal static Seq<CommandEntry<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state, Option<BuildContext> context = default,
+        Option<Key> scope = default, Option<string> section = default) {
         Seq<TState> targets = CommandState.Targets(state);
-        return rows.Map((row, index) => {
-            Key identity = row.Key.IfNone(() => new Key.Position((uint)index));
-            Key key = scope.Filter(parent => !identity.Within(parent)).Map(identity.Under).IfNone(identity);
-            return new CommandEntry<TState>(key, row.Key.IsSome ? row : row with { Key = key }, scope, section);
-        }).Filter(entry => targets.ForAll(entry.Row.Shown));
+        HashMap<Key, Shortcut> shortcuts = context.Bind(static held => held.Layout).Bind(static layout => layout.Value).Map(static layout => layout.Keys).IfNone([]);
+        return Entries(rows, scope, section);
+
+        Seq<CommandEntry<TState>> Entries(Seq<Row<TState>> children, Option<Key> parent, Option<string> heading) {
+            return children.Choose((index, row) => targets.ForAll(row.Shown) ? Entry(row, index) : None);
+
+            Option<CommandEntry<TState>> Entry(Row<TState> row, int index) {
+                Key identity = row.Key.IfNone(() => new Key.Position((uint)index));
+                Key key = parent.Filter(outer => !identity.Within(outer)).Map(identity.Under).IfNone(identity);
+                Row<TState> keyed = row.Key.IsSome ? row : row with { Key = key };
+                Row<TState> shown = keyed.Key.Bind(shortcuts.Find).Fold(keyed, static (item, keys) => item.Styled(keys: keys));
+                Seq<CommandEntry<TState>> members = row is Group<TState> or Field<TState> ? Entries(row.Children, key, row.Name || heading) : [];
+                return row is Group<TState> && members.IsEmpty ? None : Some(new CommandEntry<TState>(key, shown, parent, heading, members));
+            }
+        }
     }
 }

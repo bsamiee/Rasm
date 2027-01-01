@@ -113,7 +113,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     internal static Seq<TestBand> LooksFor(Workspace workspace, Option<Guid> view, Seq<Look.Stack> looks, CultureInfo culture) {
         EffectChain document = workspace.Grade.Stack;
-        Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)) || workspace.Own.Filter(_ => !workspace.ShowsSheet);
+        Option<QueuedRender> target = view.Bind(workspace.Queue.Find) || workspace.Own.Filter(_ => !workspace.ShowsSheet);
         DocumentGrade graded = workspace.Grade.For(target, workspace.Looks);
         Option<Guid> worn = target.Exists(entry => !entry.Graded || entry.Stack(workspace.Looks, document).IsFail) ? None
             : workspace.Looks.LookOf(graded).Filter(look => look.Matches(graded.Stack)).Map(static look => look.Id);
@@ -141,14 +141,14 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         LookControls controls = workspace.Looks.Controls(look);
         bool worn = workspace.ActiveLook == Some(look.Id);
         EffectChain baseline = worn ? workspace.Stack : look.Effects;
-        Property<EffectChain, float> strength = controls.Settings[0];
+        Property<EffectChain, float> strength = controls.Strength;
         return ComparisonPage.Of(s_shares.Map(share => At(strength, share, format.Write(Scale.Percent.Notation, share), Valued(share).Under(strength.Key)))
-            + controls.Settings.Tail.Map(variation => At(variation, 1f, variation.Name, variation.Key)), Page);
+            + controls.Variations.Map(controls.Mixed).Map(variation => At(variation, 1f, variation.Name, variation.Key)), Page);
 
         TestBand At(Property<EffectChain, float> setting, float value, string label, Key id) {
             Fin<EffectChain> grade = setting.Written(baseline, value);
             return new(id, label, grade.Map(Some), IO.lift(grade).Bind(stack =>
-                DocumentGrade.Worked(workspace.Document).Write(new Commit<DocumentGrade>(label, _ => new DocumentGrade(stack, Some(look.Id)))))) {
+                DocumentGrade.Edit(workspace.Document, label, _ => new DocumentGrade(stack, Some(look.Id))))) {
                 Current = worn && setting.Read(baseline).Exists(current => current == value),
             };
         }

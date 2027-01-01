@@ -54,12 +54,12 @@ public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.
                     IInvocationOperation call when call.Arguments.All(static argument => !IsNullConstant(argument.Value)) => Receiver(call),
                     IPropertyReferenceOperation { Instance: { } owner } when IsWrite(operation) && InheritsFrom(owner.Type, font) => owner,
                     _ => null,
-                }) is { } receiver && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
+                }) is { } receiver && host.Flow(analysis).ReachingDefinitions(receiver)
                     .Select(TargetSymbol).FirstOrDefault(IsCached) is { } cached
                     ? [Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, DisplayName(cached))] : []),
             new AnalyzerAction.MemberReference(host.Members("P:Eto.Drawing.Font.LineHeight"), (operation, analysis)
                 => heights is [var replacement] && operation is IPropertyReferenceOperation { Instance: { } receiver }
-                    && UsesLogicalPixels(receiver, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    && UsesLogicalPixels(receiver, host.Flow(analysis))
                     ? [Twin(operation, replacement, "the Grasshopper font is measured in logical pixels")] : []),
             new AnalyzerAction.MemberReference(host.Members("M:Rhino.DocObjects.Tables.ViewTable.Redraw"), (operation, analysis)
                 => redraw is [var replacement] && operation is IInvocationOperation && ContainingBody(operation) == Root(operation)

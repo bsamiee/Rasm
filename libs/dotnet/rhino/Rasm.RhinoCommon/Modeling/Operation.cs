@@ -76,7 +76,7 @@ public static class Operations {
     internal static IO<TOut> Detached<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase
         => IO.lift(static () => RhinoApp.IsOnMainThread)
             .Bind(main => sources.MapM(source => !main && source is { IsDocumentControlled: true } and not BrepFace ? Scopes.Acquired(Calls.Copied(source)) : IO.pure(source)))
-            .Bind(held => Calls.OnGeometry([.. held], work(held)))
+            .Bind(held => Calls.OnGeometry([.. held], IO.pure(held).Bind(work)))
             .Bracket();
 
     internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work, Func<Seq<T>, IO<TOut>>? owned = null) where T : GeometryBase where TOut : IDisposable
@@ -85,8 +85,8 @@ public static class Operations {
             : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => source.MemoryEstimate())))
                from room in IO.liftAsync(() => RoomAsync(size, scope.Token))
                from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
-               from running in Session.Detached(IO.pure(copies).Bind(owned ?? work).Ensuring(ended =>
-                   IO.lift(() => Calls.Disposed(copies.Filter(copy => !ended.Map(made => ReferenceEquals(made, copy)).IfFail(alternative: false)))))).Scoped(Some(scope))
+               from running in Session.Detached(IO.pure(copies).Bind(owned ?? work)
+                   .Ensuring(ended => IO.lift(() => Shapes.Released(copies.AsEnumerable(), ended)))).Scoped(Some(scope))
                from outcome in IO.liftAsync(() => AwaitedAsync(running, size, scope.Token))
                from made in IO.lift(outcome)
                select made).Uninterrupted);
@@ -168,15 +168,15 @@ public static class Operations {
     }
 
     private static IO<Batch<TShapes>> Batched<TSubject, TShapes>(Conditions conditions, Seq<TSubject> subjects, Func<Conditions, TSubject, IO<TShapes>> run) where TShapes : Shapes
-        => subjects.Map(static (subject, source) => (Source: source, Item: subject))
-            .Apart(conditions, subject => Scopes.Acquired(IO.pure(subject).Bind(held => run(conditions with { Progress = None }, held))))
+        => subjects.Apart(conditions, subject => Scopes.Acquired(IO.pure(subject).Bind(held => run(conditions with { Progress = None }, held))))
             .Map(static rows => new Batch<TShapes>(rows.Made, rows.Refused))
             .BracketFail();
 
-    extension<T>(Seq<(int Source, T Item)> rows) {
-        internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused)> Apart<TMade>(Conditions conditions, Func<T, IO<TMade>> run) {
+    extension<T>(Seq<T> rows) {
+        internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused)> Apart<TMade>(
+            Conditions conditions, Func<T, IO<TMade>> run, Func<T, int>? source = null) {
             (Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused) empty = ([], []);
-            return cancelToken.Bind(token => rows.Map(static (row, at) => (row.Source, row.Item, At: at)).FoldM(empty, (held, row) =>
+            return cancelToken.Bind(token => rows.Map((item, at) => (Source: source?.Invoke(item) ?? at, Item: item, At: at)).FoldM(empty, (held, row) =>
                 from next in run(row.Item).Map(made => (Made: held.Made.Add((row.Source, made)), held.Refused))
                     | @catch(RhinoResults.NotCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((Seq(row.Source), error)))))
                 from reported in conditions.Report((row.At + 1d) / rows.Count, token)

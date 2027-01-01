@@ -80,26 +80,36 @@ internal sealed record Laying {
     private Option<Error> Refusal { get; init; }
     private HashSet<(Seq<Guid> Wall, LayoutPlace Place)> Picked { get; init; }
     private Option<(LaidWall Wall, Seq<MaterialPiece> Bricks, bool Carried)> Dragged { get; init; }
-    private HashSet<MaterialSeed> Seen { get; init; }
+    private HashMap<MaterialSeed, MaterialSeed> Before { get; init; }
+    private HashMap<MaterialSeed, MaterialSeed> After { get; init; }
 
-    internal Seq<string> Lots => Walls.Bind(On).Choose(static piece => piece.Lot.Bind(static lot => lot.Name)).Distinct().Strict();
+    internal Seq<string> Lots => Picked.IsEmpty ? [] : Walls.Bind(On).Choose(static piece => piece.Lot.Bind(static lot => lot.Name));
 
     internal Laying Rested() => this with { Picks = false, Picked = [], Dragged = None };
 
     // --- [DRAWS]
 
-    private (Seq<MaterialSeed> Before, Seq<MaterialSeed> After) Around(MaterialSeed seed) => (
-        toSeq(LanguageExt.List.unfold(seed, held => toSeq(Seen).Find(earlier => earlier.Next == held))).Tail.Strict(),
-        toSeq(LanguageExt.List.unfold(seed, held => Conversions.Present(Seen.Contains(held.Next), held.Next))).Tail.Strict());
+    private static Seq<MaterialSeed> Draws(MaterialSeed seed, HashMap<MaterialSeed, MaterialSeed> steps)
+        => toSeq(LanguageExt.List.unfold(seed, held => steps.Find(held)).Take(steps.Count + 1));
 
     private static (int At, int Of) Position(StudioState state)
-        => state.Laid.Map(wall => state.Bench.Laying.Around(wall.Overrides.Seed)).Map(static seen => (At: seen.Before.Count + 1, Of: seen.Before.Count + 1 + seen.After.Count))
+        => (from wall in state.Laid
+            let seed = wall.Overrides.Seed
+            let at = Draws(seed, state.Bench.Laying.Before).Count
+            select (At: at, Of: at + Draws(seed, state.Bench.Laying.After).Count - 1))
             .Fold((At: 1, Of: 1), static (longest, next) => next.Of > longest.Of ? next : longest);
 
-    private static StudioState Drawn(StudioState state, Func<(Seq<MaterialSeed> Before, Seq<MaterialSeed> After), MaterialSeed, MaterialSeed> next) {
-        Laying laying = state.Bench.Laying;
-        StudioState laid = state.With((_, own) => own with { Stated = Some(next(laying.Around(own.Seed), own.Seed)) });
-        return With(laid, laying.Rested() with { Picks = true, Seen = laying.Seen.TryAddRange((state.Laid + laid.Laid).Map(static wall => wall.Overrides.Seed)) });
+    private static StudioState Drawn(StudioState state, Option<int> at = default) {
+        Laying laying = state.Bench.Laying.Rested() with { Picks = true };
+        int move = at.Map(position => position - Position(state).At).IfNone(0);
+        HashMap<MaterialSeed, MaterialSeed> steps = move < 0 ? laying.Before : laying.After;
+        Seq<(MaterialSeed From, MaterialSeed To)> draws = at.IsSome ? [] : state.Laid.Map(wall => Draws(wall.Overrides.Seed, steps).Last.IfNone(wall.Overrides.Seed))
+            .Distinct().Map(static seed => (seed, seed.Next)).Strict();
+        HashMap<MaterialSeed, MaterialSeed> after = laying.After.TryAddRange(draws);
+        StudioState laid = state.With((_, own) => own with {
+            Stated = at.IsSome ? Draws(own.Seed, steps).Take(int.Abs(move) + 1).Last : Draws(own.Seed, after).Last,
+        });
+        return With(laid, laying with { After = after, Before = laying.Before.TryAddRange(draws.Map(static row => (row.To, row.From))) });
     }
 
     // --- [BRICKS]
@@ -114,7 +124,7 @@ internal sealed record Laying {
 
     private static int Lost(StudioState state) => state.Laid.Sum(held => state.Bench.Laying.Wall(held.Placed).Map(wall => wall.Lost(held.Overrides).Count).IfNone(0));
 
-    private static StudioState With(StudioState state, Laying laying) => state with { Bench = state.Bench with { Laying = laying } };
+    private static StudioState With(StudioState state, Laying laying) => state.With(bench => bench with { Laying = laying });
 
     private static StudioState Changed(StudioState state, Func<LaidWall, MaterialOverrides, MaterialOverrides> change)
         => state.With((placed, own) => state.Bench.Laying.Wall(placed).Map(wall => change(wall, own)).IfNone(own));
@@ -149,18 +159,20 @@ internal sealed record Laying {
     // --- [ROWS]
 
     internal static Group<StudioState> Again { get; } = new(
-        Row.Change<StudioState>("Lay Again", static state => Drawn(state, static (seen, seed) => seen.After.Last.IfNone(seed).Next)) with {
+        Row.Change<StudioState>("Lay Again", static state => Drawn(state)) with {
             Help = "Another draw of the same mix on the selected walls. Bricks you keep stay as they are.",
         },
         Row.Of<StudioState, int>("Wall", static state => Some(Position(state).At),
-            static (state, at) => Drawn(state, (seen, seed) => (at < Position(state).At ? seen.Before : seen.After).Take(int.Abs(at - Position(state).At)).Last.IfNone(seed)),
-            static state => new Domain<int>.Measured(new Scale(new Notation.Number(0) { Suffix = LocalText.Write(" of {count, number}", ("count", Position(state).Of)) })
-                .Within(1d, Position(state).Of).Stepped(1d))).Styled(control: ControlKind.Stepper) with {
+            static (state, at) => Drawn(state, at),
+            static state => {
+                int count = Position(state).Of;
+                return new Domain<int>.Measured(new Scale(new Notation.Number(0) { Suffix = LocalText.Write(" of {count, number}", ("count", count)) }).Within(1d, count).Stepped(1d));
+            }).Styled(control: ControlKind.Stepper) with {
             Shown = static state => Position(state).Of > 1,
             Help = "Walls you have seen so far.",
         },
         Row.Run<StudioState>("Hold the Mix", static state => (
-            from finish in IO.lift(state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
+            from finish in IO.lift(state.RequiredFinish)
             from mix in IO.lift(Blend.Mixed(finish.Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(LayoutLot))))
             from walls in state.Laid.MapM(held =>
                 from surface in LaidSurface.Worn(state.Document, state.Units, finish, new ReachedSurface(held.Placed, []))
@@ -170,8 +182,11 @@ internal sealed record Laying {
                 select (held.Placed.Path, Found: found, surface.Left))
             from flat in IO.lift(Fault.Unless(walls.Exists(static wall => wall.Found.IsSome), RhinoReason.Unsupported, nameof(WallFace)))
             let lots = toHashMap(walls.Choose(static wall => wall.Found.Map(found => (wall.Path, found.Lots))))
-            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Hold the Mix",
-                now => now.With((placed, own) => own with { Lots = lots.Find(placed.Path).IfNone(own.Lots) })) { Selection = Some(HashSet(state.Identity)) })
+            let selected = SelectedWalls.Of(state, finish)
+            from written in state.Commit("Hold the Mix", now =>
+                from current in now.RequiredFinish
+                from same in Fault.Unless(SelectedWalls.Of(now, current) == selected, RhinoReason.Mismatched, state.Title)
+                select now.With((placed, own) => own with { Lots = lots.Find(placed.Path).IfNone(own.Lots) }))
             from told in Notice.Tell(LocalText.Write("{count, plural, =0 {Every lot comes out at its count.} one {Each lot is within {count, number} brick of its count.} other {Each lot is within {count, number} bricks of its count.}}",
                 ("count", walls.Choose(static wall => wall.Found).Fold(0, static (most, found) => int.Max(most, found.Off))))
                 + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are counted on flat faces alone"))
@@ -183,7 +198,7 @@ internal sealed record Laying {
             from finish in state.Finish
             from mix in Blend.Mixed(finish.Design)
             where state.Laid.Exists(static wall => !wall.Overrides.Lots.IsEmpty)
-            from order in state.Bench.Order
+            from order in state.Order
             from read in order.Found.ToOption()
             from held in MaterialOrder.Held(read.Orders, mix).ToOption()
             select LocalText.Write("{off, plural, =0 {Every lot lies on these walls at its count.} one {Every lot lies on these walls within {off, number} brick of its count.} other {Every lot lies on these walls within {off, number} bricks of its count.}} After another draw, or a change of the wall or the bond, Hold the Mix brings them back to it.",
@@ -254,7 +269,7 @@ internal sealed record Laying {
                     .Map(brick => held with { Picked = held.Picked.Contains(brick) ? held.Picked.Remove(brick) : held.Picked.Add(brick) }).IfNone(held))) {
                 Tooltip = hit => laying.Found(hit).Bind(static found => found.Brick.Lot).Bind(static lot => lot.Name),
             }.Dragging((pressed, onto, phase) => phase == EditPhase.Commit
-                ? StudioState.Source(studio.Document).Write(new Commit<StudioState>("Swap Two Bricks", now => Dropped(now, pressed, onto)))
+                ? studio.Commit("Swap Two Bricks", now => Dropped(now, pressed, onto))
                 : Bring(studio, held => phase == EditPhase.Cancel ? held with { Dragged = None } : held.Over(pressed, onto))), identity)) : [],
         ];
         return Monoid.combine(parts);

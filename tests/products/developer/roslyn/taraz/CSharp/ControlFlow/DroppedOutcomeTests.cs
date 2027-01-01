@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.ControlFlow;
 using Xunit;
 
@@ -52,8 +51,9 @@ public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
 
     [Fact]
     public Task ReportsADroppedGeneratedValidate()
-        => new CSharpCodeFixTest<DroppedOutcomeRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using Thinktecture;
 
             [ValueObject<int>]
@@ -65,9 +65,7 @@ public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
                     return count!.GetHashCode();
                 }
             }
-            """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task OnlyTheSuccessfulBranchMayConsumeTheOutput()
@@ -110,7 +108,7 @@ public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
 
     [Fact]
     public Task OnlyTheListedOverloadGuaranteesItsOutputOnFailure()
-        => new CSharpCodeFixTest<DroppedOutcomeRule, CSharpCodeFix> {
+        => VerifyAsync(new() {
             TestCode = """
                 internal sealed class Graph {
                     internal bool Scale(out double factor) => (factor = 1d) > 1d;
@@ -125,8 +123,8 @@ public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
                     }
                 }
                 """,
-            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "M:Graph.Scale(System.Double@);FilledOutput") } },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            MemberRoles = "M:Graph.Scale(System.Double@);FilledOutput",
+        });
 
     [Fact]
     public Task AReplacementOnOneExitLeavesTheOtherExitReadingTheDroppedOutput()

@@ -9,60 +9,41 @@ namespace Taraz.CSharp.Numerics;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runtime) {
-    private readonly TestSymbols _tests = host.Table(static start => new TestSymbols(start));
+internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runtime, TestSymbols tests) {
     private readonly INamedTypeSymbol? _enumerable = host.Type(typeof(Enumerable));
     private readonly INamedTypeSymbol? _prelude = LanguageExtSymbols.For(host).Prelude;
     private readonly ImmutableArray<IMethodSymbol> _maximums = runtime.IntegerMethods(nameof(Math.Max));
     private readonly ImmutableArray<IMethodSymbol> _clamps = runtime.IntegerMethods("Clamp");
 
     private readonly ImmutableArray<ISymbol> _counts = [
-        .. runtime.IntegerMethods(nameof(Math.Abs)),
-        .. GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.Count), nameof(Enumerable.LongCount)),
+        .. runtime.IntegerMethods(nameof(Math.Abs)), .. tests.Counts, .. tests.Lengths,
         .. GetMethods(host.Type(typeof(Array)), nameof(Array.GetLength), nameof(Array.GetLongLength)),
         .. GetMethods(host.Type("T:System.Numerics.BitOperations"), "PopCount", "LeadingZeroCount", "TrailingZeroCount", "Log2"),
-        .. host.Members($"P:{typeof(Array).FullName}.{nameof(Array.Rank)}", $"P:{typeof(Array).FullName}.{nameof(Array.Length)}", $"P:{typeof(Array).FullName}.{nameof(Array.LongLength)}",
-            "P:System.Collections.ICollection.Count", "P:System.Collections.Generic.ICollection`1.Count", "P:System.Collections.Generic.IReadOnlyCollection`1.Count",
-            "M:System.Numerics.INumberBase`1.Abs(`0)"),
+        .. host.Members($"P:{typeof(Array).FullName}.{nameof(Array.Rank)}", "M:System.Numerics.INumberBase`1.Abs(`0)"),
     ];
 
-    internal static NonnegativeValues For(CompilationStart host) => host.Table(static start => new NonnegativeValues(start, NumericTypes.For(start)));
+    internal static NonnegativeValues For(CompilationStart host)
+        => host.Table(static start => new NonnegativeValues(start, NumericTypes.For(start), start.Table(static compilation => new TestSymbols(compilation))));
 
     internal BigInteger? Minimum(IOperation condition, IParameterSymbol input)
-        => runtime.Integer(input.Type) is not null && Bound(condition) is (var operand, var comparison, var limit)
-            && IntegralOperand(operand) is IParameterReferenceOperation read && IsSame(read.Parameter, input)
-            ? comparison switch {
-                BinaryOperatorKind.GreaterThan => limit + BigInteger.One,
-                BinaryOperatorKind.GreaterThanOrEqual => limit,
-                _ => null,
-            }
-            : null;
+        => runtime.Integer(input.Type) is not null && LowerBound(condition) is (var operand, BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual, var minimum)
+            && IntegralOperand(operand) is IParameterReferenceOperation read && IsSame(read.Parameter, input) ? minimum : null;
 
     internal bool IsAtLeast(DataFlow flow, IOperation value, BigInteger minimum)
         => (IntegralOperand(value) is IInvocationOperation { TargetMethod: var method, Arguments: var arguments } && IsOneOf(method, _maximums)
             && runtime.Integer(method.ReturnType) is not null && arguments.Any(argument => runtime.IntegerConstant(argument.Value) >= minimum))
-        || flow.Guarded(value, (condition, outcome) => Bound(condition) is (var candidate, var kind, var limit)
-            && SameValue(flow, value, candidate) && (kind, outcome) switch {
-                (BinaryOperatorKind.GreaterThanOrEqual, true) or (BinaryOperatorKind.LessThan, false)
-                    or (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= minimum,
-                (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => limit + BigInteger.One >= minimum,
-                _ => false,
-            });
+        || flow.Guarded(value, (condition, outcome) => LowerBound(condition) is (var candidate, var kind, var bound) && bound >= minimum
+            && (kind, outcome) is (BinaryOperatorKind.GreaterThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.Equals, true)
+                or (BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.NotEquals, false)
+            && SameValue(flow, value, candidate));
 
     internal bool IsNonnegative(DataFlow flow, IOperation value, CancellationToken token)
         => Nonnegative(flow, value, [], token);
 
-    private (IOperation Operand, BinaryOperatorKind Comparison, BigInteger Limit)? Bound(IOperation condition)
-        => SkipConversions(condition) switch {
-            IBinaryOperation { IsLifted: false, OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
-                => runtime.IntegerConstant(right) is { } rightLimit ? (left, kind, rightLimit)
-                    : runtime.IntegerConstant(left) is { } leftLimit ? (right, ReversedComparison(kind), leftLimit) : null,
-            IRelationalPatternOperation relation when MatchedValue(relation) is { } value && runtime.IntegerConstant(relation.Value) is { } limit
-                => (value, relation.OperatorKind, limit),
-            IConstantPatternOperation constant when MatchedValue(constant) is { } value && runtime.IntegerConstant(constant.Value) is { } limit
-                => (value, BinaryOperatorKind.Equals, limit),
-            _ => null,
-        };
+    private (IOperation Operand, BinaryOperatorKind Comparison, BigInteger Minimum)? LowerBound(IOperation condition)
+        => Bound(condition, runtime.IntegerConstant) is (var operand, var kind, var limit)
+            ? (operand, kind, kind is BinaryOperatorKind.GreaterThan or BinaryOperatorKind.LessThanOrEqual ? limit + BigInteger.One : limit)
+            : null;
 
     private bool SameValue(DataFlow flow, IOperation value, IOperation candidate)
         => IntegralOperand(value) is var actual && IntegralOperand(candidate) is var tested
@@ -86,14 +67,9 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
             ISizeOfOperation => true,
             _ when runtime.Integer(operand.Type) is { Signed: false } || runtime.IntegerConstant(operand) >= BigInteger.Zero => true,
             IConversionOperation => false,
-            IBinaryOperation {
-                OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Multiply, IsChecked: true, OperatorMethod: null,
-                LeftOperand: var left, RightOperand: var right,
-            } => Proves(left) && Proves(right),
-            IBinaryOperation {
-                OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr,
-                OperatorMethod: null, LeftOperand: var left, RightOperand: var right,
-            } => Proves(left) && Proves(right),
+            IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } binary
+                when binary is { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Multiply, IsChecked: true }
+                    or { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr } => Proves(left) && Proves(right),
             IBinaryOperation { OperatorKind: BinaryOperatorKind.And, OperatorMethod: null, LeftOperand: var left, RightOperand: var right }
                 => Proves(left) || Proves(right),
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Remainder or BinaryOperatorKind.RightShift, OperatorMethod: null, LeftOperand: var left } => Proves(left),
@@ -110,7 +86,7 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
                 => IsAtLeast(flow, operand, BigInteger.Zero)
                     || flow.Guarded(operand, static (_, _) => false, step => step is IInvocationOperation { TargetMethod: var guard } call
-                        && (IsOneOf(guard, _tests.NegativeGuards) || IsOneOf(guard, _tests.PositiveGuards))
+                        && (IsOneOf(guard, tests.NegativeGuards) || IsOneOf(guard, tests.PositiveGuards))
                         && Argument(call, 0) is { } tested && SameValue(flow, operand, tested))
                     || (flow.Definitions(operand) is { IsEmpty: false } writes && !flow.ReachingDefinitions(operand).Contains(operand)
                         && writes.All(write => write switch {

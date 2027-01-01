@@ -43,7 +43,7 @@ public sealed class RouteTests {
 
     [Fact]
     public Task AnOversizedFilletPreservesBothEndsAndUsesTheShorterLegAsItsRadius()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from installed in new WireRoute(static (a, b) => [new(a.X, a.Y, 0), new(b.X, a.Y, 0), new(b.X, b.Y, 0)]) { Radius = 100 }.Install
             from observed in IO.lift(static () => {
                 WireShape wire = WireShape.Create(PointF.Empty, new PointF(10, 2));
@@ -51,7 +51,7 @@ public sealed class RouteTests {
                 Assert.Equal(0f, wire.DistanceTo(new PointF(10, 2)));
                 Assert.Equal(2f * (MathF.Sqrt(2f) - 1f), wire.DistanceTo(new PointF(10, 0)), tolerance: 0.1f);
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     public Task ACompetingRouteCannotReplaceAnInvisibleWireOrLeaveItInstalled()

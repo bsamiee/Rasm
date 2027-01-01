@@ -9,6 +9,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
+using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Painting;
@@ -81,9 +82,8 @@ public closed record Tiling : PictureGenerator {
         }
 
         private static Fin<Glyphs> Arranged(Seq<string> characters, double cell, Seq<string> fonts)
-            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
-               from distinct in Fault.Unless(
-                   !characters.IsEmpty && characters.Distinct().Count == characters.Count && !characters.Exists(Breaks), ImagingReason.Range, (characters, cell))
+            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue && !characters.IsEmpty && !characters.HasDuplicates(StringComparer.Ordinal) && !characters.Exists(Breaks),
+                   ImagingReason.Range, (characters, cell))
                let count = characters.Count * int.Max(1, fonts.Count)
                let side = (int)double.Ceiling(cell)
                let columns = (int)double.Ceiling(double.Sqrt(count))
@@ -91,10 +91,7 @@ public closed record Tiling : PictureGenerator {
                from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
                select new Glyphs(characters, fonts, cell, columns, atlas);
 
-        private static Seq<string> Split(string text) {
-            int[] starts = StringInfo.ParseCombiningCharacters(text);
-            return toSeq(starts.Zip(starts.Skip(1).Append(text.Length), (start, end) => text[start..end])).Strict();
-        }
+        private static Seq<string> Split(string text) => toSeq(StringInfo.ParseCombiningCharacters(text).Lead(1, text.Length, (start, end) => text[start..end])).Strict();
 
         private static bool Breaks(string character)
             => char.GetUnicodeCategory(character, 0) is UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
@@ -127,30 +124,31 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     public Option<PlaneRole> DrawingPlane { get; init; }
     public Seq<int> Omitted { get; init; }
 
-    public EffectNeeds Needs => (Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() }) + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => (Clock.Reseeding with { Guides = DetailPlane.ToSeq() + Regions.ToSeq() }) + FormGuides.Needs(Form);
     private Option<PlaneRole> Regions => DrawingPlane.Filter(_ => Arrangement is MosaicArrangement.Drawing);
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(laid => Some<EffectResult>(context.Generated(laid)));
-    public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane) => Drawn(input, context).Map(laid => context.Generated(laid with { Plane = plane }));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Read(input, context, MosaicPlane.Shown).Map(static shown => Some<EffectResult>(shown));
 
-    private Fin<Tiling.Laid> Drawn(Picture input, EffectContext context)
-        => context.Window.Match(
-            Some: held => from whole in context.Entire(input)
-                          from laid in Laid(whole.Input, whole.Context)
-                          select laid with { Input = input, Whole = Some(new LaidWhole<Tiling.Laid>(laid, whole.Context.Extent, held.Extent, held.Origin)) },
-            None: () => Laid(input, context));
+    public Fin<Picture> Read(Picture input, EffectContext context, MosaicPlane plane)
+        => from whole in context.Entire(input)
+           from laid in Laid(whole.Input, whole.Context)
+           select context.Generated(laid with {
+               Input = input,
+               Plane = plane,
+               Whole = context.Window.Map(window => new LaidWhole<Tiling.Laid>(laid, whole.Context.Extent, window.Extent, window.Origin)),
+           });
 
     private Fin<Tiling.Laid> Laid(Picture input, EffectContext context) {
         return from detail in DetailPlane.Traverse(context.Required).As()
                from drawing in Regions.Traverse(role => context.Required(role).Bind(Numbered)).As()
-               from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
+               from lead in FormGuides.Led(Form, input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)
                from glasses in Table(Glasses)
                from borders in Table(Borders)
                from points in Tiling.Table(Points.Map(point => new Vector4(context.Extent.Point(point), 0f, 0f)), new Vector4(-1f))
                let draw = Clock.At(context).Period
                select new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
-                   Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders, Points = points, Omitted = Omitted,
+                   Lead = lead, Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders, Points = points, Omitted = Omitted,
                };
 
         Fin<Option<Picture>> Table(Seq<MosaicGlass> held)
@@ -190,20 +188,19 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
         new("Mixed", Default with { Characters = " .:-=+*#%@01xX" }),
     ];
 
-    public EffectNeeds Needs => (Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding) + new EffectNeeds { Guides = DetailPlane.ToSeq() } + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => (Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding) + new EffectNeeds { Guides = DetailPlane.ToSeq() } + FormGuides.Needs(Form);
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Drawn(input, context).Map(page => Some<EffectResult>(context.Generated(page)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Read(input, context, PagePlane.Shown).Map(static page => Some<EffectResult>(page.Plane));
 
     public Fin<(Picture Plane, Tiling.Glyphs Sheet)> Read(Picture input, EffectContext context, PagePlane plane)
-        => Drawn(input, context).Map(page => (context.Generated(page with { Plane = plane }), page.Sheet));
-
-    private Fin<Tiling.Typeset> Drawn(Picture input, EffectContext context)
-        => context.Window.Match(
-            Some: held => from whole in context.Entire(input)
-                          from page in Set(whole.Input, whole.Context, context.Canvas)
-                          select page with { Input = input, Whole = Some(new LaidWhole<Tiling.Typeset>(page, whole.Context.Extent, held.Extent, held.Origin)) },
-            None: () => Set(input, context, context.Canvas));
+        => from whole in context.Entire(input)
+           from page in Set(whole.Input, whole.Context, context.Canvas)
+           select (context.Generated(page with {
+               Input = input,
+               Plane = plane,
+               Whole = context.Window.Map(window => new LaidWhole<Tiling.Typeset>(page, whole.Context.Extent, window.Extent, window.Origin)),
+           }), page.Sheet);
 
     private Fin<Tiling.Typeset> Set(Picture input, EffectContext context, PixelExtent canvas)
         => from detail in DetailPlane.Traverse(context.Required).As()
@@ -213,8 +210,8 @@ public sealed partial record GlyphPage : IEffect<GlyphPage> {
                Some: text => Tiling.Glyphs.Reading(text, cell, faces),
                None: () => Tiling.Glyphs.Validated(Characters, cell, faces).Map(static sheet => (Sheet: sheet, Letters: Seq<int>())))
            from letters in Tiling.Table(set.Letters.Map(static place => new Vector4(place, 0f, 0f, 0f)), Vector4.Zero)
-           from lead in Form.Traverse(guides => guides.Led(input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)).As()
+           from lead in FormGuides.Led(Form, input, context.Encoding, (float)Course.Smoothing.Pixels(context.Canvas), context)
            select new Tiling.Typeset(input, this, set.Sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working) {
-               Lead = lead.IfNone(static () => new FormLead()), Detail = detail, Letters = letters.Map(table => (table.Entries, set.Letters.Count)),
+               Lead = lead, Detail = detail, Letters = letters.Map(table => (table.Entries, set.Letters.Count)),
            };
 }

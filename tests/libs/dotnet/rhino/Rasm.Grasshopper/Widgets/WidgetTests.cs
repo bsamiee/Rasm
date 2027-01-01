@@ -119,12 +119,8 @@ public sealed class WidgetTests(Fixtures fixtures) {
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
             from shown in graph.Document.Edit(("Show", link.Nomen.Name), DocumentEdit.ShowParameter(graph.Component, link, shown: true))
             from assigned in graph.Document.Edit(("Set", link.Nomen.Name), DocumentEdit.SetData(link, Garden.TreeFromList([17d])))
-            from overridden in Definition.Solved<double>(graph)
-            from undone in graph.Document.Undo()
-            from original in Definition.Solved<double>(graph)
-            from redone in graph.Document.Redo()
-            from again in Definition.Solved<double>(graph)
-            from observed in IO.lift(() => Assert.Equal((Seq(34d, 14d), Seq(4d, 14d), Seq(34d, 14d)), (overridden, original, again)))
+            from outputs in Definition.Replayed<double>(graph)
+            from observed in IO.lift(() => Assert.Equal((Seq(34d, 14d), Seq(4d, 14d), Seq(34d, 14d)), outputs))
             select unit).Bracket());
 
     // --- [POSES]

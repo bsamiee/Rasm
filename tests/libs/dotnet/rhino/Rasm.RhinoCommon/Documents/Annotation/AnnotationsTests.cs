@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 #if !WINDOWS
@@ -12,6 +13,29 @@ namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 
 public sealed class AnnotationsTests {
     [Fact]
+    public Task ALeaderDrawsItsSplineUntilTheDisplayScopeEndsAndKeepsItsOwnCurve()
+        => RhinoHost.RunAsync(RhinoHost.Headless(Spline));
+
+    private static IO<Unit> Spline(RhinoDoc doc)
+        => from style in use(() => doc.DimStyles.Current.Duplicate())
+           from configured in IO.lift(() => { style.LeaderCurveType = DimensionStyle.LeaderCurveStyle.Spline; })
+           from leader in use(() => Leader.Create("Slope", Plane.WorldXY, style,
+               [Point3d.Origin, new Point3d(3, 8, 0), new Point3d(7, -2, 0), new Point3d(11, 3, 0)]))
+           from original in Scopes.Acquired(Calls.Of(() => leader.Curve))
+           from drawn in Annotations.Display(leader, style, 1d).Map(display => {
+               NurbsCurve curve = Assert.Single(display.Spline.ToSeq());
+               Assert.NotSame(original, curve);
+               Assert.True(curve.IsValidWithLog(out string log), log);
+               RhinoHost.PointsClose(original.PointAtNormalizedLength(0.5d), curve.PointAtNormalizedLength(0.5d), RhinoMath.SqrtEpsilon);
+               return curve;
+           }).Bracket()
+           from released in IO.lift(() => {
+               Assert.True(drawn.Disposed);
+               Assert.True(original.IsValidWithLog(out string log), log);
+           })
+           select unit;
+
+    [Fact]
     public async Task AnUnknownPageCannotFallBackToModelSpace() {
         Guid missing = Guid.NewGuid();
         (Fin<Guid> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
@@ -24,6 +48,12 @@ public sealed class AnnotationsTests {
     }
 
 #if !WINDOWS
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public Task ALeaderKeepsItsCurveWhenTheNativeDisplaySplineIsReleased()
+        => RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(Spline)));
+
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
@@ -46,15 +76,14 @@ public sealed class AnnotationsTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task AngularAndOrdinateDimensionsDrawTheirLinesAndArcs() {
-        ((Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) angle, (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) ordinate) =
-            await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
-                from corner in use(() => AngularDimension.Create(doc.DimStyles.Current, Plane.WorldXY, Vector3d.XAxis, Point3d.Origin,
-                    new Point3d(10d, 0d, 0d), new Point3d(0d, 10d, 0d), new Point3d(12d, 16d, 0d)))
-                from offset in use(() => OrdinateDimension.Create(doc.DimStyles.Current, Plane.WorldXY, OrdinateDimension.MeasuredDirection.Xaxis,
-                    Point3d.Origin, new Point3d(5d, 0d, 0d), new Point3d(8d, 20d, 0d), 2d, 2d))
-                from turned in Annotations.Display(corner, doc.DimStyles.Current, 1d)
-                from placed in Annotations.Display(offset, doc.DimStyles.Current, 1d)
-                select (turned, placed))));
+        (AnnotationDisplay angle, AnnotationDisplay ordinate) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
+            from corner in use(() => AngularDimension.Create(doc.DimStyles.Current, Plane.WorldXY, Vector3d.XAxis, Point3d.Origin,
+                new Point3d(10d, 0d, 0d), new Point3d(0d, 10d, 0d), new Point3d(12d, 16d, 0d)))
+            from offset in use(() => OrdinateDimension.Create(doc.DimStyles.Current, Plane.WorldXY, OrdinateDimension.MeasuredDirection.Xaxis,
+                Point3d.Origin, new Point3d(5d, 0d, 0d), new Point3d(8d, 20d, 0d), 2d, 2d))
+            from turned in Annotations.Display(corner, doc.DimStyles.Current, 1d)
+            from placed in Annotations.Display(offset, doc.DimStyles.Current, 1d)
+            select (turned, placed))));
 
         Assert.Equal(2, angle.Lines.Count);
         Assert.NotEmpty(angle.Arcs);

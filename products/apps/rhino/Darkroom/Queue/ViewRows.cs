@@ -41,10 +41,6 @@ internal static class ViewRows {
 
     // --- [ENTRIES]
 
-    private static readonly Field<Workspace, Option<Key>> s_chosen = new(
-        Property.Of(static (Workspace workspace) => workspace.View.Entry)
-            .Mapped(static id => id.Map(static value => Item.KeyOf(value)), static key => key.Traverse(PanelInterface.IdOf).As()));
-
     public static Command<Workspace> Settings { get; } =
         Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Views.Settings"), static workspace => PlugInSettings.Page.Show(workspace.Document));
 
@@ -52,7 +48,8 @@ internal static class ViewRows {
 
     internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries)
         .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
-        Selected = s_chosen,
+        Selected = new Field<Workspace, Option<Key>>(Property.Of(static (Workspace workspace) => workspace.View.Entry)
+            .Mapped(static id => id.Map(static value => Item.KeyOf(value)), static key => key.Traverse(PanelInterface.IdOf).As())),
         Identity = Some<Func<QueuedRender, Key>>(static entry => Item.KeyOf(entry.Id)),
         Added = AddView,
         Face = Entry,
@@ -73,7 +70,7 @@ internal static class ViewRows {
                 Act(entry.Active ? "Strip.Omit" : "Strip.Include", held => Changed(workspace.Document, held.Id,
                     Wording.Write(LocalText.Culture, held.Active ? "Strip.Omit" : "Strip.Include"), current => current with { Active = !current.Active })),
                 Act("Views.Size", held => Asked(workspace, held, SizeField(workspace), next => Sized(held, next.Size, CameraRows.PlannedCameras(workspace)(next)))),
-                Act("Views.CustomSize", held => ViewSettings.PixelsOf(held.Size, None).Match(Some: IO.pure, None: () => held.SourceCamera(workspace.Document).Map(static view => view.Pixels))
+                Act("Views.CustomSize", held => held.Size.Pixels.Match(Some: IO.pure, None: () => held.SourceCamera(workspace.Document).Map(static view => view.Pixels))
                     .Bind(initial => FinishingPanel.Interface.Ask(workspace.Document, new Question<Size>(Wording.Write(LocalText.Culture, "Views.CustomSize"), initial,
                         new Group<Size>(ViewSettings.Sides.Map(static Row<Size> (side) => side))) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) }, pixels => {
                             RenderSize size = new(pixels);
@@ -124,7 +121,7 @@ internal static class ViewRows {
     }
 
     internal static Option<Guid> EntryId(Key key)
-        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => PanelInterface.IdOf(segment).ToOption());
+        => key.Segments.Head.Bind(static segment => PanelInterface.IdOf(segment).ToOption());
 
     internal static Field<QueuedRender, RenderSize> SizeField(Workspace workspace) => ViewSettings.Sizes(workspace.Queue.Sizes, CameraRows.PlannedCameras(workspace));
 
@@ -137,13 +134,13 @@ internal static class ViewRows {
     // --- [EDITS]
 
     internal static IO<Unit> Changed(RhinoDoc doc, Guid id, string commit, Func<QueuedRender, Fin<QueuedRender>> change)
-        => Edited(doc, commit, queue => queue.Entries.Find(entry => entry.Id == id)
+        => Edited(doc, commit, queue => queue.Find(id)
             .ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(change).Map(queue.Replaced));
 
     internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<ViewList, Fin<ViewList>> change) => ViewList.Of(doc).Write(new Commit<ViewList>(commit, change));
 
     internal static IO<Unit> Dressed(Workspace workspace, Guid id, Option<Looks.Look.Stack> look)
-        => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
+        => IO.lift(workspace.Queue.Find(id).ToFin(Fault.Of(FinishingReason.Missing, id)))
             .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry.Wearing(look.Map(static held => held.Id))));
 
     private static string Dressing(QueuedRender entry, Option<Looks.Look.Stack> look)
@@ -276,8 +273,8 @@ internal static class ViewRows {
             from state in Workspace.ViewOf(workspace.Document).Read
             from queue in ViewList.Of(workspace.Document).Read
             let view = state.Head.IfNone(workspace.View)
-            let historical = !showViewport && (workspace.Walking || workspace.ShowsSheet || workspace.Run.Running || workspace.Run.Paused)
-            let queued = queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry.Id))
+            let historical = !showViewport && (workspace.Walking || workspace.ShowsSheet || workspace.Run.InProgress)
+            let queued = queue.Head.Bind(held => held.Find(entry.Id))
             let run = workspace.Run.JobOf(entry.Id).Map(static job => job.Entry)
             from current in IO.lift((historical ? run || queued : queued || run).ToFin(Fault.Of(FinishingReason.Missing, entry.Id)))
             let moment = Moment(view, current, frame)

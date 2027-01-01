@@ -93,7 +93,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 && _package.EvaluatesHere(transaction) && Lambda(argument.Value) is { Symbol: { IsAsync: false } callback, Body: var body }
                 && body.Descendants(InSameFunction).ToImmutableArray() is var steps
                 && steps.Where(_mutations.IsTransactionalWrite).ToImmutableArray() is { IsEmpty: false } writes
-                && host.Flow(body, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis, body) is var flow
                 && steps.FirstOrDefault(step => !_mutations.IsTransactionalWrite(step) && EffectOf(step, analysis) is { } effect && effect.Leaves(callback, callback)
                     && writes.Any(write => (flow.Reaches(step, write, static _ => false) && flow.ExitsNormally(write))
                         || (flow.Reaches(write, step, static _ => false) && flow.ExitsNormally(step)))) is { } misplaced
@@ -180,7 +180,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 IDeclarationExpressionOperation { Expression: var declaration } => Variable(declaration) is { } variable ? [variable] : [],
                 var source when Variable(source) is { } variable
                     && (source is ILocalReferenceOperation
-                        ? host.Flow(source, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(source)
+                        ? host.Flow(analysis, source).ReachingDefinitions(source)
                         : []) is var origins
                     && !origins.Any(static origin => origin is IFieldReferenceOperation or IPropertyReferenceOperation) => [variable, .. origins.Select(Variable).OfType<ISymbol>()],
                 _ => [],

@@ -130,7 +130,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                                         int held = acc.Counts.Find(row.Partition).IfNone(0);
                                         return held < cap ? (acc.Selected.Add(row.Id), acc.Counts.AddOrUpdate(row.Partition, held + 1)) : acc;
                                     });
-                                return picked.Count >= count || picked.Count - state.Selected.Count == batch.Length
+                                return picked.Count >= count || batch.Length < take
                                     ? Next.Done<(Seq<Guid> Selected, HashMap<string, int> Counts), Guid[]>([.. picked])
                                     : Next.Loop<(Seq<Guid> Selected, HashMap<string, int> Counts), Guid[]>((picked, capacities));
                             });

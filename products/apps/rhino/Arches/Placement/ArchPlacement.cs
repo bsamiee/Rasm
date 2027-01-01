@@ -125,13 +125,11 @@ internal static class ArchPlacement {
             ? Next.Done<PlacementSession, PlacementSession>(next) : Next.Loop<PlacementSession, PlacementSession>(next);
 
     private static IO<PlacementSession> Changed(CommandRun run, PlacementSession stage, Commit<PlacementSession> change)
-        => IO.lift(change.Change(stage)).Bind(next => stage.Site.Match(
-            Some: site => site switch {
-                PlacementSite.Review review when stage.Opening != next.Opening => OpeningChanged(next, review),
-                PlacementSite.Span span when stage.Type != next.Type && next.Type.Own.IsNone => Prepare(run, next, span.Ground, next.Risen(span.Draft)),
-                PlacementSite.Springing or PlacementSite.Span or PlacementSite.Review or PlacementSite.Placed => IO.pure(next),
-            },
-            None: () => IO.pure(next)));
+        => IO.lift(change.Change(stage)).Bind(next => stage.Site.Fold(IO.pure(next), (changed, site) => site switch {
+            PlacementSite.Review review when stage.Opening != next.Opening => OpeningChanged(next, review),
+            PlacementSite.Span span when stage.Type != next.Type && next.Type.Own.IsNone => Prepare(run, next, span.Ground, next.Risen(span.Draft)),
+            PlacementSite.Springing or PlacementSite.Span or PlacementSite.Review or PlacementSite.Placed => changed,
+        }));
 
     private static IO<PlacementSession> Spanned(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state)
         => stage.Height.Match(
@@ -149,7 +147,7 @@ internal static class ArchPlacement {
         return (review, refusals.ForAll(static refusal => refusal.Adjusted)) switch {
             (_, false) => IO.fail<PlacementSession>(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
             (false, true) => Finished(run.Document, stage, ground, final.Arch, refusals),
-            (true, true) => from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
+            (true, true) => from valid in Accepted(run.Document, final.Arch)
                             let shown = final.With(valid)
                             let uncut = stage.Cut.IsSome && stage.Stones ? (stage with { Opening = false }).Proportioned(state.Arch).State.Arch : valid
                             select stage with {
@@ -161,8 +159,10 @@ internal static class ArchPlacement {
     private static IO<PlacementSession> Finished(RhinoDoc doc, PlacementSession stage, ArchGround ground, Arch candidate, Seq<PlacementRefusal> notes)
         => stage.Cut.Match(
             Some: wall => WallAt(doc, wall.Revision).Bind(found => WallOpening.Check(doc, found, candidate)),
-            None: () => IO.lift(() => (candidate with { Wall = None }).Accepted(doc.ModelAbsoluteTolerance)))
+            None: () => Accepted(doc, candidate with { Wall = None }))
             .Map(arch => stage with { Site = new PlacementSite.Placed(ground, arch, notes) });
+
+    private static IO<Arch> Accepted(RhinoDoc doc, Arch arch) => IO.lift(() => arch.Accepted(doc.ModelAbsoluteTolerance)).OnMainThread;
 
     // --- [PICKING]
 
@@ -191,17 +191,17 @@ internal static class ArchPlacement {
                 ("Wall", doc => WallOpening.AskWall(doc).Map(wall => stage with { Into = Some(wall), Plane = ArchPlane.Facing })));
 
     private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
-        => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)
+        => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance).OnMainThread
            from baseline in Prompt.Of("Line from foot to foot", new ObjectRequest(ObjectType.Curve) {
                DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
                Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space is ActiveSpace.ModelSpace
                    && geometry is Curve curve && curve.IsLinear(tolerance)),
            }, picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Map(curve =>
-               (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: SelectionViewport(run.Document, picks[0]))).Bracket())
+               (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: SelectionViewport(run.Document, picks[0]))).Bracket().OnMainThread)
                .Ask(run.Document)
            from view in Frame(run.Document, baseline.View)
            let anchor = stage.BothSides ? baseline.Line.PointAt(0.5d) : baseline.Line.From
-           from ground in IO.lift(() => ArchGround.Of(new PointPick(anchor, run.Document.ModelUnits, Some(view))))
+           from ground in IO.lift(() => ArchGround.Of(new PointPick(anchor, run.Document.ModelUnits, Some(view)))).OnMainThread
            from placed in IO.lift(stage.At(ground))
            from seed in IO.lift(placed.Begun)
            from length in IO.lift(() => ArchParameters.Span.Domain(seed).Admitted(baseline.Line.Length * stage.Metres, RhinoQuantities.Of(run.Document)))
@@ -210,15 +210,15 @@ internal static class ArchPlacement {
            select next;
 
     private static IO<ArchGround> Ground(RhinoDoc doc, PlacementSession stage, PointPick pick)
-        => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => ArchWall.Facing(found, pick.Resolved))).As()
+        => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => ArchWall.Facing(found, pick.Resolved)).OnMainThread).As()
            let placed = pick with { Face = faced.Flatten() || pick.Face }
            from coordinates in placed.View.IsSome ? IO.pure(Option<ViewFrame>.None) : Frame(doc, ViewportTarget.Active).Map(static frame => Some(frame))
            from ground in IO.lift(() => ArchGround.Of(placed, coordinates))
            select ground;
 
     private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)
-        => doc.IsHeadless ? IO.pure(ArchGround.Coordinates)
-            : Viewports.With(doc, target, static row => IO.lift(() => ViewFrame.Of(row.Viewport)));
+        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.pure(ArchGround.Coordinates)
+            : Viewports.With(doc, target, static row => IO.lift(() => ViewFrame.Of(row.Viewport)))).OnMainThread;
 
     private static ViewportTarget SelectionViewport(RhinoDoc doc, ObjRef picked)
         => Optional(picked.SelectionView()).Match(
@@ -229,7 +229,7 @@ internal static class ArchPlacement {
 
     private static IO<RhinoObject> WallAt(RhinoDoc doc, ObjectRevision wall)
         => IO.lift(() => doc.Objects.FindId(wall.Id) is { IsDeleted: false } live && live.RuntimeSerialNumber == wall.RuntimeSerialNumber
-            ? Fin.Succ(live) : Fault.Of(RhinoReason.Mismatched, wall));
+            ? Fin.Succ(live) : Fault.Of(RhinoReason.Mismatched, wall)).OnMainThread;
 
     // --- [REVIEW]
 

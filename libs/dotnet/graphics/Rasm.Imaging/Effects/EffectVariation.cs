@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -5,7 +6,6 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Skies;
 
 namespace Rasm.Imaging.Effects;
 
@@ -23,70 +23,36 @@ public closed record VariationAxis {
 }
 
 public sealed record EffectVariation {
-    private sealed record Slots(Property<Effect> Value, Property<Effect, Option<Coverage>> Follows, Property<Effect, float> Least);
+    internal sealed record Slots(Property<Effect> Value, Property<Effect, Option<Coverage>> Follows, Property<Effect, float> Least);
 
-    private static class Settings<T> where T : class, IEffect<T> {
-        internal static readonly Func<(Type State, Key Setting), Option<Slots>> s_slots =
-            memoUnsafe(static ((Type State, Key Setting) key) => StateShape.Of(key.State).Read(new SlotShape<T>(key.Setting)));
-    }
+    internal sealed class Settings {
+        internal Seq<Property<Effect>> Members { get; }
+        internal Func<Key, Option<Slots>> At { get; }
+        internal Seq<IGrouping<Key, Property<Effect, float>>> Elements { get; }
 
-    private sealed record SlotReader(Key Setting) : EffectReader<Option<Slots>> {
-        public override Option<Slots> Read<T>(Effect<T> effect) => Settings<T>.s_slots((effect.State.GetType(), Setting));
-    }
-
-    private sealed record SlotShape<T>(Key Setting) : IShapeReader<Option<Slots>> where T : class, IEffect<T> {
-        public Option<Slots> Read<TCase>() where TCase : notnull {
-            Seq<Property<TCase>> members = Property.Derived<TCase>();
-            Option<Seq<Key>> parent = members
-                .Choose(property => property is Property<TCase, Option<Coverage>> { Key: Key.Path { Segments: var path } } && path.Last == Some(s_follows)
-                    ? Some(toSeq(path.Take(path.Count - 1)))
-                    : None)
-                .Find(path => Setting == Parent(path) || Setting == s_value.Under(Parent(path)));
-            return parent.Bind(path => {
-                Key value = s_value.Under(new Key.Path(path));
-                return members.Find(property => property.Key == value).Map(property => new Slots(property.Under<Effect>(State<TCase>, Written),
-                    Property.Of<TCase, Option<Coverage>>(path.Add(s_follows)).Under<Effect>(State<TCase>, Written),
-                    Property.Of<TCase, float>(path.Add(s_least)).Under<Effect>(State<TCase>, Written)));
-            }) || members.Find(property => property.Key == Setting || s_value.Under(property.Key) == Setting).Bind(property => property switch {
-                Property<TCase, Option<Varying<float>>> number => Some(Optional(number)),
-                Property<TCase, Option<Varying<ShortSideLength>>> length => Some(Optional(length)),
-                _ => None,
+        internal Settings(Seq<Property<Effect>> members) {
+            Members = members;
+            Elements = toSeq(members.OfType<Property<Effect, float>>()
+                .Where(static member => member.Key is Key.Path { Segments: [.., Key.Named { Name: nameof(Scatter.SizeVariation) or nameof(Scatter.BrightnessVariation) }] })
+                .GroupBy(static member => Property.Keyed(member.Key.Segments.Init))).Strict();
+            FrozenDictionary<Key, Property<Effect>> fields = members.ToFrozenDictionary(static member => member.Key);
+            At = memoUnsafe((Key setting) => {
+                Key parent = setting is Key.Path { Segments: [.., Key.Named { Name: nameof(Varying<>.Value) }] } path ? Property.Keyed(path.Segments.Init) : setting;
+                return fields.GetValueOrDefault(parent) switch {
+                    Property<Effect, Option<Varying<float>>> number => Some(Focused(number.Inside())),
+                    Property<Effect, Option<Varying<ShortSideLength>>> length => Some(Focused(length.Inside())),
+                    _ => (fields.GetValueOrDefault(s_follows.Under(parent)), fields.GetValueOrDefault(s_value.Under(parent)), fields.GetValueOrDefault(s_least.Under(parent))) switch {
+                        (Property<Effect, Option<Coverage>> follows, { } value, Property<Effect, float> least) => Some(new Slots(value, follows, least)),
+                        _ => Option<Slots>.None,
+                    },
+                };
             });
         }
 
-        private static Slots Optional<TCase, TValue>(Property<TCase, Option<Varying<TValue>>> selected) where TCase : notnull where TValue : notnull
-            => new(Focused(selected, Property.Of(static (Varying<TValue> value) => value.Value)),
-                Focused(selected, Property.Of(static (Varying<TValue> value) => value.Follows)),
-                Focused(selected, Property.Of(static (Varying<TValue> value) => value.Least)));
-
-        private static Property<Effect, TMember> Focused<TCase, TValue, TMember>(
-            Property<TCase, Option<Varying<TValue>>> selected, Property<Varying<TValue>, TMember> member)
-            where TCase : notnull where TValue : notnull where TMember : notnull
-            => member.Under<TCase>(state => selected.Read(state).Flatten(), (state, next) => selected.Written(state, Some(next)))
-                .Under<Effect>(State<TCase>, Written) with { Key = member.Key.Under(selected.Key), Name = selected.Name };
-
-        private static Key Parent(Seq<Key> path) => path.Count is 1 ? path[0] : new Key.Path(path);
-
-        private static Option<TCase> State<TCase>(Effect effect) where TCase : notnull
-            => effect is Effect<T> { State: TCase state } ? Some(state) : None;
-
-        private static Fin<Effect> Written<TCase>(Effect effect, TCase state) where TCase : notnull
-            => effect is Effect<T> typed && state is T next ? typed with { State = next } : Fault.Of(ImagingReason.Mismatch, effect.Kind);
-    }
-
-    private sealed record ElementReader(Key Setting) : EffectReader<Seq<Property<Effect, float>>> {
-        public override Seq<Property<Effect, float>> Read<T>(Effect<T> effect)
-            => effect.State is Starfield or ParticleField
-                ? Fields(toSeq(Property.Derived<T>().OfType<Property<T, float>>())
-                    .Choose(static field => field.Key is Key.Path { Segments: var path }
-                        && (path.Last == Some<Key>(new Key.Named(nameof(Scatter.SizeVariation))) || path.Last == Some<Key>(new Key.Named(nameof(Scatter.BrightnessVariation))))
-                        ? Some((Owner: (Key)new Key.Path(toSeq(path.Take(path.Count - 1))), Field: field))
-                        : None).Strict())
-                : [];
-
-        private Seq<Property<Effect, float>> Fields<T>(Seq<(Key Owner, Property<T, float> Field)> fields) where T : class, IEffect<T>
-            => (fields.Find(row => Setting.Within(row.Owner)) || fields.Head)
-                .Map(row => fields.Filter(field => field.Owner == row.Owner).Map(static field => Effect.Setting(field.Field))).IfNone([]);
+        private static Slots Focused<T>(Property<Effect, Varying<T>> selected) where T : notnull
+            => new(Property.Of(static (Varying<T> entry) => entry.Value).Under(selected),
+                Property.Of(static (Varying<T> entry) => entry.Follows).Under(selected),
+                Property.Of(static (Varying<T> entry) => entry.Least).Under(selected));
     }
 
     private static readonly Key s_value = new Key.Named(nameof(Varying<>.Value));
@@ -101,7 +67,12 @@ public sealed record EffectVariation {
 
     public Property<Effect> Setting => _slots.Value;
     public bool Applies => Effect.Kind.Mixes && Setting.Number(Effect).IsSome;
-    public Seq<Property<Effect, float>> Elements => Effect.Read(new ElementReader(Setting.Key));
+    public Seq<Property<Effect, float>> Elements {
+        get {
+            Seq<IGrouping<Key, Property<Effect, float>>> groups = Effect.StateSettings.Elements;
+            return (groups.Find(group => Setting.Key.Within(group.Key)) || groups.Head).Map(static group => toSeq(group)).IfNone([]);
+        }
+    }
 
     public Option<VariationAxis> Axis
         => Moving.Map<VariationAxis>(static curve => new VariationAxis.Time(curve))
@@ -125,7 +96,7 @@ public sealed record EffectVariation {
     // --- [READINGS]
 
     public static Option<EffectVariation> Of(Effect effect, Key setting)
-        => (effect.Read(new SlotReader(setting)) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main,
+        => (effect.StateSettings.At(setting) || effect.Kind.Main.Filter(main => main.Key == setting).Map(static main => new Slots(main,
                 Property.Of(static (Effect held) => held.Mix.Follows), Property.Of(static (Effect held) => held.Mix.Least))))
             .Map(slots => new EffectVariation(effect, slots));
 

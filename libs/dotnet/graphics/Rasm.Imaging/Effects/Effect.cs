@@ -5,6 +5,7 @@ using System.IO.Hashing;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -97,6 +98,9 @@ public closed record EffectResult {
 
     public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Transformed(input, grade)));
 
+    internal Option<ColorTransform> PointColor(Picture input)
+        => this is Replacement { Pass: Picture.Transformed point } && ReferenceEquals(point.Input, input) && point.Transform.Statistics.IsEmpty ? point.Transform : None;
+
     internal Fin<(Picture Mixed, Option<Warp> Moved)> Joined(Picture input, Effect effect, EffectContext context)
         => from masks in effect.Where.Masks(input, context, effect.Mix)
            from moved in Followed(effect, context, masks)
@@ -146,20 +150,20 @@ public sealed partial class EffectStage {
 
 [SmartEnum<string>]
 public sealed partial class EffectFamily {
-    public static readonly EffectFamily Grading = new(nameof(Grading));
-    public static readonly EffectFamily Formation = new(nameof(Formation));
-    public static readonly EffectFamily Optics = new(nameof(Optics));
-    public static readonly EffectFamily Atmosphere = new(nameof(Atmosphere));
-    public static readonly EffectFamily Warping = new(nameof(Warping));
-    public static readonly EffectFamily Detail = new(nameof(Detail));
-    public static readonly EffectFamily Film = new(nameof(Film));
-    public static readonly EffectFamily Print = new(nameof(Print));
-    public static readonly EffectFamily Video = new(nameof(Video));
-    public static readonly EffectFamily Patterns = new(nameof(Patterns));
+    public static readonly EffectFamily Grading = new();
+    public static readonly EffectFamily Formation = new();
+    public static readonly EffectFamily Optics = new();
+    public static readonly EffectFamily Atmosphere = new();
+    public static readonly EffectFamily Warping = new();
+    public static readonly EffectFamily Detail = new();
+    public static readonly EffectFamily Film = new();
+    public static readonly EffectFamily Print = new();
+    public static readonly EffectFamily Video = new();
+    public static readonly EffectFamily Patterns = new();
 
     public string Caption { get; }
 
-    private EffectFamily(string caption) : this(JsonNamingPolicy.KebabCaseLower.ConvertName(caption), caption) { }
+    private EffectFamily([CallerMemberName] string caption = "") : this(Preset.Key(caption), caption) { }
 }
 
 public abstract record EffectKind(string Key, EffectStage Stage, EffectFamily Family) {
@@ -271,9 +275,9 @@ public abstract record Effect(Guid Id) {
     internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f) && Mix.Least is >= 0f, ImagingReason.Unsupported, Kind.Key).Map(_ => this);
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public Seq<Property<Effect>> Settings => s_settings + StateSettings;
+    public Seq<Property<Effect>> Settings => s_settings + StateSettings.Members;
 
-    private protected abstract Seq<Property<Effect>> StateSettings { get; }
+    internal abstract EffectVariation.Settings StateSettings { get; }
     private protected abstract Property<Effect> WholeState { get; }
     public abstract EffectKind Kind { get; }
     internal UInt128 Named => EffectChainJson.Named(this);
@@ -325,15 +329,15 @@ public abstract record EffectReader<TResult> {
 }
 
 public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) where T : class, IEffect<T> {
-    private static readonly ConcurrentDictionary<Type, Seq<Property<Effect>>> s_properties = [];
+    private static readonly ConcurrentDictionary<Type, EffectVariation.Settings> s_properties = [];
     private static readonly Lazy<Property<Effect>> s_whole = new(static () => Setting(Property.Of<T, T>([])));
 
     public override EffectKind Kind => Of;
 
-    private protected override Seq<Property<Effect>> StateSettings
-        => s_properties.GetOrAdd(State.GetType(), static (_, value) => Property.Derived(value).Map(static property => property.Under<Effect>(
+    internal override EffectVariation.Settings StateSettings
+        => s_properties.GetOrAdd(State.GetType(), static (_, value) => new EffectVariation.Settings(Property.Derived(value).Map(static property => property.Under<Effect>(
             static held => held is Effect<T> typed ? Some(typed.State) : None,
-            static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict(), State);
+            static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict()), State);
 
     private protected override Property<Effect> WholeState => s_whole.Value;
 
@@ -371,11 +375,9 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                ReferenceEquals(input, joined.Mixed) || (Kind.Stage == EffectStage.SceneLight && joined.Mixed is Picture.Transformed { Transform.Statistics.IsEmpty: true })
                    ? joined.Mixed : new Picture.Retained(joined.Mixed),
                joined.Moved.Fold(Spatial ? context : state.After(Mixed, context), static (after, warp) => after.Moved(warp))) {
-               Reach = (result switch {
-                   EffectResult.Replacement { Pass: Picture.Transformed { Transform.Statistics.IsEmpty: true } point } when ReferenceEquals(point.Input, input) => Some(new EffectReach(0)),
-                   EffectResult.Movement movement when state is WarpEffect => movement.Warp.Reach(drawing),
-                   EffectResult.Replacement or EffectResult.Layer or EffectResult.Movement => state.Reach(drawing),
-               }).Bind(reach => PlaceReach(drawing).Map(place => reach | place)),
+               Reach = (result.PointColor(input).IsSome ? Some(new EffectReach(0))
+                   : result is EffectResult.Movement movement && state is WarpEffect ? movement.Warp.Reach(drawing) : state.Reach(drawing))
+                   .Bind(reach => PlaceReach(drawing).Map(place => reach | place)),
            })).As()
            select step;
 

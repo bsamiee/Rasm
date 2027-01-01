@@ -133,17 +133,20 @@ public sealed record Glitch(
     public bool Idle => !Moves && !Corrupts && Split <= 0f;
     public EffectNeeds Needs => (!Moves && !Corrupts && SplitJitter is 0f ? Blocks.Needs : Blocks.Timed(Clock) + Clock.Needs) + Clip.Map(static clip => EffectNeeds.FromSettings(clip)).IfNone(EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, Clock.At(context).Time, draw: Clock.At(context).Period)
-           from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
-           let transfer = context.Codes
-           let codes = transfer is Transfer.Linear ? input : new Picture.Transformed(context.Decoded(input), transfer.Encode)
-           let signal = new DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
-           let damaged = context.Generated(signal)
-           select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Transformed(damaged, transfer.Decode))) {
-               Moves = Some(new Warp(new WarpMap.Offsets(context.Generated(signal with { Moves = true }),
-                   new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f }) { Sampling = Sampling.Nearest }) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }).Filter(_ => Moves),
-           });
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        (NodaTime.Duration time, _, uint period) = Clock.At(context);
+        return from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, time, draw: period)
+               from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
+               let encoding = context.Codes
+               let linear = encoding.Transfer is Transfer.Linear
+               let codes = linear ? input : new Picture.Transformed(context.Decoded(input), encoding.Encode)
+               let signal = new DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
+               let damaged = context.Generated(signal)
+               select Some<EffectResult>(new EffectResult.Replacement(linear ? damaged : context.Encoded(new Picture.Transformed(damaged, encoding.Decode))) {
+                   Moves = Moves ? Some(new Warp(new WarpMap.Offsets(context.Generated(signal with { Moves = true }),
+                       new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f, M34 = 1f }) { Sampling = Sampling.Nearest }) { Sampler = new(Sampling.Nearest, Wrap, Wrap) }) : None,
+               });
+    }
 }
 
 public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : PictureGenerator {

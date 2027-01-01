@@ -105,8 +105,10 @@ public record AnalysisMode(Guid Id) {
     public static IO<AnalysisMode> Register<TMode>() where TMode : VisualAnalysisMode, new()
         => Calls.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 
+    private IO<VisualAnalysisMode> Current => Calls.Of(() => VisualAnalysisMode.Find(Id));
+
     public IO<AnalysisChange> Set(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw)
-        => (from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
+        => (from mode in Current
             from found in target switch {
                 ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct()
                     .Map(id => (Id: id, Object: Optional(doc.Objects.FindId(id)).Filter(static held => !held.IsDeleted))).Strict()),
@@ -130,17 +132,17 @@ public record AnalysisMode(Guid Id) {
                 held => IO.lift(() => RhinoDoc.Live(document).Filter(_ => !held.Changed.IsEmpty))
                     .Bind(open => open.Traverse(live => Set(live, new ObjectTarget.Ids(held.Changed), static _ => false, redraw)).As().Map(unit)).OnMainThread.Uninterrupted)
             let shown = switched.Changed.ToFrozenSet()
-            from kept in (DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(shown.Contains(args.Added.Id), unit))
+            from kept in shown.Count is 0 ? unitIO : (DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(shown.Contains(args.Added.Id), unit))
                     + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(shown.Contains(args.ObjectId), unit)))
                 .Signal(perTurn: true).Within(_ => Set(doc, new ObjectTarget.Ids(switched.Changed), static _ => true, redraw).Map(unit))
             from followed in changed.Traverse(signal => signal.Signal(perTurn: true).Within(_ => Commits.Drawn(doc, redraw, unitIO))).As()
             select switched).OnMainThread.BracketFail();
 
     public IO<Seq<Guid>> Active(RhinoDoc doc)
-        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => IO.lift(() => ActiveObjects(doc, mode).Map(static obj => obj.Id).Strict())).OnMainThread;
+        => Current.Bind(mode => IO.lift(() => ActiveObjects(doc, mode).Map(static obj => obj.Id).Strict())).OnMainThread;
 
     public IO<Seq<Guid>> Refresh(RhinoDoc doc, Redraw redraw)
-        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, IO.lift(() => Calls.Each(
+        => Current.Bind(mode => Commits.Drawn(doc, redraw, IO.lift(() => Calls.Each(
             ActiveObjects(doc, mode),
             (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(mode, enable: false) && obj.EnableVisualAnalysisMode(mode, enable: true),
                 RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))))).OnMainThread;

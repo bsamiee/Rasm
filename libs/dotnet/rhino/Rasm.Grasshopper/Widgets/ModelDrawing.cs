@@ -32,15 +32,15 @@ internal sealed record TextureLayout(MaterialPlacement At, Seq<GeometryBase> Sha
 }
 
 internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Raised, Seq<(SurfacePiece Piece, Transform Motion, Option<TextureLayout> Layout)> Surfaces) {
-    private sealed record Sheet(MaterialPlacement At, Either<GeometryBase, (Guid Output, Option<PartBlock> Block, Option<string> Body)> Over);
+    private sealed record Sheet(MaterialPlacement At, Either<GeometryBase, (Option<Guid> Output, Option<PartBlock> Block, Option<string> Body)> Over);
 
     private sealed record Row(PlacedShape Shape, SurfacePiece Piece, PartMaterial Material, bool Raised, bool Shown, Option<Sheet> Sheet) {
         internal Option<UnitsNet.Length> Width { get; } = Shape.Part.Width(Material);
     }
 
-    internal Seq<TextureLayout> Layouts => Surfaces.Choose(static surface => surface.Layout).Distinct().Strict();
+    internal Seq<TextureLayout> Layouts => Surfaces.Choose(static surface => surface.Layout);
 
-    internal static Seq<MaterialSurfaces> Of(Seq<(PlacedShape Shape, Guid Output, bool Raised, bool Shown)> shapes) {
+    internal static Seq<MaterialSurfaces> Of(Seq<(PlacedShape Shape, Option<Guid> Output, bool Raised, bool Shown)> shapes) {
         Seq<Row> rows = shapes.Bind(static row => {
             Option<Sheet> sheet = row.Shape.Part.Sheet.Map(stated => new Sheet(stated.At, stated.At.JoinsShapes ? (row.Output, row.Shape.Block, stated.Body) : row.Shape.Shape));
             return row.Shape.Surfaces().Map(surface => new Row(
@@ -83,6 +83,7 @@ internal sealed class ModelDrawing {
     private readonly Ref<HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>> _meshes = Ref(HashMap<TextureLayout, Owned<HashMap<SurfacePiece, Seq<Mesh>>>>());
 
     internal BoundingBox Bounds => _graphics.Value.Fold(BoundingBox.Empty, static (box, graphic) => BoundingBox.Union(box, graphic.Bounds));
+    internal long Revision { get; private set; }
 
     internal BoundingBox BoundsIn(RhinoDoc model) => _conduit.Value.Exists(held => held.Value == model.RuntimeSerialNumber) ? Bounds : BoundingBox.Empty;
 
@@ -90,29 +91,30 @@ internal sealed class ModelDrawing {
 
     internal IO<Unit> Show(RhinoDoc document, Seq<MaterialSurfaces> surfaces)
         => from held in _conduit.ValueIO
-           from left in when(held.Exists(shown => shown.Value != document.RuntimeSerialNumber), Clear).As()
-           from dressed in Opened(_materials, surfaces.Map(static shown => shown.Appearance), appearance => Dressed(document, appearance))
-           from meshed in Opened(_meshes, surfaces.Bind(static shown => shown.Layouts), layout => layout.Meshed(document))
-           from conduit in _conduit.ValueIO
-           from attached in when(conduit.IsNone, Scopes.Replace(_conduit, Attached(document)).Map(unit)).As()
-           from settled in Settled(surfaces)
+           from attached in unless(held.Exists(shown => shown.Value == document.RuntimeSerialNumber),
+               when(held.IsSome, Clear).As() >> Scopes.Replace(_conduit, Attached(document)).Map(unit)).As()
+           let worn = toHashSet(surfaces.Map(static shown => shown.Appearance))
+           let laid = toHashSet(surfaces.Bind(static shown => shown.Layouts))
+           from dressed in Opened(_materials, worn, appearance => Dressed(document, appearance))
+           from meshed in Opened(_meshes, laid, layout => layout.Meshed(document))
+           from settled in Settled(surfaces, worn, laid, dressed || meshed)
            select unit;
 
-    internal IO<Unit> Clear => Settled([]).Ensuring(Scopes.Clear(_conduit));
+    internal IO<Unit> Clear => Settled([], [], [], changed: false).Ensuring(Scopes.Clear(_conduit));
 
-    private IO<Unit> Settled(Seq<MaterialSurfaces> surfaces) {
-        HashSet<MaterialAppearance> worn = toHashSet(surfaces.Map(static shown => shown.Appearance));
-        HashSet<TextureLayout> laid = toHashSet(surfaces.Bind(static shown => shown.Layouts));
-        return from prior in _surfaces.Exchange(_ => surfaces).OnMainThread
-               from drawn in when(prior != surfaces, IO.lift(Drawn).OnMainThread).As()
-               from undressed in SolvedPreview.Cleared(_materials, appearance => !worn.Contains(appearance))
-               from unmeshed in SolvedPreview.Cleared(_meshes, layout => !laid.Contains(layout))
-               select unit;
+    private IO<Unit> Settled(Seq<MaterialSurfaces> surfaces, HashSet<MaterialAppearance> worn, HashSet<TextureLayout> laid, bool changed)
+        => from prior in _surfaces.Exchange(_ => surfaces).OnMainThread
+           from drawn in when(changed || prior != surfaces, IO.lift(Drawn).OnMainThread).As()
+           from retired in Scopes.Clear(_materials, (appearance, _) => !worn.Contains(appearance))
+               .Ensuring(Scopes.Clear(_meshes, (layout, _) => !laid.Contains(layout)))
+           select unit;
+
+    private Unit Drawn() {
+        Seq<Graphic> graphics = _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).Bind(static slot => slot.Value.Value).ToSeq().Bind(material =>
+            shown.Graphics(material.Value, layout => _meshes.Value.Find(layout).Map(static meshes => meshes.Value)))).Strict();
+        Revision++;
+        return ignore(_graphics.Swap(_ => graphics));
     }
-
-    private Unit Drawn()
-        => ignore(_graphics.Swap(_ => _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).Bind(static slot => slot.Value.Value).ToSeq().Bind(material =>
-            shown.Graphics(material.Value, layout => _meshes.Value.Find(layout).Map(static meshes => meshes.Value)))).Strict()));
 
     private IO<uint> Attached(RhinoDoc document)
         => new ViewConduit(document) { Graphics = _graphics }.Enable().Map(_ => document.RuntimeSerialNumber);
@@ -120,7 +122,7 @@ internal sealed class ModelDrawing {
     // --- [RESOURCES]
 
     private IO<Ref<Option<Owned<DisplayMaterial>>>> Dressed(RhinoDoc document, MaterialAppearance appearance) {
-        IO<Seq<IO<Material>>> simulated = IO.lift(() => appearance.Simulated(document).Strict());
+        IO<Seq<IO<Material>>> simulated = IO.lift(() => appearance.Simulated(document).Strict()).OnMainThread;
         return from slot in IO.lift(static () => Ref(Option<Owned<DisplayMaterial>>.None))
                from stages in simulated
                from worn in stages switch {
@@ -136,13 +138,14 @@ internal sealed class ModelDrawing {
     }
 
     private IO<Unit> Worn(Ref<Option<Owned<DisplayMaterial>>> slot, IO<Material> stage)
-        => from next in Scopes.Owned(stage.Bind(static material => use(() => new DisplayMaterial(material)).OnMainThread))
-           from prior in slot.Exchange(_ => Some(next))
-           from drawn in when(prior.IsSome, IO.lift(Drawn).OnMainThread).As()
-           from released in prior.Traverse(static held => held.Release).As()
-           select unit;
+        => Scopes.Owned(stage.Bind(static material => use(() => new DisplayMaterial(material)).OnMainThread))
+            .Bind(next => slot.Exchange(_ => Some(next)).Bind(prior => prior.Traverse(held =>
+                IO.lift(Drawn).Bind(_ => held.Release)).As().Map(unit)).OnMainThread.Uninterrupted);
 
-    private static IO<Unit> Opened<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, Seq<TKey> wanted, Func<TKey, IO<T>> open)
-        => slots.ValueIO.Bind(held => wanted.Distinct().Filter(key => !held.ContainsKey(key)).Strict().MapM(key => Scopes.Replace(slots, key, open(key)).Map(unit)
-            | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error, nameof(ModelDrawing)))))).Map(unit);
+    private static IO<bool> Opened<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, HashSet<TKey> wanted, Func<TKey, IO<T>> open)
+        => from held in slots.ValueIO
+           from opened in toSeq(wanted).Filter(key => !held.ContainsKey(key)).IterM(key => Scopes.Replace(slots, key, open(key)).Map(unit)
+               | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error, nameof(ModelDrawing)))))
+           from current in slots.ValueIO
+           select current.Count != held.Count;
 }

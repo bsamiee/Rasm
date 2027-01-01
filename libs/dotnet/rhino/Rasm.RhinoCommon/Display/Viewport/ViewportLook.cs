@@ -1,10 +1,10 @@
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
 using Rhino.Display;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Viewport;
 
@@ -84,9 +84,7 @@ public sealed record ViewportDrawing {
             }
         });
 
-    public static unsafe IO<uint> MeasuredRate(RhinoDoc doc, ViewportTarget target)
-        => Viewports.With(doc, target, row => IO.lift(() => row.View.DisplayPipeline).Bind(pipeline => IO.lift(() => Native.Value<rhino_frame>(target,
-                frame => NativeMethods.rhino_frame_read(
-                    (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, draws: false, frame, pass: null, clip_planes: default), pipeline)
-            .Map(static frame => frame.frames_per_second))));
+    public static IO<uint> MeasuredRate(RhinoDoc doc, ViewportTarget target)
+        => Viewports.With(doc, target, row => Calls.Of(() => row.View.DisplayPipeline)
+            .Bind(pipeline => IO.lift(() => pipeline.FrameInfo(target).Map(static frame => frame.frames_per_second))));
 }

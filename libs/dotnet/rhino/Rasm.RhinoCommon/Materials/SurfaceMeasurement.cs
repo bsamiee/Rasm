@@ -1,4 +1,5 @@
 using System.Numerics;
+using CommunityToolkit.HighPerformance;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
 using Rasm.RhinoCommon.Display.Analysis;
@@ -229,8 +230,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         MeshBody body = MeshField.Body(mesh);
         return body with {
             Frame = Turned(stretch) * Matrix4x4.CreateScale((float)meters),
-            Normals = mesh.Normals.Count == mesh.Vertices.Count ? new(mesh.Normals.Select(static normal => new Vector3(normal.X, normal.Y, normal.Z)).ToArray(), body.Triangles) : default,
-            Coordinates = mesh.TextureCoordinates.Count == mesh.Vertices.Count ? new(mesh.TextureCoordinates.Select(static at => new Vector2(at.X, at.Y)).ToArray(), body.Triangles) : default,
+            Normals = mesh.Normals.Count == mesh.Vertices.Count ? new(mesh.Normals.ToFloatArray().AsMemory().Cast<float, Vector3>(), body.Triangles) : default,
+            Coordinates = mesh.TextureCoordinates.Count == mesh.Vertices.Count ? new(mesh.TextureCoordinates.ToFloatArray().AsMemory().Cast<float, Vector2>(), body.Triangles) : default,
         };
     }
 
@@ -249,7 +250,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         return new(shape) { Frame = Turned(standing.Turn), Origin = (origin.X * meters, origin.Y * meters, origin.Z * meters) };
     }
 
-    private static Matrix4x4 Turned(Transform linear) => new(
+    internal static Matrix4x4 Turned(Transform linear) => new(
         (float)linear.M00, (float)linear.M10, (float)linear.M20, 0f,
         (float)linear.M01, (float)linear.M11, (float)linear.M21, 0f,
         (float)linear.M02, (float)linear.M12, (float)linear.M22, 0f,

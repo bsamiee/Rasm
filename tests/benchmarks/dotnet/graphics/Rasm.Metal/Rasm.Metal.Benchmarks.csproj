@@ -23,6 +23,7 @@
 
     <ItemGroup Label="Fixtures">
         <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/TextureSamples.cs" />
         <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" />
     </ItemGroup>
 </Project>

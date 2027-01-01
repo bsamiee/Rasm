@@ -236,7 +236,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
         private ImmutableArray<Edit> InlineEdits(ISymbol member, ExpressionSyntax body, IOperation value, IOperation read, CancellationToken token)
             => CallGraph.Instance(read) is var instance && CallGraph.Arguments(read) is var arguments
-            && instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } is var sameReceiver && (sameReceiver
+            && (instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
                 || (arguments.IsEmpty && instance is { Syntax: IdentifierNameSyntax } && Variable(instance) is not null
                     && (DereferencesOnce(value) || AlreadyDereferenced(read, instance))))
             && !IsWrite(read) && ExplicitParent(read) is not (IArgumentOperation { Parameter.RefKind: not RefKind.None } or IAddressOfOperation)
@@ -258,9 +258,9 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             && !DeclaredNames(body, source, token).Any(name => model.LookupSymbols(read.Syntax.SpanStart, name: name).Any(static symbol => symbol is IParameterSymbol or ILocalSymbol
                     or IRangeVariableSymbol or ITypeParameterSymbol or IMethodSymbol { MethodKind: MethodKind.LocalFunction })
                 || arguments.Any(argument => argument.Value.DescendantsAndSelf().Any(part => part.Syntax is IdentifierNameSyntax id && string.Equals(id.Identifier.ValueText, name, StringComparison.Ordinal))))
-            && !ChangesOverload(read, value) && KeepsArguments(value, arguments, sameReceiver)
+            && !ChangesOverload(read, value) && KeepsArguments(value, arguments)
                 ? Edits.Fold(
-                    member is IMethodSymbol { IsAsync: true } && ExplicitParent(read) is IAwaitOperation { Syntax: var wait } ? wait : read.Syntax, read, body, source, token)
+                    member is IMethodSymbol { IsAsync: true } && ExplicitParent(read) is IAwaitOperation { Syntax: var wait } ? wait : read.Syntax, read, body, host, token)
                 : [];
 
         private bool KeepsDelegateIdentity(IMethodReferenceOperation method, bool isUnobserved) {
@@ -296,17 +296,12 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 _ => null,
             }).Last() is IFieldReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } };
 
-        private bool KeepsArguments(IOperation value, ImmutableArray<IArgumentOperation> arguments, bool sameReceiver)
-            => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+        private static bool KeepsArguments(IOperation value, ImmutableArray<IArgumentOperation> arguments)
+            => arguments.IsEmpty || (value.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
                 .ToLookup(static read => read.Parameter.OriginalDefinition, static IOperation (read) => read, SymbolEqualityComparer.Default) is var reads
-            && ((sameReceiver && arguments.All(static argument => argument.Value.Syntax is IdentifierNameSyntax name
-                    && string.Equals(name.Identifier.ValueText, argument.Parameter?.Name, StringComparison.Ordinal)))
-                || !value.DescendantsAndSelf().Any(operation => operation is IInstanceReferenceOperation { IsImplicit: true }
-                        or IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: not (MethodKind.AnonymousFunction or MethodKind.LocalFunction) } }
-                    && IsCapturedAsSyntax(operation, host)))
             && arguments.All(argument => argument is { ArgumentKind: ArgumentKind.Explicit, Parameter.OriginalDefinition: { } parameter, Value: var supplied }
                 && supplied is not IConversionOperation { IsImplicit: true }
-                && KeepsValue([.. reads[parameter]], value, supplied) && (!reads[parameter].Any(IsAddressTaken) || IsUncapturedVariable(supplied)));
+                && KeepsValue([.. reads[parameter]], value, supplied) && (!reads[parameter].Any(IsAddressTaken) || IsUncapturedVariable(supplied))));
 
         private bool IsOverflowChecked(SyntaxNode node)
             => node.Ancestors().FirstOrDefault(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax) switch {

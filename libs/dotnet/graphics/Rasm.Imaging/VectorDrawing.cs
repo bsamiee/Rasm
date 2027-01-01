@@ -111,19 +111,24 @@ public closed record VectorDrawing {
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Option<string> Name { get; init; }
 
-    public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit).Strict();
+    public Seq<(VectorPath Path, Shape Shape)> Laid => Lying(static (shape, path, _, _) => (path, shape)).Strict();
 
     public (Matrix3x2 Placement, UnitsNet.Length Unit) Placed(UnitsNet.Length around) {
         UnitsNet.Length unit = Unit.IfNone(around);
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
 
-    private Seq<(VectorPath Path, Shape Shape)> Lying(Matrix3x2 around, UnitsNet.Length unit) {
-        (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
-        return this switch {
-            Shape shape => [(shape.Path.Transformed(placement * around), shape)],
-            Group group => group.Drawings.Bind(inner => inner.Lying(placement * around, one)),
-        };
+    private Seq<T> Lying<T>(Func<Shape, VectorPath, Matrix3x2, UnitsNet.Length, T> read) {
+        return Lay(this, Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit);
+
+        Seq<T> Lay(VectorDrawing drawing, Matrix3x2 around, UnitsNet.Length unit) {
+            (Matrix3x2 placement, UnitsNet.Length one) = drawing.Placed(unit);
+            Matrix3x2 placed = placement * around;
+            return drawing switch {
+                Shape shape => [read(shape, shape.Path.Transformed(placed), placed, one)],
+                Group group => group.Drawings.Bind(inner => Lay(inner, placed, one)),
+            };
+        }
     }
 
     public Seq<Shape> Shapes() => this switch { Shape shape => Seq(shape), Group group => group.Drawings.Bind(static inner => inner.Shapes()) };
@@ -201,31 +206,26 @@ public closed record VectorDrawing {
 
     // --- [WAYPOINTS]
 
-    public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
-        => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills)
+    public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false) {
+        double error = (double)tolerance.Meters;
+        return Lying(Lines).Traverse(identity).As().Map(static groups => groups.Flatten().Strict())
             .Bind(lines => Fault.Unless(!lines.IsEmpty, ImagingReason.Missing, fills ? nameof(VectorPaint) : nameof(VectorStroke)).Map(_ => lines
                 .Zip(lines.Scan(0, static (sum, line) => sum + line.Count))
                 .Bind(static row => row.First.Map((place, index) => place with { from = index is 0 ? ShadingTypes.field_none : (uint)(row.Second + index - 1) })).Strict()));
 
-    private Fin<Seq<Seq<field_waypoint>>> Lines(Matrix3x2 around, UnitsNet.Length unit, double tolerance, bool fills) {
-        (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
-        Matrix3x2 placed = placement * around;
-        double scale = double.Sqrt(double.Abs(placed.GetDeterminant()));
-        return this switch {
-            Shape shape => shape.Path.Transformed(placed).Subpaths.Filter(static subpath => !subpath.Segments.IsEmpty)
-                .Traverse(subpath => Sampled(subpath with { Closed = fills || subpath.Closed }, tolerance)).As().Map(static lines => lines.Filter(static line => line.Count > 1).Strict())
-                .Bind(lines => fills ? Around(shape, lines) : Along(shape, lines)),
-            Group group => group.Drawings.Traverse(inner => inner.Lines(placed, one, tolerance, fills)).As().Map(static lines => lines.Flatten().Strict()),
-        };
+        Fin<Seq<Seq<field_waypoint>>> Lines(Shape shape, VectorPath path, Matrix3x2 placement, UnitsNet.Length unit)
+            => path.Subpaths.Filter(static subpath => !subpath.Segments.IsEmpty)
+                .Traverse(subpath => Sampled(subpath with { Closed = fills || subpath.Closed }, error)).As().Map(static lines => lines.Filter(static line => line.Count > 1).Strict())
+                .Bind(lines => fills ? Around(shape, lines) : Along(shape, lines, unit, double.Sqrt(double.Abs(placement.GetDeterminant()))));
 
         Fin<Seq<Seq<field_waypoint>>> Around(Shape shape, Seq<Seq<Complex>> lines)
             => shape.Inks.Exists(static ink => ink is VectorPaint)
-                ? Enclosing(lines, shape.Rule).Map(line => Followed(Measured(line), tolerance, static _ => (0d, 0d, 1d))).Strict() : Seq<Seq<field_waypoint>>();
+                ? Enclosing(lines, shape.Rule).Map(line => Followed(Measured(line), error, static _ => (0d, 0d, 1d))).Strict() : Seq<Seq<field_waypoint>>();
 
-        Fin<Seq<Seq<field_waypoint>>> Along(Shape shape, Seq<Seq<Complex>> lines)
+        Fin<Seq<Seq<field_waypoint>>> Along(Shape shape, Seq<Seq<Complex>> lines, UnitsNet.Length unit, double scale)
             => shape.Inks.Choose(static ink => ink is VectorStroke stroke ? Some(stroke) : None).Bind(stroke => lines.Map(line => (Stroke: stroke, Line: line)))
-                .Traverse(row => Stroked(row.Stroke, row.Line, tolerance, row.Stroke.Unit is VectorUnit.User
-                    ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters)).As().Map(static held => held.Flatten().Strict());
+                .Traverse(row => Stroked(row.Stroke, row.Line, error, row.Stroke.Unit is VectorUnit.User
+                    ? length => (length / unit).ToDouble() * scale : static length => (double)length.Meters)).As().Map(static held => held.Flatten().Strict());
     }
 
     private static Fin<Seq<Complex>> Sampled(VectorSubpath subpath, double tolerance)
@@ -305,6 +305,7 @@ public closed record VectorDrawing {
 
     private static (Seq<double> Stops, Func<double, (double Aside, double Half, double Pressure)> At) Pen(VectorStroke stroke, double whole, Func<UnitsNet.Length, double> meters) {
         double half = meters(stroke.Width) / 2d;
+        double[] stations = stroke.Stations.IsEmpty ? [] : [-1d, .. stroke.Stations.Map(static double (row) => row.At), 2d];
         Func<double, double> left = Sampled(static row => row.Left, 1d);
         Func<double, double> right = Sampled(static row => row.Right, 1d);
         Func<double, double> offset = LengthOf(static tip => tip.Offset);
@@ -332,8 +333,7 @@ public closed record VectorDrawing {
             => Sampled(row => meters(read(row.Tip.IfNone(stroke.Tip))), meters(read(stroke.Tip)));
 
         Func<double, double> Sampled(Func<VectorStation, double> read, double usual)
-            => stroke.Stations.IsEmpty ? _ => usual : LinearSpline.InterpolateSorted(
-                [-1d, .. stroke.Stations.Map(static double (row) => row.At), 2d], [read(stroke.Stations[0]), .. stroke.Stations.Map(read), read(stroke.Stations[^1])]).Interpolate;
+            => stations.Length is 0 ? _ => usual : LinearSpline.InterpolateSorted(stations, [read(stroke.Stations[0]), .. stroke.Stations.Map(read), read(stroke.Stations[^1])]).Interpolate;
 
         static double Risen(double distance, double taper) => taper > 0d ? double.Clamp(distance / taper, 0d, 1d) : 1d;
     }

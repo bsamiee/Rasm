@@ -42,11 +42,10 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         return Query.Above((matching.IsEmpty ? Query.Unfound(culture) : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None)).IfNone(Empty));
 
         View Selection(Bound<Key> selected) {
-            HashSet<Key> offered = toHashSet(matching.Map(static exhibit => exhibit.Key));
             Tabs tabs = new(matching.Map(exhibit => new Destination(exhibit.Key, exhibit.Item) {
                 Content = offersMatrix ? Some(() => Matrix([exhibit])) : None,
             }), selected with {
-                Value = selected.Value.Filter(offered.Contains) || matching.Head.Map(static exhibit => exhibit.Key),
+                Value = selected.Value.Filter(key => matching.Exists(exhibit => exhibit.Key == key)) || matching.Head.Map(static exhibit => exhibit.Key),
             }) {
                 Ordered = false,
                 Removable = false,
@@ -67,7 +66,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             Option<View> heading = Headers
                 ? Some<View>(Row(new Key.Named(nameof(Headers)), 0, new ElementStyle(StyleRole.Header), [
                     Empty with { BoxSizing = sticky },
-                    .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
+                    .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, 0, col + 1, PhysicalAxis.Horizontal)),
                 ])) : None;
             AccessibilityProperties scroll = new() { Label = Accessibility.Label.IfNone(nameof(Catalog)) };
             return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
@@ -102,14 +101,14 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Accessibility = new() { Role = AccessibilityRole.Row, Label = label, Grid = new AccessibilityGrid { RowIndex = row } },
                 };
 
-            View Cell(View view, Key key, string label, Option<PhysicalAxis> header = default, Option<int> column = default)
+            View Cell(View view, Key key, string label, int row, int column, Option<PhysicalAxis> header = default)
                 => view with {
                     Key = key,
                     BoxSizing = header == Some(PhysicalAxis.Vertical) ? sticky : fill,
                     Accessibility = new() {
                         Role = AccessibilityRole.GridCell,
                         Label = label,
-                        Grid = new AccessibilityGrid { ColumnIndex = column, HeaderAxis = header },
+                        Grid = new AccessibilityGrid { RowIndex = row, ColumnIndex = column, HeaderAxis = header },
                     },
                 };
 
@@ -120,11 +119,11 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                         Fills = Seq<Paint>(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity }),
                     })])).IfNone(StyleSheet.Empty);
                 return Row(tier.Key, row, ElementStyle.None with { Rules = rules }, [
-                    .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Slots.Grid, tier.Name, PhysicalAxis.Vertical)] : Seq<View>(),
-                    .. states.Map(state => Cell(new Flex(PhysicalAxis.Vertical, specimens.Bind(specimen =>
+                    .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Slots.Grid, tier.Name, row, 0, PhysicalAxis.Vertical)] : Seq<View>(),
+                    .. states.Map((state, column) => Cell(new Flex(PhysicalAxis.Vertical, specimens.Bind(specimen =>
                         specimen.Section.ToSeq().Add(Sample(specimen.Entry, specimen.Captions, tier.Value, state.Value)))) {
                         Style = Appearance(state.Value) with { Role = tier.Value.Role },
-                    }, state.Key, string.Create(culture, $"{tier.Name} {state.Name}"))),
+                    }, state.Key, string.Create(culture, $"{tier.Name} {state.Name}"), row, column + offset)),
                 ], tier.Name);
             }
 
@@ -152,6 +151,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     private static View Presented(View view, StyleState state, Option<float> width) {
         bool force = state != StyleState.Rest && !state.Inherited;
         View Marked(View child) => Presented(child, state, width);
+        View Opened(View child) => Presented(child.Styled(Appearance(state)), state, None);
         Seq<Span> Spans(Seq<Span> spans) => spans.Map(span => span with { States = span.States.TryAdd(state) });
 
         View prepared = state == StyleState.Rest && width.IsNone ? view : view switch {
@@ -161,11 +161,13 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 Style = component.Style,
                 Behavior = component.Behavior,
                 Entrance = component.Entrance,
+                StaysWhileHeld = component.StaysWhileHeld,
                 Accessibility = component.Accessibility,
             },
             Opening opening => opening with {
                 Owner = Marked(opening.Owner),
-                Opened = new Lazy<View>(() => Presented(opening.Opened.Value.Styled(Appearance(state)), state, None)),
+                Opened = new Lazy<View>(() => Opened(opening.Opened.Value)),
+                Matching = opening.Matching.Map<Func<string, Option<View>>>(match => text => match(text).Map(Opened)),
             },
             Text text when force => text with { Spans = Spans(text.Spans) },
             Mark { Figure: Figure.Label label } mark when force => mark with { Figure = label with { Spans = Spans(label.Spans) } },

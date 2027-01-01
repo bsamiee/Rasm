@@ -40,7 +40,7 @@
 #include "rhino/widgets/text/lettering.hxx"
 
 using data::outcomes::borrowed;
-using data::outcomes::each;
+using data::outcomes::fold;
 using data::outcomes::Overloaded;
 using data::outcomes::require;
 
@@ -108,12 +108,12 @@ auto motion_input_of(const Reader& reader, const rhino_motion& motion, std::size
     const Rows& rows = reader.rows();
     const std::span<const rhino_scalar> spans = slice(rows.scalars, motion.spans);
     const auto ranged = [&] {
-        const rhino_component& component = rows.components[motion.components.first + index];
-        const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
-        return std::isnormal(reach.Length()) ? scale_of(component).bounded().value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
+        const Track_map map{
+            .input = scale_of(rows.components[motion.components.first + index]).bounded(), .output = ON_Interval{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])}
+        };
+        return map.station_at(placed);
     };
-    const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
-    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
+    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged();
 }
 
 auto Calibration::value_at(double station) const -> std::optional<double> {
@@ -130,11 +130,7 @@ auto solve_axes(const Inversion& inversion, std::invocable<std::size_t, std::siz
 }
 
 auto solution_of(const std::optional<ON_Plane>& plane) -> Solution {
-    return plane
-        .transform([](const ON_Plane& at) {
-            return Solution{.count = plane_components, .values = {at.origin.x, at.origin.y, at.origin.z, at.xaxis.x, at.xaxis.y, at.xaxis.z, at.yaxis.x, at.yaxis.y, at.yaxis.z}};
-        })
-        .value_or(Solution{});
+    return plane.transform([](const ON_Plane& at) static { return Solution{.count = plane_components, .values = plane_values(at)}; }).value_or(Solution{});
 }
 
 auto turned_solution_of(const Inversion& inversion, const std::optional<ON_Plane>& frame) -> Solution {
@@ -441,17 +437,12 @@ auto solve(const Inversion& inversion, const std::flat_map<std::uint32_t, double
 
 }
 
-auto invert(const Reader& reader,
-    const Drag& drag,
-    const Sample& sample,
-    std::span<const double> currents,
-    std::span<double> requested,
-    const std::flat_map<std::uint32_t, double>& increments,
-    std::span<std::optional<Track_position>> track_candidates) -> std::expected<void, values::Rhino_error> {
-    const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
+auto invert(Drag& drag, const Sample& sample, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments) -> std::expected<void, values::Rhino_error> {
+    const Reader reader = drag.reader();
+    const std::span<const double> currents = drag.currents();
     const ON_Xform into = motion_xform_of(reader, drag.outer, currents).Inverse();
-    Carry carry{.pointer = into, .start = into};
-    return each(std::views::zip(motions, drag.motions, track_candidates), [&](auto entry) {
+    const auto motions = std::views::zip(drag_motions(reader.rows(), reader.part()), drag.motions, drag.track_candidates);
+    const auto apply = [&](const Carry& carry, auto entry) {
         auto&& [motion, pressed, candidate] = entry;
         const Inversion inversion{
             .reader = reader,
@@ -464,7 +455,7 @@ auto invert(const Reader& reader,
             .transform = sample.transform.transform([&carry](const ON_Xform& transform) { return carry.pointer * transform * carry.start.Inverse(); }),
             .rolled = sample.snapped ? std::nullopt : sample.trackball.transform([&carry](const auto& vectors) { return std::array{carry.start * vectors[0], carry.pointer * vectors[1]}; }),
             .into = carry.pointer,
-            .pointer = carry.pointer * drag.geared,
+            .pointer = carry.pointer * sample.geared,
             .start = carry.start * drag.start
         };
         const auto next = slice(requested, motion.components);
@@ -472,9 +463,10 @@ auto invert(const Reader& reader,
         return require(motion.kind != rhino_motion_kind_along || solved.position, values::Rhino_error::declined).transform([&] {
             candidate = solved.position;
             std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
-            carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
+            return Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
         });
-    });
+    };
+    return fold(motions, Carry{.pointer = into, .start = into}, apply).transform([](const Carry&) static {});
 }
 
 // --- [PLACEMENTS]
@@ -517,7 +509,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
     });
     const auto position = track.and_then([&](const Track& along) {
         return along.fraction_of(motion_value_of(reader, motion, 0U, components.front())).and_then([&](double fraction) {
-            const double within = along.closed ? fraction - std::floor(fraction) : std::clamp(fraction, 0.0, 1.0);
+            const double within = position_of(along, fraction);
             const ON_Interval domain = along.curve->Domain();
             double parameter = domain.ParameterAt(within);
             const bool found = !along.by_length || along.curve->GetNormalizedArcLengthPoint(within, &parameter);
@@ -569,7 +561,7 @@ auto ruler_label(const Reader& reader, const rhino_ruler& ruler, double value, s
 }
 
 auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> std::uint64_t {
-    return std::ranges::fold_left(values, seed, [](std::uint64_t digest, double value) static { return mixed(digest, std::bit_cast<std::uint64_t>(value)); });
+    return std::ranges::fold_left(values, seed, [](std::uint64_t digest, double value) static { return mixed(digest, word_of(value)); });
 }
 
 }
@@ -587,12 +579,12 @@ auto name_of(const Reader& reader, const Magnet& magnet, std::optional<const CRh
     return labelled ? *labelled : format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document, space);
 }
 
-auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
+auto attract(const Reader& reader, Drag& drag, const ON_3dPoint& pointer, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
     const Rows& rows = reader.rows();
     const rhino_component& row = rows.components[component];
     const ON_Xform& gauge = reader.evaluation().screen;
     const double pickbox_radius = style_of(reader, reader.row().style).pickbox_radius;
-    const ON_2dPoint at{gauge * drag.sampled};
+    const ON_2dPoint at{gauge * pointer};
     const auto rest = rest_of(reader.list(), component);
     const auto reached = [&](std::uint32_t primitive) {
         const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().frame.sized;
@@ -602,6 +594,7 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
     };
     drag.candidates.assign_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached));
     const auto nearest = [&] -> std::optional<Magnet> {
+        const Reader base = drag.reader();
         const std::span<const rhino_motion> motions = carriers_of(base.rows(), base.part());
         const auto moves = [component](const rhino_motion& motion) { return contains(motion.components, component); };
         const auto first = static_cast<std::size_t>(std::ranges::distance(motions.begin(), std::ranges::find_if(motions, moves)));
@@ -617,10 +610,9 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
             .after = after,
             .limit = limit,
             .component = component,
-            .held = digest_of(
-                varied | std::views::transform([](const rhino_motion& motion) { return indices_of(motion.components); }) | std::views::join | std::views::filter([component](std::uint32_t index) {
-                    return index != component;
-                }) | std::views::transform([trial](std::uint32_t index) { return trial[index]; }),
+            .held = digest_of(components_of(varied) | std::views::filter([component](std::uint32_t index) { return index != component; }) | std::views::transform([trial](std::uint32_t index) {
+                return trial[index];
+            }),
                 0U),
             .marks = std::ranges::fold_left(drag.candidates, std::uint64_t{}, [&reader](std::uint64_t digest, std::uint32_t primitive) {
                 const auto stations = stations_of(reader, primitive);
@@ -646,7 +638,8 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
                     std::ranges::transform(read, values.begin(), [&](std::uint32_t index) { return index == component ? candidate.value : trial[index]; });
                     return motion_of(base, motion, std::span{values}.first(read.size()));
                 };
-                return Snap_candidate{.value = candidate.value, .detent = candidate.detent, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
+                candidate.point = projected(motion_xform_of(varied, changed));
+                return candidate;
             };
             return std::views::concat(detents(row.detents, 1.0),
                        detents(opposite, -1.0),

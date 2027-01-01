@@ -77,7 +77,7 @@ public sealed class StatisticsAndMeasurementsTests {
     [MemberData(nameof(UncoveredReadings), DisableDiscoveryEnumeration = true)]
     public async Task AReadingWithoutACoveredPixelIsRefusedAndAnOptionalOneIsNone(Reading<Unit> reading) {
         _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(reading), ImagingReason.NoSamples);
-        Assert.True((await TestHost.Renderer.Measured(reading.ToOption()).RunAsync(TestContext.Current.CancellationToken)).IsNone);
+        Assert.True((await TestHost.Renderer.Measured(reading.ToOption()).RunTestAsync()).IsNone);
     }
 
     [Fact]

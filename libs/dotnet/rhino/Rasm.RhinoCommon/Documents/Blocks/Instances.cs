@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -53,7 +54,13 @@ public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<I
             && Optional(item.Document?.Layers.FindIndex(item.Attributes.LayerIndex)).Exists(layer => layer.PerViewportIsVisible(id)));
 
     public IO<ObjectAttributes> Attributes(RhinoDoc doc, Option<Guid> viewport = default)
-        => ResolvedStyle.Inherited(doc, Object, Within, viewport).Bind(held => IO.lift(() => { _ = held.Own.Transform(Placement); return held.Own; })).OnMainThread;
+        => ResolvedStyle.Inherited(doc, Object, Within, viewport)
+            .Bind(held => unless(Placement.IsIdentity, Calls.Accepted(() => held.Own.Transform(Placement))).As().Map(_ => held.Own)).OnMainThread;
+
+    public IO<GeometryBase> Geometry(Seq<ComponentIndex> faces = default)
+        => Calls.Of(() => Object.Geometry).Bind(shape => shape.DuplicateFaces(faces))
+            .Bind(shape => Placement.IsIdentity ? Calls.Copied(shape) : EditStage.Geometry<GeometryBase>().Apply(shape, [Step.Transformed<GeometryBase>(Placement)]))
+            .Bracket().OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -177,10 +184,7 @@ public static partial class Instances {
     public static IO<Seq<Guid>> ReplaceDefinition(RhinoDoc doc, ObjectTarget instances, Guid definition)
         => Commits.Write(doc,
             (from local in Definitions.Local(doc, definition)
-             from found in instances.In(doc)
-             from typed in IO.lift(Calls.Each<RhinoObject, InstanceObject>(
-                 found,
-                 static (item, index) => item is InstanceObject instance ? instance : Fault.Of(RhinoReason.Mismatched, item.Id, index)))
+             from typed in instances.In<InstanceObject>(doc)
              from replaced in IO.lift(Calls.Each(typed, (instance, index) =>
                  Fault.Unless(doc.Objects.ReplaceInstanceObject(instance.Id, local.Index), RhinoReason.Declined, instance.Id, index).Map(_ => instance.Id)))
              select replaced).Bracket());
@@ -238,9 +242,8 @@ public static partial class Instances {
     public static IO<Seq<Guid>> Explode(
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true,
         Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)
-        => (from found in instances.In(doc)
-            from blocks in IO.lift(Calls.Each(found, static (item, index) => Fault.Unless(item is InstanceObject, RhinoReason.Mismatched, item.Id, index)))
-            from pieces in Placed(found, at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
+        => (from found in instances.In<InstanceObject>(doc)
+            from pieces in Placed(found.Map<RhinoObject>(static block => block), at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
                 (true, _, _) or (_, true, true) => BlockEntry.Open,
                 (_, false, true) => BlockEntry.Keep,
                 (_, _, false) => BlockEntry.None,
@@ -255,8 +258,7 @@ public static partial class Instances {
         => IO.lift(() => edits(piece)).Bind(steps => piece.Attributes(doc).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, steps))).Bind(attributes => piece.Object switch {
             InstanceObject { InstanceDefinition: { } definition } instance => IO.lift(() => Conversions.Required(
                 Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Placement * instance.InstanceXform, attributes)), index, piece.Owner.Id)),
-            var item => from shape in IO.lift(() => Conversions.Required(item.Geometry, index, item.Id))
-                        from moved in Scopes.Retained(shape, EditStage.Geometry<GeometryBase>().Apply(shape, [Step.Transformed<GeometryBase>(piece.Placement)]))
+            var item => from moved in Scopes.Acquired(piece.Geometry().MapFail(error => error.Indexed(index)))
                         from added in ObjectEdits.Add(doc, [new GeometryPair(moved, Some(attributes))])
                         from id in IO.lift(() => Conversions.Required(added.Head, index, item.Id))
                         select id,

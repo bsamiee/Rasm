@@ -61,7 +61,7 @@ const formatExecutor = executor.batch(
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,
-            Stream.onStart(restoreExecutor.prepare(context)),
+            Stream.onStart(restoreExecutor.prepare(context, undefined, tasks)),
         ),
 );
 

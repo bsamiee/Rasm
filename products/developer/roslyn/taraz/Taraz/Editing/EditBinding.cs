@@ -143,7 +143,7 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
             => FirstExpression(path[0].Before) is not { } before || FirstExpression(path[0].After) is not { } after
             || Model.GetOperation(before, tree.Token)?.Parent is IExpressionStatementOperation
             || Model.GetTypeInfo(before, tree.Token).ConvertedType is { SpecialType: SpecialType.System_Void }
-            || (HasSameType(before, after)
+            || (HasSameType(before, after, expected)
                 && Edited.GetConversion(after, tree.Token) is var conversion
                 && (Edited.GetTypeInfo(after, tree.Token).ConvertedType is null || conversion.IsImplicit)
                 && IsSameSymbol(expected ?? UserConversion(Model.GetConversion(before, tree.Token)), UserConversion(conversion)));
@@ -218,8 +218,13 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
         private bool AreSameTypes(ImmutableArray<ITypeSymbol> left, ImmutableArray<ITypeSymbol> right) => left.Length == right.Length && left.Zip(right, IsSameSymbol).All(static same => same);
 
-        private bool HasSameType(SyntaxNode before, SyntaxNode after)
-            => IsSameSymbol(Model.GetTypeInfo(before, tree.Token).ConvertedType, Edited.GetTypeInfo(after, tree.Token).ConvertedType);
+        private bool HasSameType(SyntaxNode before, SyntaxNode after, IMethodSymbol? expected = null) {
+            TypeInfo original = Model.GetTypeInfo(before, tree.Token);
+            TypeInfo replacement = Edited.GetTypeInfo(after, tree.Token);
+            return IsSameSymbol(original.ConvertedType, replacement.ConvertedType)
+                && (expected is not null || original.Type is not { IsValueType: true } value
+                    || SymbolEqualityComparer.Default.Equals(value, original.ConvertedType) || IsSameSymbol(value, replacement.Type));
+        }
     }
 
     private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };

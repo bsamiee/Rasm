@@ -6,7 +6,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
-using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -46,7 +45,7 @@ public sealed class PictureTests {
         EffectGraph graph = EffectChain.Validated([
             EffectSamples.Entry<GradingPrimary>(new GradingPrimary.Linear { Offset = GradingRgbm.Zero with { Master = -0.125f } }) with { Mix = 0.5f },
             EffectSamples.Entry(brighter, new SceneExposure(1f)),
-        ]).ThrowIfFail().Graph(new Picture.Frame(), new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
+        ]).ThrowIfFail().Graph(new Picture.Frame(), EffectSamples.Context with { Extent = extent }, EffectFiles.Create()).Run();
 
         PixelFrame graded = TestHost.Renderer.Rendered(graph.Colored(input), extent).Run();
 
@@ -61,7 +60,7 @@ public sealed class PictureTests {
         EffectChain edited = EffectChain.Validated([held, EffectSamples.Entry(new SceneExposure(-1f))]).ThrowIfFail()
             .Applied(new EffectEdit.Replace(replacement.Replacing(held))).ThrowIfFail();
         EffectChain opened = Assert.IsType<EffectChain>(JsonSerializer.SerializeToElement(edited, EffectCatalog.Standard.Info).Deserialize(EffectCatalog.Standard.Info));
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(TextureSamples.Pass([Vector4.One, Vector4.UnitW], extent)) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Subject = Some(TextureSamples.Pass([Vector4.One, Vector4.UnitW], extent)) };
         Picture gray = extent.Solid(new Vector4(new Vector3(0.5f), 1f));
 
         PixelFrame output = TestHost.Rendered(gray, context, opened).Run();
@@ -77,7 +76,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(32, 16).ThrowIfFail();
         PixelExtent grid = PixelExtent.Validated(8, 4).ThrowIfFail();
         Picture matte = grid.Sampled(static p => new Vector4(new Vector3((p.X + 0.5f) / 32f + 0.75f * (p.Y + 0.5f) / 4f), 1f));
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
+        EffectContext context = EffectSamples.Context with { Extent = extent, Subject = Some(matte) };
 
         Expect.Close(Inside(static share => 1f + share), Exposed(inverted: false), 1e-3f);
         Expect.Close(Inside(static share => 2f - share), Exposed(inverted: true), 1e-3f);

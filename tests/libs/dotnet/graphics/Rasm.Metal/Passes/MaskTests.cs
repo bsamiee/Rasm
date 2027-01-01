@@ -26,6 +26,15 @@ public sealed class MaskTests {
     }
 
     [Fact]
+    public void SubtractingWithoutAMatteReadsTheBackdropAtEachLayer() {
+        Mask subtract = new(MaskOperation.Subtract, MaskKey.Value, None, Inverted: false);
+        Picture darkened = BlendingMode.Normal.Composite(Gray(0.25f, 0.75f), Gray(0f, 0f), 1f, [subtract]);
+        Picture lifted = BlendingMode.Normal.Composite(darkened, Gray(1f, 1f), 1f, [subtract with { Inverted = true }]);
+
+        Expect.Close([new Vector4(new Vector3(31f / 256f), 1f), new Vector4(new Vector3(207f / 256f), 1f)], Drawn(lifted), 1e-5f);
+    }
+
+    [Fact]
     public void AddingTwoMasksTakesTheUnionAfterInvertingTheSecond() {
         Picture result = BlendingMode.Normal.Composite(Gray(0f, 0f), Gray(1f, 1f), 1f, [
             new Mask(MaskOperation.Add, s_lightness, Some(Gray(0.25f, 0.75f)), Inverted: false),

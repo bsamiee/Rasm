@@ -66,11 +66,9 @@ public sealed record Sheet {
 
     public Fin<(int Width, int Height)> Pixels(double dpi, MidpointRounding rounding = MidpointRounding.AwayFromZero)
         => dpi is > 0d and < double.PositiveInfinity && Enum.IsDefined(rounding)
-            ? (QuantityValue.Round(Extent.Width.Inches * dpi, rounding), QuantityValue.Round(Extent.Height.Inches * dpi, rounding)) switch {
-                (var width, var height) when width >= 1 && width <= int.MaxValue && height >= 1 && height <= int.MaxValue => ((int)width, (int)height),
-                _ => Fault.Of(DraftingReason.Range, dpi),
-            }
-            : Fault.Of(DraftingReason.Range, dpi);
+            && QuantityValue.Round(Extent.Width.Inches * dpi, rounding) is var width && width >= 1 && width <= int.MaxValue
+            && QuantityValue.Round(Extent.Height.Inches * dpi, rounding) is var height && height >= 1 && height <= int.MaxValue
+                ? ((int)width, (int)height) : Fault.Of(DraftingReason.Range, dpi);
 
     public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
         => from grid in Convention.Frame.Zones
@@ -84,7 +82,7 @@ public sealed record Sheet {
 
     public DrawingMarks TitleBlock(TitleBlock block, Option<TitleBlockForm> form = default, bool blanks = false)
         => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full), blanks).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
-            .IfNone(static () => new DrawingMarks());
+            .IfNone(DrawingMarks.Empty);
 
     public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form)
         => form.Marks(revisions, At(DrawingScale.Full)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
@@ -92,7 +90,7 @@ public sealed record Sheet {
     private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
 
     private static Seq<(UnitsNet.Length Near, UnitsNet.Length Far)> Spans(Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span)
-        => span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map(static pair => (Near: pair.First, Far: pair.Second)).Strict();
+        => span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Strict();
 
     private DrawingMarks Edges(
         Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length middle,

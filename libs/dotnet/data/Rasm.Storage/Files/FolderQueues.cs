@@ -51,9 +51,10 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             let active = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt > at)
             let picked = Picked(lapsed + rows.Filter(row => row.VisibleAt <= at), active, count, maxActive)
             let claimed = toHashSet(picked.Map(static row => row.Id))
-            from reopened in lapsed.Filter(row => !claimed.Contains(row.Id)).IterM(row => Written(folder, row))
-            from leases in picked.Map(row => row.Leased(worker, token, at, lease)).MapM(row => Written(folder, row).Map(_ => row.Held(token)))
-            select leases);
+            let changes = lapsed.Filter(row => !claimed.Contains(row.Id)) + picked.Map(row => row.Leased(worker, token, at, lease))
+            from written in changes.FoldM(Seq<WorkRow>(), (done, row) => Written(folder, row).Map(_ => done.Add(row))
+                .MapFail(error => StorageFailure.Interrupted(done.Map<object>(held => held.Status is WorkStatus.Leased ? held.Held(token) : held.Id), error)))
+            select written.Filter(static row => row.Status is WorkStatus.Leased).Map(row => row.Held(token)).Strict());
 
     private static Seq<WorkRow> Picked(Seq<WorkRow> due, Seq<WorkRow> active, int count, Option<int> maxActive) {
         Seq<WorkRow> ordered = toSeq(due.Filter(static row => row.Status is WorkStatus.Ready && !row.CancelRequested && row.Attempts < row.MaxAttempts)

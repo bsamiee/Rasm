@@ -21,15 +21,11 @@ public enum FrameRegion {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Render", "Interface", "macOS")]
+[BenchmarkCategory("Render", nameof(RhinoMode.Interface), "macOS")]
 [SupportedOSPlatform("macos")]
-public class RenderFrameBenchmarks {
+public class RenderFrameBenchmarks : OperationBenchmark<Memory2D<float>> {
     private const RenderWindow.StandardChannels Channel = RenderWindow.StandardChannels.RGBA;
     private const int SamplesPerPixel = 4;
-
-    private RhinoBenchHost.Scope? _scope;
-    private IO<Memory2D<float>>? _read;
-    private IO<Unit>? _verify;
 
     [Params(1_920, 3_840)]
     public int Width { get; init; }
@@ -37,19 +33,15 @@ public class RenderFrameBenchmarks {
     [ParamsAllValues]
     public FrameRegion Region { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => PrepareWork(
             DisplayBenchHarness.InDocument(document =>
                 DisplayBenchHarness.InViewport(document, nameof(RenderFrameBenchmarks), new Size(1_280, 720), view => Prepared(document, view),
-                    DisplayModeDescription.ShadedId)),
-            cancellationToken: Cancellation);
+                    DisplayModeDescription.ShadedId)));
 
     [Benchmark]
-    public Memory2D<float> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
+    public Memory2D<float> Read() => Measure();
 
     private IO<(IO<Memory2D<float>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from camera in CameraView.Read(document, ViewportTarget.Of(view))
@@ -92,7 +84,4 @@ public class RenderFrameBenchmarks {
         => image.TryGetMemory(out ReadOnlyMemory<float> samples)
             ? samples
             : throw new InvalidDataException("The render channel is not contiguous.");
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

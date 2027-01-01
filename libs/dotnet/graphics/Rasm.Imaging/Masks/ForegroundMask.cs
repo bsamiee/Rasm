@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
-using CoreGraphics;
 using CoreImage;
 using Foundation;
 using ImageIO;
 using Metal;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Vision;
 
@@ -23,18 +23,15 @@ public static class ForegroundMask {
             .Bind(held => held.Match(Some: static mask => IO.pure(mask), None: () => picture.ToCoreImage().Bind(Masked).Bracket().Map(mask => s_masks.GetValue(picture, _ => mask))));
 
     public static IO<PixelFrame> Read(IMTLTexture picture)
-        => (from held in Textured(picture)
+        => (from space in AppleColorSpaces.Of(ColorEncoding.LinearSrgb)
+            from held in use(IO.lift(() => {
+                using NSDictionary told = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
+                using NSDictionary<NSString, NSObject> tags = NSDictionary<NSString, NSObject>.FromObjectsAndKeys(told.Values, told.Keys, (nint)told.Count);
+                return Optional(CIImage.FromMetalTexture(picture, tags)).ToFin(Fault.Of(ImagingReason.Unsupported, picture.PixelFormat));
+            }))
             from upright in use(() => held.CreateByApplyingOrientation(CGImagePropertyOrientation.DownMirrored))
             from mask in Masked(upright)
             select mask).Bracket();
-
-    private static IO<CIImage> Textured(IMTLTexture texture)
-        => from space in use(IO.lift(static () => Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb))
-               .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))))
-           from told in use(() => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
-           from tags in use(() => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(told.Values, told.Keys, (nint)told.Count))
-           from image in use(IO.lift(() => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(ImagingReason.Unsupported, texture.PixelFormat))))
-           select image;
 
     private static IO<PixelFrame> Masked(CIImage image)
         => from options in use(static () => new NSDictionary())

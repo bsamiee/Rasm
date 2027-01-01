@@ -157,12 +157,11 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         if (first > last || !float.IsFinite(origin)) return None;
         int at = (int)Math.Floor(double.Clamp(Position(domain, across), first, last));
         Option<(float Apart, DataPoint Datum)> before = Sought(at, -1, limit);
-        return toSeq((before.ToSeq() + Sought(at + 1, 1, before.Map(static found => found.Apart).IfNone(limit)).ToSeq())
-            .OrderBy(static found => found.Apart).ThenBy(static found => int.IsOddInteger(found.Datum.Index))).Head.Map(static found => found.Datum);
+        return (Sought(at + 1, 1, before.Map(static found => found.Apart).IfNone(limit)).Filter(right =>
+            before.ForAll(left => right.Apart < left.Apart || (int.IsEvenInteger(right.Datum.Index) && int.IsOddInteger(left.Datum.Index)))) || before).Map(static found => found.Datum);
 
         Option<(float Apart, DataPoint Datum)> Sought(int start, int step, float most) {
-            for (int index = start; index >= first && index <= last; index += step) {
-                if (!_finite.Value[index]) continue;
+            for (int index = Seek(start, step, first, last); index >= 0; index = Seek(index + step, step, first, last)) {
                 Vector2 value = PointAt(domain, index);
                 float apart = float.Abs(display.Fraction(value.X) - origin);
                 if (!(apart <= most)) return None;
@@ -173,14 +172,13 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         }
     }
 
-    internal Option<DataPoint> Settled(AxisRange domain, int start, int sign, int low, int high) {
-        return high < low ? None : Seek(sign) || Seek(-sign);
+    internal Option<DataPoint> Settled(AxisRange domain, int start, int sign, int low, int high)
+        => DatumAt(domain, Seek(start, sign, low, high)) || DatumAt(domain, Seek(start, -sign, low, high));
 
-        Option<DataPoint> Seek(int toward)
-            => DatumAt(domain, toward > 0
-                ? System.Array.IndexOf(_finite.Value, value: true, start, high - start + 1)
-                : System.Array.LastIndexOf(_finite.Value, value: true, start, start - low + 1));
-    }
+    private int Seek(int start, int sign, int low, int high)
+        => start < low || start > high ? -1 : sign > 0
+            ? System.Array.IndexOf(_finite.Value, value: true, start, high - start + 1)
+            : System.Array.LastIndexOf(_finite.Value, value: true, start, start - low + 1);
 
     internal (int Low, int High) Covered(AxisRange domain, Option<AxisRange> visible)
         => visible.Map(window => {
@@ -234,6 +232,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             (int start, int taken) = (run.Start, run.Start - 1);
             for (int cell = 0; cell <= inner && start < run.End; cell++) {
                 int end = cell < inner ? int.Clamp(int.CreateSaturating(Math.Ceiling(Position(domain, edges[cell]))), start, run.End) : run.End;
+                if (end == start) continue;
                 (int low, int high) = Spread(start, end);
                 foreach (int at in (ReadOnlySpan<int>)[start, int.Min(low, high), int.Max(low, high), end - 1]) {
                     if (at <= taken) continue;
@@ -247,13 +246,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             return plane.Fractions([.. kept]);
         }).Strict();
 
-    internal Option<(int Index, float Value)> PeakAt(int start, int end, bool minimum) {
-        (int low, int high) = Spread(start, end);
-        int index = minimum ? low : high;
-        return index >= 0 ? Some((index, Items[index])) : None;
-    }
-
-    private (int Low, int High) Spread(int start, int end) {
+    internal (int Low, int High) Spread(int start, int end) {
         int width = BlockSize;
         (int first, int last) = (start > 0 ? (start - 1) / width + 1 : 0, end / width);
         if (first >= last) return Scan(start, end);

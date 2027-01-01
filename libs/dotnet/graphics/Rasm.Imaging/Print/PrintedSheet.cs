@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -11,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using Rasm.Traversals;
+using SuperLinq;
 
 namespace Rasm.Imaging.Print;
 
@@ -124,9 +124,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     public Seq<(string Name, Picture Tones)> Separations
         => Print.Named().Map((plate, index) => {
             (int plane, int lane) = int.DivRem(index, 4);
-            Picture planes = Plane(PrintStage.Separations, plane);
-            ChannelSource source = ChannelSource.Get(lane);
-            return (plate.Name, new Picture.Positional(planes, new PositionalOperation.Channels(planes, source, source, source, source)).Opaque);
+            return (plate.Name, Plane(PrintStage.Separations, plane).Channel(ChannelSource.Get(lane)));
         }).Strict();
 
     // --- [PICTURES]
@@ -162,32 +160,32 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         PaperSheet paper = Print.Sheet.Paper;
         PlateSetter cut = setter.TrimWidth > UnitsNet.Length.Zero && setter.TrimHeight > UnitsNet.Length.Zero ? setter : setter with { TrimWidth = paper.SizeWidth, TrimHeight = paper.SizeHeight };
         return from stated in Domain.Admitted(cut)
-               from named in Fault.Unless(names.Distinct().Count == names.Count, ImagingReason.Repeated, names)
+               from named in Fault.Unless(!names.HasDuplicates(StringComparer.Ordinal), ImagingReason.Repeated, names)
                from labeled in Fault.Unless(labels.IsEmpty || labels.Count == names.Count, ImagingReason.Range, labels.Count)
                let dots = PlateTypes.imaging_plate_setter_extent(new imaging_plate_setter {
                    resolution = stated.Resolution, trim = new Vector2((float)stated.TrimWidth.Meters, (float)stated.TrimHeight.Meters), margin = (float)stated.Margin.Meters,
                })
                from extent in PixelExtent.Validated(int.CreateSaturating(dots.columns), int.CreateSaturating(dots.rows))
-               from fits in Fault.Unless((extent.Width + 7L) / 8L <= renderer.Largest.Width && names.Count <= renderer.Largest.Height, ImagingReason.Oversize, extent)
+               from fits in Fault.Unless((extent.Width - 1) / 8 < renderer.Largest.Width && names.Count <= renderer.Largest.Height, ImagingReason.Oversize, extent)
                select PixelReader.Together(extent, new Rectangle(Point.Empty, new Size(extent.Width, extent.Height)), names.Map(static _ => s_values), region => Dots(region, extent, stated, renderer, labels))
                    .Zip(names, static (coverage, name) => new InkPlate(name, coverage)).Strict();
     }
 
     private IO<Seq<PixelFrame>> Dots(Rectangle region, PixelExtent plate, PlateSetter setter, IRenderer renderer, Seq<Picture> labels) {
         int count = Print.Plates.Count;
-        int first = region.X / 8;
-        int bytes = (plate.Width + 7) / 8 - first;
+        (int first, int skip) = int.DivRem(region.X, 8);
+        int bytes = (plate.Width - 1) / 8 + 1 - first;
         int rows = renderer.Largest.Height / count;
         return from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
-               from strips in toSeq(Enumerable.Sequence(region.Top, region.Bottom - 1, rows)).MapM(top =>
+               let plates = toSeq(Range(0, count)).Map(_ => PixelFrame.Blank(region.Location, size, plate, s_values)).Strict()
+               from exposed in Enumerable.Sequence(region.Top, region.Bottom - 1, rows).IterM(top =>
                    IO.lift(PixelExtent.Validated(bytes, count * int.Min(rows, region.Bottom - top)))
-                       .Bind(strip => renderer.Rendered(new Picture.Generated(strip, new Printing.Bits(this, setter, new Point(8 * first, top), labels)), strip)))
-               from plates in toSeq(Range(0, count)).MapM(index => PixelFrame.Filled(region.Location, size, plate, s_values, dots => IO.lift(() => ignore(
-                   Parallel.For(0, region.Height, y => {
-                       ReadOnlyMemory2D<Vector4> strip = strips[y / rows].View;
-                       Unpacked(strip.Span.GetRowSpan(index * (strip.Height / count) + y % rows), region.X - 8 * first, dots.Span.GetRowSpan(y));
-                   })))))
-               select plates;
+                       .Bind(strip => renderer.Rendered(new Picture.Generated(strip, new Printing.Bits(this, setter, new Point(8 * first, top), labels)), strip))
+                       .Map(strip => ignore(Parallel.For(0, strip.Size.Height, row => {
+                           (int index, int y) = int.DivRem(row, strip.Size.Height / count);
+                           Unpacked(strip.View.Span.GetRowSpan(row), skip, plates[index].Pixels.Span.GetRowSpan(top - region.Top + y));
+                       }))))
+               select plates.Map(static output => output.Frame).Strict();
     }
 
     private static void Unpacked(ReadOnlySpan<Vector4> packed, int first, Span<Vector4> dots) {

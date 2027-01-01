@@ -25,39 +25,39 @@ namespace Rasm.Grasshopper.Parameters;
 
 [SmartEnum]
 public sealed partial class Metric {
-    public static readonly Metric Length = new(static parts => Mass(
-        LengthMassProperties.Compute(parts.Choose(static part => Optional(part as Curve))),
-        static mass => (mass.Length, mass.Centroid)));
-
-    public static readonly Metric Area = new(static parts => Mass(AreaMassProperties.Compute(parts), static mass => (mass.Area, mass.Centroid)));
-    public static readonly Metric Volume = new(static parts => Mass(VolumeMassProperties.Compute(parts), static mass => (mass.Volume, mass.Centroid)));
+    public static readonly Metric Length = new(static (parts, centroid) => LengthMassProperties.Compute(parts.OfType<Curve>(),
+        length: true, firstMoments: centroid, secondMoments: false, productMoments: false));
+    public static readonly Metric Area = new(static (parts, centroid) => AreaMassProperties.Compute(parts,
+        area: true, firstMoments: centroid, secondMoments: false, productMoments: false));
+    public static readonly Metric Volume = new(static (parts, centroid) => VolumeMassProperties.Compute(parts,
+        volume: true, firstMoments: centroid, secondMoments: false, productMoments: false));
 
     [UseDelegateFromConstructor]
-    public partial Option<(double Size, Point3d Centroid)> Measured(Seq<GeometryBase> parts);
+    private partial MassProperties? Compute(Seq<GeometryBase> parts, bool centroid);
 
-    private static Option<(double Size, Point3d Centroid)> Mass<TMass>(TMass? mass, Func<TMass, (double Size, Point3d Centroid)> read) where TMass : class, IDisposable
-        => Optional(mass).Map(held => {
-            using TMass owned = held;
-            return read(owned);
-        });
+    internal Option<double> Size(Seq<GeometryBase> parts) {
+        using MassProperties? mass = Compute(parts, centroid: false);
+        return mass is { HasMass: true } ? Some(mass.Mass) : None;
+    }
+
+    public Option<(double Size, Point3d Centroid)> Measured(Seq<GeometryBase> parts) {
+        using MassProperties? mass = Compute(parts, centroid: true);
+        return mass is { HasMass: true, HasCentroid: true } ? Some((mass.Mass, mass.Centroid)) : None;
+    }
 }
 
 public abstract record TypeDefinition(Guid Id) {
     internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps, Seq<object> Installed = default);
 
     internal static class Binding<TMarker> where TMarker : IDefined<TypeDefinition> {
-        private static readonly Atom<Option<Installation>> s_plan = Atom(Option<Installation>.None);
+        private static Installation? s_plan;
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
-        private static Fin<Installation> Plan => s_plan.Value.Match(Some: static ready => ready, None: Definition.Prepare<TMarker>);
+        private static Fin<Installation> Plan => s_plan is { } pending ? pending : Definition.Prepare<TMarker>();
 
         private static Fin<Installation> Added(Installation plan, (object Subject, Func<Fin<Unit>> Add) step)
             => Try.lift(step.Add).Run().MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, plan.Installed), inner: error))
-                .Map(_ => {
-                    Installation next = plan with { Steps = plan.Steps.Tail, Installed = plan.Installed.Add(step.Subject) };
-                    ignore(s_plan.Swap(_ => Some(next)));
-                    return next;
-                });
+                .Map(_ => s_plan = plan with { Steps = plan.Steps.Tail, Installed = plan.Installed.Add(step.Subject) });
 
         internal static Fin<Unit> Check() {
             lock (s_registration) return Plan.Map(static _ => unit);
@@ -82,7 +82,7 @@ public abstract record TypeDefinition(Guid Id) {
 }
 
 public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : notnull {
-    private static readonly Func<Pear<T>, Seq<ModelPart>> s_undeclared = static _ => [];
+    private readonly Option<Func<Pear<T>, Seq<ModelPart>>> _parts;
 
     private Option<TextForm<T>>? SuppliedText { get; init; }
 
@@ -95,7 +95,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public StoredForm<T> Storage { get; init; } = StoredForm.Of<T>();
     public Option<Func<T, T>> Copy { get; init; }
     public Option<Func<T, T, int>> Sort { get; init; } = DerivedDefaults<T>.Sort;
-    public Func<Pear<T>, Seq<ModelPart>> Parts { get; init; } = s_undeclared;
+    public Func<Pear<T>, Seq<ModelPart>> Parts { get => _parts.IfNone(static _ => []); init => _parts = Some(value); }
     public Option<GeometryRole<T>> Geometry { get; init; }
     public Option<Func<T, Curve>> Curve { get; init => field = value.Map(static project => memo(project)); }
     public Option<Func<T, Brep>> Surface { get; init => field = value.Map(static project => memo(project)); }
@@ -107,14 +107,14 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public Option<Type> Algebra { get; init; }
     public Func<ParameterDefinition<T>, ParameterDefinition<T>> Parameter { get; init; } = static parameter => parameter;
 
-    internal bool HasParts => !ReferenceEquals(Parts, s_undeclared);
+    internal bool HasParts => _parts.IsSome;
 
     internal bool HasGeometry => HasParts || Curve.IsSome || Surface.IsSome;
 
     internal Seq<ModelPart> PartsOf(Pear<T> pear)
         => HasParts ? Parts(pear) : (Surface.Map(surface => new ModelPart(surface(pear.Item))) || Curve.Map(curve => new ModelPart(curve(pear.Item)))).ToSeq();
 
-    internal Seq<GeometryBase> Shapes(Pear<T> pear) => PlacedShape.Of(PartsOf(pear)).Map(static placed => placed.Moved()).Strict();
+    internal Seq<PlacedShape> Placed(Pear<T> pear) => PlacedShape.Of(PartsOf(pear));
 
     internal bool Measures(Metric metric)
         => Geometry.Match(Some: role => role.Metrics.Contains(metric),
@@ -144,8 +144,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
                    (typeof(Naming), () => Name.Match(
                        Some: static name => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article),
                        None: static () => Naming.AddName(typeof(T)))),
-                   (typeof(ITypeAssistant), () => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this, text, constructors,
-                       conversions.Listed.Filter(static conversion => conversion.Target == typeof(T)).Strict(),
+                   (typeof(ITypeAssistant), () => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this, text, constructors, conversions.Accepted,
                        static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))), RhinoReason.Declined, typeof(TMarker))),
                ]);
     }
@@ -175,8 +174,6 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
 public sealed record GeometryRole<T>(Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
     public HashSet<Metric> Metrics { get; init; }
     public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
-
-    internal T Copied(T instance) => Transformed(instance, Transform.Identity);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -196,9 +193,8 @@ internal static class DerivedDefaults<T> where T : notnull {
     private sealed record Duplicating(Property<T> Leaf) : IShapeReader<Option<Func<T, T>>> {
         public Option<Func<T, T>> Read<TMember>() where TMember : notnull
             => (Leaf, typeof(TMember).IsAssignableTo(typeof(GeometryBase))) switch {
-                (Property<T, TMember> { Write: { IsSome: true } write } typed, true) => write.Map(set => new Func<T, T>(state => typed.Read(state)
-                    .Bind(static value => value is GeometryBase geometry ? Calls.Copied(geometry).RunSafe().ToOption() : None)
-                    .Bind(copy => copy is TMember member ? set(state, member).ToOption() : None)
+                (Property<T, TMember> typed, true) => typed.Write.Map(set => new Func<T, T>(state => typed.Read(state)
+                    .Bind(value => value is GeometryBase geometry ? Copied<TMember>(geometry, member => set(state, member)) : None)
                     .IfNone(state))),
                 _ => None,
             };
@@ -211,7 +207,7 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [KEYS]
 
-    internal static Option<KeyForm> Keyed { get; } = ShapeArchive.Keyed(typeof(T));
+    internal static Option<KeyForm> Keyed { get; } = ShapeArchive.FormatOf(s_shape).Key;
 
     internal static Option<ITypeAssistant> KeyAssistant => Keyed.Bind(static keyed => Optional(TypeAssistantServer.FindByType(keyed.Shape.Type)));
 
@@ -272,8 +268,11 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     internal static T Copied(T value)
         => value is GeometryBase geometry
-            ? Calls.Copied(geometry).RunSafe().Map(copy => copy is T held ? held : value).IfFail(value)
+            ? Copied<T>(geometry, static copy => copy).IfNone(value)
             : s_copies.Fold(value, static (held, next) => next(held));
+
+    private static Option<T> Copied<TMember>(GeometryBase geometry, Func<TMember, Fin<T>> attach) where TMember : notnull
+        => Scopes.Transfer(Calls.Copied(geometry), copy => IO.lift(Conversions.Cast<TMember>(copy).Bind(attach))).RunSafe().ToOption();
 
     // --- [CONTROLS]
 
@@ -281,7 +280,7 @@ internal static class DerivedDefaults<T> where T : notnull {
         => from low in Domain.Number(lowest).Filter(double.IsFinite)
            from high in Domain.Number(highest).Filter(high => double.IsFinite(high) && high >= low)
            let standard = UiNumber.Standard(decimal.CreateSaturating(low), decimal.CreateSaturating(high))
-           let limits = Type.GetTypeCode(Keyed.Map(static keyed => keyed.Shape.Type).IfNone(typeof(T))) is >= TypeCode.SByte and <= TypeCode.UInt64 ? standard.WithDecimals(0) : standard
+           let limits = ShapeArchive.IsIntegral(typeof(T)) ? standard.WithDecimals(0) : standard
            select new Func<Parameter<T>, Control>(parameter => Slider(parameter, limits));
 
     private static SliderControl Slider(Parameter<T> parameter, UiNumber limits) {
@@ -311,15 +310,13 @@ internal static class DerivedDefaults<T> where T : notnull {
                 toSeq(picked.IndexBy(static number => number)).Strict()),
         };
 
-    private static Fin<Tree<T>> Reconciled(Tree<T> tree, Seq<(Leaf<T> Leaf, (int Index, decimal Number) Key)> prior, Seq<(int Index, decimal Number)> next)
-        => Placed(tree, toSeq(prior.ExceptBy(next, static row => row.Key)).Map(static row => row.Leaf).Strict(), toSeq(next.Except(prior.Map(static row => row.Key))));
-
-    private static Fin<Tree<T>> Placed(Tree<T> tree, Seq<Leaf<T>> vacant, Seq<(int Index, decimal Number)> placed)
-        => from added in placed.Map((row, index) => (row.Number, Current: vacant.At(index).Map(static leaf => leaf.Pear.Item)))
-               .Traverse(row => Numbered(row.Current, row.Number)).As()
-           from edited in tree.EditSites(vacant.Map((leaf, index) => (leaf.Site, added.At(index)
-               .Map(value => Garden.Pear(value, leaf.Pear.Meta)).ValueUnsafe())))
-           select added.Count > vacant.Count ? edited.Add(edited.Paths.Last ?? Grasshopper2.Data.Path.Zero, added.Skip(vacant.Count)) : edited;
+    private static Fin<Tree<T>> Reconciled(Tree<T> tree, Seq<(Leaf<T> Leaf, (int Index, decimal Number) Key)> prior, Seq<(int Index, decimal Number)> next) {
+        Seq<Leaf<T>> vacant = toSeq(prior.ExceptBy(next, static row => row.Key)).Map(static row => row.Leaf).Strict();
+        return from added in Calls.Each(toSeq(next.Except(prior.Map(static row => row.Key))),
+                   (row, index) => Numbered(vacant.At(index).Map(static leaf => leaf.Pear.Item), row.Number))
+               from edited in tree.EditSites(vacant.Map((leaf, index) => (leaf.Site, added.At(index).Map(value => Garden.Pear(value, leaf.Pear.Meta)).ValueUnsafe())))
+               select added.Count > vacant.Count ? edited.Add(edited.Paths.Last ?? Grasshopper2.Data.Path.Zero, added.Skip(vacant.Count)) : edited;
+    }
 
     internal static Option<decimal> Stepped(UiNumber limits, T value)
         => Domain.Number(value).Filter(double.IsFinite).Map(number => limits.ProcessValue(decimal.CreateSaturating(number)));

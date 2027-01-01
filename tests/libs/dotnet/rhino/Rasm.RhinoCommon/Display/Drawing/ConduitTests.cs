@@ -3,7 +3,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Views;
-using Rhino;
 using Rhino.Display;
 using Xunit;
 
@@ -15,10 +14,9 @@ namespace Rasm.RhinoCommon.Tests.Display.Drawing;
 public sealed class ConduitTests(Fixtures fixtures) {
     [Fact]
     public async Task CullingScopedToUnselectedObjectsLeavesSelectedObjectsDrawn() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Atom<Seq<Guid>> drawn = Atom(Seq<Guid>());
-        await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in RhinoHost.View(doc, nameof(ConduitTests), DefinedViewportProjection.Top, new Size(240, 180))
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from view in RhinoProcess.Floating(doc, nameof(ConduitTests), DefinedViewportProjection.Top, new Size(240, 180))
             let conduit = new ViewConduit(doc) { Views = [ViewportTarget.Of(view)] }
             from placed in IO.lift(() => (Selected: doc.Objects.AddPoint(new Point3d(-2, 0, 0)), Unselected: doc.Objects.AddPoint(new Point3d(2, 0, 0))))
             from framed in IO.lift(() => {
@@ -33,7 +31,7 @@ public sealed class ConduitTests(Fixtures fixtures) {
                 Assert.Contains(placed.Selected, drawn.Value);
                 Assert.DoesNotContain(placed.Unselected, drawn.Value);
             })
-            select unit));
+            select unit, RhinoProcess.Native);
     }
 }
 #endif

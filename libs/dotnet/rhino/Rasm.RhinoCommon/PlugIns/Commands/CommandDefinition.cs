@@ -6,6 +6,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.PlugIns.Input;
@@ -80,10 +81,12 @@ public sealed record CommandDefinition {
 
     public Condition<Option<RhinoDoc>> Running
         => new(document => IO.lift(() =>
-            document.ForAll(static doc => !doc.IsClosing && doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber)
+            document.ForAll(static doc => !doc.IsClosing && doc.IsCommandRunning && doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber)
                 && Conversions.Present(Command.LookupCommandId(EnglishName, searchForEnglishName: true)).Exists(static id => Command.GetCommandStack() is [.., var last] && last == id))
             .OnMainThread) {
-            Changed = static _ => RhinoCommands.Began.Signal() + RhinoCommands.Ended.Signal(),
+            Changed = static document => DocumentEvents.Activated.Signal() + document.Match(
+                Some: static doc => RhinoCommands.Began.In(doc).Signal() + RhinoCommands.Ended.In(doc).Signal(),
+                None: static () => RhinoCommands.Began.Signal() + RhinoCommands.Ended.Signal()),
             Menus = true,
         };
 
@@ -309,10 +312,18 @@ internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>
 }
 
 internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>> parts) : SelCommand {
-    private bool _allowed;
+    private readonly Atom<LanguageExt.HashSet<uint>> _allowed = Atom(LanguageExt.HashSet<uint>.Empty);
 
     internal IO<Unit> Beginning
-        => RhinoCommands.Began.Choose(args => args.CommandId == Id ? Optional(args.Document) : None).Within(doc => IO.lift(() => { _allowed = body.Allows(doc); }));
+        => (RhinoCommands.Began.WithHeadless().Choose(args => args.CommandId == Id ? Some((Event: args, Begin: true)) : None)
+            + RhinoCommands.Ended.WithHeadless().Choose(args => args.CommandId == Id ? Some((Event: args, Begin: false)) : None))
+            .Subscribe(row => {
+                uint serial = row.Event.DocumentRuntimeSerialNumber;
+                bool allowed = row.Begin && row.Event.Document.Exists(body.Allows);
+                ignore(_allowed.Swap(documents => allowed ? documents.Add(serial) : documents.Remove(serial)));
+            });
+
+    private bool Allowed(RhinoObject item) => item.Document is { } doc && _allowed.Value.Contains(doc.RuntimeSerialNumber);
 
     public sealed override Guid Id => body.Id;
     public sealed override string EnglishName => body.Definition.EnglishName;
@@ -320,10 +331,10 @@ internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> 
 
     protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
-    protected sealed override bool SelFilter(RhinoObject rhObj) => _allowed && filter(rhObj);
+    protected sealed override bool SelFilter(RhinoObject rhObj) => Allowed(rhObj) && filter(rhObj);
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        Seq<ComponentIndex> chosen = _allowed ? parts(rhObj).Choose(Conversions.Present).Strict() : [];
+        Seq<ComponentIndex> chosen = Allowed(rhObj) ? parts(rhObj).Choose(Conversions.Present).Strict() : [];
         indicesToSelect.AddRange(chosen);
         return !chosen.IsEmpty;
     }

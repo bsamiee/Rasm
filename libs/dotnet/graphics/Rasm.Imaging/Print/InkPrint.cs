@@ -60,7 +60,7 @@ public sealed record InkPrint(
     private static Seq<Preset<ScannedPicture>> Copiers => ScannedPicture.Presets.Filter(static scan => scan.Value.Copier.IsSome);
 
     public EffectNeeds Needs
-        => Clock.Reseeding + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None)
+        => Clock.Reseeding + FormGuides.Needs(Form)
             + new EffectNeeds { Guides = ObjectScreens ? [PlaneRole.ObjectId] : [], Images = Relief.ToSeq() + Dryness.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() + Back.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)

@@ -1,7 +1,8 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
@@ -74,11 +75,11 @@ internal sealed record FidelityTable(string Reader, PropertyFidelity Otherwise, 
     internal PropertyFidelity Row(MaterialMaps stored, MaterialProperty property)
         => Rules.Find(property).IfNone([]).Find(rule => rule.When.ForAll(condition => stored.Meets(condition, property))).IfNone(Otherwise);
 
-    internal string Statement(MaterialMaps stored, bool finish) {
+    internal JsonObject Statement(MaterialMaps stored, bool finish) {
         FrozenSet<MaterialProperty> lost = Rows(stored).Filter(row => row.Fidelity is Fidelity.Dropped
             || (finish && row.Property is MaterialProperty.Coat or MaterialProperty.CoatIor or MaterialProperty.CoatDarkening)).Map(static row => row.Property).ToFrozenSet();
-        return JsonSerializer.Serialize(MaterialExr.Fields(stored, MaterialExr.Constants(stored).Filter(row => lost.Contains(row.Channel.Property)))
-            .ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal), JsonSerializerOptions.Strict);
+        return new(MaterialExr.Fields(stored, MaterialExr.Constants(stored).Filter(row => lost.Contains(row.Channel.Property)))
+            .ToSeq().OrderBy(static row => row.Key, StringComparer.Ordinal).Select(static row => new KeyValuePair<string, JsonNode?>(row.Key, row.Value)));
     }
 }
 

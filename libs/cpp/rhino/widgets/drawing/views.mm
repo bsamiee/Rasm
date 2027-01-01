@@ -33,24 +33,33 @@ auto sections_of(const Reader& reader, const CRhinoDisplayPipeline& pipeline, co
     return std::ranges::contains(passes, viewport::Depth_test::Shown::always) ? ON_SimpleArray<ON_PlaneEquation>{} : sections();
 }
 
+namespace {
+
+auto clip_half_space(std::optional<ON_Interval> interval, const std::array<double, 2>& distances) -> std::optional<ON_Interval> {
+    const auto [from, to] = distances;
+    const auto crossing = [&] {
+        const double at = from / (from - to);
+        const ON_Interval kept{from < 0.0 ? std::max((*interval)[0], at) : (*interval)[0], to < 0.0 ? std::min((*interval)[1], at) : (*interval)[1]};
+        return kept.IsValid() && kept.IsIncreasing() ? std::optional{kept} : std::nullopt;
+    };
+    return !interval || (from < 0.0 && to < 0.0) ? std::nullopt : from >= 0.0 && to >= 0.0 ? interval : crossing();
+}
+
+}
+
+auto section_interval(const ON_Line& line, std::span<const ON_PlaneEquation> planes, ON_Interval depth) -> std::optional<ON_Interval> {
+    const auto section = [&](const ON_PlaneEquation& plane) { return std::array{-plane.ValueAt(line.from), -plane.ValueAt(line.to)}; };
+    return std::ranges::fold_left(planes | std::views::transform(section), std::optional{depth}, clip_half_space);
+}
+
 auto clip_interval(const ON_Xform& projection, const ON_Line& line, std::span<const ON_PlaneEquation> planes, bool viewport) -> std::optional<ON_Interval> {
     const ON_4dPoint first = projection * ON_4dPoint{line.from};
     const ON_4dPoint last = projection * ON_4dPoint{line.to};
-    const auto clip = [](std::optional<ON_Interval> interval, const std::array<double, 2>& distances) static -> std::optional<ON_Interval> {
-        const auto [from, to] = distances;
-        const auto crossing = [&] {
-            const double at = from / (from - to);
-            const ON_Interval kept{from < 0.0 ? std::max((*interval)[0], at) : (*interval)[0], to < 0.0 ? std::min((*interval)[1], at) : (*interval)[1]};
-            return kept.IsValid() && kept.IsIncreasing() ? std::optional{kept} : std::nullopt;
-        };
-        return !interval || (from < 0.0 && to < 0.0) ? std::nullopt : from >= 0.0 && to >= 0.0 ? interval : crossing();
-    };
     constexpr std::array axes{&ON_4dPoint::z, &ON_4dPoint::x, &ON_4dPoint::y};
     const auto sides = [&](double ON_4dPoint::* axis) { return std::array{std::array{first.w - first.*axis, last.w - last.*axis}, std::array{first.w + first.*axis, last.w + last.*axis}}; };
     auto bounds = std::span{axes}.first(viewport ? axes.size() : 1UZ) | std::views::transform(sides) | std::views::join;
-    const auto section = [&](const ON_PlaneEquation& plane) { return std::array{-plane.ValueAt(line.from), -plane.ValueAt(line.to)}; };
     const auto start = first.IsValid() && last.IsValid() ? std::optional{ON_Interval::ZeroToOne} : std::nullopt;
-    return std::ranges::fold_left(planes | std::views::transform(section), std::ranges::fold_left(bounds, start, clip), clip);
+    return std::ranges::fold_left(bounds, start, clip_half_space).and_then([&](ON_Interval depth) { return section_interval(line, planes, depth); });
 }
 
 // --- [EVALUATIONS]

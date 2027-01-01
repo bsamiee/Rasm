@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Documents;
 
@@ -29,9 +30,11 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> ActiveDocument { get; } = host.Members("P:Rhino.RhinoDoc.ActiveDoc");
 
-    internal ImmutableArray<ISymbol> Equalities { get; } = host.Members(
-        "M:System.Object.ReferenceEquals(System.Object,System.Object)", "M:System.Object.Equals(System.Object,System.Object)",
-        "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
+    internal ImmutableArray<ISymbol> ValueEqualities { get; } = host.Members(
+        "M:System.Object.Equals(System.Object,System.Object)", "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
+
+    internal ImmutableArray<ISymbol> Equalities
+        => field.IsDefault ? field = [.. host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)"), .. ValueEqualities] : field;
 
     internal ImmutableArray<ISymbol> MainWindow { get; } = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow");
     internal ImmutableArray<ISymbol> DocumentWindow { get; } = host.Members("O:Rhino.UI.RhinoEtoApp.MainWindowForDocument");
@@ -57,25 +60,16 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal bool IsTableMember(ISymbol member) => member.ContainingType is { } owner && TableTypes.Contains(owner);
 
+    internal IOperation? DocumentOrigin(DataFlow flow, IOperation value)
+        => flow.ReachingDefinitions(value, step => step is IPropertyReferenceOperation { Instance: var owner, Property: var serial } && IsOneOf(serial, Serials) ? owner : null)
+            is [var document] ? document : null;
+
     // --- [COMMANDS]
 
     internal ImmutableArray<ISymbol> RunCommand { get; } = host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)");
-    internal IFieldSymbol? ScriptRunner { get; } = host.Members("F:Rhino.Commands.Style.ScriptRunner").OfType<IFieldSymbol>().FirstOrDefault();
+    internal IFieldSymbol? ScriptRunner { get; } = host.Member("F:Rhino.Commands.Style.ScriptRunner") as IFieldSymbol;
     internal ImmutableArray<ISymbol> Deletions { get; } = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
 
-    internal ImmutableArray<ISymbol> Inputs { get; } = host.Members(
-        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDown", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseUp", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseMove",
-        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag",
-        "O:Rhino.UI.GripUserInterfaceObject.OnDrag", "O:Rhino.UI.UserInterfaceSlider.OnValueChanged", "O:Rhino.UI.UserInterfaceCheckBox.OnCheckedChanged",
-        "O:Rhino.UI.UserInterfaceRadioButton.OnCheckedChanged", "O:Rhino.UI.UserInterfaceDropDown.OnSelectedIndexChanged", "O:Rhino.UI.UserInterfaceTextBox.OnTextChanged",
-        "O:Rhino.UI.UserInterfaceTextBox.OnTextCommitted");
-
-    internal ImmutableArray<ISymbol> InputEvents { get; } = host.Members(
-        "E:Rhino.UI.UserInterfaceButton.Click", "E:Rhino.UI.UserInterfaceSlider.ValueChanged", "E:Rhino.UI.UserInterfaceCheckBox.CheckedChanged",
-        "E:Rhino.UI.UserInterfaceRadioButton.CheckedChanged", "E:Rhino.UI.UserInterfaceDropDown.SelectedIndexChanged", "E:Rhino.UI.UserInterfaceTextBox.TextChanged",
-        "E:Rhino.UI.UserInterfaceTextBox.TextCommitted");
-
-    internal ImmutableArray<ISymbol> RecordedInputs { get; } = host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand");
     internal ImmutableArray<ISymbol> UndoRecords { get; } = host.Members("O:Rhino.RhinoDoc.BeginUndoRecord");
 
     // --- [THREADS]
@@ -97,24 +91,31 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "O:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.ConfiguredTaskAwaiter.GetResult",
         "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.ConfiguredTaskAwaiter.GetResult");
 
-    internal ImmutableArray<ISymbol> Awaiters { get; } = host.Members(
-        "O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter",
-        "O:System.Threading.Tasks.Task.ConfigureAwait", "O:System.Threading.Tasks.Task`1.ConfigureAwait",
-        "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.GetAwaiter", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.GetAwaiter");
+    internal ImmutableArray<ISymbol> AwaitConfigurations { get; } = host.Members(
+        $"O:{typeof(Task).FullName}.{nameof(Task.ConfigureAwait)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ConfigureAwait)}",
+        "O:System.Threading.Tasks.ValueTask.ConfigureAwait", "O:System.Threading.Tasks.ValueTask`1.ConfigureAwait");
+
+    private ImmutableHashSet<ISymbol> Awaiters => field ??= [
+        with(DeclarationComparer.s_shared), .. AwaitConfigurations,
+        .. host.Members("O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter",
+            "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.GetAwaiter", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.GetAwaiter"),
+    ];
 
     internal ImmutableArray<ISymbol> Disposals { get; } = host.Members("M:System.IDisposable.Dispose", "M:System.IAsyncDisposable.DisposeAsync");
 
-    internal ImmutableArray<ISymbol> Backgrounds { get; } = [
+    internal ImmutableArray<ISymbol> TaskLaunches { get; } = host.Members(
+        $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}", $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}");
+
+    internal ImmutableArray<ISymbol> Backgrounds => field.IsDefault ? field = [
+        .. TaskLaunches,
         .. host.Members(
             $"O:{typeof(Task).FullName}.{nameof(Task.Run)}",
-            $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}",
-            $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}",
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.QueueUserWorkItem)}",
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}",
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.RegisterWaitForSingleObject)}",
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeRegisterWaitForSingleObject)}"),
         .. host.Type(typeof(Thread))?.InstanceConstructors ?? [],
-    ];
+    ] : field;
 
     internal ImmutableArray<ISymbol> ParallelLoops { get; } = host.Members(
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
@@ -152,6 +153,19 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     // --- [QUERIES]
 
+    internal IOperation? AwaitedTask(IOperation value)
+        => value is IInvocationOperation call && Awaiters.Contains(call.TargetMethod) ? call.Instance : null;
+
+    internal static bool IsPublic(ISymbol member)
+        => ContainingSymbols(member).TakeWhile(static symbol => symbol is not INamespaceSymbol).All(static symbol => symbol.DeclaredAccessibility is Accessibility.Public);
+
+    internal static bool IsDiscovered(INamedTypeSymbol type)
+        => type is { IsAbstract: false, IsGenericType: false } && IsPublic(type)
+        && type.InstanceConstructors.Any(static constructor => constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public });
+
+    internal static IEnumerable<ITypeSymbol> Constraints(ITypeParameterSymbol parameter)
+        => TraverseBreadthFirst<ITypeSymbol>(parameter.ConstraintTypes, static type => type is ITypeParameterSymbol nested ? nested.ConstraintTypes : [], SymbolEqualityComparer.Default);
+
     internal bool IsControlMember(ISymbol member)
         => Control is { } control && !member.IsStatic && member is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction }
         && InheritsFrom(member.ContainingType, control) && (!IsInSource(member) || (member.IsOverride && OverriddenMembersAndSelf(member).Any(static candidate => !IsInSource(candidate))));
@@ -167,8 +181,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
                 && Variant is { } variant && !host.Compilation.ClassifyCommonConversion(variant, candidate).IsImplicit);
 
         return type is ITypeParameterSymbol parameter
-            ? parameter.IsValueType || TraverseBreadthFirst<ITypeSymbol>(parameter.ConstraintTypes,
-                static constraint => constraint is ITypeParameterSymbol nested ? nested.ConstraintTypes : [], SymbolEqualityComparer.Default).Any(Excluded)
+            ? parameter.IsValueType || Constraints(parameter).Any(Excluded)
             : type is not null && Excluded(type);
     }
 
@@ -179,7 +192,17 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             _ => null,
         };
 
-    internal static bool? NullPatternPolarity(IPatternOperation pattern)
+    internal (IOperation Value, bool WhenNull)? NullTest(IOperation condition)
+        => SkipConversions(condition) switch {
+            IIsNullOperation { Operand: var value } => (value, true),
+            IIsPatternOperation { Value: var value, Pattern: var pattern } when NullPatternPolarity(pattern) is { } polarity => (value, polarity),
+            IPatternOperation pattern when NullPatternPolarity(pattern) is { } polarity && MatchedValue(pattern) is { } value => (value, polarity),
+            var test when DataFlow.Compared(test, Equalities) is (var left, var right, var equal) && IsNullConstant(left) != IsNullConstant(right)
+                => (IsNullConstant(left) ? right : left, equal),
+            _ => null,
+        };
+
+    private static bool? NullPatternPolarity(IPatternOperation pattern)
         => pattern switch {
             INegatedPatternOperation negated => !NullPatternPolarity(negated.Pattern),
             IConstantPatternOperation { Value: var constant } when IsNullConstant(constant) => true,

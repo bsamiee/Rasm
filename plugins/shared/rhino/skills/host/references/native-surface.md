@@ -132,9 +132,9 @@ Grips edit an object through its control points, and cages deform objects a cont
 
 | [INDEX] | [CAPABILITY]             | [SYMBOL]                       | [HEADER]          | [RHINOCOMMON]                   |
 | :-----: | :----------------------- | :----------------------------- | :---------------- | :------------------------------ |
-|  [01]   | Metal device             | `GetMetalDevice`               | `DisplayPipeline` | Absent                          |
-|  [02]   | Metal command queue      | `GetMetalCommandQueue`         | `DisplayPipeline` | Absent                          |
-|  [03]   | Metal encoder of a frame | `GetMetalRenderCommandEncoder` | `DisplayPipeline` | Absent                          |
+|  [01]   | Metal device             | `GetMetalDevice`               | `DisplayPipeline` | `GetMetalDevice`                |
+|  [02]   | Metal command queue      | `GetMetalCommandQueue`         | `DisplayPipeline` | `GetMetalCommandQueue`          |
+|  [03]   | Metal encoder of a pass  | `GetMetalRenderCommandEncoder` | `DisplayPipeline` | `GetMetalRenderCommandEncoder`  |
 |  [04]   | Frame number             | `DrawFrameBufferSerialNumber`  | `DisplayPipeline` | Absent                          |
 |  [05]   | Depth of a drawn frame   | `GetDepthBuffer`               | `DisplayPipeline` | `ZBufferCapture` redraws        |
 |  [06]   | Depth buffer copy        | `CopyDepthBufferTo`            | `DisplayPipeline` | Absent                          |
@@ -168,6 +168,11 @@ Grips edit an object through its control points, and cages deform objects a cont
 |  [34]   | Viewport model pose      | `SetModelXform`                | `Viewport`        | Absent                          |
 |  [35]   | Depth image on the CPU   | `ON_DepthImage`                | `plus_idimage`    | `HiddenLineDrawing` lines       |
 
+- RhinoCommon 9.4 for Windows and macOS declares the three `DisplayPipeline` Metal methods. Linux omits them
+- Metal methods return borrowed pointers on macOS and `IntPtr.Zero` on other graphics backends. Rhino owns and releases the objects
+- Request the encoder inside each conduit callback. It can change within a frame. Rhino starts a pass as needed and calls `endEncoding`
+- `GetMetalRenderCommandEncoder` returns `IntPtr.Zero` when Rhino has no frame in progress
+- Native code still supplies the frame serial and derives attachment formats and sample counts from the display settings and active pass
 - Managed `DrawZebraPreview`, `DrawCurvaturePreview`, and `DrawDraftAnglePreview` read application settings, `DrawEmapPreview` alone takes its own
 - `DisplayBitmap` holds 8-bit color, and `PixelFormat` adds float formats with a stride and a `CRhinoCacheHandle`
 - `GetObjectsAlphaMask` selects objects where `GetWiresAlphaMask` selects wires

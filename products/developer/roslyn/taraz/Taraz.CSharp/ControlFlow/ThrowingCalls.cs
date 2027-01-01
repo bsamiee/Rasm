@@ -85,7 +85,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             => IsInSource(method) && IsNonVirtual(method)
                 && _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration =>
                     DeclaredOperations.Block(host.Declaration(declaration, analysis.CancellationToken)) is { } body ? TestedTryMethod(body, declaration) : null) is { } sibling
-                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && host.Flow(analysis) is var flow
                 && call.Arguments.Any(argument => IsCallerInput(argument.Value, flow))
                 ? sibling
                 : null;
@@ -94,7 +94,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             => (operation is IPropertyReferenceOperation { Instance: not null, Arguments: [_] }
                     || (operation is IInvocationOperation && (IsSame(method.ContainingType, _binaryPrimitives) || IsParse(method) || IsOneOf(method.ContainingType, persistentMaps))))
                 && _siblings.GetOrAdd(method, TrySibling) is { } sibling
-                && CanRefuse(operation, method, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) ? sibling : null;
+                && CanRefuse(operation, method, host.Flow(analysis)) ? sibling : null;
 
         private static bool IsDeclaredInTree(IMethodSymbol method, IOperation operation) => method.DeclaringSyntaxReferences.All(reference => reference.SyntaxTree == operation.Syntax.SyntaxTree);
 

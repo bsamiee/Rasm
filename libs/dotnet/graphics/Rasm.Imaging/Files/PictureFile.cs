@@ -11,6 +11,7 @@ using Rasm.Imaging.Video;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using SixLabors.ImageSharp.Formats.Tiff;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -54,8 +55,9 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
 
     internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelReader>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
         IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> held = layers.IfNone(IO.pure(Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>.None));
-        return new(metadata, held.Map(static found => found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Names()).Strict()), reading => reading.Layer.Match(
-            Some: name => held.Bind(found => IO.lift(found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Rasters()).Find(row => string.Equals(row.Layer.Name, name, StringComparison.Ordinal))
+        IO<Seq<DocumentLayer>> stack = held.Map(static found => found.ToSeq().Bind(static row => row.Layers));
+        return new(metadata, stack.Map(static layers => layers.Bind(static layer => layer.Names()).Strict()), reading => reading.Layer.Match(
+            Some: name => stack.Bind(layers => IO.lift(layers.Bind(static layer => layer.Rasters()).Find(row => string.Equals(row.Layer.Name, name, StringComparison.Ordinal))
                 .ToFin(Fault.Of(ImagingReason.NoSamples, name)))).Map(row => reading.Values ? row.Layer.Pixels.As(new PixelContent.Values()) : row.Layer.Pixels),
             None: () => pixels(reading))) {
             Document = held.Bind(found => found.Traverse(row => pixels(new()).Map(merged => new PictureFile.Document(row.Depth, row.Layers, merged))).As()),
@@ -63,21 +65,54 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     }
 
     public IO<PictureFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
-        => from pixels in Pixels(reading ?? new())
-           from file in IO.lift(PictureFile.Of(pixels, path, depth))
-           from standard in file is PictureFile.GainMap ? Standard.Traverse(static held => held).As() : IO.pure(Option<PixelReader>.None)
-           select file is PictureFile.GainMap map ? map with { Standard = standard } : file;
+        => Pixels(reading ?? new()).Bind(pixels => IO.lift(PictureFile.Of(pixels, path, depth))).Bind(file => file is PictureFile.GainMap map
+            ? Standard.Traverse(static held => held).As().Map<PictureFile>(standard => map with { Standard = standard })
+            : IO.pure(file));
 
     public IO<Unit> Save(string path, OutputDepth depth) => Converted(path, depth).Bind(file => file.Save(path, Metadata));
 }
 
-internal enum ImageFamily { Exr, Tiff, Pdf, Radiance, Raster }
+internal readonly union ImageBytes(SafeFileHandle, ReadOnlyMemory<byte>) {
+    internal long Length => this switch { SafeFileHandle file => RandomAccess.GetLength(file), ReadOnlyMemory<byte> data => data.Length };
 
-internal readonly union ImageBytes(FileStream, ReadOnlyMemory<byte>);
+    internal Stream Open() => this switch {
+        SafeFileHandle file => new FileStream(new SafeFileHandle(file.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, bufferSize: 1 << 16) { Position = 0 },
+        ReadOnlyMemory<byte> data => data.AsStream(),
+    };
+
+    internal T Read<T>(Func<Stream, T> read) {
+        using Stream stream = Open();
+        return read(stream);
+    }
+
+    internal int Fill(long offset, Span<byte> destination) {
+        return this switch {
+            ReadOnlyMemory<byte> data => Copied(data.Span[(int)long.Min(offset, data.Length)..], destination),
+            SafeFileHandle file => Read(file, offset, destination),
+        };
+
+        static int Copied(ReadOnlySpan<byte> held, Span<byte> destination) {
+            int count = int.Min(held.Length, destination.Length);
+            held[..count].CopyTo(destination);
+            return count;
+        }
+
+        static int Read(SafeFileHandle file, long offset, Span<byte> destination) {
+            int count = 0;
+            while (count < destination.Length && RandomAccess.Read(file, destination[count..], offset + count) is > 0 and var read)
+                count += read;
+            return count;
+        }
+    }
+}
 
 public sealed record InkPlate(string Ink, PixelReader Coverage);
 
 public closed record PictureFile {
+    private enum ImageFamily { Exr, Tiff, Pdf, Radiance, Raster }
+
+    private static readonly TiffImageFormatDetector s_tiff = new();
+
     public sealed record Exr(Seq<ExrLayer<PixelReader>> Layers, OutputDepth Depth, ExrCompression Compression, bool Multipart) : PictureFile {
         public new Seq<ExrLayer<PixelReader>> Layers { get; init; } = Layers;
         public Map<string, string> Fields { get; init; }
@@ -86,8 +121,8 @@ public closed record PictureFile {
         public Option<ExrTiles> Tiles { get; init; }
 
         public static IO<T> Open<T>(ImageLocation file, Func<ExrSource, IO<T>> read, bool partial = false)
-            => Opened(file, input => input.Family is ImageFamily.Exr
-                ? ExrSource.Opened(input.Bytes, file.Name, partial).Bind(read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, file.Name)));
+            => Named(file, Entered(file, (bytes, family) => family is ImageFamily.Exr
+                ? ExrSource.Opened(bytes, file.Name, partial).Bind(read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, file.Name))).Bracket());
 
         public IO<Unit> Write(FileMetadata metadata, Stream stream, Func<Func<int, PixelReader, IO<Unit>>, IO<Unit>> produce) => ExrOutput.Write(this, metadata, stream, produce);
     }
@@ -129,8 +164,6 @@ public closed record PictureFile {
     }
 
     public sealed record Dng(PixelReader Pixels, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : PictureFile;
-
-    private sealed record Input(ImageLocation File, ImageBytes Bytes, ImageFamily Family);
 
     private static readonly Lazy<Option<Seq<string>>> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) ? Try.lift(AppleFiles.Extensions).Run().ToOption() : None);
 
@@ -186,7 +219,7 @@ public closed record PictureFile {
 
     // --- [READING]
 
-    public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Opened(file, input => Image(input).Bind(read));
+    public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Named(file, Image(file).Bind(read).Bracket());
 
     public static IO<Picture> Deferred(ImageLocation file, ImageReading? reading = null) {
         ImageReading asked = reading ?? new();
@@ -196,7 +229,7 @@ public closed record PictureFile {
                    IO.lift(() => Fault.Unless(file.Digest(asked) == key, ImagingReason.Mismatch, file.Name)).Bind(_ => Streamed(file, asked))));
     }
 
-    internal static IO<PixelReader> Streamed(ImageLocation file, ImageReading reading) => Named(file, Entered(file).Bind(Image).Bind(image => image.Pixels(reading)));
+    internal static IO<PixelReader> Streamed(ImageLocation file, ImageReading reading) => Named(file, Image(file).Bind(image => image.Pixels(reading)));
 
     public static IO<PixelFrame> Read(ImageLocation file, Option<string> layer = default, bool values = false, Option<Rectangle> region = default, bool partial = false)
         => Open(file, image => image.Pixels(new() { Layer = layer, Values = values, Partial = partial }).Bind(pixels => pixels.Cut(region)));
@@ -205,20 +238,20 @@ public closed record PictureFile {
 
     public static IO<FileMetadata> Metadata(ImageLocation file) => Open(file, static image => IO.pure(image.Metadata));
 
-    private static IO<OpenedImage> Image(Input input)
-        => (input.Family, input.File.Page) switch {
+    private static IO<OpenedImage> Image(ImageLocation file)
+        => Entered(file, (bytes, family) => (family, file.Page) switch {
             (ImageFamily.Pdf, var page) => IO.lift(() => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
                 || OperatingSystem.IsAndroidVersionAtLeast(31) || OperatingSystem.IsIOSVersionAtLeast(17, 4) || OperatingSystem.IsMacCatalystVersionAtLeast(17, 4)
-                    ? Sheet(input.Bytes, page)
-                    : Fin.Fail<(ReadOnlyMemory<byte> Pixels, int Pages)>(Fault.Of(ImagingReason.Unsupported, input.Family)))
-                .Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
-            (ImageFamily.Tiff, var page) => TiffFiles.Image(input.Bytes, input.File.Name, page),
-            (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, input.File)),
-            (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
-            (ImageFamily.Radiance, _) => RadianceFiles.Image(input.Bytes, input.File.Name),
-            (ImageFamily.Raster, _) => RasterFiles.Image(input.Bytes, input.File.Name)
-                | @catch(Unidentified, _ => Camera(input.Bytes, input.File.Name, RasterFiles.Developed(input.Bytes, input.File.Name))),
-        };
+                    ? Sheet(bytes, page)
+                    : Fin.Fail<(ReadOnlyMemory<byte> Pixels, int Pages)>(Fault.Of(ImagingReason.Unsupported, family)))
+                .Bind(sheet => RasterFiles.Image(sheet.Pixels, file.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
+            (ImageFamily.Tiff, var page) => TiffFiles.Image(bytes, file.Name, page),
+            (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, file)),
+            (ImageFamily.Exr, _) => ExrSource.Opened(bytes, file.Name, partial: false).Map(static source => source.Image),
+            (ImageFamily.Radiance, _) => RadianceFiles.Image(bytes, file.Name),
+            (ImageFamily.Raster, _) => RasterFiles.Image(bytes, file.Name)
+                | @catch(Unidentified, _ => Camera(bytes, file.Name, RasterFiles.Developed(bytes, file.Name))),
+        });
 
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macos")]
@@ -228,18 +261,18 @@ public closed record PictureFile {
     [SupportedOSPlatform("ios17.4")]
     [SupportedOSPlatform("maccatalyst17.4")]
     private static (ReadOnlyMemory<byte> Pixels, int Pages) Sheet(ImageBytes bytes, int page) {
-        using Stream document = Reader(bytes);
+        using Stream document = bytes.Open();
         using MemoryStream picture = new();
         int pages = Conversion.GetPageCount(document, leaveOpen: true);
         document.Position = 0;
         Conversion.SavePng(picture, document, page, leaveOpen: true);
-        return (picture.ToArray(), pages);
+        return (picture.GetBuffer().AsMemory(0, (int)picture.Length), pages);
     }
 
     internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, IO<OpenedImage> elsewhere) => HasImageIO ? AppleFiles.Image(bytes, name) : elsewhere;
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
-        return (from input in Reading(source.To())
+        return (from input in use(() => new FileStream(source.To(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))
                 from digest in ContentDigest.Compute(DigestKind.Xxh128, input)
                 from folder in IO.lift(NamePart.From(digest.Hex))
                 from paths in IO.liftAsync(env => ZipArchive.CreateAsync(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: null, env.Token))
@@ -261,29 +294,22 @@ public closed record PictureFile {
 
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
-    private static IO<FileStream> Reading(string path)
-        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous));
-
-    internal static Stream Reader(ImageBytes bytes)
-        => bytes switch {
-            FileStream file => new FileStream(new SafeFileHandle(file.SafeFileHandle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, bufferSize: 1 << 16),
-            ReadOnlyMemory<byte> data => data.AsStream(),
-        };
-
-    private static IO<T> Opened<T>(ImageLocation file, Func<Input, IO<T>> read) => Named(file, Entered(file).Bind(read).Bracket());
-
     private static IO<T> Named<T>(ImageLocation file, IO<T> work)
         => work | @catch(Thrown, error => IO.fail<T>(Fault.Of(
                 Unread(error) ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, file.Name, inner: error)));
 
-    private static IO<Input> Entered(ImageLocation file)
-        => file.Data.Match(Some: static data => IO.pure<ImageBytes>(data), None: () => Reading(file.Name).Map<ImageBytes>(static opened => opened))
-            .Bind(bytes => IO.lift(() => new Input(file, bytes, Family(Reader(bytes)))));
+    private static IO<T> Entered<T>(ImageLocation file, Func<ImageBytes, ImageFamily, IO<T>> open)
+        => from bytes in file.Data.Match(Some: static data => IO.pure<ImageBytes>(data),
+               None: () => use(() => File.OpenHandle(file.Name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)).Map<ImageBytes>(static opened => opened))
+           from family in IO.lift(() => Family(bytes))
+           from image in open(bytes, family)
+           select image;
 
-    private static ImageFamily Family(Stream stream) {
-        Span<byte> header = stackalloc byte[TiffFiles.HeaderSize];
-        ReadOnlySpan<byte> held = header[..stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false)];
-        return held.StartsWith("%PDF-"u8) ? ImageFamily.Pdf : ExrFile.IsExr(held) ? ImageFamily.Exr : TiffFiles.Detected(held) ? ImageFamily.Tiff : RadianceFiles.Detected(held) ? ImageFamily.Radiance : ImageFamily.Raster;
+    private static ImageFamily Family(ImageBytes bytes) {
+        Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
+        ReadOnlySpan<byte> held = header[..bytes.Fill(0, header)];
+        return held.StartsWith("%PDF-"u8) ? ImageFamily.Pdf : ExrFile.IsExr(held) ? ImageFamily.Exr : s_tiff.TryDetectFormat(held, out _) ? ImageFamily.Tiff
+            : held.StartsWith("#?"u8) ? ImageFamily.Radiance : ImageFamily.Raster;
     }
 
     // --- [WRITING]

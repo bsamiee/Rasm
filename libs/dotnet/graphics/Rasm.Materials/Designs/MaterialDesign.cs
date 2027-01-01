@@ -52,17 +52,15 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
 }
 
 public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
-    private delegate scheduling_status Making(material_library* library, material_design** made, void** error);
-
     internal sealed unsafe class Held : IDisposable {
         private readonly NativeResource _resource;
         private readonly Lazy<(string Text, int Hash)> _text;
         private readonly Lazy<Option<JsonNode>> _document;
         private readonly Lazy<FrozenDictionary<string, MaterialStep>> _index;
+        private readonly Lazy<Seq<(MaterialStep Step, string Path)>> _paths;
 
         internal MaterialLibrary Library { get; }
         internal material_design* Native { get; }
-        internal material_graph* Graph { get; }
         internal uint Seed { get; }
         internal Seq<MaterialStep> Fields { get; }
         internal Seq<MaterialStep> Steps { get; }
@@ -78,20 +76,22 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                 return (text, text.GetHashCode(StringComparison.Ordinal));
             });
             _document = new(() => Optional(JsonNode.Parse(Text)));
-            Graph = library.Table->design_graph_read(Native);
-            Seed = Graph->seed;
-            Fields = Laid(Graph->fields, checked((int)Graph->field_count));
-            Steps = Laid(Graph->nodes, checked((int)Graph->count));
+            material_graph* graph = library.Table->design_graph_read(Native);
+            Seed = graph->seed;
+            Fields = Laid(graph->fields, checked((int)graph->field_count));
+            Steps = Laid(graph->nodes, checked((int)graph->count));
             _index = new(() => {
                 Seq<MaterialStep> all = Steps + Fields;
                 return (all.Choose(static step => step.Name.Map(name => (Key: name, Step: step))) + all.Map(static step => (Key: step.Place, Step: step)))
                     .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Step, StringComparer.Ordinal);
             });
-            Images = Seq(new ReadOnlySpan<material_image>(Graph->images, checked((int)Graph->image_count)))
+            _paths = new(() => toSeq((Steps + Fields).Bind(static step => Seq((Step: step, Path: step.Place), (Step: step, Path: step.Key)))
+                .DistinctBy(static row => row.Path, StringComparer.Ordinal).OrderByDescending(static row => row.Path.Length)).Strict());
+            Images = Seq(new ReadOnlySpan<material_image>(graph->images, checked((int)graph->image_count)))
                 .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u) {
                     Page = checked((int)image.page), Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
                 }).Strict();
-            States = Seq(new ReadOnlySpan<material_variant>(Graph->variants, checked((int)Graph->variant_count)))
+            States = Seq(new ReadOnlySpan<material_variant>(graph->variants, checked((int)graph->variant_count)))
                 .Map(static state => (MaterialLibrary.Text(state.name), MaterialRefusal.Approval(state.approved))).Strict();
         }
 
@@ -101,6 +101,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
 
         internal Option<MaterialStep> Step(string key) => Optional(_index.Value.GetValueOrDefault(key));
+        internal Option<(MaterialStep Step, string Path)> Located(string place)
+            => _paths.Value.Find(row => MaterialPath.Within(place, row.Path)).Map(row => (row.Step, MaterialPath.Inside(place, row.Path)));
 
         internal Option<JsonNode> Stated(string place)
             => toSeq(place.Split(['.', '[', ']'], StringSplitOptions.RemoveEmptyEntries)).Fold(_document.Value, static (found, key) => found.Bind(node => node switch {
@@ -162,11 +164,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         return Made(library, (native, made, error) => library.Table->design_read(native, bytes, size, made, error), nameof(MaterialDesign), origin.Map(Path.GetFullPath), HashMap<string, PixelFrame>());
     }
 
-    private static unsafe Fin<MaterialDesign> Made(MaterialLibrary library, Making call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
-        => library.Called((native, error) => {
-            material_design* made = null;
-            return (call(native, &made, error), (nint)made);
-        }, subject).Bind(made => Try.lift(() => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures }).Run());
+    private static Fin<MaterialDesign> Made(MaterialLibrary library, MaterialLibrary.Creation<material_design> call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
+        => library.Created(call, subject, made => Try.lift(() => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures }).Run()).Flatten();
 
     // --- [FILES]
 
@@ -217,16 +216,18 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     public Seq<MaterialLink> Links => MaterialLinks.Of(this);
     internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
+    internal Seq<MaterialStep> Members => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal));
+    internal Seq<MaterialStep> Dependencies => toSeq((Fields + Steps).DistinctBy(static step => step.Place, StringComparer.Ordinal));
 
     public Seq<string> Names
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
+        => Members.Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
 
     public Option<MaterialStep> Step(string key) => Bound.ToOption().Bind(held => held.Step(key));
     public MaterialControl<TStage> Control<TStage>(string step) where TStage : unmanaged => new(Listing, step, "", Step(step).Match(Some: static held => held.Entry("").Bind(static entry => entry.Name), None: () => Some(step)));
     public MaterialControl<TControl> Control<TStage, TControl>(string step, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged => Control<TStage>(step).Control(member);
 
     public Seq<MaterialControl<TPart>> Controls<TPart>() where TPart : unmanaged
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Records.Filter(static held => MaterialPath.Names<TPart>(held.Record))
+        => Members.Bind(step => step.Records.Filter(static held => MaterialPath.Names<TPart>(held.Record))
             .Map(held => new MaterialControl<TPart>(Listing, step.Key, held.Path, step.Entry(held.Path).Bind(static entry => entry.Name)))).Strict();
 
     public Option<Field<MaterialDesign>> Field(string place) => Located(place).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
@@ -245,11 +246,9 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     public Seq<MaterialInput> Inputs(string step) => Step(step).ToSeq().Bind(MaterialLinks.Inputs);
 
-    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => MaterialLibrary.Text(Optional(row?.ToJsonString()))).Strict();
+    internal Seq<JsonNode?> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []);
 
-    public Option<(MaterialStep Step, string Path)> Located(string place)
-        => toSeq((Steps + Fields).Bind(static step => Seq((Step: step, At: step.Place), (Step: step, At: step.Key))).Filter(held => MaterialPath.Within(place, held.At))
-            .OrderByDescending(static held => held.At.Length)).Head.Map(held => (held.Step, MaterialPath.Inside(place, held.At)));
+    public Option<(MaterialStep Step, string Path)> Located(string place) => Bound.ToOption().Bind(held => held.Located(place));
 
     public unsafe Fin<string> WeavingFile(string place)
         => Bound.Bind(held => {

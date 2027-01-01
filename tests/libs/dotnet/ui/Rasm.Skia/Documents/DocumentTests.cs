@@ -1,7 +1,7 @@
 using Rasm.Skia.Documents;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
-using Rasm.Testing;
+using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Testing.DrawnViews;
@@ -10,7 +10,7 @@ namespace Rasm.Skia.Tests.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DocumentTests(ViewFixture ui) : IClassFixture<ViewFixture> {
+public sealed class DocumentTests(RasterFixture ui) {
     [Fact]
     public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
         BuildContext context = ui.Context;

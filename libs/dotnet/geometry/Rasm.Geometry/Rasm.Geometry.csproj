@@ -15,10 +15,10 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Highs.Native" />
         <PackageReference Include="HyperJet" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="PolyType" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="UnitsNet" />
@@ -37,6 +37,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
+        <ListingInput Include="@(BindingHeader);$(NativeSources)meshes/*.json;$(NativeSources)meshes/*.jq" />
         <RecordHeader Include="$(NativeSources)meshes/drainage.h;$(NativeSources)meshes/lines.h;$(NativeSources)meshes/openness.h;$(NativeSources)meshes/scene.h" Namespace="$(RootNamespace).Meshes" />
         <RecordEnumeration Include="$(RootNamespace).Meshes.MeshEdgeKind" Declaration="mesh_edge_kind" />
         <RecordEnumeration Include="$(RootNamespace).Meshes.MeshSpace" Declaration="mesh_space" />

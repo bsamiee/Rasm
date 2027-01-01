@@ -1,3 +1,4 @@
+using BitFaster.Caching;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
@@ -7,16 +8,18 @@ using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class SimulationWorld : IDisposable {
-    private delegate scheduling_status CreateCall(simulation_world* world, void* scene, void** made, void** error);
+    private delegate scheduling_status CreateCall<TRecord, TState>(simulation_world* world, TRecord* scene, TState** made, void** error) where TRecord : unmanaged where TState : unmanaged;
 
-    private readonly SemaphoreSlim _turn = new(1);
+    private readonly Scoped<SemaphoreSlim> _turn = new(new SemaphoreSlim(1, 1));
     private readonly NativeResource _world;
     private readonly SimulationLibrary _library;
     private readonly MetalRenderer _renderer;
@@ -50,52 +53,44 @@ public sealed unsafe class SimulationWorld : IDisposable {
     // --- [SOLVERS]
 
     public IO<Solver<FluidScene>> Fluid(SimulationDomain box, FluidResolution resolution, FluidScene scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+        => Made<FluidScene, simulation_fluid_scene, simulation_fluid>(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
             (simulation_domain domain, simulation_resolution cells) = (box.Record, resolution.Record);
-            return SimulationNative.simulation_fluid_create(world, &domain, &cells, (simulation_fluid_scene*)stated, (simulation_fluid**)made, error);
-        }, static (fluid, stated, error) => SimulationNative.simulation_fluid_edit((simulation_fluid*)fluid, (simulation_fluid_scene*)stated, error),
-            static fluid => SimulationNative.simulation_fluid_destroy((simulation_fluid*)fluid), box);
+            return SimulationNative.simulation_fluid_create(world, &domain, &cells, stated, made, error);
+        }, &SimulationNative.simulation_fluid_edit, &SimulationNative.simulation_fluid_destroy, box);
 
     public IO<Solver<WaveScene>> Waves(SimulationDomain box, UnitsNet.Length cell, WaveScene scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
-            simulation_domain domain = box.Record;
-            return SimulationNative.simulation_waves_create(world, &domain, (float)cell.Meters, (simulation_wave_scene*)stated, (simulation_waves**)made, error);
-        }, static (waves, stated, error) => SimulationNative.simulation_waves_edit((simulation_waves*)waves, (simulation_wave_scene*)stated, error),
-            static waves => SimulationNative.simulation_waves_destroy((simulation_waves*)waves));
+        => Grid<WaveScene, simulation_wave_scene, simulation_waves>(box, cell, scene, static (renderer, held) => held.Bound(renderer),
+            &SimulationNative.simulation_waves_create, &SimulationNative.simulation_waves_edit, &SimulationNative.simulation_waves_destroy);
 
     public IO<Solver<LiquidScene>> Liquid(SimulationDomain box, UnitsNet.Length cell, LiquidScene scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
-            simulation_domain domain = box.Record;
-            return SimulationNative.simulation_liquid_create(world, &domain, (float)cell.Meters, (simulation_liquid_scene*)stated, (simulation_liquid**)made, error);
-        }, static (liquid, stated, error) => SimulationNative.simulation_liquid_edit((simulation_liquid*)liquid, (simulation_liquid_scene*)stated, error),
-            static liquid => SimulationNative.simulation_liquid_destroy((simulation_liquid*)liquid));
+        => Grid<LiquidScene, simulation_liquid_scene, simulation_liquid>(box, cell, scene, static (renderer, held) => held.Bound(renderer),
+            &SimulationNative.simulation_liquid_create, &SimulationNative.simulation_liquid_edit, &SimulationNative.simulation_liquid_destroy);
 
     public IO<Solver<ShallowWater>> Shallows(SimulationDomain box, UnitsNet.Length cell, ShallowWater scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
-            simulation_domain domain = box.Record;
-            return SimulationNative.simulation_shallow_create(world, &domain, (float)cell.Meters, (simulation_shallow_scene*)stated, (simulation_shallow**)made, error);
-        }, static (water, stated, error) => SimulationNative.simulation_shallow_edit((simulation_shallow*)water, (simulation_shallow_scene*)stated, error),
-            static water => SimulationNative.simulation_shallow_destroy((simulation_shallow*)water));
+        => Grid<ShallowWater, simulation_shallow_scene, simulation_shallow>(box, cell, scene, static (renderer, held) => held.Bound(renderer),
+            &SimulationNative.simulation_shallow_create, &SimulationNative.simulation_shallow_edit, &SimulationNative.simulation_shallow_destroy);
 
     public IO<Solver<ReactionScene>> Growth(SimulationDomain box, UnitsNet.Length cell, ReactionScene scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
-            simulation_domain domain = box.Record;
-            return SimulationNative.simulation_reaction_create(world, &domain, (float)cell.Meters, (simulation_reaction_scene*)stated, (simulation_reaction**)made, error);
-        }, static (growth, stated, error) => SimulationNative.simulation_reaction_edit((simulation_reaction*)growth, (simulation_reaction_scene*)stated, error),
-            static growth => SimulationNative.simulation_reaction_destroy((simulation_reaction*)growth));
+        => Grid<ReactionScene, simulation_reaction_scene, simulation_reaction>(box, cell, scene, static (renderer, held) => held.Bound(renderer),
+            &SimulationNative.simulation_reaction_create, &SimulationNative.simulation_reaction_edit, &SimulationNative.simulation_reaction_destroy);
 
     public IO<Solver<CrystalScene>> Crystals(SimulationDomain box, UnitsNet.Length cell, CrystalScene scene)
-        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+        => Grid<CrystalScene, simulation_crystal_scene, simulation_crystal>(box, cell, scene, static (renderer, held) => held.Bound(renderer),
+            &SimulationNative.simulation_crystal_create, &SimulationNative.simulation_crystal_edit, &SimulationNative.simulation_crystal_destroy);
+
+    private IO<Solver<TScene>> Grid<TScene, TRecord, TState>(
+        SimulationDomain box, UnitsNet.Length cell, TScene scene, Func<MetalRenderer, TScene, IO<BoundScene<TRecord>>> bind,
+        delegate*<simulation_world*, simulation_domain*, float, TRecord*, TState**, void**, scheduling_status> create,
+        delegate*<TState*, TRecord*, void**, scheduling_status> edit, delegate*<TState*, void> destroy) where TRecord : unmanaged where TState : unmanaged
+        => Made(scene, bind, (world, stated, made, error) => {
             simulation_domain domain = box.Record;
-            return SimulationNative.simulation_crystal_create(world, &domain, (float)cell.Meters, (simulation_crystal_scene*)stated, (simulation_crystal**)made, error);
-        }, static (growth, stated, error) => SimulationNative.simulation_crystal_edit((simulation_crystal*)growth, (simulation_crystal_scene*)stated, error),
-            static growth => SimulationNative.simulation_crystal_destroy((simulation_crystal*)growth));
+            return create(world, &domain, (float)cell.Meters, stated, made, error);
+        }, edit, destroy);
 
     public IO<Solver<OceanSea>> Ocean(OceanSea sea, uint side = 256u)
-        => Made(sea, static (_, held) => IO.pure(new BoundScene((_, pins) => (nint)pins.Of<simulation_ocean_sea>(held.Parameters()))),
-            (world, stated, made, error) => SimulationNative.simulation_ocean_create(world, (simulation_ocean_sea*)stated, side, (simulation_ocean**)made, error),
-            static (ocean, stated, error) => SimulationNative.simulation_ocean_edit((simulation_ocean*)ocean, (simulation_ocean_sea*)stated, error),
-            static ocean => SimulationNative.simulation_ocean_destroy((simulation_ocean*)ocean));
+        => Made<OceanSea, simulation_ocean_sea, simulation_ocean>(sea, static (_, held) => IO.pure(new BoundScene<simulation_ocean_sea>((_, _) => held.Parameters())),
+            (world, stated, made, error) => SimulationNative.simulation_ocean_create(world, stated, side, made, error),
+            &SimulationNative.simulation_ocean_edit, &SimulationNative.simulation_ocean_destroy);
 
     public IO<Solver<OceanFoam>> Foam(Solver<OceanSea> sea, OceanFoam foam, uint side = 512u)
         => Foaming(sea, foam, side, static water => new() { ocean = (simulation_ocean*)water });
@@ -107,26 +102,28 @@ public sealed unsafe class SimulationWorld : IDisposable {
         => Foaming(liquid, foam, side, static source => new() { liquid = (simulation_liquid*)source });
 
     private IO<Solver<OceanFoam>> Foaming<T>(Solver<T> water, OceanFoam foam, uint side, Func<nint, simulation_foam_scene> surface)
-        => Made(foam, (_, held) => IO.pure(new BoundScene((source, pins) => (nint)pins.Of<simulation_foam_scene>(surface(source) with { foam = held.Record })) { Followed = water.Read }), (world, stated, made, error) => SimulationNative.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
-            static (foams, stated, error) => SimulationNative.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
-            static foams => SimulationNative.simulation_foams_destroy((simulation_foams*)foams), capacity: side);
+        => Made<OceanFoam, simulation_foam_scene, simulation_foams>(foam, (_, held) => IO.pure(new BoundScene<simulation_foam_scene>((source, _) => surface(source) with { foam = held.Record }) { Followed = water.Read }),
+            (world, stated, made, error) => SimulationNative.simulation_foams_create(world, stated, side, made, error),
+            &SimulationNative.simulation_foams_edit, &SimulationNative.simulation_foams_destroy, capacity: side);
 
     public IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design) => Particles(box, capacity, design, None);
     public IO<Solver<ParticleDesign>> Particles(Solver<FluidScene> air, uint capacity, ParticleDesign design) => Particles(air.Domain, capacity, design, Some(air));
 
     private IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design, Option<Solver<FluidScene>> air)
-        => Made(design, (renderer, held) => held.Bound(renderer).Map(bound => air.Fold(bound, static (scene, fluid) => scene with { Followed = fluid.Read })), (world, stated, made, error) => {
-            simulation_domain domain = box.Record;
-            return SimulationNative.simulation_particles_create(world, &domain, capacity, (simulation_particle_design*)stated, (simulation_particles**)made, error);
-        }, static (particles, stated, error) => SimulationNative.simulation_particles_edit((simulation_particles*)particles, (simulation_particle_design*)stated, error),
-            static particles => SimulationNative.simulation_particles_destroy((simulation_particles*)particles), box, capacity);
+        => Made<ParticleDesign, simulation_particle_design, simulation_particles>(design, (renderer, held) => held.Bound(renderer).Map(bound => air.Fold(bound, static (scene, fluid) => scene with { Followed = fluid.Read })),
+            (world, stated, made, error) => {
+                simulation_domain domain = box.Record;
+                return SimulationNative.simulation_particles_create(world, &domain, capacity, stated, made, error);
+            }, &SimulationNative.simulation_particles_edit, &SimulationNative.simulation_particles_destroy, box, capacity);
 
-    private IO<Solver<TScene>> Made<TScene>(
-        TScene scene, Func<MetalRenderer, TScene, IO<BoundScene>> bind, CreateCall create, SimulationLibrary.EditCall edit, Action<nint> destroy, SimulationDomain? box = null, uint capacity = 0u)
+    private IO<Solver<TScene>> Made<TScene, TRecord, TState>(
+        TScene scene, Func<MetalRenderer, TScene, IO<BoundScene<TRecord>>> bind, CreateCall<TRecord, TState> create,
+        delegate*<TState*, TRecord*, void**, scheduling_status> edit, delegate*<TState*, void> destroy, SimulationDomain? box = null, uint capacity = 0u)
+        where TRecord : unmanaged where TState : unmanaged
         => (from renderer in use(_renderer.With())
-            from made in bind(renderer, scene).Bind(bound => IO.lift(() => _world.Retained(world =>
-                bound.Taken(stated => SimulationLibrary.Made((state, error) => create((simulation_world*)world, (void*)stated, state, error), typeof(TScene)))))).Bracket()
-            select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
+            from made in bind(renderer, scene).Bind(bound => IO.lift(() => _world.Retained(world => SimulationLibrary.Made(
+                (state, error) => bound.Taken(stated => create((simulation_world*)world, stated, (TState**)state, error)), typeof(TScene))))).Bracket()
+            select Solver<TScene>.Of(renderer, _library, made, bind, edit, destroy, box, capacity)).BracketFail();
 
     // --- [TIME]
 
@@ -137,12 +134,14 @@ public sealed unsafe class SimulationWorld : IDisposable {
         }, path).Map(frame => new SimulationFrame(_library, frame, Interval))));
 
     public IO<SimulationFrame> Advance(NodaTime.Duration time, Option<IProgress<double>> progress = default)
-        => (from turn in use(IO.liftAsync(environment => _turn.WaitAsync(environment.Token).ToUnit()), _ => _turn.Release())
-            from outcome in IO.liftAsync(environment => Task.Run(() => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => _world.Retained(world =>
-                SimulationLibrary.Called(error => SimulationNative.simulation_world_advance((simulation_world*)world, time.TotalSeconds, _library.Pace, cancelled, share, error), time)
-                    .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)))), environment.Token), CancellationToken.None))
-            from frame in IO.lift(outcome)
-            select frame).Bracket();
+        => use(_turn.CreateLifetime).Bind(turn => IO.liftAsync(environment => turn.Value.WaitAsync(environment.Token).ToUnit()).Using(
+            _ => IO.liftAsync(environment => Task.Run(() => Advanced(time, progress, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome)),
+            _ => IO.lift(() => ignore(turn.Value.Release())))).Bracket();
+
+    private Fin<SimulationFrame> Advanced(NodaTime.Duration time, Option<IProgress<double>> progress, CancellationToken token)
+        => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => _world.Retained(world =>
+            SimulationLibrary.Called(error => SimulationNative.simulation_world_advance((simulation_world*)world, time.TotalSeconds, _library.Pace, cancelled, share, error), time)
+                .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)))), token);
 
     private Option<SimulationFrame> Reached(nint world)
         => (nint)SimulationNative.simulation_world_frame_read((simulation_world*)world) switch {
@@ -152,25 +151,33 @@ public sealed unsafe class SimulationWorld : IDisposable {
 
     // --- [CLEANUP]
 
-    public void Dispose() => _world.Dispose();
+    public void Dispose() => ignore(CommandResources.Released([_turn, _world]));
 }
 
-public sealed unsafe class Solver<TScene> : IDisposable {
+public sealed class Solver<TScene> : IDisposable {
     private readonly Lock _gate = new();
     private readonly NativeResource _state;
-    private readonly Func<MetalRenderer, TScene, IO<BoundScene>> _bind;
-    private readonly SimulationLibrary.EditCall _edit;
+    private readonly Func<Solver<TScene>, TScene, IO<Unit>> _edit;
 
     internal MetalRenderer Renderer { get; }
-    internal SimulationDomain Domain { get; init; } = new(default);
-    internal uint Capacity { get; init; }
+    internal SimulationDomain Domain { get; }
+    internal uint Capacity { get; }
 
-    internal Solver(MetalRenderer renderer, NativeResource state, Func<MetalRenderer, TScene, IO<BoundScene>> bind, SimulationLibrary.EditCall edit)
-        => (Renderer, _state, _bind, _edit) = (renderer, state, bind, edit);
+    private Solver(MetalRenderer renderer, SimulationLibrary library, nint made, Action<nint> destroy, Func<Solver<TScene>, TScene, IO<Unit>> edit, SimulationDomain domain, uint capacity) {
+        (Renderer, _edit, Domain, Capacity) = (renderer, edit, domain, capacity);
+        _state = library.Held(renderer, made, destroy);
+    }
 
-    public IO<Unit> Edit(TScene scene)
-        => _bind(Renderer, scene).Bind(bound => IO.lift(() => Read(state => bound.Taken(stated => SimulationLibrary.Called(error => _edit((void*)state, (void*)stated, error), typeof(TScene)).Map(static _ => (nint)0)))
-            .Map(static _ => unit))).Bracket();
+    internal static unsafe Solver<TScene> Of<TRecord, TState>(
+        MetalRenderer renderer, SimulationLibrary library, nint made, Func<MetalRenderer, TScene, IO<BoundScene<TRecord>>> bind,
+        delegate*<TState*, TRecord*, void**, scheduling_status> edit, delegate*<TState*, void> destroy, SimulationDomain? box, uint capacity)
+        where TRecord : unmanaged where TState : unmanaged
+        => new(renderer, library, made, address => destroy((TState*)address),
+            (solver, scene) => bind(solver.Renderer, scene).Bind(bound => IO.lift(() => solver.Read(state => SimulationLibrary.Called(
+                error => bound.Taken(stated => edit((TState*)state, stated, error)), typeof(TScene))))).Bracket(),
+            box ?? new SimulationDomain(default), capacity);
+
+    public IO<Unit> Edit(TScene scene) => _edit(this, scene);
 
     internal TResult Read<TResult>(Func<nint, TResult> read)
         => _state.Retained(state => {
@@ -181,15 +188,18 @@ public sealed unsafe class Solver<TScene> : IDisposable {
     public void Dispose() => _state.Dispose();
 }
 
-internal sealed record BoundScene(Func<nint, PinnedMemory, nint> Stated) {
-    internal Func<Func<nint, Fin<nint>>, Fin<nint>> Followed { get; init; } = static take => take(0);
+internal sealed unsafe record BoundScene<T>(Func<nint, PinnedMemory, T> Stated) where T : unmanaged {
+    internal delegate scheduling_status Take(T* scene);
 
-    internal Fin<nint> Taken(Func<nint, Fin<nint>> take)
+    internal Func<Func<nint, scheduling_status>, scheduling_status> Followed { get; init; } = static take => take(0);
+
+    internal scheduling_status Taken(Take take)
         => Followed(other => {
             using PinnedMemory pins = new();
-            Fin<nint> taken = take(Stated(other, pins));
+            T scene = Stated(other, pins);
+            scheduling_status status = take(&scene);
             GC.KeepAlive(this);
-            return taken;
+            return status;
         });
 }
 
@@ -200,28 +210,38 @@ public sealed record FluidPlayback(Seq<(NodaTime.Duration Shot, NodaTime.Duratio
                 first = pins.Of<simulation_play_key>(Keys.Map(static key => new simulation_play_key { shot = key.Shot.TotalSeconds, run = key.Run.TotalSeconds }).ToArray()),
                 count = (uint)Keys.Count,
             },
-            loop = Loop ? 1u : 0u,
+            loop = Loop.Flag,
         };
 
-    public unsafe (NodaTime.Duration Time, double Rate) At(NodaTime.Duration shot) {
-        using PinnedMemory pins = new();
-        simulation_play play = Record(pins);
-        simulation_play_time value = SimulationNative.simulation_play_at(&play, shot.TotalSeconds);
-        return (NodaTime.Duration.FromSeconds(value.time), value.rate);
-    }
+    public unsafe Fin<(NodaTime.Duration Time, double Rate)> At(NodaTime.Duration shot)
+        => SimulationLibrary.Interface.Run(() => {
+            using PinnedMemory pins = new();
+            simulation_play play = Record(pins);
+            simulation_play_time value = SimulationNative.simulation_play_at(&play, shot.TotalSeconds);
+            return Fin.Succ((Time: NodaTime.Duration.FromSeconds(value.time), Rate: value.rate));
+        });
 }
 
-internal sealed record LivingParticles(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Store, KernelRows Count, double Time);
+internal sealed record LivingParticles(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Store, KernelRows Count, double Time) {
+    internal static LivingParticles Of<T>(int capacity, double time, T particles, T homes, T order, T store, Func<simulation_particle_sprites_role, T, int, int, KernelRows> rows)
+        => new(rows(simulation_particle_sprites_role.particles, particles, capacity, sizeof(simulation_particle)), rows(simulation_particle_sprites_role.homes, homes, capacity, sizeof(simulation_particle_home)),
+            rows(simulation_particle_sprites_role.order, order, capacity, sizeof(uint)), rows(simulation_particle_sprites_role.store, store, 1, sizeof(simulation_particle_store)),
+            rows(simulation_particle_sprites_role.store, store, 1, sizeof(uint)), time);
+}
 
 public sealed unsafe class SimulationFrame : IDisposable {
     private delegate scheduling_status ReadCall<TRecord>(void* solver, simulation_frame* frame, TRecord* found, void** error) where TRecord : unmanaged;
 
     private readonly NativeResource _frame;
+    private readonly Scoped<NativeResource> _lifetime;
+    private readonly CommandResources _resources;
     private readonly SimulationLibrary _library;
     private readonly NodaTime.Duration _interval;
 
     internal SimulationFrame(SimulationLibrary library, nint frame, NodaTime.Duration interval) {
         _frame = new(frame, static address => SimulationNative.simulation_frame_destroy((simulation_frame*)address), library.Native);
+        _lifetime = new(_frame);
+        _resources = new(_lifetime);
         (_interval, _library) = (interval, library);
     }
 
@@ -243,69 +263,71 @@ public sealed unsafe class SimulationFrame : IDisposable {
     // --- [VOLUMES]
 
     public IO<VolumeGrid> Volume(Solver<FluidScene> flow, FluidQuantity quantity)
-        => Grid(flow, quantity, (solver, frame, grid, error) => SimulationNative.simulation_fluid_field_read((simulation_fluid*)solver, frame, quantity, grid, error));
+        => Grid<FluidScene, simulation_fluid, FluidQuantity>(flow, quantity, &SimulationNative.simulation_fluid_field_read);
 
     public IO<VolumeGrid> Volume(Solver<WaveScene> waves, WaveQuantity quantity)
-        => Grid(waves, quantity, (solver, frame, grid, error) => SimulationNative.simulation_waves_field_read((simulation_waves*)solver, frame, quantity, grid, error));
+        => Grid<WaveScene, simulation_waves, WaveQuantity>(waves, quantity, &SimulationNative.simulation_waves_field_read);
 
     public IO<VolumeGrid> Volume(Solver<LiquidScene> liquid, LiquidQuantity quantity)
-        => Grid(liquid, quantity, (solver, frame, grid, error) => SimulationNative.simulation_liquid_field_read((simulation_liquid*)solver, frame, quantity, grid, error));
+        => Grid<LiquidScene, simulation_liquid, LiquidQuantity>(liquid, quantity, &SimulationNative.simulation_liquid_field_read);
 
     public IO<VolumeGrid> Volume(Solver<ShallowWater> water, ShallowQuantity quantity)
-        => Grid(water, quantity, (solver, frame, grid, error) => SimulationNative.simulation_shallow_field_read((simulation_shallow*)solver, frame, quantity, grid, error));
+        => Grid<ShallowWater, simulation_shallow, ShallowQuantity>(water, quantity, &SimulationNative.simulation_shallow_field_read);
 
     public IO<VolumeGrid> Volume(Solver<ReactionScene> growth, ReactionQuantity quantity)
-        => Grid(growth, quantity, (solver, frame, grid, error) => SimulationNative.simulation_reaction_field_read((simulation_reaction*)solver, frame, quantity, grid, error));
+        => Grid<ReactionScene, simulation_reaction, ReactionQuantity>(growth, quantity, &SimulationNative.simulation_reaction_field_read);
 
     public IO<VolumeGrid> Volume(Solver<CrystalScene> growth, ReactionQuantity quantity)
-        => Grid(growth, quantity, (solver, frame, grid, error) => SimulationNative.simulation_crystal_field_read((simulation_crystal*)solver, frame, quantity, grid, error));
+        => Grid<CrystalScene, simulation_crystal, ReactionQuantity>(growth, quantity, &SimulationNative.simulation_crystal_field_read);
 
-    private IO<VolumeGrid> Grid<TScene>(Solver<TScene> solver, object quantity, ReadCall<field_picture> call)
-        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held)));
+    private IO<VolumeGrid> Grid<TScene, TState, TQuantity>(Solver<TScene> solver, TQuantity quantity, delegate*<TState*, simulation_frame*, TQuantity, field_picture*, void**, scheduling_status> read)
+        where TState : unmanaged where TQuantity : unmanaged, Enum
+        => Of<TScene, field_picture, VolumeGrid>(solver, quantity, (state, frame, grid, error) => read((TState*)state, frame, quantity, grid, error),
+            held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held)));
 
     // --- [PICTURES]
 
     public IO<(Picture Vectors, shading_motion_field Field)> Motion(Solver<FluidScene> flow)
         => Of<FluidScene, (shading_motion_field Field, nint Vectors), (Picture Vectors, shading_motion_field Field)>(flow, FluidQuantity.Motion,
             static (solver, frame, found, error) => SimulationNative.simulation_fluid_motion_read((simulation_fluid*)solver, frame, &found->Field, (void**)&found->Vectors, error),
-            static held => Held<IMTLTexture>(held.Vectors, FluidQuantity.Motion).Map(texture => (Vectors: Picture.Of(TextureLease.Lent(texture), new PixelContent.Values()), held.Field)));
+            held => Texture(held.Vectors, FluidQuantity.Motion).Map(texture => (Vectors: Picture.Of(texture, new PixelContent.Values()), held.Field)));
 
     public IO<SeaRelief> Sea(Solver<OceanSea> sea, Option<Solver<OceanFoam>> foam = default, Option<(VolumeGrid Heights, UnitsNet.Length Highest)> ripples = default)
         => from waves in Of<OceanSea, simulation_ocean_planes, SeaRelief>(sea, typeof(OceanSea),
                static (solver, frame, found, error) => SimulationNative.simulation_ocean_planes_read((simulation_ocean*)solver, frame, found, error),
-               static held => (Lent(held.waves, typeof(OceanSea)), Lent(held.motion, typeof(OceanSea))).Apply((relief, motion) => new SeaRelief(relief, held.bands) { Motion = Some(motion) }).As())
+               held => (Lent(held.waves, typeof(OceanSea)), Lent(held.motion, typeof(OceanSea))).Apply((relief, motion) => new SeaRelief(relief, held.bands) { Motion = Some(motion) }).As())
            from white in foam.Traverse(solver => Of<OceanFoam, simulation_foam_planes, (KernelVolume Ages, effect_water_window Region)>(solver, typeof(OceanFoam),
                static (foams, frame, found, error) => SimulationNative.simulation_foams_planes_read((simulation_foams*)foams, frame, found, error),
-               static held => Lent(held.age, typeof(OceanFoam)).Map(ages => (Ages: ages, Region: held.window)))).As()
+               held => Lent(held.age, typeof(OceanFoam)).Map(ages => (Ages: ages, Region: held.window)))).As()
            select waves with { Foam = white, Ripples = ripples };
 
     public IO<(KernelVolume Surface, KernelVolume Emission, Option<KernelVolume> Contacts, Option<KernelRows> Particles)> WhiteWater(Solver<OceanFoam> foam)
         => Of<OceanFoam, simulation_foam_planes, (KernelVolume Surface, KernelVolume Emission, Option<KernelVolume> Contacts, Option<KernelRows> Particles)>(foam, typeof(simulation_foam_planes),
             static (solver, frame, found, error) => SimulationNative.simulation_foams_planes_read((simulation_foams*)solver, frame, found, error),
-            static held => from flow in Lent(held.current, typeof(OceanFoam))
-                           from emission in Lent(held.release, typeof(OceanFoam))
-                           from contacts in held.contacts is null ? Option<KernelVolume>.None : Lent(held.contacts, typeof(OceanFoam)).Map(static given => Some(given))
-                           from particles in held.particles is null ? Option<KernelRows>.None : Held<IMTLBuffer>((nint)held.particles, typeof(OceanFoam)).Map(static buffer =>
-                               Some<KernelRows>(new KernelRows.Held(BufferLease.Lent(buffer), (int)(buffer.Length / (nuint)sizeof(simulation_particle)), sizeof(simulation_particle))))
-                           select (flow, emission, contacts, particles));
+            held => from flow in Lent(held.current, typeof(OceanFoam))
+                    from emission in Lent(held.release, typeof(OceanFoam))
+                    from contacts in held.contacts is null ? Option<KernelVolume>.None : Lent(held.contacts, typeof(OceanFoam)).Map(static given => Some(given))
+                    from particles in held.particles is null ? Option<KernelRows>.None : Buffer(held.particles, typeof(OceanFoam)).Map(static buffer =>
+                        Some<KernelRows>(new KernelRows.Held(buffer, (int)(buffer.Length / (nuint)sizeof(simulation_particle)), sizeof(simulation_particle))))
+                    select (flow, emission, contacts, particles));
 
     // --- [PARTICLES]
 
     public IO<(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Count)> Particles(Solver<ParticleDesign> particles)
         => Living(particles).Map(static held => (held.Particles, held.Homes, held.Order, held.Count));
 
-    public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view) => Living(particles).Bind(living => view.Seen(particles, living, _interval));
+    public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view)
+        => from living in Living(particles)
+           from seen in ParticleView.Bound(particles.Renderer, view.Looks, view.Working, particles.Domain, _interval)
+           select seen(view, living);
 
     internal IO<LivingParticles> Living(Solver<ParticleDesign> particles) {
-        int capacity = (int)particles.Capacity;
         return Of<ParticleDesign, simulation_particle_buffers, LivingParticles>(particles, typeof(ParticleDesign),
             static (solver, frame, found, error) => SimulationNative.simulation_particles_buffers_read((simulation_particles*)solver, frame, found, error),
-            held => (Buffer(held.particles), Buffer(held.homes), Buffer(held.order), Buffer(held.store)).Apply((all, homes, order, store) => new LivingParticles(
-                Rows<simulation_particle>(all, capacity), Rows<simulation_particle_home>(homes, capacity), Rows<uint>(order, capacity), Rows<simulation_particle_store>(store, 1), Rows<uint>(store, 1), held.time)).As());
+            held => (Rows(held.particles), Rows(held.homes), Rows(held.order), Rows(held.store)).Apply((all, homes, order, store) =>
+                LivingParticles.Of((int)particles.Capacity, held.time, all, homes, order, store, static (_, buffer, count, stride) => new KernelRows.Held(buffer, count, stride))).As());
 
-        static Fin<IMTLBuffer> Buffer(void* held) => Held<IMTLBuffer>((nint)held, typeof(ParticleDesign));
-
-        static KernelRows Rows<T>(IMTLBuffer buffer, int count) where T : unmanaged => new KernelRows.Held(BufferLease.Lent(buffer), count, sizeof(T));
+        Fin<BufferLease> Rows(void* held) => Buffer(held, typeof(ParticleDesign));
     }
 
     // --- [READS]
@@ -317,22 +339,28 @@ public sealed unsafe class SimulationFrame : IDisposable {
             return SimulationLibrary.Called(error => call((void*)state, (simulation_frame*)frame, held, error), subject).Bind(_ => read(*held));
         })));
 
-    private static Fin<KernelVolume> Lent(void* texture, object subject) => Held<IMTLTexture>((nint)texture, subject).Map(static held => (KernelVolume)new KernelVolume.Held(TextureLease.Lent(held)));
+    private Fin<KernelVolume> Lent(void* texture, object subject) => Texture((nint)texture, subject).Map(static KernelVolume (held) => new KernelVolume.Held(held));
+
+    private Fin<TextureLease> Texture(nint texture, object subject)
+        => Held<IMTLTexture>(texture, subject).Map(held => _resources.Hold(TextureLease.Lent(held, owner: _lifetime.CreateLifetime())));
+
+    private Fin<BufferLease> Buffer(void* buffer, object subject)
+        => Held<IMTLBuffer>((nint)buffer, subject).Map(held => _resources.Hold(BufferLease.Lent(held, owner: _lifetime.CreateLifetime())));
 
     private static Fin<T> Held<T>(nint address, object subject) where T : class, INativeObject
         => Optional(Runtime.GetINativeObject<T>(address, owns: false)).ToFin(Fault.Of(MetalReason.Missing, subject));
 
     // --- [CLEANUP]
 
-    public void Dispose() => _frame.Dispose();
+    public void Dispose() => _resources.Dispose();
 }
 
 internal sealed unsafe class SimulationLibrary : IDisposable {
     internal delegate scheduling_status LibraryCall(void** error);
     internal delegate scheduling_status MakeCall(void** made, void** error);
-    internal delegate scheduling_status EditCall(void* solver, void* scene, void** error);
 
     internal static string ShaderResource { get; } = typeof(SimulationLibrary).Namespace!;
+    internal static SchedulingInterface Interface { get; } = new(typeof(SimulationNative), static () => SimulationNative.simulation_interface_verify(SimulationNative.InterfaceDigest));
 
     internal NativeResource Native { get; }
     internal scheduling_pace Pace { get; }
@@ -344,6 +372,8 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
 
     // --- [OPENING]
 
+    internal static Fin<nint> Export(string planner) => Interface.Run<nint>(() => SimulationNative.Export(planner));
+
     internal NativeResource Held(MetalRenderer renderer, nint made, Action<nint> destroy)
         => new(made, address => {
             destroy(address);
@@ -351,8 +381,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         }, Native);
 
     internal static IO<SimulationLibrary> Of(MetalRenderer renderer, PipelineFiles pipelines, Seq<string> shaders)
-        => IO.lift(() => renderer.Opened((renderer.Pace, pipelines, shaders), queue => Try.lift(() => Opened(queue, renderer, pipelines, shaders)).Run()
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(SimulationNative), inner: error) : error)));
+        => IO.lift(() => renderer.Opened((renderer.Pace, pipelines, shaders), queue => Interface.Run(() => Opened(queue, renderer, pipelines, shaders))));
 
     private static Fin<SimulationLibrary> Opened(IMTL4CommandQueue queue, MetalRenderer renderer, PipelineFiles pipelines, Seq<string> shaders) {
         using UnmanagedMemoryStream own = NativeCall.Shaders(typeof(SimulationLibrary).Assembly, ShaderResource);
@@ -361,8 +390,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
         scheduling_opening opening = pipelines.Opening(path => (nint)pins.Text(path), renderer.Textures);
         scheduling_opening* stated = &opening;
-        return SimulationNative.simulation_interface_verify(SimulationNative.InterfaceDigest).Answered(error: null, typeof(SimulationNative))
-            .Bind(_ => Made((library, error) => SimulationNative.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, (simulation_library**)library, error), renderer.Device.Name))
+        return Made((library, error) => SimulationNative.simulation_library_open((void*)(nint)queue.Handle, first, (nuint)sources.Length, stated, (simulation_library**)library, error), renderer.Device.Name)
             .Map(library => new SimulationLibrary((simulation_library*)library, renderer.Pace.Parameters));
     }
 
@@ -380,9 +408,6 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         void** made = &state;
         return Called(error => make(made, error), subject).Map(_ => (nint)(*made));
     }
-
-    internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
-    internal static void* Pointer<T>(Option<T> held) where T : INativeObject => (void*)held.Map(static value => (nint)value.Handle).IfNone(0);
 
     // --- [CLEANUP]
 

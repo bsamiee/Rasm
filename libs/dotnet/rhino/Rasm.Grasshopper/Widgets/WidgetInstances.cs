@@ -42,13 +42,15 @@ internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, 
             && Bindings.Count == other.Bindings.Count && Bindings.AsIterable().All(entry => other.Bindings.Find(entry.Key).Exists(entry.Value.Same));
 }
 
+internal readonly record struct WidgetFrame(HashMap<Key, WidgetPresentation> Instances = default, Option<WidgetPresentation> Overlay = default, long Revision = default);
+
 internal abstract class WidgetInstances(Component owner) {
     protected Component Owner { get; } = owner;
 
     public abstract BoundingBox Bounds { get; }
     public virtual bool Animates => false;
     public virtual bool Held => false;
-    internal abstract Option<HashMap<Key, WidgetPresentation>> Receipts { get; }
+    internal abstract Option<WidgetFrame> Frame { get; }
 
     public abstract IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport);
 
@@ -62,7 +64,8 @@ internal abstract class WidgetInstances(Component owner) {
 
     public IO<Unit> Published(ObjectSolutionState state, WidgetPreview preview)
         => IO.lift(() => Optional(Owner.Document).Filter(Open)).Bind(document => document.Match(
-            Some: graph => when(IO.lift(() => Live(graph, state)), Reconciled(graph, state, preview)).As(),
+            Some: graph => when(IO.lift(() => Live(graph, state)), Reconciled(graph, state, preview)
+                .Ensuring(outcome => outcome.IsFail ? Detached : unitIO)).As(),
             None: () => Detached));
 
     protected abstract IO<Unit> Reconciled(Document graph, ObjectSolutionState state, WidgetPreview preview);
@@ -88,8 +91,7 @@ internal sealed class WidgetInstances<TState>(
         internal bool Interactive => Preview.Wires && Presence is { Visible: true, Enabled: true };
 
         internal WidgetMarks MarksFor(WidgetPart part) => LinkOf(part).Bind(key => Marks.Find(key)
-            || toSeq(Marks.AsIterable().Where(entry => key.Within(entry.Key))
-                .OrderByDescending(static entry => entry.Key is Key.Path path ? path.Segments.Count : 1)).Head.Map(static entry => entry.Value)).IfNone(Default);
+            || Optional(Marks.Keys.Where(key.Within).MaxBy(static parent => parent.Segments.Count)).Bind(Marks.Find)).IfNone(Default);
     }
 
     private sealed record Presentation(Document Graph, ObjectSolutionState State, WidgetPreview Preview, Option<uint> Model, bool Playing, HashMap<Key, Row> Rows) {
@@ -103,7 +105,7 @@ internal sealed class WidgetInstances<TState>(
         internal Seq<Instance<TState>> Rows => Local.Match(static mount => Seq(mount.Solve),
             () => Widget._presented.Value.Map(view => Ordered(toSeq(view.Rows.Values).Map(static row => row.Solve))).IfNone([]));
 
-        internal bool Ready(Instance<TState> row) => Local.Match(mount => Widget.Interactive(row, mount.Model), () => Widget.Ready(row));
+        internal bool Ready(Instance<TState> row) => Local.Match(mount => Widget.Interactive(row, mount.Model), () => Widget.Ready(row).IsSome);
 
         internal bool Owns(Instance<TState> row) => Ready(row) && Local.ForAll(mount => Widget.Owns(row.Identity, mount.Ticket))
             && Widget._presented.Value.Exists(static view => view.Accepted.IsSome);
@@ -112,7 +114,7 @@ internal sealed class WidgetInstances<TState>(
             get {
                 Seq<Instance<TState>> current = Rows;
                 bool available = !current.IsEmpty && current.ForAll(Ready);
-                return (Widget.Unlinked + Widget._links.Choose(link => Conversions.Present(!available
+                return (Widget._unlinked + Widget._links.Choose(link => Conversions.Present(!available
                     || current.Exists(row => !row.Bindings.Find(link.Link.Key).Exists(Widget.Writable)), link.Link.Key))).Strict();
             }
         }
@@ -124,16 +126,15 @@ internal sealed class WidgetInstances<TState>(
     private readonly string _id = seat.Id;
     private readonly Seq<(WidgetLink<TState> Link, Port Port, bool Owned)> _links = widget.Linked(seat);
 
-    private Seq<Key> Unlinked
-        => seat is WidgetSeat.Argument { Inputs: var inputs }
-            ? inputs.Map(static input => input.At).Filter(at => !_links.Exists(link => link.Link.Key == at)) : [];
+    private readonly Seq<Key> _unlinked = seat is WidgetSeat.Argument argument
+        ? toSeq(argument.Inputs.Select(static input => input.At).Except(widget.Linked(seat).Select(static link => link.Link.Key))).Strict() : [];
 
     public StateSource<TState> State => Across(Owner, [this]);
 
-    internal override Option<HashMap<Key, WidgetPresentation>> Receipts
-        => _presented.Value.Bind(static view => view.Accepted).Map(static accepted => accepted.Receipts);
+    internal override Option<WidgetFrame> Frame
+        => _presented.Value.Bind(static view => view.Accepted).Map(static accepted => new WidgetFrame(accepted.Receipts));
 
-    public override bool Held => Receipts.Exists(static current => current.Values.Any(static receipt => receipt.IsHeld));
+    public override bool Held => Frame.Exists(static current => current.Instances.Values.Any(static receipt => receipt.IsHeld));
     private bool Playing => frame.Value.Exists(sample => sample.Holds(Owner.Document));
 
     internal static StateSource<TState> Across(Component owner, Seq<WidgetInstances<TState>> widgets)
@@ -196,7 +197,7 @@ internal sealed class WidgetInstances<TState>(
             Seq<(Pear<Mesh> Mesh, bool DrawEdges)> surfaces = (from row in SolvedRows(result).TakeWhile(_ => !token.IsCancellationRequested)
                                                                where ReferenceEquals(row.Graph, Owner.Document)
                                                                let metadata = row.Item.Metadata.IfNone(MetaData.Empty)
-                                                               let colour = row.Origin.Bind(held => held.Colour(overrides)).Map(value => WidgetPreview.StandardOf(guises, Some(value)).CurvedNatural.Colour)
+                                                               let colour = row.Origin.Bind(held => held.Colour(overrides)).Map(value => WidgetPreview.StandardOf(guises, value).CurvedNatural.Colour)
                                                                from surface in meshes(row.Item, row.State)
                                                                let merged = metadata.Merge(surface.Mesh.Meta ?? MetaData.Empty, MergeBehaviour.Overwrite)
                                                                select (surface.Mesh.WithMeta(Shaded(merged, colour)), surface.DrawEdges)).Strict();
@@ -215,11 +216,9 @@ internal sealed class WidgetInstances<TState>(
 
     public override IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport)
         => from current in _presented.ValueIO
-           from boxes in (from view in current
-                          where view.Model == Some(model.RuntimeSerialNumber) && Live(view.Graph, view.State)
-                          from accepted in view.Accepted
-                          select Calls.Each(toSeq(accepted.Receipts.Keys).Choose(key => _shown.Value.Find(key)
-                              .Map(mount => mount.Value.Widget.BoundsIn(viewport))))).IfNone(() => IO.pure(Seq<Option<BoundingBox>>()))
+           let accepted = current.Filter(view => view.Model == Some(model.RuntimeSerialNumber) && Live(view.Graph, view.State)).Bind(static view => view.Accepted)
+           from boxes in Calls.Each(accepted.ToSeq().Bind(static held => toSeq(held.Receipts.Keys)).Choose(key => _shown.Value.Find(key))
+               .Map(mount => mount.Value.Widget.BoundsIn(viewport)))
            select current.Exists(Active) ? boxes.Somes().Fold(BoundingBox.Empty, BoundingBox.Union) : BoundingBox.Empty;
 
     public override IO<bool> IsPresented(ObjectSolutionState state, uint model, Guid viewport, WidgetPreview preview)
@@ -260,26 +259,26 @@ internal sealed class WidgetInstances<TState>(
            from published in atomicIO(() => _presented.Swap(current => current.Map(view =>
                ReferenceEquals(view, next) && Live(next.Graph, next.State) && next.Playing == Playing && receipts.Count == next.Visible.Count
                    ? accepted : view)))
-           from layout in when(published.Exists(view => ReferenceEquals(view, accepted)) && prior.ForAll(view => !view.Rows.Equals(next.Rows)), IO.lift(() => {
-               Owner.Attributes?.InvalidateLayout();
-               Owner.OnLayoutChanged();
-           })).As()
+           from layout in published.Exists(view => ReferenceEquals(view, accepted))
+               ? when(prior.ForAll(view => view.Rows != next.Rows), IO.lift(() => {
+                   Owner.Attributes?.InvalidateLayout();
+                   Owner.OnLayoutChanged();
+               })).As()
+               : Detached
            select unit;
 
     private IO<Unit> Interrupted(Option<Presentation> prior)
         => (from view in prior
             from accepted in view.Accepted
-            select Calls.Each(toSeq(accepted.Receipts.AsIterable())
+            select toSeq(accepted.Receipts.AsIterable())
                 .Filter(pair => !view.Rows.Find(pair.Key).Exists(row => view.Model.Exists(model => Interactive(row.Solve, model))))
-                .Map(pair => pair.Value.Interrupt().Bind(ended => when(!ended && pair.Value.IsHeld, Scopes.Clear(_shown, pair.Key)).As()))).Map(unit))
+                .Map(pair => pair.Value.Interrupt().Bind(ended => when(!ended && pair.Value.IsHeld, Scopes.Clear(_shown, pair.Key)).As())).RunEvery())
             .IfNone(unitIO);
 
     private IO<HashMap<Key, WidgetPresentation>> Positioned(Option<Presentation> prior, Presentation next)
         => from model in IO.lift(() => next.Model.Bind(RhinoDoc.Live))
            let rows = model.IsSome ? next.Visible : HashMap<Key, Row>()
-           from removed in Calls.Each(toSeq(_shown.Value.AsIterable()).Filter(pair => prior.IsNone
-                   || !rows.Find(pair.Key).Exists(row => ReferenceEquals(row.Solve, pair.Value.Value.Solve)))
-               .Map(pair => Scopes.Clear(_shown, pair.Key)))
+           from removed in Scopes.Clear(_shown, (key, mount) => prior.IsNone || !rows.Find(key).Exists(row => ReferenceEquals(row.Solve, mount.Solve)))
            from receipts in Calls.Each(model.ToSeq().Bind(doc => Ordered(toSeq(rows.Values).Map(static row => row.Solve)).Map(solve =>
                IO.lift(() => Active(next)).Bind(current => current
                    ? PositionedIn(prior.Filter(view => ReferenceEquals(view.State, next.State) && view.Playing == next.Playing), rows, doc, solve)
@@ -436,19 +435,18 @@ internal sealed class WidgetInstances<TState>(
         => Live(row.Graph, state) && Owner.Activity is ObjectActivity.Enabled && state.Phase is Grasshopper2.Doc.Phase.Completed && state.CurrentId == row.Revision
             && row.InputsMatch(binding => binding.Attached(Owner));
 
-    private bool Ready(Instance<TState> row)
-        => !Playing && row.Pose.IsNone && row.Playback.IsNone && _presented.Value.Exists(view => Current(row, view.State)
-            && view.Rows.Find(row.Identity).Exists(held => ReferenceEquals(held.Solve, row)));
+    private Option<Row> Ready(Instance<TState> row, Option<uint> model = default)
+        => _presented.Value.Filter(view => !Playing && row.Pose.IsNone && row.Playback.IsNone && (model.IsNone || view.Model == model) && Current(row, view.State))
+            .Bind(view => view.Rows.Find(row.Identity)).Filter(held => ReferenceEquals(held.Solve, row));
 
     private bool Interactive(Instance<TState> row, uint model)
-        => Ready(row) && _presented.Value.Exists(view => view.Model == Some(model)
-            && view.Rows.Find(row.Identity).Exists(static held => held.Interactive))
+        => Ready(row, Some(model)).Exists(static held => held.Interactive)
             && RhinoDoc.Live(model).IsSome
             && row.Graph.Display is { DrawWires: true } display && ViewportPreview.IsDrawn(Owner, display);
 
     private bool Owns(Key key, object ticket)
         => _shown.Value.Find(key).Exists(mount => ReferenceEquals(mount.Value.Ticket, ticket))
-            && Receipts.Exists(current => current.ContainsKey(key));
+            && Frame.Exists(current => current.Instances.ContainsKey(key));
 
     private bool Writable(ParameterBinding binding) => binding.Writable(Owner);
 
@@ -457,14 +455,13 @@ internal sealed class WidgetInstances<TState>(
     // --- [LIFECYCLE]
 
     private IO<Unit> Released(Option<Presentation> prior)
-        => Interrupted(prior).Ensuring(_shown.Exchange(static _ => HashMap<Key, Owned<Mount>>())
-            .Bind(static shown => Calls.Each(toSeq(shown.Values).Map(static slot => slot.Release))).Map(unit)).Uninterrupted;
+        => Interrupted(prior).Ensuring(Scopes.Clear(_shown, static (_, _) => true));
 
     public override IO<Unit> Closing(uint model)
         => _presented.Exchange(current => current.Map(held => held.Model == Some(model)
                 ? held with { Model = None, Visible = [], Accepted = Some((BoundingBox.Empty, HashMap<Key, WidgetPresentation>())) } : held))
-            .Bind(prior => when(prior.Exists(held => held.Model == Some(model)), Released(prior)).As());
+            .Bind(prior => when(prior.Exists(held => held.Model == Some(model)), Released(prior)).As()).Uninterrupted;
 
     public override IO<Unit> Detached
-        => _presented.Exchange(static _ => None).Bind(Released);
+        => _presented.Exchange(static _ => None).Bind(Released).Uninterrupted;
 }

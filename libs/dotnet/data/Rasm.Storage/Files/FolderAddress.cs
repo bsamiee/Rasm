@@ -34,14 +34,14 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal string Staging => Path.Join(Root.To(), FileStage.Temporary.To());
 
     public IO<Instant> Clock
-        => NativeFiles.Answered(Root, NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(Root))).Bind(_ => FileStage.Reserved(Root)
+        => NativeFiles.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root)).OffUi.Bind(_ => FileStage.Reserved(Root)
             .Using(static folder => IO.lift(() => Directory.GetLastWriteTimeUtc(folder).ToInstant()), FileStage.Removed)));
 
     public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit = default)
         => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, continueAfter, limit));
 
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => NativeFiles.OffUi(NativeFiles.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))
+        => NativeFiles.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))).OffUi
             .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, StageLock>(), None));
 
     internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));

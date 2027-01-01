@@ -6,6 +6,8 @@ using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
+using Rasm.Materials.Interchange;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
@@ -101,15 +103,18 @@ internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong
     internal Guid Viewport { get; } = viewport;
     internal ulong Generation { get; } = generation;
 
-    internal IO<Option<Rectangle>> Read(Option<(System.Drawing.Point First, int Spacing, IMTLTexture Places, IMTLTexture Steps)> into = default)
+    internal IO<Option<Rectangle>> Read(Option<(System.Drawing.Point First, int Spacing, TextureLease Places, TextureLease Steps)> into = default)
         => IO.lift(() => Native.Sent(into.Map(static pixels => new rhino_shading_pixels {
-            place_meters_rgba32float = (void*)(nint)pixels.Places.Handle, step_meters_per_pixel_rgba16float = (void*)(nint)pixels.Steps.Handle,
+            place_meters_rgba32float = (void*)(nint)pixels.Places.Texture.Handle, step_meters_per_pixel_rgba16float = (void*)(nint)pixels.Steps.Texture.Handle,
             first_pixel_x = (uint)pixels.First.X, first_pixel_y = (uint)pixels.First.Y, pixels_per_texel = (uint)pixels.Spacing,
-        }), pixels => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity, areas => NativeMethods.rhino_shading_snapshot_read((rhino_shading_snapshot*)snapshot, pixels, *areas), into))
+        }), pixels => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity,
+                areas => NativeMethods.rhino_shading_snapshot_read((rhino_shading_snapshot*)snapshot, pixels, *areas), into))
+            .MapFail(error => into.Iter(static held => ignore((held.Places.Detached(), held.Steps.Detached()))).Return(error))
+            .Bind(areas => areas.Traverse(area => area.status.ToFin((Viewport, area.slot), area)).As())
             .Map(static areas => areas.Find(static area => area.visible_pixels > 0u)
                 .Map(static area => new Rectangle((int)area.first_pixel_x, (int)area.first_pixel_y, (int)area.pixel_width, (int)area.pixel_height))));
 
-    internal IO<Unit> Show(material_texel mean, System.Drawing.Point first, int spacing, Seq<(IMTLTexture Texture, Seq<int> Floats)> maps, Vector2 heights, float depth)
+    internal IO<Unit> Show(material_texel mean, System.Drawing.Point first, int spacing, Seq<(Seq<TextureLane> Lanes, TextureLease Lease)> maps, Vector2 heights, float depth)
         => IO.lift(() => Native.Value<Unit>(Viewport, _ => {
             material_texel texel = mean;
             rhino_shading_map[] rows = [.. maps.Map(Row)];
@@ -121,13 +126,13 @@ internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong
                 };
                 return NativeMethods.rhino_shading_snapshot_show((rhino_shading_snapshot*)snapshot, &material, 1);
             }
-        }, maps));
+        }, maps)).OnMainThread;
 
-    private static rhino_shading_map Row((IMTLTexture Texture, Seq<int> Floats) map) {
-        rhino_shading_map row = new() { texture = (void*)(nint)map.Texture.Handle };
+    private static rhino_shading_map Row((Seq<TextureLane> Lanes, TextureLease Lease) map) {
+        rhino_shading_map row = new() { texture = (void*)(nint)map.Lease.Detached().Handle };
         Span<byte> lanes = row.texel_float_of_lane;
         lanes.Fill(NativeMethods.rhino_shading_unused_lane);
-        map.Floats.Map(static place => (byte)place).ToArray().CopyTo(lanes);
+        map.Lanes.Map(static lane => (byte)((int)lane.Property + lane.Index)).ToArray().CopyTo(lanes);
         return row;
     }
 }

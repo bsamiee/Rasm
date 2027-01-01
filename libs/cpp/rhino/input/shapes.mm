@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <utility>
 
@@ -30,7 +31,6 @@
 
 using data::outcomes::all;
 using data::outcomes::borrowed;
-using data::outcomes::decode_optional;
 using data::outcomes::each;
 using data::outcomes::Overloaded;
 using data::outcomes::require;
@@ -86,23 +86,19 @@ constexpr std::array circles{
 
 template <typename Target, typename Wire, typename Decode, typename Set, typename... Enable>
 auto configure(Target& target, std::optional<const Wire&> requested, Decode decode, Set set, Enable... enable) -> std::expected<void, values::Rhino_error> {
-    return decode_optional(requested, decode).transform([&](auto&& decoded) {
-        std::ranges::for_each(decoded, [&](auto& value) {
+    return each(requested, [&](const Wire& input) {
+        return std::invoke(decode, input).transform([&](auto&& value) {
             std::invoke(set, target, value);
             (std::invoke(enable, target, TRUE), ...);
         });
     });
 }
 
-auto prompt(const rhino_text& text, auto set) -> std::expected<void, values::Rhino_error> {
-    return text.count == 0UZ ? all<values::Rhino_error>() : values::terminated_text(text).transform([&](const ON_wString& wide) { std::invoke(set, wide.Array()); });
-}
-
-template <typename Args, typename... Rows>
-auto prompts(Args& args, const Rows&... rows) -> std::expected<void, values::Rhino_error> {
-    return each(std::array{rows...}, [&](const auto& row) {
+template <typename Args>
+auto prompts(Args& args, std::initializer_list<std::pair<rhino_text, void (Args::*)(const wchar_t*)>> rows) -> std::expected<void, values::Rhino_error> {
+    return each(rows, [&](const auto& row) {
         const auto& [text, set] = row;
-        return prompt(text, std::bind_front(set, &args));
+        return text.count == 0UZ ? all<values::Rhino_error>() : values::terminated_text(text).transform([&](const ON_wString& wide) { std::invoke(set, args, wide.Array()); });
     });
 }
 
@@ -112,11 +108,11 @@ auto direction_of(const rhino_vector& value) -> std::expected<ON_3dVector, value
 
 template <typename Args>
 auto radial(Args& args, const rhino_radial_request& request, void (Args::*size)(double)) -> std::expected<void, values::Rhino_error> {
-    const auto positive_count = [](std::int32_t value) { return require(value > 0, values::Rhino_error::out_of_range).transform([=] { return value; }); };
+    const auto positive_count = [](std::int32_t value) static { return data::outcomes::filled(value, values::Rhino_error::out_of_range, [](int count) static { return count > 0; }); };
     return all(configure(args, borrowed(request.default_size), values::positive, size),
         configure(args, borrowed(request.degree), positive_count, &Args::SetDegree),
         configure(args, borrowed(request.point_count), positive_count, &Args::SetPointCount),
-        prompt(request.radius_prompt, [&](const wchar_t* text) { args.SetRadiusPrompt(text); }))
+        prompts(args, {{request.radius_prompt, &Args::SetRadiusPrompt}}))
         .transform([&] {
             std::ranges::for_each(borrowed(request.allow_deformable), [&](bool value) { args.SetAllowDeformable(value); });
             std::ranges::for_each(borrowed(request.deformable), [&](bool value) { args.SetDeformable(value); });
@@ -147,13 +143,20 @@ auto answer(CRhinoCommand::result result, const Geometry& geometry, Encode encod
     return result == CRhinoCommand::success ? values::check(geometry).transform(encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(result)};
 }
 
-template <CRhinoGet::result Accepted, std::derived_from<CRhinoGet> Getter, std::invocable<Getter&> Read, typename Encode>
-auto answer(Getter& getter, CRhinoGet::result result, Read read, Encode encode) -> std::expected<rhino_shape_answer, values::Rhino_error> {
-    const auto ended = [&] {
-        const auto command = getter.CommandResult();
-        return result == CRhinoGet::nothing ? CRhinoCommand::nothing : command == CRhinoCommand::success ? CRhinoCommand::failure : command;
-    };
-    return result == Accepted ? answer(CRhinoCommand::success, std::invoke(read, getter), encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(ended())};
+template <CRhinoGet::result Accepted, std::derived_from<CRhinoGet> Getter, std::invocable<Getter&> Read, std::invocable<Getter&> Prepare, typename Encode>
+auto ask(std::uint32_t document, const auto& stated, CRhinoGet::result (Getter::*acquire)(), Read read, Prepare prepare, Encode encode) -> std::expected<rhino_shape_answer, values::Rhino_error> {
+    Getter getter;
+    getter.SetDocument(document);
+    getter.AcceptNothing(stated.accept_nothing ? TRUE : FALSE);
+    getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
+    return prepare(getter).and_then([&] {
+        const auto result = std::invoke(acquire, getter);
+        const auto ended = [&] {
+            const auto command = getter.CommandResult();
+            return result == CRhinoGet::nothing ? CRhinoCommand::nothing : command == CRhinoCommand::success ? CRhinoCommand::failure : command;
+        };
+        return result == Accepted ? answer(CRhinoCommand::success, std::invoke(read, getter), encode) : std::expected<rhino_shape_answer, values::Rhino_error>{answered(ended())};
+    });
 }
 
 // --- [SHAPES]
@@ -173,16 +176,14 @@ auto arc(const rhino_shape_request& request, const CRhinoDoc& document) -> std::
     return data::outcomes::present(mode, values::Rhino_error::invalid)
         .and_then([&](const Arc_mode& construction) {
             args.SetArcMode(construction.mode);
-            return prompt(request.prompt, std::bind_front(construction.prompt, &args));
-        })
-        .and_then([&] {
-            return all(radial(args, stated.radial, &CArgsRhinoGetArc::SetDefaultRadius),
-                prompts(args,
-                    std::pair{stated.center_prompt, &CArgsRhinoGetArc::SetCenterPrompt},
-                    std::pair{stated.end_prompt, &CArgsRhinoGetArc::SetEndPrompt},
-                    std::pair{stated.end_angle_prompt, &CArgsRhinoGetArc::SetEndAnglePrompt},
-                    std::pair{stated.point_on_arc_prompt, &CArgsRhinoGetArc::SetPointOnArcPrompt},
-                    std::pair{stated.direction_prompt, &CArgsRhinoGetArc::SetDirectionPrompt}),
+            return all(prompts(args,
+                           {{request.prompt, construction.prompt},
+                               {stated.center_prompt, &CArgsRhinoGetArc::SetCenterPrompt},
+                               {stated.end_prompt, &CArgsRhinoGetArc::SetEndPrompt},
+                               {stated.end_angle_prompt, &CArgsRhinoGetArc::SetEndAnglePrompt},
+                               {stated.point_on_arc_prompt, &CArgsRhinoGetArc::SetPointOnArcPrompt},
+                               {stated.direction_prompt, &CArgsRhinoGetArc::SetDirectionPrompt}}),
+                radial(args, stated.radial, &CArgsRhinoGetArc::SetDefaultRadius),
                 configure(args, borrowed(stated.radial.first), values::point_of, &CArgsRhinoGetArc::SetPoint1),
                 configure(args, borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetArc::SetPoint2),
                 configure(args, borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetArc::SetPoint3, &CArgsRhinoGetArc::SetUsePoint3),
@@ -216,10 +217,10 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
     return all(radial(args, stated.radial, &CArgsRhinoGetCircle::SetDefaultSize),
         require(stated.mode == rhino_circle_mode_default || mode, values::Rhino_error::invalid),
         prompts(args,
-            std::pair{request.prompt, &CArgsRhinoGetCircle::SetPrompt0},
-            std::pair{stated.second_prompt, &CArgsRhinoGetCircle::SetPrompt1},
-            std::pair{stated.third_prompt, &CArgsRhinoGetCircle::SetPrompt2},
-            std::pair{stated.diameter_prompt, &CArgsRhinoGetCircle::SetDiameterPrompt}),
+            {{request.prompt, &CArgsRhinoGetCircle::SetPrompt0},
+                {stated.second_prompt, &CArgsRhinoGetCircle::SetPrompt1},
+                {stated.third_prompt, &CArgsRhinoGetCircle::SetPrompt2},
+                {stated.diameter_prompt, &CArgsRhinoGetCircle::SetDiameterPrompt}}),
         configure(args, borrowed(stated.radial.first), values::point_of, &CArgsRhinoGetCircle::SetPoint0, &CArgsRhinoGetCircle::SetUsePoint0),
         configure(args, borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetCircle::SetPoint1, &CArgsRhinoGetCircle::SetUsePoint1),
         configure(args, borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetCircle::SetPoint2),
@@ -231,17 +232,17 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
             const auto encode = [&](CRhinoCommand::result result, rhino_circle_mode reported) {
                 return answer(result, made, [&](const ON_Circle& geometry) { return answered(args, {.circle = values::circle_record(geometry)}, {.circle = reported}); });
             };
-            const auto draw = [&](const ON_Circle& shown) {
-                const auto sent = feedback.and_then([&] {
-                    return values::contain(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::failed}, [&] {
-                        const auto wire = values::circle_record(shown);
-                        const auto status = stated.preview.update(stated.preview.context, &wire);
+            const auto interactive = [&] {
+                const auto draw = [&](const ON_Circle& shown) {
+                    const auto sent = feedback.and_then([&] {
+                        const auto status = values::pooled_catch(std::identity{}, [&] {
+                            const auto wire = values::circle_record(shown);
+                            return stated.preview.update(stated.preview.context, &wire);
+                        });
                         return status == rhino_status_declined ? all<values::Rhino_error>() : values::outcome_of(status);
                     });
-                });
-                feedback = all(feedback, sent);
-            };
-            const auto ask = [&] {
+                    feedback = all(feedback, sent);
+                };
                 std::ranges::for_each(borrowed(stated.use_diameter), [&](bool value) { args.SetUseDiameterMode(value); });
                 args.SetUseDefaultSize(borrowed(stated.use_default_size).value_or(stated.radial.default_size != nullptr || args.UseDefaultSize()));
                 std::ranges::for_each(borrowed(stated.enable_vertical_circle), [&](bool value) { args.EnableVerticalCircleOption(value); });
@@ -255,41 +256,38 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
                                           : stated.mode;
                 return feedback.and_then([&] { return encode(result, reported); });
             };
-            return supplied ? encode(made.Create(args.Point0(), args.Point1(), args.Point2()) ? CRhinoCommand::success : CRhinoCommand::failure, stated.mode) : radial_document(document).and_then(ask);
+            return supplied ? encode(made.Create(args.Point0(), args.Point1(), args.Point2()) ? CRhinoCommand::success : CRhinoCommand::failure, stated.mode)
+                            : radial_document(document).and_then(interactive);
         });
-}
-
-auto prepare(CRhinoGet& getter, const rhino_shape_request& request, const auto& stated) -> void {
-    getter.SetDocument(request.document);
-    getter.AcceptNothing(stated.accept_nothing ? TRUE : FALSE);
-    getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
 }
 
 auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto& stated = request.data.frame;
-    CRhinoGetFrameOnObject getter;
-    prepare(getter, request, stated);
-    return all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetFramePrompt(text); }),
-        require(stated.geometry != nullptr && getter.SetObjectOn(stated.geometry) != FALSE, values::Rhino_error::mismatched))
-        .and_then([&] {
-            return answer<CRhinoGet::frame>(
-                getter, getter.GetFrame(), &CRhinoGetFrameOnObject::Frame, [](const ON_Plane& plane) static { return answered(CRhinoCommand::success, {.frame = values::plane_record(plane)}); });
-        });
+    return ask<CRhinoGet::frame>(
+        request.document,
+        stated,
+        &CRhinoGetFrameOnObject::GetFrame,
+        &CRhinoGetFrameOnObject::Frame,
+        [&](CRhinoGetFrameOnObject& getter) {
+            return all(prompts(getter, {{request.prompt, &CRhinoGetFrameOnObject::SetFramePrompt}}),
+                require(stated.geometry != nullptr && getter.SetObjectOn(stated.geometry) != FALSE, values::Rhino_error::mismatched));
+        },
+        [](const ON_Plane& plane) static { return answered(CRhinoCommand::success, {.frame = values::plane_record(plane)}); });
 }
 
 auto direction(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto& stated = request.data.direction;
-    CRhinoGetDirection getter;
-    prepare(getter, request, stated);
-    return all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetCommandPrompt(text); }),
-        prompt(stated.second_prompt, [&](const wchar_t* text) { getter.SetSecondPrompt(text); }),
-        configure(getter, borrowed(stated.base), values::point_of, &CRhinoGetDirection::SetBase),
-        configure(getter, borrowed(stated.initial), direction_of, &CRhinoGetDirection::SetDefault))
-        .and_then([&] {
-            return answer<CRhinoGet::direction>(getter, getter.GetDirection(), &CRhinoGetDirection::Direction, [](const ON_3dVector& value) static {
-                return answered(CRhinoCommand::success, {.direction = std::bit_cast<rhino_vector>(value)});
-            });
-        });
+    return ask<CRhinoGet::direction>(
+        request.document,
+        stated,
+        &CRhinoGetDirection::GetDirection,
+        &CRhinoGetDirection::Direction,
+        [&](CRhinoGetDirection& getter) {
+            return all(prompts(getter, {{request.prompt, &CRhinoGetDirection::SetCommandPrompt}, {stated.second_prompt, &CRhinoGetDirection::SetSecondPrompt}}),
+                configure(getter, borrowed(stated.base), values::point_of, &CRhinoGetDirection::SetBase),
+                configure(getter, borrowed(stated.initial), direction_of, &CRhinoGetDirection::SetDefault));
+        },
+        [](const ON_3dVector& value) static { return answered(CRhinoCommand::success, {.direction = std::bit_cast<rhino_vector>(value)}); });
 }
 
 }

@@ -1,8 +1,11 @@
+using System.Reactive.Disposables;
 using CoreGraphics;
 using Foundation;
 using Metal;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Skia.AppKit;
@@ -41,26 +44,24 @@ public static class MetalImages {
     private readonly record struct MappedPixels(nint Address, int Stride, IMTLBuffer? Copy = null);
 
     public static Fin<ImageSource> Backed(IMTLTexture texture, IDisposable owner, SKColorSpace? colorSpace = null)
-        => Described(texture, colorSpace).Map<ImageSource>(info => {
-            Lazy<Fin<MappedPixels>> mapped = new(() => Mapped(texture, info));
-            ImageSource.Backed? source = null;
-            return source = new ImageSource.Backed(info, device => Opened(source, texture, mapped, info, device), () => {
-                using (owner)
-                    ignore(mapped.IsValueCreated ? mapped.Value.IfSucc(static pixels => pixels.Copy?.Dispose()) : unit);
-            });
-        }).MapFail(error => fun(owner.Dispose)().Return(error));
+        => Transferred(owner, release => Described(texture, colorSpace).Map(info => Backed(texture, info, release)));
 
     public static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable owner, GraphiteDevice device, SKColorSpace? colorSpace = null)
-        => Described(texture, colorSpace).Bind(info => Sampled(texture, owner, info, device)).MapFail(error => fun(owner.Dispose)().Return(error));
+        => Transferred(owner, release => Described(texture, colorSpace).Bind(info => Sampled(texture, release, info, device)));
 
-    private static Fin<SKImage> Sampled(IMTLTexture texture, IDisposable held, SKImageInfo info, GraphiteDevice device)
-        => Fault.Unless(texture.Device.Handle == device.Device.Handle && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
+    private static Fin<T> Transferred<T>(IDisposable owner, Func<Action, Fin<T>> open)
+        => Try.lift(() => Disposable.Create(owner.Dispose)).Run().Transferring(held => open(held.Dispose));
+
+    private static void Released(Action release) => ignore(HostFaults.Observed(Try.lift(release).Run(), nameof(MetalImages), None));
+
+    private static Fin<SKImage> Sampled(IMTLTexture texture, Action release, SKImageInfo info, GraphiteDevice device)
+        => device.Recording(() => Fault.Unless(texture.Device.Handle == device.Device.Handle && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
             SkiaReason.Unfit, (texture.Device.Name, texture.Usage)).Bind(_ => {
                 using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, texture.Handle);
                 return Optional(backend)
-                    .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, held.Dispose)))
+                    .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, () => Released(release))))
                     .ToFin(Fault.Of(SkiaReason.Refused, info));
-            });
+            }));
 
     // --- [DESCRIBING]
 
@@ -96,44 +97,59 @@ public static class MetalImages {
 
     // --- [OPENING]
 
-    private static Fin<SKImage> Opened(ImageSource.Backed? source, IMTLTexture texture, Lazy<Fin<MappedPixels>> mapped, SKImageInfo info, PaintDevice device) {
-        return device switch {
-            PaintDevice.Graphite { Recorder: var recorder } => GraphiteDevice.Shared
-                .Bind(shared => Fault.Unless(recorder.Handle == shared.Recorder.Handle, SkiaReason.Unfit, recorder.Backend).Map(_ => shared))
+    private static ImageSource Backed(IMTLTexture texture, SKImageInfo info, Action release) {
+        Lock gate = new();
+        Option<MappedPixels> mapped = None;
+        ImageSource.Backed? source = null;
+        return source = new ImageSource.Backed(info, Opened, () =>
+            IO.lift(() => mapped.Iter(static pixels => pixels.Copy?.Dispose())).Ensuring(IO.lift(release)).Run());
+
+        Fin<SKImage> Opened(PaintDevice device) => device switch {
+            PaintDevice.Graphite { Recorder: var recorder } => GraphiteDevice.For(recorder)
                 .Bind(shared => Held(held => Sampled(texture, held, info, shared)))
                 .BindFail(sampled => Rastered().MapFail(read => sampled + read)),
             PaintDevice.Raster or PaintDevice.Ganesh => Rastered(),
         };
 
-        Fin<SKImage> Rastered() => Held(held => mapped.Value.Bind(pixels => {
+        Fin<SKImage> Rastered() => Held(drop => Pixels().Bind(pixels => {
             using SKPixmap shown = new(info, pixels.Address, pixels.Stride);
-            return Optional(SKImage.FromPixels(shown, (_, _) => held.Dispose())).ToFin(Fault.Of(SkiaReason.Refused, info));
+            return Optional(SKImage.FromPixels(shown, (_, _) => Released(drop))).ToFin(Fault.Of(SkiaReason.Refused, info));
         }));
 
-        Fin<SKImage> Held(Func<IDisposable, Fin<SKImage>> open)
+        Fin<MappedPixels> Pixels() {
+            lock (gate) {
+                Fin<MappedPixels> pixels = mapped.Match(Some: static held => held, None: () => Mapped(texture, info));
+                mapped = pixels.ToOption();
+                return pixels;
+            }
+        }
+
+        Fin<SKImage> Held(Func<Action, Fin<SKImage>> open)
             => Optional(source).Bind(static held => held.Retain()).ToFin(Fault.Of(SkiaReason.Missing, info))
-                .Bind(held => Try.lift(Fin<SKImage> () => open(held)).Run().MapFail(error => fun(held.Dispose)().Return(error)));
+                .Bind(held => Transferred(held, open));
     }
 
-    private static Fin<MappedPixels> Mapped(IMTLTexture texture, SKImageInfo info)
-        => texture is { Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var stride }
-            ? new MappedPixels(address + (nint)offset, (int)stride)
-            : Copied(texture, info).Map(copy => new MappedPixels(copy.Contents, info.RowBytes, copy));
+    private static Fin<MappedPixels> Mapped(IMTLTexture texture, SKImageInfo info) {
+        if (texture is { StorageMode: MTLStorageMode.Shared, Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var row })
+            return new MappedPixels(address + (nint)offset, (int)row);
 
-    private static Fin<IMTLBuffer> Copied(IMTLTexture texture, SKImageInfo info) {
         nuint stride = (nuint)info.RowBytes;
-        using IMTLCommandQueue? queue = texture.Device.CreateCommandQueue();
-        using IMTLCommandBuffer? commands = queue?.CommandBuffer();
-        using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
-        return commands is null || blit is null
-            ? Fault.Of(SkiaReason.Refused, info)
-            : Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
-            .ToFin(Fault.Of(SkiaReason.Refused, info)).Bind(copy => Try.lift(Fin<IMTLBuffer> () => {
-                blit.CopyFromTexture(texture, 0, 0, default, new MTLSize((nint)texture.Width, (nint)texture.Height, 1), copy, 0, stride, 0);
-                blit.EndEncoding();
+        return Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
+            .ToFin(Fault.Of(SkiaReason.Refused, info)).Transferring(Fin<MappedPixels> (copy) => {
+                using IMTLCommandQueue? queue = texture.Device.CreateCommandQueue();
+                using IMTLCommandBuffer? commands = queue?.CommandBuffer();
+                using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
+                if (commands is null || blit is null) return Fault.Of(SkiaReason.Refused, info);
+                try {
+                    blit.CopyFromTexture(texture, 0, 0, default, new MTLSize(info.Width, info.Height, 1), copy, 0, stride, 0);
+                } finally {
+                    blit.EndEncoding();
+                }
+
                 commands.Commit();
                 commands.WaitUntilCompleted();
-                return Fault.Unless(commands.Status is MTLCommandBufferStatus.Completed, SkiaReason.Refused, commands.Status).Map(_ => copy);
-            }).Run().MapFail(error => fun(copy.Dispose)().Return(error)));
+                return Fault.Unless(commands.Status is MTLCommandBufferStatus.Completed, SkiaReason.Refused, commands.Status)
+                    .Map(_ => new MappedPixels(copy.Contents, info.RowBytes, copy));
+            });
     }
 }

@@ -87,7 +87,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     private IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
         => (from started in IO.lift(() => Optional(Clock).Map(static clock => (Clock: clock, Stamp: clock.GetTimestamp())))
             from live in atomIO(value: true)
-            from preparation in Scopes.Acquired(IO.lift(static () => new WidgetPreparation()), static held => IO.lift(held.Dispose).OnMainThread)
+            from preparation in Scopes.Acquired(IO.env.Map(static parent => new WidgetPreparation(EnvIO.New(token: parent.Token))), static held => held.Close)
             let source = stated with { Together = store.Together }
             from refresh in atomIO(unitIO)
             from cameras in CameraPresentation.Open(document)
@@ -119,9 +119,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                           from held in Defined(source, document, store, history, fonts, hosting, animation, preparation, refreshed, motion.Value, transient.Value, live)
                           select held
             let adopted = new Action<Widget, WidgetState<TState>>((widget, state) => ignore(live.ValueIO.Bind(active => when(active,
-                drawing.SwapIO(prior => prior.Next(widget, state)).Map(unit)
+                drawing.SwapIO(prior => prior.Next(widget, state)).Map(unit) >> state.Presented(state.Presence.Visible)
                 >> when(state.Transitions.Moving, refreshed).As()).As()).RunSafe()))
-            from hosted in source.Host.Mount(source, document, defined, cameras, preparation.Sweep, Commands.IsEmpty ? WidgetNeeds.None : WidgetNeeds.Keys, store, adopted)
+            from hosted in new WidgetHost.Mount<TState>(source, document, store, cameras, defined, preparation.Sweep, adopted)
+                .Open(Commands.IsEmpty ? WidgetNeeds.None : WidgetNeeds.Keys)
             from wired in refresh.SwapIO(_ => hosted.Refreshed)
             from watched in (HostEvent.Of(store.Changed).Signal()
                     + HostEvent.Of(transient).Signal()
@@ -196,8 +197,9 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            })
            from widget in snapshot.Targets.IsEmpty ? IO.pure(state.Echo) : Drawn(source, state, motion, state.Echo)
            from resolved in preparation.Prepare(widget.Scoped(), units.Tolerances, refreshed)
-           let projected = presence.Project(resolved, units.Tolerances)
-           select (Pressed(projected with { AwaitingSamples = projected.AwaitingSamples || resolved.AwaitingSamples }, source.Held, presence.StyleSheet), state);
+           let projected = presence.Project(resolved.Drawing, units.Tolerances)
+           select (Pressed(projected with { AwaitingSamples = projected.AwaitingSamples || resolved.Drawing.AwaitingSamples }, source.Held, presence.StyleSheet),
+               state with { Presented = resolved.Adopt });
 
     private static Widget Pressed(Widget widget, Option<Key> key, WidgetStyleSheet presence)
         => key.Map(held => widget.MapParts(part => part.Group.IfNone(part).Keyed != Some(held) ? part : part with {
@@ -315,7 +317,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         Option<Func<ViewportRef, Widget>> branch = transformed || InViewport.Map(draw => new Func<ViewportRef, Widget>(viewport => draw(Scoped(viewport), viewport)));
         IO<Seq<ViewportRef>> views = host switch {
             _ when state.Document.IsHeadless || state.Document.IsClosing => IO.pure(Seq<ViewportRef>()),
-            WidgetHost.Overlay overlay => WidgetHost.Resolve(overlay, state.Document),
+            WidgetHost.Overlay overlay => overlay.Resolve(state.Document),
             WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => Viewports.Resolve(state.Document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
         };
         return (from draw in branch

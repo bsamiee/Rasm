@@ -8,8 +8,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rule Pages">
-        <_RulePackageVersion Condition="'$(PackageVersion)' == ''">$(Version)</_RulePackageVersion>
-        <_RulePackageVersion Condition="'$(PackageVersion)' != ''">$(PackageVersion)</_RulePackageVersion>
+        <_RulePackageVersion>$([MSBuild]::ValueOrDefault('$(PackageVersion)', '$(Version)'))</_RulePackageVersion>
         <PackageProjectUrl>$(RepositoryUrl)/blob/$(MSBuildProjectName)@$(_RulePackageVersion)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/rules/').Replace('\', '/'))</PackageProjectUrl>
     </PropertyGroup>
 
@@ -17,7 +16,7 @@
 
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" /> <!-- Each package's code fix provider compiles into its analyzer assembly -->
-        <PackageReference Include="System.Reflection.Metadata" PrivateAssets="all" />
+        <PackageReference Include="System.Reflection.Metadata" />
         <Compile Include="$(MSBuildThisFileDirectory)Taraz/**/*.cs" Exclude="$(MSBuildThisFileDirectory)Taraz/Templates/Template.cs" />
         <Using Include="Taraz.OperationFacts;Taraz.SymbolFacts" Static="true" />
     </ItemGroup>

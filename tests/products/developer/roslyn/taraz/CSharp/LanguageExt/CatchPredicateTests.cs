@@ -49,33 +49,23 @@ public sealed class CatchPredicateTests : CSharpRuleTest<CatchPredicateRule> {
 
     [Fact]
     public Task RecoveryFactoriesStillRunInWrittenOrderAfterRenamingThePredicate()
-        => VerifyCodeFixAsync(
-            """
-        using System;
-        using LanguageExt;
-        using LanguageExt.Common;
-        using LanguageExt.Traits;
-        using static LanguageExt.Prelude;
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
+            using LanguageExt;
+            using LanguageExt.Common;
+            using LanguageExt.Traits;
+            using static LanguageExt.Prelude;
 
-        internal static class FailureChecks {
-            internal static Func<Error, bool> Predicate() => static _ => false;
-            internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
-            internal static IO<int> EvaluatedArguments(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
-        }
-        """,
-            """
-        using System;
-        using LanguageExt;
-        using LanguageExt.Common;
-        using LanguageExt.Traits;
-        using static LanguageExt.Prelude;
-
-        internal static class FailureChecks {
-            internal static Func<Error, bool> Predicate() => static _ => false;
-            internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
-            internal static IO<int> EvaluatedArguments(Error failure) => IO.fail<int>(failure) | @catch(Fail: Recovery(), predicate: Predicate());
-        }
-        """);
+            internal static class FailureChecks {
+                internal static Func<Error, bool> Predicate() => static _ => false;
+                internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
+                internal static IO<int> EvaluatedArguments(Error failure) => {{edit(
+                    "{|TNET0809:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|}",
+                    "IO.fail<int>(failure) | @catch(Fail: Recovery(), predicate: Predicate())")}};
+            }
+            """,
+        });
 
     [Fact]
     public Task RewritesCatchOnlyWhereFailureAssignmentReachesIt() {

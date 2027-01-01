@@ -8,23 +8,10 @@ namespace Taraz.CSharp.Numerics;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Numeric {
-    internal static bool? Compare(BinaryOperatorKind kind, double? left, double? right)
-        => (left, right) is (double first, double second)
-            ? kind switch {
-                BinaryOperatorKind.Equals => first == second,
-                BinaryOperatorKind.NotEquals => first != second,
-                BinaryOperatorKind.LessThan => first < second,
-                BinaryOperatorKind.LessThanOrEqual => first <= second,
-                BinaryOperatorKind.GreaterThan => first > second,
-                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
-                _ => null,
-            }
-            : null;
-
     internal static bool? Pattern(IPatternOperation pattern, double? value, Func<IOperation, double?> number)
         => TypePatterns.Matches(pattern, part => part switch {
             IConstantPatternOperation constant when value is { } input && number(constant.Value) is { } expected => input.Equals(expected),
-            IRelationalPatternOperation relation => Compare(relation.OperatorKind, value, number(relation.Value)),
+            IRelationalPatternOperation relation => CompareNumbers(relation.OperatorKind, value, number(relation.Value)),
             _ => null,
         });
 
@@ -39,9 +26,9 @@ internal static class Numeric {
                 ? Condition(left, variable, value) & Condition(right, variable, value)
                 : Condition(left, variable, value) | Condition(right, variable, value),
             IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when IsSame(Variable(SkipConversions(left)), variable)
-                => Compare(kind, value, Bound(right)),
+                => CompareNumbers(kind, value, Bound(right)),
             IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when IsSame(Variable(SkipConversions(right)), variable)
-                => Compare(kind, Bound(left), value),
+                => CompareNumbers(kind, Bound(left), value),
             IIsPatternOperation { Value: var operand, Pattern: var pattern } when IsSame(Variable(SkipConversions(operand)), variable)
                 => Pattern(pattern, value, Bound),
             _ => null,

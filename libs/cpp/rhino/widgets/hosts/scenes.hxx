@@ -90,6 +90,10 @@ struct Scene : std::enable_shared_from_this<Scene> {
 
     auto open() const noexcept -> bool;
 
+    auto unobstructed(const CRhinoViewport& port) const -> bool {
+        return std::ranges::none_of(hosts.entries() | std::views::values, [&port](const auto& host) { return host->excludes(port); });
+    }
+
     std::shared_ptr<Shaders> shaders{};
     std::shared_ptr<viewport::Displays> viewport;
     values::Slot_map<std::shared_ptr<List>> lists;
@@ -135,12 +139,9 @@ inline auto hosts_of(const Scene& state [[clang::lifetimebound]], rhino_handle l
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return std::ranges::contains(entry.second->lists(), list); });
 }
 
-inline auto hosted(const Scene& state, rhino_handle list, const CRhinoViewport& viewport, auto (Host::*query)(const CRhinoViewport&) const->bool) -> bool {
-    const bool exclusive = std::ranges::any_of(state.hosts.entries() | std::views::values, [&viewport](const auto& host) { return host->excludes(viewport); });
-    return std::ranges::any_of(hosts_of(state, list) | std::views::values, [&](const auto& held) {
-        const Host& host = *held;
-        return (!exclusive || host.excludes(viewport)) && std::invoke(query, host, viewport);
-    });
+inline auto hosted(const Scene& state, rhino_handle list, const CRhinoViewport& viewport) -> bool {
+    const bool open = state.unobstructed(viewport);
+    return std::ranges::any_of(hosts_of(state, list) | std::views::values, [&](const auto& host) { return (open || host->excludes(viewport)) && host->shows(viewport); });
 }
 
 auto redraw(const Host& host) -> void;

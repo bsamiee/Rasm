@@ -847,8 +847,8 @@
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Linux -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for macOS -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Windows -->
-        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.21" />                            <!-- Unicode levels, joining, case, breaks, and script runs with no runtime or native tables -->
-        <PackageVersion Include="Meziantou.Framework.Unicode.Dictionaries"                Version="1.0.10" />                            <!-- Words of Thai, Lao, Khmer, Burmese, Chinese, and Japanese, from the lists of ICU -->
+        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="3.0.0" />                             <!-- Unicode levels, joining, case, breaks, and script runs with no runtime or native tables -->
+        <PackageVersion Include="Meziantou.Framework.Unicode.Dictionaries"                Version="1.0.11" />                            <!-- Words of Thai, Lao, Khmer, Burmese, Chinese, and Japanese, from the lists of ICU -->
         <PackageVersion Include="SkiaSharp.HarfBuzz"                                      Version="4.159.0" />                           <!-- Shaped text drawing on Skia canvases -->
     </ItemGroup>
 

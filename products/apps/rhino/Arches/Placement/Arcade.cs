@@ -39,22 +39,21 @@ internal sealed record Arcade(int Bays = 1) {
                    None: () => Straight(arch, bays.Map(bay => bay.IfNone(arch)).Strict(), piers))
                select spans;
 
-        Fin<Seq<ArchSpan>> Along(Seq<Line> chords) => arch.Span.Along(chords[Lead]).Bind(lead => chords.Traverse(lead.Along).As());
+        Fin<Seq<ArchSpan>> Along(Seq<Line> chords)
+            => chords.At(Lead).ToFin(Fault.Of(ArchReason.NoArch, Bays)).Bind(arch.Span.Along).Bind(lead => chords.Traverse(lead.Along).As());
     }
 
     private Fin<Seq<ArchSpan>> Straight(Arch arch, Seq<Arch> bays, Seq<double> piers) {
-        Seq<double> widths = bays.Map(static bay => bay.Length).Strict();
-        Seq<double> starts = widths.Init.Zip(piers, static (width, pier) => width + pier).Scan(0d, static (at, pitch) => at + pitch).Strict();
-        Seq<(double Left, double Right)> feetAt = bays.Map(static bay => {
-            double ramp = bay.Ramp;
-            double turn = double.CopySign(1d, bay.Shape.Rise);
-            return (turn * double.Max(0d, -ramp), turn * double.Max(0d, ramp));
-        }).Strict();
-        Seq<double> heights = feetAt.Zip(feetAt.Tail).Scan(0d, static (height, pair) => height + pair.First.Right - pair.Second.Left).Strict();
-        int lead = Lead;
+        static double Height(Arch bay, double ramp) => double.CopySign(double.Max(0d, ramp), bay.Shape.Rise);
+        Seq<(double Along, double Up)> feet = bays.Zip(bays.Tail).Zip(piers, static (pair, pier) =>
+            (Pitch: pair.First.Length + pier, Right: Height(pair.First, pair.First.Ramp), Left: Height(pair.Second, -pair.Second.Ramp)))
+            .Scan((Along: 0d, Up: 0d), static (at, gap) => (at.Along + gap.Pitch, at.Up + gap.Right - gap.Left)).Strict();
+        (double along, double up) = feet[Lead];
         Plane frame = arch.Span.Frame;
-        Seq<Point3d> feet = starts.Zip(heights, (along, up) => arch.Span.Start + frame.XAxis * (along - starts[lead]) + frame.YAxis * (up - heights[lead]));
-        return widths.Zip(feet, (width, start) => ArchSpan.Validated(start, start + frame.XAxis * width, arch.Span.Normal)).Traverse(identity).As();
+        return bays.Zip(feet, (bay, foot) => {
+            Point3d start = arch.Span.Start + frame.XAxis * (foot.Along - along) + frame.YAxis * (foot.Up - up);
+            return ArchSpan.Validated(start, start + frame.XAxis * bay.Length, arch.Span.Normal);
+        }).Traverse(identity).As();
     }
 }
 

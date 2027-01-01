@@ -37,7 +37,7 @@ public sealed class StyleSetsTests {
             ])
             let ids = (Hatch: hatch.Id, Line: line.Id, Section: section.Id)
             from pruned in StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete })
-            select (pruned.Removed.Map(static row => row.Id).Strict(), ids.Hatch, ids.Line, ids.Section, RhinoHost.Audit(doc))));
+            select (pruned.Removed.Map(static row => row.Id).Strict(), ids.Hatch, ids.Line, ids.Section, RhinoProcess.Audit(doc))));
 
         Seq<Guid> stale = removed.Filter(id => id == hatch || id == line || id == section).Strict();
         Assert.Equal((3, section), (stale.Count, stale[0]));

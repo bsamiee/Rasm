@@ -117,10 +117,8 @@ public static partial class ProcessEntry {
 
     public static ValueTask<int> RunAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions? options = null) {
         ProcessOptions selected = options ?? new();
-        return ValidatedName(selected).Match(
-            Succ: name => IO.liftVAsync(() => RunLifetimeAsync(time, program, selected, name)).Try().runFin.As()
-                .Map(outcome => outcome.IfFail(ReportStartup)).RunAsync(CancellationToken.None),
-            Fail: static error => ValueTask.FromResult(ReportStartup(error)));
+        return IO.lift(ValidatedName(selected)).Bind(name => IO.liftVAsync(() => RunLifetimeAsync(time, program, selected, name)))
+            .IfFail(ReportStartup).RunAsync(CancellationToken.None);
     }
 
     private static async ValueTask<int> RunLifetimeAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions options, string name) {
@@ -145,12 +143,13 @@ public static partial class ProcessEntry {
         ProcessContext context = new(name, settings, loggers, logger, activities, time, exporters.Propagator);
         return await IO.liftVAsync(() => ProcessEnvironment.Inherited(None, parent => IO.liftVAsync(async environment => {
             using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, parent.IfNone(default(ActivityContext)));
-            using EnvIO reporting = EnvIO.New(environment.Resources, CancellationToken.None, environment.Source, environment.SyncContext);
-            return await IO.liftVAsync(() => program(context).RunAsync(environment)).Try().runFin.As()
-                .Map(result => result.IfFail(error => error.IsCancellation ? interrupts.ExitCode : Report(error, context, active)))
-                .RunAsync(reporting).ConfigureAwait(false);
-        }), propagator: context.Propagator).RunAsync(interrupts.Token)).Try().runFin.As()
-            .Map(result => result.IfFail(error => error.IsCancellation ? interrupts.ExitCode : ReportStartup(error)))
+            using EnvIO operation = environment.LocalResources;
+            using EnvIO reporting = EnvIO.New(operation.Resources, CancellationToken.None, operation.Source, operation.SyncContext);
+            Fin<int> result = await IO.liftVAsync(() => program(context).RunAsync(operation)).RunSafeAsync(reporting).ConfigureAwait(false);
+            return (result, Try.lift(operation.DisposeResources).Run()).Apply(static (status, _) => status).As()
+                .IfFail(error => error.IsCancellation ? interrupts.ExitCode : error.Report(active, logger, member: name).Return(1));
+        }), propagator: context.Propagator).RunAsync(interrupts.Token))
+            .IfFail(error => error.IsCancellation ? interrupts.ExitCode : ReportStartup(error))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
@@ -165,11 +164,6 @@ public static partial class ProcessEntry {
 
     private static int ReportStartup(Error error) {
         Console.Error.WriteLine(error.Messages());
-        return 1;
-    }
-
-    private static int Report(Error error, ProcessContext context, Activity? activity) {
-        _ = error.Report(activity, context.Logger, member: context.Name);
         return 1;
     }
 

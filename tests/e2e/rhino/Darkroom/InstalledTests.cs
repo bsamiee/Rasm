@@ -1,6 +1,5 @@
-using System.Diagnostics;
-using System.Globalization;
 using Rasm.RhinoCommon.Host;
+using Rasm.Testing;
 using Xunit;
 
 namespace Darkroom.Installed.Tests;
@@ -13,31 +12,27 @@ public sealed class InstalledTests(ITestOutputHelper output) {
     [InlineData(true)]
     [InlineData(false)]
     public void ScratchProfileCopiesOnlyLicenseFilesForTheSelectedRelease(bool registered) {
-        DirectoryInfo root = Directory.CreateTempSubdirectory("rhino-profile-");
-        try {
-            DirectoryInfo source = root.CreateSubdirectory("owner");
-            DirectoryInfo scratch = root.CreateSubdirectory("scratch");
-            const string Registration = "McNeel/RegInfo.json";
-            const string License = "McNeel/Rhinoceros/9.0/License Manager/Licenses/.lease";
-            (string Path, string Contents)[] expected = registered
-                ? [(Registration, "registered"), (License, "lease"), ("McNeel/Rhinoceros/9.0/keypairs/pair.xml", "keypair")]
-                : [(License, "lease")];
-            LanguageExt.List.iter(expected, entry => Write(source, entry.Path, entry.Contents));
-            _ = registered ? null : Write(source, Registration + "/unexpected", "unrelated");
-            _ = Write(source, "McNeel/Rhinoceros/8.0/License Manager/Licenses/stale", "previous release");
-            _ = Write(source, "McNeel/Rhinoceros/9.0/settings/preferences.xml", "interactive preferences");
-            DirectoryInfo outside = root.CreateSubdirectory("outside");
-            string privateFile = Write(outside, "private", "outside Rhino");
-            _ = File.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/License Manager/linked-file"), privateFile);
-            _ = Directory.CreateSymbolicLink(Path.Join(source.FullName, registered
-                ? "McNeel/Rhinoceros/9.0/keypairs/linked-directory"
-                : "McNeel/Rhinoceros/9.0/keypairs"), outside.FullName);
+        using TemporaryFolder profile = new("rhino-profile-");
+        DirectoryInfo source = profile.Root.CreateSubdirectory("owner");
+        DirectoryInfo scratch = profile.Root.CreateSubdirectory("scratch");
+        const string Registration = "McNeel/RegInfo.json";
+        const string License = "McNeel/Rhinoceros/9.0/License Manager/Licenses/.lease";
+        (string Path, string Contents)[] expected = registered
+            ? [(Registration, "registered"), (License, "lease"), ("McNeel/Rhinoceros/9.0/keypairs/pair.xml", "keypair")]
+            : [(License, "lease")];
+        LanguageExt.List.iter(expected, entry => Write(source, entry.Path, entry.Contents));
+        _ = registered ? null : Write(source, Registration + "/unexpected", "unrelated");
+        _ = Write(source, "McNeel/Rhinoceros/8.0/License Manager/Licenses/stale", "previous release");
+        _ = Write(source, "McNeel/Rhinoceros/9.0/settings/preferences.xml", "interactive preferences");
+        DirectoryInfo outside = profile.Root.CreateSubdirectory("outside");
+        string privateFile = Write(outside, "private", "outside Rhino");
+        _ = File.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/License Manager/linked-file"), privateFile);
+        _ = Directory.CreateSymbolicLink(Path.Join(source.FullName, registered
+            ? "McNeel/Rhinoceros/9.0/keypairs/linked-directory"
+            : "McNeel/Rhinoceros/9.0/keypairs"), outside.FullName);
 
-            RhinoProfile.Seed(scratch, 9, source);
-            Assert.Equal(expected, Snapshot(scratch));
-        } finally {
-            root.Delete(recursive: true);
-        }
+        RhinoProfile.Seed(scratch, 9, source);
+        Assert.Equal(expected, Snapshot(scratch));
 
         static string Write(DirectoryInfo directory, string relative, string contents) {
             string path = Path.Join(directory.FullName, relative);
@@ -54,53 +49,22 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
     [Fact]
     public async Task AnAnimatedQueueFolderRendersAgainOnAnotherMacWithoutTheSceneAndPreservesLinearBeauty() {
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        using Desktop desktop = new();
+        using TemporaryFolder scratch = new("darkroom-");
+        Desktop desktop = new(scratch.Root, output);
         string[] phases = ["0.125", "0.375", "0.625", "0.875", "0.125"];
 
-        output.WriteLine(await desktop.RenderAsync("animated", replay: false, cancellation));
-        Assert.Empty(Models(desktop.Root, Scene.QueueFolder));
-        _ = Assert.Single(Models(desktop.Root, Scene.ReplayFolder));
-        string[] images = await VerifyFramesAsync(desktop.Root, "animated", "animated", phases, cancellation);
-
+        string[] images = await desktop.RenderAsync(RenderPass.Animated, phases);
         System.Array.ForEach(images, File.Delete);
-        File.Delete(Path.Combine(desktop.Root, "animated.3dm"));
+        File.Delete(Path.Combine(scratch.Root.FullName, RenderPass.Animated.Mode + ".3dm"));
 
-        output.WriteLine(await desktop.RenderAsync("job", replay: true, cancellation));
-        Assert.Empty(Models(desktop.Root, Scene.ReplayFolder));
-        string[] replayed = await VerifyFramesAsync(desktop.Root, "animated", "job", phases, cancellation);
+        string[] replayed = await desktop.RenderAsync(RenderPass.Job, phases);
         Assert.Equal(images, replayed, StringComparer.Ordinal);
     }
 
     [Fact]
     public async Task FrozenQueueRetainsPhaseAndPreservesLinearBeauty() {
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        using Desktop desktop = new();
-
-        output.WriteLine(await desktop.RenderAsync("frozen", replay: false, cancellation));
-        await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], cancellation);
+        using TemporaryFolder scratch = new("darkroom-");
+        Desktop desktop = new(scratch.Root, output);
+        await desktop.RenderAsync(RenderPass.Frozen, [.. Enumerable.Repeat("0.125", Scene.FrameCount)]);
     }
-
-    private async Task<string[]> VerifyFramesAsync(string root, string scene, string mode, string[] phases, CancellationToken cancellation) {
-        string[] images = [.. Directory.EnumerateFiles(root).Where(static path => Path.GetExtension(path) is ".png" or ".exr").Order(StringComparer.Ordinal)];
-        Assert.Equal(phases.Length * 2, images.Length);
-        ProcessStartInfo probe = Desktop.StartInfo("uv", [
-            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E",
-            Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.FrameArtifacts,
-            .. phases.SelectMany((phase, frame) => new[] {
-                "--frame", Image(frame, ".png"), Image(frame, ".exr"),
-                Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}.rgba")), phase,
-            }),
-        ], Desktop.Workspace);
-        output.WriteLine(await Desktop.CheckedAsync(probe, cancellation));
-        return images;
-
-        string Image(int frame, string extension) => Assert.Single(images, path => {
-            string stem = Path.GetFileNameWithoutExtension(path);
-            return stem.StartsWith(scene + "_", StringComparison.Ordinal) && Path.GetExtension(path).Equals(extension, StringComparison.Ordinal)
-                && int.TryParse(stem.AsSpan(stem.LastIndexOf('.') + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number;
-        });
-    }
-
-    private static string[] Models(string root, string folder) => Directory.GetFiles(Path.Combine(root, folder), "*.3dm", SearchOption.AllDirectories);
 }

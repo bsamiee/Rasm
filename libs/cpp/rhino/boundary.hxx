@@ -38,6 +38,12 @@ namespace rhino::values {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Row, std::derived_from<ON_Geometry> Geometry = ON_Geometry>
+struct Geometry_row {
+    Row row;
+    std::unique_ptr<Geometry> geometry;
+};
+
+template <typename Row, std::derived_from<ON_Geometry> Geometry = ON_Geometry>
 struct Geometry_rows {
     std::vector<Row> rows{};
     std::vector<std::unique_ptr<Geometry>> geometry{};
@@ -145,6 +151,12 @@ template <typename Row>
     requires std::is_trivially_copyable_v<Row> && (!std::ranges::range<Row>)
 auto answer(const rhino_rows& receiver, const Row& row) -> std::expected<void, Rhino_error> {
     return send(receiver, std::span<const Row>{&row, 1U});
+}
+
+template <typename Row, std::derived_from<ON_Geometry> Geometry>
+auto answer(const rhino_rows& receiver, Geometry_row<Row, Geometry> made) -> std::expected<void, Rhino_error> {
+    ON_Geometry* slot = made.geometry.release();
+    return send(receiver, std::span<const Row>{&made.row, 1U}, std::span{&slot, 1U});
 }
 
 template <typename Row, std::derived_from<ON_Geometry> Geometry>

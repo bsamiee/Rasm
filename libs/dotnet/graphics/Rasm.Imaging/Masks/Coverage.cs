@@ -115,13 +115,13 @@ public closed record CoverageSource {
         internal Fin<Picture> Marked(Picture input, EffectContext context) => Kept.Traverse(place => place.Share(input, context)).As().Bind(kept => {
             (Picture light, DefectSearch search) = (context.Decoded(input), Search(context, kept));
             Picture still = new Picture.Filtered(light, search);
-            Picture without = new Picture.Filtered(light, new RepairFilter(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
+            Picture without = new Picture.Filtered(light, new RepairFilter(still) { Widest = (float)search.Across });
             return (Frames ? context.Beside : Seq<(IEffect State, Picture Light, EffectContext Context)>())
                 .Map(beside => beside.Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
                     [] => still,
                     [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
                 })
-                .Map(static marks => new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque);
+                .Map(static marks => marks.Channel(ChannelSource.InputAlpha));
         });
     }
 
@@ -179,7 +179,7 @@ public closed record CoverageSource {
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
             Distance or Elevation => new() { Guides = [PlaneRole.Depth] },
-            Dust { Frames: var frames, Kept: var kept } => new EffectNeeds { Shot = frames, Time = frames } + kept.Map(static place => place.Needs).IfNone(EffectNeeds.None),
+            Dust { Frames: var frames, Kept: var kept } => new EffectNeeds { Shot = frames, Time = frames } + kept.IfNone(Coverage.Whole).Needs,
             Sky => new() { OptionalGuides = [PlaneRole.Depth] },
             Facing => new() { Guides = [PlaneRole.Normal] },
             Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
@@ -205,15 +205,12 @@ public closed record CoverageSource {
             Dust or Peaks => None,
         };
 
-    internal Option<double> Across(EffectContext context) {
-        return this switch {
+    internal Option<double> Across(EffectContext context)
+        => this switch {
             Shape { Region: var region } => region.Across(context.Canvas),
-            Dust dust => Marked(dust.Search(context)),
+            Dust dust => dust.Search(context).Across,
             Ramp or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject or Regions or Clouds or Sky or Scattered or Image or Peaks => None,
         };
-
-        static double Marked(DefectSearch search) => 2d * (search.Spots + search.Growth);
-    }
 
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
@@ -223,20 +220,18 @@ public closed record CoverageSource {
                 from field in region.Field(context.Canvas)
                 from inside in new DistanceField.Inverted(field).Drawn(FieldPlacement.Default, context.Canvas)
                 select Some(context.Drawn(inside.Through((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f)))),
-            Clouds clouds =>
-                PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
-                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas), clouds.Clock.At(context).Held.TotalSeconds, extent))),
+            Clouds clouds => Some(context.Drawn(clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas),
+                clouds.Clock.At(context).Held.TotalSeconds, context.Extent.Reduced(4))),
             Scattered scattered => scattered.Discs(input, context).Map(layer => Some(context.Generated(layer))),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame =>
-                Leveled(context.Drawn(Field.Of(Some(Fitted(frame, context.Canvas)), Sampling.Linear)), context.Working.Luminance, 0f, 1f))),
+                ProjectedLevel(context.Drawn(Field.Of(Some(Fitted(frame, context.Canvas)), Sampling.Linear)), context.Working.Luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f)))).Opaque)),
             Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
                 Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
                     ImagingReason.Range, stops)
-                .Map(_ => Some(ProjectedLevel(context.Decoded(input.Straight), context.Working.Luminance, [
+                .Map(_ => Some(ProjectedLevel(context.Decoded(input.Straight), context.Working.Luminance,
                     new ColorTransform.Log(LogCurve.Allocation(float.Log2(stops.Low), float.Log2(stops.High), 0f)),
-                    new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))),
-                ]))),
+                    new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f)))).Opaque)),
             Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
                 !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
                     ? Option<Picture>.None
@@ -262,7 +257,7 @@ public closed record CoverageSource {
                 ])),
             Facing { Toward: var toward, Within: var within } =>
                 from valid in Fault.Unless(
-                    float.IsFinite(toward.X) && float.IsFinite(toward.Y) && float.IsFinite(toward.Z) && toward.LengthSquared() > 0f,
+                    Vector3.AllWhereAllBitsSet(Vector3.IsFinite(toward)) && toward.LengthSquared() > 0f,
                     ImagingReason.Range, toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
@@ -276,9 +271,8 @@ public closed record CoverageSource {
     // --- [PLANES]
 
     private static Picture Fitted(PixelFrame frame, PixelExtent canvas) {
-        Picture given = Picture.Of(frame.As(new PixelContent.Values()));
         PixelExtent size = PixelExtent.Validated(int.Min(frame.Extent.Width, canvas.Width), int.Min(frame.Extent.Height, canvas.Height)).ThrowIfFail();
-        return size == frame.Extent ? given : new Picture.Filtered(given, new ImageFilter.Scale(size, Resampling.Linear));
+        return Picture.Of(frame.As(new PixelContent.Values())).Scaled(frame.Extent, size);
     }
 
     private static Picture.Masked KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
@@ -296,15 +290,8 @@ public closed record CoverageSource {
         static float Stops(float light) => float.Log2(float.Max(light, 1e-6f));
     }
 
-    private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)
-        => ProjectedLevel(plane, weights, [new ColorTransform.Range(Some((low, 0f)), Some((high, 1f)))]);
-
-    internal static Picture ProjectedLevel(Picture plane, Vector3 weights, Seq<ColorTransform> transforms)
-        => new Picture.Transformed(plane, ColorTransform.Of([
-            new ColorTransform.Affine(new Matrix4x4(
-                weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
-            .. transforms,
-        ])).Opaque;
+    internal static Picture ProjectedLevel(Picture plane, Vector3 weights, params Seq<ColorTransform> transforms)
+        => new Picture.Transformed(plane, ColorTransform.Of([new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))), .. transforms]));
 
     private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
 
@@ -370,8 +357,8 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public Seq<CoverageLayer> Alike(CoverageSource source) => Layers.Filter(layer => layer.Source.Alike(source)).Strict();
 
     public Coverage Edited(CoverageSource source, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
-        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Source.Alike(source)).At(occurrence).Match(
-            Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
+        => Layers.Choose((index, layer) => layer.Source.Alike(source) ? Some(index) : None).At(occurrence).Match(
+            Some: prior => new Coverage(Layers.Choose((index, layer) => index == prior ? change(Some(layer)) : Some(layer)).Strict()),
             None: () => new Coverage(Layers + change(None).ToSeq()));
 
     public Option<EffectReach> Reach(EffectContext context)
@@ -379,15 +366,13 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     internal Option<double> Across(EffectContext context)
         => Layers.Exists(static layer => layer.Operation == MaskOperation.Add) ? None
-            : Layers.Filter(static layer => !layer.Inverted && layer.Operation == MaskOperation.Multiply).Choose(layer => layer.Source.Across(context))
-                .Fold(Option<double>.None, static (held, pixels) => held.Map(narrower => double.Min(narrower, pixels)) || Some(pixels));
+            : Layers.Filter(static layer => !layer.Inverted && layer.Operation == MaskOperation.Multiply).Choose(layer => layer.Source.Across(context)).Min<Seq, double>();
 
     public Fin<Seq<Mask>> Masks(Picture input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
 
     internal Fin<Seq<Mask>> Masks(Picture input, EffectContext context, Varying<float> share)
         => from placement in Masks(input, context)
-           from followed in share.Follows.Traverse(coverage => coverage.Masks(input, context)).As()
-           let strength = followed.IfNone([])
+           from strength in share.Follows.IfNone(Whole).Masks(input, context)
            from combined in share.Least is 0f && (placement.IsEmpty || strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply))
                ? placement + strength
                : Plane(strength, context.Extent).Map(plane => placement + plane.Map(matte => new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working),

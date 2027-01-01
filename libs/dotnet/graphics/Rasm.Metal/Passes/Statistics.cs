@@ -103,8 +103,9 @@ internal static class Statistics {
         return measurement switch {
             Measurement.Difference difference => Over(difference, Differing, static (_, _) => PixelExtent.Validated(4, 1)),
             Measurement.Histogram histogram => Over(histogram, Binned, static (held, _) => PixelExtent.Validated(held.Scale.Bins, 1), cached: false),
-            Measurement.Lighting lighting => Over(lighting, Light, static (held, _) => Tables(held).Map(static table => table.Area).Aggregate(Rectangle.Union) switch {
-                var sheet => PixelExtent.Validated(sheet.Width, sheet.Height),
+            Measurement.Lighting lighting => Over(lighting, Light, static (held, _) => {
+                Rectangle sheet = Tables(held).Map(static table => table.Area).Aggregate(Rectangle.Union);
+                return PixelExtent.Validated(sheet.Width, sheet.Height);
             }, stable: lighting.Clip.IsNone),
             Measurement.Noise noise => Over(noise, Profiled, static (held, source) => Window(held.Region, source).Bind(region => PixelExtent.Validated(1 + Sizes(held, region.Size), 1))),
             Measurement.Patches { Placement: { Panorama.IsSome: true, Chart: var chart } } patches => Over(patches, Viewed, (_, _) => PixelExtent.Validated(chart.Columns, chart.Rows)),
@@ -327,7 +328,7 @@ internal static class Statistics {
            select unit;
 
     private static Fin<NoiseProfile> Profiled(ReadOnlySpan<Vector4> row, Measurement.Noise noise) {
-        Seq<NoisePower> sizes = toSeq(row[1..].ToArray()).Map(static power => new NoisePower(power.X, power.Y)).Strict();
+        Seq<NoisePower> sizes = Seq(row[1..]).Map(static power => new NoisePower(power.X, power.Y)).Strict();
         NoiseProfile found = new(row[0].X, row[0].Y) { Sizes = sizes };
         return Fault.Unless(found.Shot > 0f, ImagingReason.NoSamples, noise).Map(_ => found);
     }
@@ -373,7 +374,7 @@ internal static class Statistics {
             Measurement.Statistics statistics => Answered(statistics, Described(texels.Span.GetRowSpan(0), statistics)),
             Measurement.Luminance luminance => Answered(luminance, Counted(texels.Span[0, 0], luminance.Statistic)),
             Measurement.Percentiles percentiles => Answered(percentiles, Counted(texels.Span[0, 0], percentiles.Shares)
-                .Map(_ => toSeq(texels.Span.GetRowSpan(0).ToArray()).Map(static level => level.X).Strict())),
+                .Map(_ => Seq(texels.Span.GetRowSpan(0)).Map(static level => level.X).Strict())),
             Measurement.Tones tones => Answered(tones, new ReadOnlyMemory2D<Option<LevelRange>>(
                 [.. MemoryMarshal.ToEnumerable(Contiguous(texels)).Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width)),
             Measurement.Clipping clipping => Answered(clipping, new ClippedPixels(
@@ -424,15 +425,8 @@ internal static class Statistics {
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
     private static Vector4 Cell(ReadOnlyMemory2D<Vector4> texels, int row, imaging_measured_column column) => texels.Span[row, (int)column];
 
-    private static ReadOnlyMemory<Vector4> Contiguous(ReadOnlyMemory2D<Vector4> texels) {
-        return texels.TryGetMemory(out ReadOnlyMemory<Vector4> flat) ? flat : Packed(texels);
-
-        static ReadOnlyMemory<Vector4> Packed(ReadOnlyMemory2D<Vector4> rows) {
-            Vector4[] packed = GC.AllocateUninitializedArray<Vector4>(checked((int)rows.Length));
-            rows.Span.CopyTo(packed.AsSpan());
-            return packed;
-        }
-    }
+    private static ReadOnlyMemory<Vector4> Contiguous(ReadOnlyMemory2D<Vector4> texels)
+        => texels.TryGetMemory(out ReadOnlyMemory<Vector4> flat) ? flat : texels.ToArray().AsMemory();
 
     private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
         ReadOnlyMemory<Vector4> flat = Contiguous(texels);

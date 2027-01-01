@@ -1,7 +1,6 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
@@ -26,7 +25,7 @@ public sealed class InteractionTests(RasterFixture ui) {
 
     private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
+        View face = new Interaction.Drag<float>(Recorded(s_slider, "Value", Some(value), edits), Grips.Along(along, Lens.identity<float>())) {
             Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
         }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()).Styled(new DragStyle { Fine = Factor.Unit }) with {
             Key = s_slider,
@@ -46,6 +45,17 @@ public sealed class InteractionTests(RasterFixture ui) {
             Accessibility = new() { Role = AccessibilityRole.Button },
         }), new SKSize(400f, 300f));
         return (shown, Framed(shown, button));
+    }
+
+    private (Mount Shown, SKRect Frame) Plotted(Key key, Interaction interaction) {
+        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
+            Key = key,
+            Width = Fixed(200f), Height = Fixed(200f),
+            Behavior = Behavior.None with { Interaction = interaction },
+            Accessibility = new() { Role = AccessibilityRole.Group },
+        };
+        Mount shown = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
+        return (shown, Framed(shown, key));
     }
 
     // --- [SELECTION]
@@ -104,7 +114,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         float Stepped(InputEvent.Scroll scroll) {
             (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, Initial);
             SKRect frame = Framed(shown, s_slider);
-            _ = Dispatch(shown, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
+            _ = Dispatch(shown, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10));
             return Latest(edits, Initial) - Initial;
         }
 
@@ -123,8 +133,8 @@ public sealed class InteractionTests(RasterFixture ui) {
         SKRect frame = Framed(shown, s_slider);
         SKPoint At(float share) => new(frame.Left + frame.Width * share, frame.MidY);
 
-        _ = Dispatch(shown, (Pointer(EditPhase.Begin, At(0.3f)), 1, None), (Pointer(EditPhase.Preview, At(0.4f)), 10, None), (Pointer(EditPhase.Preview, At(0.75f)), 20, None),
-            (cancel ? Pointer(EditPhase.Cancel, At(0.75f)) : Pointer(EditPhase.Commit, At(0.3f)), 30, None), (Pointer(EditPhase.Commit, At(0.4f)), 40, None));
+        _ = Dispatch(shown, (Pointer(EditPhase.Begin, At(0.3f)), 1), (Pointer(EditPhase.Preview, At(0.4f)), 10), (Pointer(EditPhase.Preview, At(0.75f)), 20),
+            (cancel ? Pointer(EditPhase.Cancel, At(0.75f)) : Pointer(EditPhase.Commit, At(0.3f)), 30), (Pointer(EditPhase.Commit, At(0.4f)), 40));
 
         Assert.Equal<EditPhase>([EditPhase.Begin, EditPhase.Preview, EditPhase.Cancel], edits.Value.Map(static edit => edit.Phase));
         Expect.Close([40f, 75f, Original], edits.Value.Map(static edit => edit.Change(Original).ThrowIfFail()).ToArray(), 1e-3f);
@@ -138,7 +148,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Vertical, 30f);
         AccessibilityNode grip = Assert.Single(shown.Accessibility[Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
 
-        _ = Dispatch(shown, (new InputEvent.Act(grip.Key, act), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Act(grip.Key, act), 1));
 
         Assert.Equal(expected, Latest(edits, 30f), 1e-3f);
     }
@@ -157,7 +167,7 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<bool> limit) {
         (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, 20f);
         SKRect frame = Framed(shown, s_slider);
-        Mount down = Dispatch(shown, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
+        Mount down = Dispatch(shown, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1));
         InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
 
         (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
@@ -174,24 +184,17 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<(Seq<PointerPoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<PointerPoint>, EditPhase)>());
         Key key = new Key.Named(nameof(strokes));
         Func<(Seq<PointerPoint>, EditPhase), IO<Unit>> record = Observe(strokes);
-        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
-            Key = key,
-            Width = Fixed(200f), Height = Fixed(200f),
-            Behavior = Behavior.None with { Interaction = new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true } },
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, key);
+        (Mount start, SKRect frame) = Plotted(key, new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true });
         SKPoint first = new(frame.Left + 40f, frame.Top + 40f);
         SKPoint second = new(frame.Left + 160f, frame.Top + 40f);
         SKPoint third = new(frame.Left + 160f, frame.Top + 140f);
         SKPoint last = new(frame.Left + 40f, frame.Top + 140f);
-        Mount moving = Dispatch(start, (Pointer(EditPhase.Begin, first), 1, None), (Pointer(EditPhase.Preview, second), 2, None),
-            (Pointer(EditPhase.Preview, third), 3, None));
+        Mount moving = Dispatch(start, (Pointer(EditPhase.Begin, first), 1), (Pointer(EditPhase.Preview, second), 2),
+            (Pointer(EditPhase.Preview, third), 3));
 
         Seq<PointerPoint> preview = strokes.Value.Last.IfNone(() => throw Xunit.Sdk.FailException.ForFailure("The stroke produced no preview.")).Trail;
         Assert.NotEqual(preview.Head, preview.Last);
-        _ = Dispatch(moving, (Pointer(EditPhase.Commit, last), 4, None));
+        _ = Dispatch(moving, (Pointer(EditPhase.Commit, last), 4));
 
         Seq<PointerPoint> committed = Assert.Single(strokes.Value, static stroke => stroke.Phase == EditPhase.Commit).Trail;
         SKPoint[] vertices = [first, second, third, last, first];
@@ -215,10 +218,10 @@ public sealed class InteractionTests(RasterFixture ui) {
         (Mount shown, SKRect frame) = Pressable(new Interaction.Press(Observe(invoked)) { Held = Some(Observe(held)) });
         SKPoint at = new(frame.MidX, frame.MidY);
 
-        Mount released = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1, None),
-            (Pointer(end, outside ? new SKPoint(frame.Right + 40f, frame.Bottom + 40f) : at), 2, None));
+        Mount released = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1),
+            (Pointer(end, outside ? new SKPoint(frame.Right + 40f, frame.Bottom + 40f) : at), 2));
         Assert.True(released.Captured.IsNone);
-        _ = Dispatch(released, (Pointer(EditPhase.Commit, at), 3, None));
+        _ = Dispatch(released, (Pointer(EditPhase.Commit, at), 3));
 
         Assert.Equal<bool>([true, false], held.Value);
         Assert.Empty(invoked.Value);
@@ -231,9 +234,9 @@ public sealed class InteractionTests(RasterFixture ui) {
         (Mount shown, SKRect frame) = Pressable(new Interaction.Press(Observe(presses)) { Activated = Some(Observe(activations)) });
         SKPoint at = new(frame.MidX, frame.MidY);
 
-        Mount first = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Commit, at), 2, None));
+        Mount first = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1), (Pointer(EditPhase.Commit, at), 2));
         Assert.Empty(activations.Value);
-        _ = Dispatch(first, (Pointer(EditPhase.Begin, at, 2), 3, None), (Pointer(EditPhase.Commit, at, 2), 4, None));
+        _ = Dispatch(first, (Pointer(EditPhase.Begin, at, 2), 3), (Pointer(EditPhase.Commit, at, 2), 4));
 
         Assert.Equal((frame, frame), (Assert.Single(presses.Value), Assert.Single(activations.Value)));
     }
@@ -277,7 +280,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
         PlotPlane.Cartesian view = world with { X = AxisRange.Validated(0.25f, 0.75f).ThrowIfFail() };
-        Interaction.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
+        Interaction.Navigate navigation = new(Recorded(Pane, nameof(view), Some<PlotPlane>(view), edits) with { Default = world }) {
             Bounds = Some<PlotPlane>(world with { X = AxisRange.Validated(0.125f, 0.875f).ThrowIfFail() }),
             Magnification = (0f, maximum),
             Free = HashSet(PhysicalAxis.Horizontal),
@@ -286,7 +289,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         AccessibilityNode left = Assert.Single(start.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Handle && node.Path.Last == Some(Grips.Keyed(0)));
 
-        _ = Dispatch(start, (new InputEvent.Act(left.Key, InputAction.Home), 1, None));
+        _ = Dispatch(start, (new InputEvent.Act(left.Key, InputAction.Home), 1));
 
         PlotPlane.Cartesian moved = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((expected, 0.75f, view.Y), (moved.X.Domain.From, moved.X.Domain.To, moved.Y));
@@ -299,7 +302,7 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void AReversedAxisPansToItsVisualEnd(InputAction act, float from, float to) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Track view = new(PhysicalAxis.Vertical, AxisRange.Validated(60f, 40f).ThrowIfFail());
-        Interaction.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+        Interaction.Navigate navigation = new(Recorded(Pane, nameof(view), Some<PlotPlane>(view), edits)) {
             Bounds = Some<PlotPlane>(view with { Axis = AxisRange.Validated(100f, 0f).ThrowIfFail() }),
         };
         View plot = new View.Plotted(view) {
@@ -310,7 +313,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
         Key key = Assert.Single(start.Accessibility[Pane].Flattened).Key;
 
-        _ = Dispatch(start, (new InputEvent.Act(key, act), 1, None));
+        _ = Dispatch(start, (new InputEvent.Act(key, act), 1));
 
         PlotPlane.Track moved = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((from, to), (moved.Axis.Domain.From, moved.Axis.Domain.To));
@@ -321,7 +324,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Track view = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 5f).ThrowIfFail());
         PlotPlane.Track bounds = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 10f).ThrowIfFail());
-        Interaction.Navigate navigate = new(new Bound<PlotPlane>(new Key.Named(nameof(view)), nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+        Interaction.Navigate navigate = new(Recorded(new Key.Named(nameof(view)), nameof(view), Some<PlotPlane>(view), edits)) {
             Bounds = Some<PlotPlane>(bounds),
             Notch = Factor.Validated(1.4f).ThrowIfFail(),
         };
@@ -338,22 +341,15 @@ public sealed class InteractionTests(RasterFixture ui) {
         Key plot = new Key.Named(nameof(plot));
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian unit = PlotPlane.Cartesian.Unit;
-        Interaction.Navigate navigate = new(new Bound<PlotPlane>(plot, nameof(plot), Some<PlotPlane>(unit), Observe(edits)) { Settable = true }) {
+        Interaction.Navigate navigate = new(Recorded(plot, nameof(plot), Some<PlotPlane>(unit), edits)) {
             Boxed = true,
             Free = HashSet(PhysicalAxis.Horizontal),
         };
-        View plotted = new View.Plotted(unit, new Positioned(Vector2.Zero, new View.Layers())) {
-            Key = plot,
-            Width = Fixed(200f), Height = Fixed(200f),
-            Behavior = Behavior.None with { Interaction = navigate },
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, plot);
+        (Mount start, SKRect frame) = Plotted(plot, navigate);
         SKPoint corner = new(frame.Left + 0.25f * frame.Width, frame.Bottom - 0.3f * frame.Height);
         SKPoint opposite = new(frame.Left + 0.75f * frame.Width, frame.Bottom - 0.7f * frame.Height);
 
-        _ = Dispatch(start, (Pointer(EditPhase.Begin, corner), 1, None), (Pointer(EditPhase.Preview, opposite), 10, None), (Pointer(EditPhase.Commit, opposite), 20, None));
+        _ = Dispatch(start, (Pointer(EditPhase.Begin, corner), 1), (Pointer(EditPhase.Preview, opposite), 10), (Pointer(EditPhase.Commit, opposite), 20));
 
         PlotPlane.Cartesian zoomed = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value, static edit => edit.Phase == EditPhase.Commit).Change(unit).ThrowIfFail());
         Assert.Equal(0.25f, zoomed.X.Domain.Low, 1e-4f);

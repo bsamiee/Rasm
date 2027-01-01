@@ -1,5 +1,4 @@
 using System.Numerics;
-using BitFaster.Caching.Lru;
 using Rasm.Skia.Layout;
 using SkiaSharp;
 
@@ -7,9 +6,7 @@ namespace Rasm.Skia.Figures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class PointIndex(Seq<SKPoint> points) {
-    private static readonly FastConcurrentLru<(Seq<Vector2> Values, PlotFrame Frame), PointIndex> s_displayed = new(capacity: 256);
-
+internal sealed class PointIndex(SKRect box, Seq<SKPoint> points, Func<int, DataPoint> datum) {
     private readonly Func<Option<PhysicalAxis>, SpatialIndex<(SKPoint At, int Index)>> _projected = memo((Option<PhysicalAxis> along) => {
         Seq<(SKPoint At, int Index)> finite = points.Map(static (at, index) => (At: at, Index: index)).Filter(static point => Figure.Placeable(point.At))
             .Map(point => (At: Project(point.At, along), point.Index));
@@ -17,22 +14,21 @@ internal sealed class PointIndex(Seq<SKPoint> points) {
             .Map(static point => (SKRect.Create(point.At, SKSize.Empty), point)));
     });
 
-    internal static (PointIndex Index, SKPoint Local) Displayed(Seq<Vector2> values, PlotFrame frame, SKPoint local) {
-        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-        return (s_displayed.GetOrAdd((values, anchored), static key => new PointIndex(key.Frame.Points(key.Values))), at);
-    }
-
-    internal static Option<int> Closest(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<Vector2, bool> admitted) {
-        (PointIndex index, SKPoint at) = Displayed(values, frame, local);
-        return index.Closest(at, along, SKRect.Inflate(SKRect.Create(frame.Box.Location + (at - local), frame.Box.Size), 1f, 1f), held => admitted(values[held]));
-    }
-
-    internal Option<int> Closest(SKPoint local, Option<PhysicalAxis> along, SKRect window, Func<int, bool> admitted) {
-        (SKPoint origin, SKPoint low, SKPoint high) = (Project(local, along), Project(window.Location, along), Project(new SKPoint(window.Right, window.Bottom), along));
+    internal Option<DataPoint> Closest(SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted) {
+        SKPoint origin = Project(local, along);
         SpatialIndex<(SKPoint At, int Index)> index = _projected(along);
-        return index.Nearest(origin).Bind(point => index.Query(point.At).Map(static held => held.Index).Find(admitted))
-            || toSeq(index.Query(new SKRect(low.X, low.Y, high.X, high.Y)).OrderBy(point => Distance(point.At, origin)).ThenBy(static point => point.Index))
-                .Map(static point => point.Index).Find(admitted);
+        return index.Nearest(origin).Bind(point => index.Query(point.At)
+            .Map(held => datum(held.Index)).Find(held => admitted(held.Value)) || Visible());
+
+        Option<DataPoint> Visible() {
+            SKRect window = SKRect.Inflate(float.IsFinite(reach) ? SKRect.Inflate(SKRect.Create(origin, SKSize.Empty), reach, reach) : box, 1f, 1f);
+            SKPoint low = Project(window.Location, along);
+            SKPoint high = Project(new SKPoint(window.Right, window.Bottom), along);
+            return index.Query(new SKRect(low.X, low.Y, high.X, high.Y)).Fold((Distance: float.PositiveInfinity, Index: int.MaxValue), (best, point) => {
+                (float Distance, int Index) candidate = (Distance(point.At, origin), point.Index);
+                return candidate.CompareTo(best) < 0 && admitted(datum(point.Index).Value) ? candidate : best;
+            }) switch { { Index: < int.MaxValue and var found } => Some(datum(found)), _ => None };
+        }
     }
 
     internal bool Covers(SKPoint local, float radius, Func<int, float, bool> hit)

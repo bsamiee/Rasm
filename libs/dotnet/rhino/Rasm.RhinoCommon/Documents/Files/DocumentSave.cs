@@ -47,29 +47,27 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
     // --- [READS]
 
     public static unsafe Option<DocumentSave> Of(DocumentSaveEventArgs args)
-        => Optional(args.Document).Map(doc => Native.Available
-            ? Native.Rows<rhino_file_write, Fin<DocumentSave>>(
-                    args, row => Fact(args.DocumentSerialNumber, row), rows => NativeMethods.rhino_document_file_write_read(args.DocumentSerialNumber, *rows))
-                .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, args.DocumentSerialNumber)))
-                .Bind(static fact => fact)
-                .IfFail(_ => Reported(doc, args))
-            : Reported(doc, args));
+        => Conversions.Present(args.DocumentSerialNumber).Map(serial => {
+            DocumentSave Reported() {
+                Option<FilePath> path = FilePath.From(args.FileName).ToOption();
+                return new(serial, path) {
+                    Destination = Conversions.Present(RhinoApp.IsOnMainThread && !args.ExportSelected && path.IsSome && path == Optional(args.Document).Bind(static doc => doc.SavedFile),
+                        SaveDestination.Document),
+                    Selected = args.ExportSelected,
+                };
+            }
 
-    private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args) {
-        Option<FilePath> path = FilePath.From(args.FileName).ToOption();
-        Option<FilePath> own = doc.SavedFile;
-        return new(doc.RuntimeSerialNumber, path) {
-            Destination = Conversions.Present(!args.ExportSelected && path.IsSome && path == own, SaveDestination.Document),
-            Selected = args.ExportSelected,
-        };
-    }
+            return RhinoApp.IsOnMainThread && Native.Available
+                ? Native.One<rhino_file_write, DocumentSave>(args, row => Fact(serial, row), rows => NativeMethods.rhino_document_file_write_read(serial, *rows)).IfFail(_ => Reported())
+                : Reported();
+        });
 
     // --- [WRITES]
 
     internal static IO<DocumentSave> Written(RhinoDoc doc, FilePath path, DocumentFile file, Func<FileWriteOptions, Fin<Unit>> state)
         => (from options in use(() => new FileWriteOptions {
             SuppressDialogBoxes = !file.Dialogs,
-            AllowUserInterfaceWithHeadlessDocument = file.Dialogs,
+            AllowUserInterfaceWithHeadlessDocument = file.AllowUserInterfaceWithHeadlessDocument.IfNone(file.Dialogs),
             UpdateDocumentPath = file.Saves,
         })
             from flags in IO.lift(() => file.Format.Flags)
@@ -87,14 +85,12 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
         };
 
     private static unsafe Fin<DocumentSave> Sent(RhinoDoc doc, FilePath path, FileWriteOptions options, (rhino_write_flags Stated, rhino_write_flags Values) flags)
-        => Native.Sent(path, text => Native.Rows<rhino_file_write, Fin<DocumentSave>>(
+        => Native.Sent(path, text => Native.One<rhino_file_write, DocumentSave>(
                 path,
                 row => Fact(doc.RuntimeSerialNumber, row).Bind(save => row.state is rhino_write_state.canceled
                     ? Errors.Cancelled
                     : Fault.Unless(row.state is rhino_write_state.succeeded, RhinoReason.Unwritable, save).Map(_ => save)),
                 rows => NativeMethods.rhino_document_file_write(
                     doc.RuntimeSerialNumber, (CRhinoFileWriteOptions*)Interop.FileWriteOptionsConstPointer(options), text, flags.Stated, flags.Values, *rows),
-                options)
-            .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, path)))
-            .Bind(static written => written));
+                options));
 }

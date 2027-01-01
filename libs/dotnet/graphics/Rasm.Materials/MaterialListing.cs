@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -24,7 +25,7 @@ namespace Rasm.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record TexelChannel(
-    MaterialProperty Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<MaterialProperty> Sources,
+    MaterialProperty Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, bool Identity, bool Stated, Seq<MaterialProperty> Sources,
     material_transform Transform, int Lanes, parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
     internal bool Covers(TexelChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
@@ -123,33 +124,22 @@ internal closed record MaterialParameter {
 
         internal bool Whole => Scalar is not (parameter_scalar.float32 or parameter_scalar.float16);
 
-        internal Seq<double> Read(ReadOnlySpan<byte> at, int count) {
-            double[] lanes = new double[count];
-            ignore(Scalar switch {
-                parameter_scalar.float32 => Converted(MemoryMarshal.Cast<byte, float>(at)[..count], lanes),
-                parameter_scalar.uint32 => Converted(MemoryMarshal.Cast<byte, uint>(at)[..count], lanes),
-                parameter_scalar.int32 => Converted(MemoryMarshal.Cast<byte, int>(at)[..count], lanes),
-                parameter_scalar.uint16 => Converted(MemoryMarshal.Cast<byte, ushort>(at)[..count], lanes),
-                parameter_scalar.uint8 => Converted(at[..count], lanes),
-                parameter_scalar.float16 => Converted(MemoryMarshal.Cast<byte, Half>(at)[..count], lanes),
-            });
-            return toSeq(lanes);
-        }
-
-        internal Unit Write(ReadOnlySpan<double> lanes, Span<byte> at)
+        internal (Func<ReadOnlySpan<byte>, int, Seq<double>> Read, Action<ReadOnlySpan<double>, Span<byte>> Write) Conversion
             => Scalar switch {
-                parameter_scalar.float32 => Converted(lanes, MemoryMarshal.Cast<byte, float>(at)),
-                parameter_scalar.uint32 => Converted(lanes, MemoryMarshal.Cast<byte, uint>(at)),
-                parameter_scalar.int32 => Converted(lanes, MemoryMarshal.Cast<byte, int>(at)),
-                parameter_scalar.uint16 => Converted(lanes, MemoryMarshal.Cast<byte, ushort>(at)),
-                parameter_scalar.uint8 => Converted(lanes, at),
-                parameter_scalar.float16 => Converted(lanes, MemoryMarshal.Cast<byte, Half>(at)),
+                parameter_scalar.float32 => For<float>(),
+                parameter_scalar.uint32 => For<uint>(),
+                parameter_scalar.int32 => For<int>(),
+                parameter_scalar.uint16 => For<ushort>(),
+                parameter_scalar.uint8 => For<byte>(),
+                parameter_scalar.float16 => For<Half>(),
             };
 
-        private static Unit Converted<TFrom, TTo>(ReadOnlySpan<TFrom> from, Span<TTo> to) where TFrom : unmanaged, INumberBase<TFrom> where TTo : unmanaged, INumberBase<TTo> {
-            TensorPrimitives.ConvertTruncating(from, to);
-            return unit;
-        }
+        private static (Func<ReadOnlySpan<byte>, int, Seq<double>>, Action<ReadOnlySpan<double>, Span<byte>>) For<T>() where T : unmanaged, INumberBase<T>
+            => (static (at, count) => {
+                double[] lanes = new double[count];
+                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(at)[..count], lanes);
+                return toSeq(lanes);
+            }, static (lanes, at) => TensorPrimitives.ConvertTruncating(lanes, MemoryMarshal.Cast<byte, T>(at)));
 
         internal Option<(Seq<Seq<double>> Values, double Times)> Moved(Seq<Seq<double>> held, double part) {
             Option<(Seq<Seq<double>> Values, double Times)> moved = this switch {
@@ -268,14 +258,12 @@ internal sealed record MaterialPlace(MaterialRecord Record, MaterialParameter Pa
     public Seq<MaterialPlace> Around => Within.Map(static held => held.Cons(held.Around)).IfNone([]);
     public bool IsList => Parameter.Repeats && Entry.IsNone;
     internal int Lanes => Lane.IsSome ? 1 : Parameter.Lanes;
+    internal Option<MaterialParameter.Valued> Value => Optional(Parameter as MaterialParameter.Valued);
 
     internal MaterialPlace At(int index) => new(Record, Parameter, Within, index);
 
     public Option<Seq<double>> Read(ReadOnlySpan<byte> record)
-        => Parameter is MaterialParameter.Valued valued ? Some(valued.Read(record[Offset..], Lanes)) : None;
-
-    public Unit Write(ReadOnlySpan<double> lanes, Span<byte> record)
-        => Parameter is MaterialParameter.Valued valued ? valued.Write(lanes, record[Offset..]) : unit;
+        => Parameter is MaterialParameter.Valued valued ? Some(valued.Conversion.Read(record[Offset..], Lanes)) : None;
 }
 
 internal sealed record MaterialRecord(string Name, string Title, int Size) {
@@ -327,10 +315,8 @@ public sealed record MaterialListing {
     private static readonly FrozenDictionary<string, TexelChannel> s_exchanged = Current.Channels.DistinctBy(static channel => channel.Exchange, StringComparer.Ordinal)
         .ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
 
-    private static readonly Func<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>> s_values
-        = memoUnsafe<(MaterialListing Listing, string Record, string Preset), Option<(byte[] Bytes, Seq<byte[]> Rows)>>(static key =>
-            from record in key.Listing.Record(key.Record) from preset in record.Preset(key.Preset) select key.Listing.Stored(record, preset));
-
+    private static readonly ConcurrentBag<byte[]> s_rows = [];
+    private readonly Func<(string Record, string Preset), Option<byte[]>> _values = static _ => None;
     private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
     [JsonInclude] internal ImmutableArray<TexelChannel> Channels { get; init; } = [];
@@ -351,6 +337,8 @@ public sealed record MaterialListing {
         init {
             field = value.Map(record => record with { Presets = record.Presets.Map(preset => preset with { Origin = Some((this, record.Name)) }).Strict() }).Strict();
             _records = field.ToFrozenDictionary(static record => record.Name, StringComparer.Ordinal);
+            _values = memoUnsafe<(string Record, string Preset), Option<byte[]>>(key =>
+                from record in Record(key.Record) from preset in record.Preset(key.Preset) select Stored(record, preset));
         }
     }
 
@@ -365,7 +353,7 @@ public sealed record MaterialListing {
         return File.Exists(file) ? File.ReadAllBytes(file) : [];
     }
 
-    internal static Option<TexelChannel> Channel(string exchange) => s_exchanged.TryGetValue(exchange, out TexelChannel? channel) ? Some(channel) : None;
+    internal static Option<TexelChannel> Channel(string exchange) => Optional(s_exchanged.GetValueOrDefault(exchange));
 
     public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)
         => Decoded<MaterialListing>(source) with { Looks = looks.IsEmpty ? new() : Decoded<MaterialLooks>(looks) };
@@ -434,7 +422,7 @@ public sealed record MaterialListing {
 
     // --- [PLACES]
 
-    internal Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
+    internal Option<MaterialRecord> Record(string name) => Optional(_records.GetValueOrDefault(name));
     internal Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static _ => true, static place => place.Parameter.Count.IfNone(0));
 
     internal Seq<MaterialPlace> Places(
@@ -482,17 +470,18 @@ public sealed record MaterialListing {
 
     // --- [VALUES]
 
-    internal Option<TRecord> Value<TRecord>(string preset) where TRecord : unmanaged => s_values((this, typeof(TRecord).Name, preset)).Map(static held => MemoryMarshal.Read<TRecord>(held.Bytes));
+    internal Option<TRecord> Value<TRecord>(string preset) where TRecord : unmanaged => _values((typeof(TRecord).Name, preset)).Map(static bytes => MemoryMarshal.Read<TRecord>(bytes));
 
-    private (byte[] Bytes, Seq<byte[]> Rows) Stored(MaterialRecord record, MaterialPreset preset) {
+    private byte[] Stored(MaterialRecord record, MaterialPreset preset) {
         byte[] bytes = new byte[record.Size];
+        Write(record, preset, bytes);
+        return bytes;
+    }
+
+    private void Write(MaterialRecord record, MaterialPreset preset, Memory<byte> bytes) {
         _ = (toSeq(preset.Values).Map(static value => (value.Key, Lanes: value.Value)) + toSeq(preset.Follows).Choose(static following => Held(following.Value).Map(lanes => (following.Key, Lanes: lanes))))
-            .Iter(value => Place(record, value.Key).Iter(place => place.Write(value.Lanes.AsSpan(), bytes)));
-        return (bytes, toSeq(preset.Rows).Bind(list =>
-            from place in Place(record, list.Key).ToSeq()
-            from row in Inside(place.Parameter).ToSeq()
-            from held in Listed(row, list.Value, bytes.AsMemory(place.Offset))
-            select held).Strict());
+            .Iter(value => Place(record, value.Key).Iter(place => place.Value.Iter(valued => valued.Conversion.Write(value.Lanes.AsSpan(), bytes.Span[place.Offset..]))));
+        _ = toSeq(preset.Rows).Iter(list => Place(record, list.Key).Iter(place => Inside(place.Parameter).Iter(row => Listed(row, list.Value, bytes.Span[place.Offset..]))));
     }
 
     private static Option<ImmutableArray<double>> Held(JsonElement following)
@@ -502,12 +491,10 @@ public sealed record MaterialListing {
             _ => None,
         };
 
-    private unsafe Seq<byte[]> Listed(MaterialRecord row, Seq<MaterialPreset> entries, Memory<byte> slot) {
-        Seq<(byte[] Bytes, Seq<byte[]> Rows)> stored = entries.Map(entry => Stored(row, entry)).Strict();
-        byte[] list = GC.AllocateUninitializedArray<byte>(stored.Count * row.Size, pinned: true);
-        _ = stored.Map(static (entry, index) => (entry.Bytes, Index: index)).Iter(entry => entry.Bytes.CopyTo(list, entry.Index * row.Size));
-        MemoryMarshal.Write(slot.Span, (nint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(list)));
-        MemoryMarshal.Write(slot.Span[sizeof(nint)..], (uint)stored.Count);
-        return list.Cons(stored.Bind(static entry => entry.Rows));
+    private unsafe void Listed(MaterialRecord row, Seq<MaterialPreset> entries, Span<byte> slot) {
+        byte[] list = GC.AllocateArray<byte>(checked(entries.Count * row.Size), pinned: true);
+        entries.AsIterable().Iter((entry, index) => Write(row, entry, list.AsMemory(index * row.Size, row.Size)));
+        MemoryMarshal.Write(slot, new field_knot_rows { first = (field_knot*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(list)), count = (uint)entries.Count });
+        s_rows.Add(list);
     }
 }

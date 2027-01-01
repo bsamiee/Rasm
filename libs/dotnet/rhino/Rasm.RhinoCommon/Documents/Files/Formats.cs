@@ -102,8 +102,7 @@ public readonly union WriteFormat(
             FilePdf pdf => (FileTypeRow.Named(".pdf"), (doc, path, file) => IO.lift(() => pdf.Write(path)).Map(_ => DocumentSave.Succeeded(doc, path, file))),
             FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => Scopes.Changed(() => options.ActualFilePathOnMac, held => options.ActualFilePathOnMac = held, path.To()).Bind(beside => Direct(options.WriteOptions, doc, path, file, () => FileObj.Write(path, doc, options))).Bracket()),
             FilePlyWriteOptions options => (FileTypeRow.Named(".ply"), (doc, path, file) => Direct(options.WriteOptions, doc, path, file, () => FilePly.Write(path, doc, options))),
-            FileSlcWriteOptions options => (FileTypeRow.Named(".slc"), (doc, path, file) =>
-                IO.lift(() => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path).Map(_ => DocumentSave.Succeeded(doc, path, file)))),
+            FileSlcWriteOptions options => Direct(".slc", (path, doc) => FileSlc.Write(path, doc, options)),
             File3dsWriteOptions options => Typed(options.ToDictionary, ".3ds"),
             File3mfWriteOptions options => Typed(options.ToDictionary, ".3mf"),
             FileAiWriteOptions options => Typed(options.ToDictionary, ".ai"),
@@ -130,7 +129,7 @@ public readonly union WriteFormat(
             FileVrmlWriteOptions options => Typed(options.ToDictionary, ".wrl"),
             FileX3dvWriteOptions options => Typed(options.ToDictionary, ".x3dv"),
             FileX_TWriteOptions options => Typed(options.ToDictionary, ".x_t"),
-            FileXamlWriteOptions options => Typed(options.ToDictionary, ".xaml"),
+            FileXamlWriteOptions options => Direct(".xaml", (path, doc) => FileXaml.Write(path, doc, options)),
         };
 
     private static (Seq<FileExtension> Extensions, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write) Typed(
@@ -142,11 +141,14 @@ public readonly union WriteFormat(
     private static Fin<Unit> Filled(FileWriteOptions host, ArchivableDictionary options)
         => Fault.Unless(host.OptionsDictionary.ReplaceContentsWith(options), RhinoReason.Declined, options.Name);
 
+    private static (Seq<FileExtension> Extensions, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write) Direct(string extension, Func<FilePath, RhinoDoc, bool> write)
+        => (FileTypeRow.Named(extension), (doc, path, file) => IO.lift(() => Fault.Unless(write(path, doc), RhinoReason.Declined, path).Map(_ => DocumentSave.Succeeded(doc, path, file))));
+
     private static IO<DocumentSave> Direct(FileWriteOptions options, RhinoDoc doc, FilePath path, DocumentFile file, Func<WriteFileResult> write)
         => (Scopes.Changed(
-                () => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly),
-                held => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly) = held,
-                (!file.Dialogs, file.Objects.IsNone && options.WriteSelectedObjectsOnly))
+                () => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly, options.AllowUserInterfaceWithHeadlessDocument),
+                held => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly, options.AllowUserInterfaceWithHeadlessDocument) = held,
+                (!file.Dialogs, file.Objects.IsNone && options.WriteSelectedObjectsOnly, file.AllowUserInterfaceWithHeadlessDocument.IfNone(file.Dialogs)))
             >> IO.lift(() => Answered(write(), path).Map(_ => DocumentSave.Succeeded(doc, path, file)))).Bracket();
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)

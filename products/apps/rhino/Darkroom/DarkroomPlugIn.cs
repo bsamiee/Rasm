@@ -31,8 +31,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
         Startup = [
             GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow,
-            IO.lift(static () => SolvedMatter.Follow).Bind(identity),
-            DocumentEvents.Closing.WithHeadless().Marks().Within(static serial => IO.lift(() => PictureCache.Closed(serial))),
+            IO.lift(static () => SolvedMatter.Follow >> PictureCache.Closing).Bind(identity),
             FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored,
             DocumentEvents.Each(static doc => SkyLighting.Follow(doc)),
         ],

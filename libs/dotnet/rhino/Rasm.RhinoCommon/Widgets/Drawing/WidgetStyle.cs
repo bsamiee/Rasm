@@ -61,22 +61,19 @@ public sealed record WidgetReveal {
 public closed record WidgetPaint {
     internal sealed record Fixed(ColorBinding Color) : WidgetPaint;
 
-    internal sealed record Hsv(Scalar Hue, Scalar Saturation, Scalar Value, Scalar Alpha) : WidgetPaint {
-        internal Unicolour ColorAt(ScalarScope scope) => new(ColourSpace.Hsb, double.RadiansToDegrees(Hue.Value(scope)),
-            Saturation.Value(scope), Value.Value(scope), Alpha.Value(scope));
-    }
+    internal sealed record Hsv(Scalar Hue, Scalar Saturation, Scalar Value, Scalar Alpha) : WidgetPaint;
 
     internal sealed record Ramp(Scalar At, Seq<GradientStop> Stops) : WidgetPaint {
         internal Option<Unicolour> ColorAt(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve) {
             double at = At.Value(scope);
             Seq<(GradientStop Stop, double At)> stops = GradientStop.Arranged(Stops, scope);
-            return stops.Head.Bind(first => at <= first.At ? first.Stop.ColorAt(scope, resolve)
+            return stops.Head.Bind(first => at <= first.At ? first.Stop.Color.Sampled(scope, resolve)
                 : stops.Zip(stops.Tail).Find(pair => pair.Second.At >= at).Match(
-                    Some: pair => from low in pair.First.Stop.ColorAt(scope, resolve)
-                                  from high in pair.Second.Stop.ColorAt(scope, resolve)
+                    Some: pair => from low in pair.First.Stop.Color.Sampled(scope, resolve)
+                                  from high in pair.Second.Stop.Color.Sampled(scope, resolve)
                                   let progress = pair.Second.At > pair.First.At ? (at - pair.First.At) / (pair.Second.At - pair.First.At) : 1d
                                   select low.Mix(high, ColourSpace.Rgb, progress, premultiplyAlpha: false),
-                    None: () => stops.Last.Bind(last => last.Stop.ColorAt(scope, resolve))));
+                    None: () => stops.Last.Bind(last => last.Stop.Color.Sampled(scope, resolve))));
         }
     }
 
@@ -97,7 +94,8 @@ public closed record WidgetPaint {
     internal Option<Unicolour> Sampled(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve, Option<WidgetPaint> beneath = default)
         => this switch {
             Fixed { Color: var color } => resolve(color).ToOption(),
-            Hsv hsv => Some(hsv.ColorAt(scope)),
+            Hsv hsv => Some(new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(hsv.Hue.Value(scope)),
+                hsv.Saturation.Value(scope), hsv.Value.Value(scope), hsv.Alpha.Value(scope))),
             Ramp ramp => ramp.ColorAt(scope, resolve),
             Shifted { By: var by } => beneath.Bind(paint => paint.Sampled(scope, resolve))
                 .Bind(color => resolve(new ColorBinding.Set(color) { Modifiers = by }).ToOption()),
@@ -116,8 +114,6 @@ public closed record WidgetPaint {
 }
 
 public sealed record GradientStop(Scalar Position, WidgetPaint Color) {
-    internal Option<Unicolour> ColorAt(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve) => Color.Sampled(scope, resolve);
-
     internal static Seq<(GradientStop Stop, double At)> Arranged(Seq<GradientStop> stops, ScalarScope scope)
         => toSeq(stops.AsEnumerable().Select(stop => (Stop: stop, At: stop.Position.Value(scope)))
             .Where(static stop => Rhino.RhinoMath.IsValidDouble(stop.At)).OrderBy(static stop => stop.At)).Strict();

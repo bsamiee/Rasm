@@ -1,4 +1,3 @@
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
@@ -19,7 +18,7 @@ public sealed class MenuTests(RasterFixture ui) {
     public void ACheckedMenuFlagSpeaksAsACheckedBoxWithoutAnExpansionState() {
         Property<Switched, bool> on = Property.Of(static (Switched model) => model.On);
         Group<Switched> section = new(new Field<Switched, bool>(on)) { Name = "Display" };
-        Menu<Switched> menu = new([section], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
+        Menu<Switched> menu = new([section], RasterFixture.Held(new Switched(On: true)));
 
         Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Accessibility[RasterFixture.Pane].Flattened;
         AccessibilityNode heading = Assert.Single(nodes, static node => node.Role == AccessibilityRole.Heading);

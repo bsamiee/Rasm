@@ -28,7 +28,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     private static EffectChain Opened(JsonElement rows) => Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
     private static JsonElement Saved(EffectChain chain) => JsonSerializer.SerializeToElement(chain, EffectCatalog.Standard.Info);
-    private static IO<EffectGraph> Drawn(EffectChain chain, EffectContext? context = null) => chain.Graph(new Picture.Frame(), context ?? EffectSamples.Context(), EffectFiles.Create());
+    private static IO<EffectGraph> Drawn(EffectChain chain, EffectContext? context = null) => chain.Graph(new Picture.Frame(), context ?? EffectSamples.Context, EffectFiles.Create());
     private static IEnumerable<Guid> Rows(Fin<EffectChain> chain) => Saved(chain.ThrowIfFail()).EnumerateArray().Select(static row => row.GetProperty(nameof(Effect.Id)).GetGuid());
 
     // --- [READING]
@@ -222,7 +222,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectChain damaged = Opened(rows).Applied(new EffectEdit.Insert(EffectSamples.Entry(ColorLut.Default with { Lut = Some("grade.cube") }))).ThrowIfFail();
         EffectFiles files = EffectFiles.Create() with { Resolve = static path => throw new InvalidOperationException(path) };
 
-        Assert.Equal("unknown", Expect.FailedReason(damaged.Graph(new Picture.Frame(), EffectSamples.Context(), files).RunSafe(), ImagingReason.Missing).Subject);
+        Assert.Equal("unknown", Expect.FailedReason(damaged.Graph(new Picture.Frame(), EffectSamples.Context, files).RunSafe(), ImagingReason.Missing).Subject);
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
                 Mix = sample.Item2 / 8f,
                 Motions = [new Motion(Property.Of(static (SceneExposure exposure) => exposure.Stops).Key, curve)],
             };
-            EffectContext context = EffectSamples.Context() with { Time = Some(NodaTime.Duration.FromMilliseconds(sample.Item1 * 31.25d)) };
+            EffectContext context = EffectSamples.Context with { Time = Some(NodaTime.Duration.FromMilliseconds(sample.Item1 * 31.25d)) };
 
             double gain = double.Exp2(sample.Item1 / 16d - 2d);
             Assert.Equal((8d - sample.Item2 + sample.Item2 * gain) / 8d, double.Exp2(Drawn(EffectChain.Validated([change]).ThrowIfFail(), context).Run().Context.Exposure), 5);
@@ -279,7 +279,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Effect local = EffectSamples.Entry(new SceneExposure(4f)) with { Where = Coverage.Highlights };
         Effect global = EffectSamples.Entry(new SceneExposure(-1f));
 
-        EffectGraph result = Drawn(EffectChain.Validated([local, global]).ThrowIfFail(), EffectSamples.Context() with { Exposure = 2d }).Run();
+        EffectGraph result = Drawn(EffectChain.Validated([local, global]).ThrowIfFail(), EffectSamples.Context with { Exposure = 2d }).Run();
 
         Assert.Equal<Guid>([local.Id, global.Id], result.Steps.Map(static step => step.Effect.Id));
         Assert.Equal(1d, result.Context.Exposure);
@@ -293,7 +293,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             EffectSamples.Entry(new ImageFormation(ToneMapping.Reinhard, DisplayDevice.DisplayP3)),
             EffectSamples.Entry(new SceneExposure(2f)) with { Mix = 0.25f }]).ThrowIfFail();
 
-        EffectGraph graph = Drawn(chain, EffectSamples.Context(Some(OutputDepth.UInt10)) with { Exposure = -1d }).Run();
+        EffectGraph graph = Drawn(chain, EffectSamples.Context with { Depth = Some(OutputDepth.UInt10), Exposure = -1d }).Run();
 
         Assert.Equal<EffectStage>([EffectStage.SceneLight, EffectStage.SceneLight, EffectStage.Formation, EffectStage.Display],
             graph.Steps.Map(static step => step.Effect.Kind.Stage));
@@ -316,7 +316,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Picture input = new Picture.Frame();
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(new SceneExposure(stops)) with { Mix = mix }]).ThrowIfFail();
 
-        EffectGraph graph = chain.Graph(input, EffectSamples.Context() with { Exposure = -2.5d }, EffectFiles.Create()).Run();
+        EffectGraph graph = chain.Graph(input, EffectSamples.Context with { Exposure = -2.5d }, EffectFiles.Create()).Run();
 
         Assert.Empty(graph.Steps);
         Assert.Same(input, graph.Root);
@@ -342,7 +342,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             EffectSamples.Entry(OutputDither.Default),
         ]).ThrowIfFail();
 
-        EffectGraph graph = Drawn(chain, EffectSamples.Context(Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16)) with {
+        EffectGraph graph = Drawn(chain, EffectSamples.Context with {
+            Depth = Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16),
             Signal = formed ? new Transfer.Linear() : Transfer.Log.AcesCc,
         }).Run();
 
@@ -367,7 +368,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             EffectSamples.Entry(new SceneExposure(-1f)) with { Where = new CoverageSource.Image(Some("old/matte.png")) },
             EffectSamples.Entry(new SceneExposure(2f)) with { Where = new CoverageSource.Image(Some("new/matte.png")) },
         ]).ThrowIfFail();
-        Task<EffectGraph> OpenAsync() => chain.Graph(new Picture.Frame(), EffectSamples.Context(), files).RunAsync(TestContext.Current.CancellationToken).AsTask();
+        Task<EffectGraph> OpenAsync() => chain.Graph(new Picture.Frame(), EffectSamples.Context, files).RunTestAsync().AsTask();
 
         Task<EffectGraph>[] opening = [OpenAsync(), OpenAsync()];
         asked.SetResult();
@@ -391,7 +392,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         string path = await fixtures.PathAsync("lost.cube");
         EffectFiles files = EffectFiles.Create() with { Resolve = _ => IO.pure(path) };
 
-        IO<EffectGraph> refused = EffectSamples.Chain(effect).Graph(new Picture.Frame(), EffectSamples.Context(), files);
+        IO<EffectGraph> refused = EffectSamples.Chain(effect).Graph(new Picture.Frame(), EffectSamples.Context, files);
 
         Assert.Equal(("looks/lost.cube", path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
     }
@@ -406,14 +407,14 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(0.125f, await WrittenAsync(0.125f, first));
         Assert.Equal(0.25f, await WrittenAsync(0.25f, first.AddMinutes(1)));
         Assert.Equal(0.25f, await WrittenAsync(0.75f, first.AddMinutes(1)));
-        _ = await EffectChain.Empty.Graph(new Picture.Frame(), EffectSamples.Context(), files).RunAsync(TestContext.Current.CancellationToken);
+        _ = await EffectChain.Empty.Graph(new Picture.Frame(), EffectSamples.Context, files).RunTestAsync();
         Assert.Equal(0.75f, await WrittenAsync(0.75f, first.AddMinutes(1)));
 
         async Task<float> WrittenAsync(float value, DateTime written) {
             await File.WriteAllTextAsync(file, string.Create(CultureInfo.InvariantCulture, $"Version 1\nFrom 0 1\nLength 2\nComponents 1\n{{\n{value:0.000}\n1\n}}\n"),
                 TestContext.Current.CancellationToken);
             File.SetLastWriteTimeUtc(file, written);
-            EffectGraph graph = await loaded.Graph(new Picture.Frame(), EffectSamples.Context(), files).RunAsync(TestContext.Current.CancellationToken);
+            EffectGraph graph = await loaded.Graph(new Picture.Frame(), EffectSamples.Context, files).RunTestAsync();
             return Assert.IsType<ColorTransform.ChannelCurve>(Assert.Single(graph.Context.Lut(file).ThrowIfFail().Steps)).Table.Data[0];
         }
     }
@@ -451,5 +452,5 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [InlineData(7.5d, 23f, null, 7.5d)]
     public void AClockScalesTheTimeOfTheSceneBeforeItWrapsAt16384Seconds(double clock, float pace, double? scene, double expected)
         => Assert.Equal(NodaTime.Duration.FromSeconds(expected), new EffectClock(NodaTime.Duration.FromSeconds(clock), pace)
-            .At(EffectSamples.Context() with { Time = Optional(scene).Map(static seconds => NodaTime.Duration.FromSeconds(seconds)) }).Held);
+            .At(EffectSamples.Context with { Time = Optional(scene).Map(static seconds => NodaTime.Duration.FromSeconds(seconds)) }).Held);
 }

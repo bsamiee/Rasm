@@ -32,19 +32,19 @@ public class PictureFileBenchmarks : CodecBenchmarks<PictureFile, PixelFrame> {
     private protected override PictureFile Image {
         get {
             PixelExtent extent = Plates.Extent(Size);
-            ColorEncoding linear = new(Gamut.Acescg, new Transfer.Linear());
-            Option<Rectangle> guideWindow = Format switch {
-                DeliveryFormat.ExrGuidesZip => new Rectangle(0, 0, extent.Width, extent.Height),
-                DeliveryFormat.ExrMultipartZip => new Rectangle(-extent.Width / 8, extent.Height / 4, extent.Width, extent.Height / 2),
-                DeliveryFormat.Png16 or DeliveryFormat.FloatTiff or DeliveryFormat.ExrBeautyZip => None,
-            };
             return Format switch {
-                DeliveryFormat.Png16 => new PictureFile.Raster(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), ImageFormat.Png, OutputDepth.UInt16) { Alpha = true },
-                DeliveryFormat.FloatTiff => new PictureFile.Raster(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, linear)), ImageFormat.Tiff, OutputDepth.Float32) { Alpha = true },
-                DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => new PictureFile.Exr(
-                    Plates.Render(extent, linear.Gamut, guideWindow).Map(static layer => layer.Map<PixelReader>(static frame => frame)).Strict(), OutputDepth.Float16, ExrCompression.Zip,
-                    Multipart: Format is DeliveryFormat.ExrMultipartZip),
+                DeliveryFormat.Png16 => Raster(ImageFormat.Png, OutputDepth.UInt16, ColorEncoding.Srgb),
+                DeliveryFormat.FloatTiff => Raster(ImageFormat.Tiff, OutputDepth.Float32, ColorEncoding.Linear(Gamut.Acescg)),
+                DeliveryFormat.ExrBeautyZip => Exr(None),
+                DeliveryFormat.ExrGuidesZip => Exr(new Rectangle(0, 0, extent.Width, extent.Height)),
+                DeliveryFormat.ExrMultipartZip => Exr(new Rectangle(-extent.Width / 8, extent.Height / 4, extent.Width, extent.Height / 2), multipart: true),
             };
+
+            PictureFile.Raster Raster(ImageFormat format, OutputDepth depth, ColorEncoding encoding)
+                => new(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, encoding)), format, depth) { Alpha = true };
+
+            PictureFile.Exr Exr(Option<Rectangle> window, bool multipart = false)
+                => new(Plates.Render(extent, Gamut.Acescg, window).Map(static layer => layer.Map<PixelReader>(static frame => frame)).Strict(), OutputDepth.Float16, ExrCompression.Zip, multipart);
         }
     }
 

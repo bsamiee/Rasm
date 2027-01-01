@@ -12,6 +12,7 @@ using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
 using NodaTime;
 using NodaTime.Text;
+using SuperLinq;
 
 namespace Rasm.Storage.Records;
 
@@ -31,14 +32,22 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     internal static string Parameter(ISqlBuilder names, string name) => names.ConvertInline(name, ConvertType.NameToQueryParameter);
     internal static string Quote(ISqlBuilder names, string column) => names.ConvertInline(column, ConvertType.NameToQueryField);
 
+    public static string OnDelete(DeleteAction action)
+        => action switch {
+            DeleteAction.NoAction => "NO ACTION",
+            DeleteAction.Restrict => "RESTRICT",
+            DeleteAction.Cascade => "CASCADE",
+            DeleteAction.SetNull => "SET NULL",
+        };
+
     internal IQueryable<T> Unlocked<T>(IQueryable<T> rows) where T : class
         => Postgres ? rows.AsPostgreSQL().ForUpdateSkipLockedHint() : rows;
 
     public string Folded(string operand)
         => Postgres
             ? $"translate({operand}, '{SearchIndex.Folding.From}', '{SearchIndex.Folding.To}')"
-            : SearchIndex.Folding.From.Index().Aggregate(operand, static (text, letter)
-                => $"replace({text}, '{letter.Item}', '{string.Concat(SearchIndex.Folding.To.Skip(letter.Index).Take(1))}')");
+            : SearchIndex.Folding.From.ZipLongest(SearchIndex.Folding.To.Select(static letter => letter.ToString()), static (from, to) => (From: from, To: to))
+                .Aggregate(operand, static (text, letter) => $"replace({text}, '{letter.From}', '{letter.To}')");
 
     internal string Existing(string column) => Postgres ? "DO SELECT" : $"DO UPDATE SET {column} = EXCLUDED.{column}";
 

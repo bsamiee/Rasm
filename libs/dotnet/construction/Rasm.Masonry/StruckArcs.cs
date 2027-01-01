@@ -10,19 +10,16 @@ namespace Rasm.Masonry;
 internal static class StruckArcs {
     private const double Kluk = 0.01;
 
-    private static (Complex Shoulder, Complex Seat) Coving {
-        get {
-            double diagonal = double.Sqrt(0.5) / 2d;
-            double reach = 1d - diagonal;
-            return (new(0d, -diagonal), new(-0.25, double.Sqrt((reach - 0.25) * (reach + 0.25)) - diagonal));
-        }
-    }
+    private static readonly (Complex Shoulder, Complex Seat, Seq<ArcTurn> Turns) s_coving = Coved();
 
-    private static Seq<ArcTurn> Coved() {
-        (Complex shoulder, Complex seat) = Coving;
-        double haunch = 0.5 + shoulder.Imaginary;
+    private static (Complex Shoulder, Complex Seat, Seq<ArcTurn> Turns) Coved() {
+        double diagonal = double.Sqrt(0.5) / 2d;
+        double reach = 1d - diagonal;
+        Complex shoulder = new(0d, -diagonal);
+        Complex seat = new(-0.25, double.Sqrt((reach - 0.25) * (reach + 0.25)) - diagonal);
+        double haunch = 0.5 - diagonal;
         Complex foot = Foot + haunch;
-        return [new ArcTurn.To(foot, Beyond(foot, shoulder, haunch)), new ArcTurn.To(shoulder, seat)];
+        return (shoulder, seat, [new ArcTurn.To(foot, Beyond(foot, shoulder, haunch)), new ArcTurn.To(shoulder, seat)]);
     }
 
     // --- [POINTS]
@@ -101,9 +98,8 @@ internal static class StruckArcs {
     }
 
     public static Seq<ArcTurn> SixCentered() {
-        (Complex shoulder, Complex seat) = Coving;
-        Complex far = shoulder + 2d * (shoulder - seat);
-        return Coved().Add(Crown(far, seat));
+        (Complex shoulder, Complex seat, Seq<ArcTurn> turns) = s_coving;
+        return turns.Add(Crown(shoulder + 2d * (shoulder - seat), seat));
     }
 
     public static Seq<ArcTurn> FiveCentered(double rise) {
@@ -134,8 +130,8 @@ internal static class StruckArcs {
 
     public static ArchProfile Kalil(double rise) {
         Complex ledge = new(-0.25, 0.25);
-        return Of(Coved() + Seq<ArcTurn>(ArcTurn.Line(ledge), new ArcTurn.To(new(0d, (rise * rise - 0.125) / (2d * rise - 0.5)), new(0d, rise)))) with {
-            Enclosing = FourCentered(rise, 0.5 + Coving.Shoulder.Imaginary, plumb: 0d).Line,
+        return Of(s_coving.Turns + Seq<ArcTurn>(ArcTurn.Line(ledge), new ArcTurn.To(new(0d, (rise * rise - 0.125) / (2d * rise - 0.5)), new(0d, rise)))) with {
+            Enclosing = FourCentered(rise, 0.5 + s_coving.Shoulder.Imaginary, plumb: 0d).Line,
         };
     }
 

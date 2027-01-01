@@ -17,7 +17,8 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
 
     private Transform Moved => Local.IfNone(Transform.Identity);
-    public IO<Option<Mesh>> Sheet => Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null));
+    public IO<Option<Mesh>> Sheet
+        => Scopes.Acquired(Calls.Maybe(() => Mapping.MappingType is TextureMappingType.MeshMappingPrimitive && Mapping.TryGetMappingMesh(out Mesh? held) ? held : null));
 
     public IO<UInt128> Digest
         => (from sheet in Sheet
@@ -86,12 +87,13 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
         => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Declined, Moved))
-            let normals = Moved.Transpose()
             from sheet in Sheet
-            from found in IO.lift(() => Calls.Each(samples, (sample, index) => sheet.Match(
-                Some: mesh => Optional(mesh.ClosestMeshPoint(Mapping.PrimitiveTransform * (points * sample.Point), maximumDistance: 0d))
-                    .Map(at => (Texture: Mapping.UvwTransform * CoordinatesAt(at), Side: 1)).ToFin(Fault.Of(RhinoReason.Declined, sample.Point, index)),
-                None: () => Mapping.Evaluate(points * sample.Point, normals * sample.Normal, out Point3d texture) switch {
+            let normals = Moved.Transpose()
+            let mapped = sheet.Map(mesh => (Mesh: mesh, Local: Mapping.PrimitiveTransform * points, Uvw: Mapping.UvwTransform))
+            from found in IO.lift(() => Calls.Each(samples, (sample, index) => mapped.Match(
+                Some: held => Optional(held.Mesh.ClosestMeshPoint(held.Local * sample.Point, maximumDistance: 0d))
+                    .Map(at => (Texture: held.Uvw * CoordinatesAt(at), Side: 1)).ToFin(Fault.Of(RhinoReason.Declined, sample.Point, index)),
+                None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, normals) switch {
                     0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
                     var side => Fin.Succ((texture, side)),
                 })))
@@ -115,28 +117,31 @@ public sealed record DecalPlacement(Plane Frame, UnitsNet.Length Width, UnitsNet
     public DecalProjection Projection { get; init; } = DecalProjection.Forward;
     public double Transparency { get; init; }
 
-    public IO<Unit> Assign(RhinoDoc doc, RenderContent picture, Seq<Guid> objects)
-        => from present in IO.lift(Fault.Unless(!objects.IsEmpty, RhinoReason.Missing, nameof(RhinoObject)))
-           from committed in Commits.Commit(doc, picture.Name, Contents.Attach(doc, picture)
-               >> ObjectEdits.Attributes(doc, new ObjectTarget.Ids(objects.Distinct().Strict()), _ => [AttributeSteps.Decals(new DecalEdit.Add(Stated(picture.Id, doc.ModelUnits)))])
-                   .Map(static _ => unit))
-           select unit;
+    public IO<Unit> Assign(RhinoDoc doc, RenderTexture picture, Seq<Guid> objects) => Assign(doc, picture, objects, Stated);
 
-    internal DecalCreateParams Stated(Guid picture, LengthUnit units) {
+    public static IO<Unit> Assign(RhinoDoc doc, RenderTexture picture, Seq<Guid> objects, Func<LengthUnit, DecalCreateParams> create)
+        => MaterialTexture.Assign(doc, picture, objects, (id, units, owners) => {
+            DecalCreateParams placement = create(units);
+            placement.TextureInstanceId = id;
+            Step<ObjectAttributes> add = AttributeSteps.Decals(new DecalEdit.Add(placement));
+            return ObjectEdits.Attributes(doc, new ObjectTarget.Ids(owners), _ => [add]).Map(unit);
+        });
+
+    private DecalCreateParams Stated(LengthUnit units) {
         (double width, double height) = (Quantities.As(Width, units), Quantities.As(Height, units));
         return Around.Match(
             Some: drum => {
                 Vector3d axis = drum.Axis * Frame.YAxis < 0d ? -drum.Axis : drum.Axis;
                 Point3d foot = drum.Center + (Frame.Origin - drum.Center) * axis * axis;
                 return new DecalCreateParams {
-                    TextureInstanceId = picture, DecalMapping = DecalMapping.Cylindrical, Transparency = Transparency,
+                    DecalMapping = DecalMapping.Cylindrical, Transparency = Transparency,
                     MapToInside = (Frame.Origin - foot) * Frame.ZAxis < 0d,
                     Origin = foot + height / 2d * axis, VectorUp = axis, VectorAcross = Frame.Origin - foot,
                     Height = height, Radius = drum.Radius, EndLatitude = double.Min(width / drum.Radius, double.Tau),
                 };
             },
             None: () => new DecalCreateParams {
-                TextureInstanceId = picture, DecalMapping = DecalMapping.Planar, DecalProjection = Projection, Transparency = Transparency,
+                DecalMapping = DecalMapping.Planar, DecalProjection = Projection, Transparency = Transparency,
                 Origin = Frame.Origin, VectorAcross = width * Frame.XAxis, VectorUp = height * Frame.YAxis,
             });
     }

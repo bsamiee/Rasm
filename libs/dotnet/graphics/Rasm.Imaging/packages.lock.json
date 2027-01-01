@@ -20,6 +20,15 @@
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
       },
+      "DotNext": {
+        "type": "Direct",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "bB8kfRKBXtoIISSD6mp\u002BDq7vNGm2sLOtBLET5qfv9fpxAjv6seh9lDde0/7Gw68iU/OXHpYFWG5iDwMEFq3nRw==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.16"
+        }
+      },
       "Egami": {
         "type": "Direct",
         "requested": "[1.8.0, )",
@@ -140,6 +149,12 @@
         "dependencies": {
           "System.IO.Hashing": "8.0.0"
         }
+      },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.6.0, )",
+        "resolved": "6.6.0",
+        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
       },
       "Svg.Custom": {
         "type": "Direct",
@@ -327,6 +342,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.6.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -542,12 +558,6 @@
         "requested": "[4.159.0, )",
         "resolved": "4.159.0",
         "contentHash": "CaXGpYyLv7z3NDnZXmT2p\u002BNeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE\u002BIyobGHG3TzsA=="
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.6.0, )",
-        "resolved": "6.6.0",
-        "contentHash": "TdMr0a9t6/VB5BUoWHXITTueUov62HbKu9Uv0KrQl/jevTYl3f0GbuCrRzKW9JRPqUXYEDXsCjSaVUNyGhPOTQ=="
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",

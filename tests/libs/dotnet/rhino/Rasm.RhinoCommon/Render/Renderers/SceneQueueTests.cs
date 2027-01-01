@@ -1,7 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Render.Renderers;
-using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -16,11 +15,10 @@ namespace Rasm.RhinoCommon.Tests.Render.Renderers;
 public sealed class SceneQueueTests(Fixtures fixtures) {
     [Fact(Timeout = 30_000)]
     public async Task EditingTheAssignedEnvironmentPublishesItsNewColorWithoutReassigningIt() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         const RenderSettings.EnvironmentUsage Usage = RenderSettings.EnvironmentUsage.Background;
         Atom<int> updates = Atom(0);
         IO<Unit> wake = updates.SwapIO(static count => count + 1).Map(unit);
-        await RhinoHost.RunAsync(RhinoHost.Native(
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
             from sky in use(static () => new SimulatedEnvironment { BackgroundColor = Color.DarkRed })
             from environment in use(() => RenderEnvironment.NewBasicEnvironment(sky, doc))
             from added in IO.lift(() => Assert.True(doc.RenderEnvironments.Add(environment)))
@@ -61,6 +59,6 @@ public sealed class SceneQueueTests(Fixtures fixtures) {
                 Assert.NotEqual(original.RenderHash, visible.Environment.RenderHash);
                 Assert.True(visible.Color.G > visible.Color.R && visible.Color.G > visible.Color.B, visible.Color.ToString());
             })
-            select unit)).WaitAsync(TestContext.Current.CancellationToken);
+            select unit, RhinoProcess.Native).WaitAsync(TestContext.Current.CancellationToken);
     }
 }

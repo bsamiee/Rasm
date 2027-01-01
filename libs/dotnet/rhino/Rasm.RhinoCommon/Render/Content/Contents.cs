@@ -110,6 +110,20 @@ public static class Contents {
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));
     }
 
+    public static IO<int> MaterialIndex(RhinoDoc doc, Guid renderMaterialId, bool create = true) {
+        return IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(renderMaterialId), subject: renderMaterialId))
+            .Bind(material => toSeq(doc.Materials).Find(row => !row.IsDeleted && row.RenderMaterialInstanceId == renderMaterialId).Match(
+                Some: static row => IO.pure(row.Index),
+                None: () => create ? use(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow))).Bind(Add).Bracket()
+                    : IO.fail<int>(Fault.Of(RhinoReason.Missing, renderMaterialId)))).OnMainThread;
+
+        IO<int> Add(Material simulation)
+            => IO.lift(() => {
+                simulation.RenderMaterialInstanceId = renderMaterialId;
+                return Conversions.Present(doc.Materials.Add(simulation)).ToFin(Fault.Of(RhinoReason.Declined, renderMaterialId));
+            });
+    }
+
     internal static Seq<Material> Assigned(RhinoDoc doc, Seq<Guid> materials) {
         FrozenSet<Guid> shown = (materials + Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed.Exists(source => materials.Exists(id => id == source)))
             .Map(static held => held.Id)).ToFrozenSet();
@@ -191,6 +205,12 @@ public static class Contents {
     public static IO<T> Add<T>(RhinoDoc doc, IO<T> create) where T : RenderContent
         => Pending(create).Bind(made => Attach(doc, made).Map(_ => made)).Bracket().OnMainThread;
 
+    public static IO<T> Create<T>(RhinoDoc doc, ContentSource source, Option<string> name, Func<T, IO<Unit>> prepare) where T : RenderContent
+        => Scopes.Transfer(Create(doc, source, name), content =>
+            from typed in IO.lift(Conversions.Cast<T>(content, source))
+            from prepared in prepare(typed)
+            select typed).OnMainThread;
+
     public static IO<RenderContent> Create(RhinoDoc doc, ContentSource source, Option<string> name = default)
         => Scopes.Transfer(source switch {
             ContentSource.Type { TypeId: var id } => Calls.Of(() => RenderContentType.NewContentFromTypeId(id, doc)),
@@ -221,14 +241,12 @@ public static class Contents {
                  from simulation in use(() => new SimulatedEnvironment { BackgroundImage = image, BackgroundProjection = projection })
                  from made in Calls.Of<RenderContent>(() => RenderEnvironment.NewBasicEnvironment(simulation, doc))
                  select made).Bracket(),
-            ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity } => Scopes.Transfer(Create(doc, new ContentSource.Type(ContentUuids.BasicEnvironmentType)), basic =>
-                from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(basic, basic.TypeId))
-                let slot = environment.TextureChildSlotName
-                from childed in Edit(basic, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
-                from sky in IO.lift(() => ChildAt(basic, slot))
+            ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity } => Create<RenderEnvironment>(doc, new ContentSource.Type(ContentUuids.BasicEnvironmentType), None, environment =>
+                from childed in Edit(environment, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), environment.TextureChildSlotName))
+                from sky in IO.lift(() => ChildAt(environment, environment.TextureChildSlotName))
                 from placed in Write(sky, ("use-document-sun", sun))
                 from lit in RenderEnvironments.Intensity(environment).Write(intensity)
-                select basic),
+                select unit).Map<RenderContent>(identity),
         }, created =>
             from associated in IO.lift(() => created.DocumentAssoc ??= doc)
             from named in (name || Optional(source as ContentSource.Panorama).Map(static panorama => Path.GetFileNameWithoutExtension(panorama.File.To())))
@@ -402,7 +420,7 @@ public static class Contents {
         => Calls.Accepted(() => content.SaveToFile(file.To(), embed)).OnMainThread;
 
     public static unsafe IO<Unit> Refresh(RenderContent content)
-        => IO.lift(() => Native.Value<byte>(content, _ => NativeMethods.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
+        => IO.lift(() => Native.Value<Unit>(content, _ => NativeMethods.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).OnMainThread;
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
@@ -425,10 +443,8 @@ public static class Contents {
             .OnMainThread;
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)
-        => IO.lift(() => Native.Value<byte>((kind, contents), _ => {
-            fixed (Guid* ids = contents.AsSpan())
-                return NativeMethods.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
-        })).Map(static _ => unit).OnMainThread;
+        => IO.lift(() => Native.Value<Unit>((kind, contents), _ => Native.Pinned<Guid, rhino_status>(contents, ids =>
+            NativeMethods.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count)))).OnMainThread;
 
     public static unsafe IO<T> Batch<T>(RhinoDoc doc, IO<T> edits, Option<int> expectedChanges = default, bool waitCursor = false)
         => (when(IO.lift(() => Native.Available && expectedChanges != Some(1)), Native.Acquire((expectedChanges, waitCursor), (session, handle) =>

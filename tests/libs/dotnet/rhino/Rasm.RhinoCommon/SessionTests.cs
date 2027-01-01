@@ -45,6 +45,70 @@ public sealed class SessionTests {
     // --- [LIFETIME]
 
     [Fact]
+    public async Task AThrowDuringConfigurationReleasesTheRegistrationBeforeRetry() {
+        InvalidOperationException thrown = new(nameof(AThrowDuringConfigurationReleasesTheRegistrationBeforeRetry));
+        Guid product = Guid.NewGuid();
+        IO<HostSession> open = Session.Open(product, typeof(Enumerable).Assembly, NullLogger.Instance);
+        await RhinoHost.RunAsync(RhinoHost.Bound(IO.lift(() => {
+            HostSession outer = Session.Current.ThrowIfFail();
+            Fin<HostSession> refused = Session.Open(open, owner => {
+                Assert.Same(owner, Session.Current.ThrowIfFail());
+                throw thrown;
+            });
+            Assert.Same(thrown, refused.RequireFailure().ToException());
+            Expect.FailedReason(Session.For(typeof(Enumerable).Assembly), RhinoReason.Unavailable);
+            Assert.Same(outer, Session.Current.ThrowIfFail());
+        }) >> Session.Use(product, typeof(Enumerable).Assembly, NullLogger.Instance,
+            IO.lift(() => Assert.Equal(product, Session.Product.ThrowIfFail())))));
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ShutdownFromACallbackKeepsItsResourcesUntilItReturnsAndRefusesNewCalls() {
+        Atom<int> releases = Atom(0);
+        await RhinoHost.RunAsync(RhinoHost.Bound(Session.Use(Guid.NewGuid(), typeof(Enumerable).Assembly, NullLogger.Instance,
+            from owner in IO.lift(static () => Session.Current)
+            from resource in Scopes.Released(releases.SwapIO(static count => count + 1).Map(unit)).Scoped(Some(owner.Scope))
+            from finished in IO.lift(() => owner.Run(IO.lift(() => {
+                _ = owner.Shutdown().ThrowIfFail();
+                Assert.False(owner.IsLive);
+                Assert.Same(owner, Session.Current.ThrowIfFail());
+                Expect.FailedReason(Session.For(owner.Assembly), RhinoReason.Unavailable);
+                Expect.FailedReason(owner.Run(unitIO), RhinoReason.Unavailable);
+                Assert.Equal(0, releases.Value);
+            })))
+            select unit))).WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, releases.Value);
+    }
+
+    [Fact]
+    public async Task ReopeningAProductCannotReviveWorkFromItsClosedSession() {
+        Guid product = Guid.NewGuid();
+        IO<HostSession> current = IO.lift(static () => Session.Current);
+        (HostSession original, HostSession after) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from outer in current
+            from closed in Session.Use(product, typeof(Enumerable).Assembly, NullLogger.Instance, current)
+            from checkedOwner in Session.Use(product, typeof(Enumerable).Assembly, NullLogger.Instance,
+                from live in current
+                from released in closed.Close
+                from stale in IO.liftAsync(() => closed.StartAsync(current))
+                from registered in IO.lift(() => Session.For(live.Assembly))
+                from worker in IO.liftAsync(() => Session.StartAsync(current))
+                from verified in IO.lift(() => {
+                    Assert.NotSame(closed, live);
+                    Expect.FailedReason(stale, RhinoReason.Unavailable);
+                    Assert.Same(live, registered);
+                    Assert.Same(live, worker.ThrowIfFail());
+                })
+                select unit)
+            from restored in current
+            select (outer, restored)));
+
+        Assert.Same(original, after);
+        Expect.FailedReason(Session.For(typeof(Enumerable).Assembly), RhinoReason.Unavailable);
+    }
+
+    [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(

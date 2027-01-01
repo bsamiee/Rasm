@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -13,14 +14,14 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
-using Wacton.Unicolour;
+using SuperLinq;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ColorKernels {
-    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Picture Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<RampTable, Tuple<Picture, Picture>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
     private static readonly ConditionalWeakTable<object, Picture> s_tables = [];
@@ -30,69 +31,71 @@ internal static class ColorKernels {
 
     internal static Seq<ColorStep> Encode(ColorTransform transform, Picture input) {
         return transform switch {
-            ColorTransform.Cube cube => Call(ColorStep.Of(imaging_color_step_code.cube, bind => new imaging_cube {
+            ColorTransform.Cube cube => Seq(ColorStep.Of(imaging_color_step_code.cube, bind => new imaging_cube {
                 interpolation = cube.Interpolation.Code(), size = (uint)cube.Lattice.Size, domain_minimum = cube.Lattice.DomainMinimum, domain_maximum = cube.Lattice.DomainMaximum,
                 lattice = bind(Tabled(cube.Lattice, static lattice => lattice.Data)), kept_tone = cube.KeptTone, kept_color = cube.KeptColor, extended = cube.Extended.Flag,
             })),
-            ColorTransform.ChannelCurve curve => Call(ColorStep.Of(imaging_color_step_code.channel_curve, bind => new imaging_channel_curve {
+            ColorTransform.ChannelCurve curve => Seq(ColorStep.Of(imaging_color_step_code.channel_curve, bind => new imaging_channel_curve {
                 table = bind(Tabled(curve.Table, static table => table.Data)), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
                 red = Spanned(curve.Inversion, 0), green = Spanned(curve.Inversion, 1), blue = Spanned(curve.Inversion, 2), length = (uint)curve.Table.Length,
                 flags = (curve.Table.HalfDomain ? imaging_channel_curve_flags.half_domain : imaging_channel_curve_flags.none)
                     | (curve.Inversion.IsSome ? imaging_channel_curve_flags.inverted : imaging_channel_curve_flags.none),
                 hue_adjust = curve.HueAdjust.Flag,
             })),
-            ColorTransform.Affine affine => Call(ColorStep.Of(imaging_color_step_code.affine, affine.Parameters())),
-            ColorTransform.Range range => Call(ColorStep.Of(imaging_color_step_code.range, range.Parameters())),
+            ColorTransform.Affine affine => Seq(ColorStep.Of(imaging_color_step_code.affine, affine.Parameters())),
+            ColorTransform.Range range => Seq(ColorStep.Of(imaging_color_step_code.range, range.Parameters())),
             ColorTransform.Log log => Curved(new() { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, log.Inverted),
             ColorTransform.Exponent { Style: var style } exponent => Curved(new() {
                 law = shading_transfer_law.power, exponent = exponent.Power, offset = style.HasToe ? exponent.Offset : Vector3.Zero,
-                below = style.Mirror ? shading_transfer_below.mirrored : style.PassThru ? shading_transfer_below.kept : shading_transfer_below.continued,
+                below = style.Below,
             }, !exponent.Inverted),
-            ColorTransform.Cdl cdl => Call(ColorStep.Of(imaging_color_step_code.cdl, new imaging_cdl {
+            ColorTransform.Cdl cdl => Seq(ColorStep.Of(imaging_color_step_code.cdl, new imaging_cdl {
                 inverted = cdl.Inverted.Flag, clamps = cdl.Clamps.Flag, slope = cdl.Slope, offset = cdl.Offset,
                 power = cdl.Power, saturation = cdl.Saturation, luma = ColorTransform.Cdl.Luma,
             })),
-            ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
-                style.Map(
-                    acesFitted: ColorStep.Of(imaging_color_step_code.tone_curve_rational, Stated(ToneCurveRationalPresets.AcesFitted, Toned(inverted))),
-                    pbrNeutral: ColorStep.Of(imaging_color_step_code.tone_curve_neutral, Toned(inverted)),
-                    gamutCheck: ColorStep.Of(imaging_color_step_code.gamut_check), negativeDesaturation: ColorStep.Of(imaging_color_step_code.negative_desaturation)),
-            ],
+            ColorTransform.FixedFunction fixedFunction => [fixedFunction.Style.Switch(fixedFunction.Inverted,
+                acesFitted: static inverted => ColorStep.Of(imaging_color_step_code.tone_curve_rational, Stated(ToneCurveRationalPresets.AcesFitted, Toned(inverted))),
+                pbrNeutral: static inverted => ColorStep.Of(imaging_color_step_code.tone_curve_neutral, Toned(inverted)),
+                gamutCheck: static _ => ColorStep.Of(imaging_color_step_code.gamut_check),
+                negativeDesaturation: static _ => ColorStep.Of(imaging_color_step_code.negative_desaturation))],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
             ColorTransform.Transfer transfer => Curved(transfer.Function.Parameters(transfer.Working), transfer.Inverted),
-            ColorTransform.GamutCompression compression => Call(ColorStep.Of(imaging_color_step_code.gamut_compression, new imaging_gamut_compression {
-                threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
-            })),
-            ColorTransform.Primary primary => Call(ColorStep.Of(imaging_color_step_code.primary, primary.Parameters(primary.Working.Luminance))),
-            ColorTransform.Tone tone => Call(ColorStep.Of(imaging_color_step_code.tone, bind => {
+            ColorTransform.GamutCompression compression => Seq(ColorStep.Of(imaging_color_step_code.gamut_compression, compression.Parameters())),
+            ColorTransform.Primary primary => Seq(ColorStep.Of(imaging_color_step_code.primary, primary.Parameters(primary.Working.Luminance))),
+            ColorTransform.Tone tone => Seq(ColorStep.Of(imaging_color_step_code.tone, bind => {
                 imaging_grading_settings style = tone.Style.Parameters();
                 (Picture table, uint count) = Zones(tone.Zones, style.style);
                 return new imaging_tone { zones = bind(table), style = style, zone_count = count };
             })),
-            ColorTransform.RgbCurve curve => Call(ColorStep.Of(imaging_color_step_code.rgb_curve, bind => new imaging_rgb_curve {
+            ColorTransform.RgbCurve curve => Seq(ColorStep.Of(imaging_color_step_code.rgb_curve, bind => new imaging_rgb_curve {
                 style = curve.Style.Parameters(), preserve_hue = curve.PreserveHue,
                 curves = bind(Knotted([(curve.Red, None), (curve.Green, None), (curve.Blue, None), (curve.Master, None)])),
             })),
-            ColorTransform.HueCurve curve => Call(ColorStep.Of(imaging_color_step_code.hue_curve, bind => new imaging_hue_curve {
+            ColorTransform.HueCurve curve => Seq(ColorStep.Of(imaging_color_step_code.hue_curve, bind => new imaging_hue_curve {
                 style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => (curve.Curves.Find(kind).IfNone([]), kind.Period)))),
             })),
             ColorTransform.HueRange range => [Selective(input, range)],
-            ColorTransform.Moves moves => Carried(moves),
+            ColorTransform.Moves moves => moves.Colors.ForAll(static row => row.From == row.To) ? [] : [
+                new ColorStep(imaging_color_step_code.color_moves, BoundRecord.Of(new imaging_color_moves { count = (uint)moves.Colors.Count, share = moves.Share })
+                    .Joined<imaging_color_move>([.. moves.Colors.Map(static row => new imaging_color_move { from = row.From, to = row.To, reach = row.Reach })])),
+            ],
             ColorTransform.GamutFit fit => [ColorStep.Of(imaging_color_step_code.gamut_fit, new imaging_gamut_fit {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
             })],
-            ColorTransform.SelectiveColor selective => Call(ColorStep.Of(imaging_color_step_code.selective_color, bind => new imaging_selective_color {
+            ColorTransform.SelectiveColor selective => Seq(ColorStep.Of(imaging_color_step_code.selective_color, bind => new imaging_selective_color {
                 families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)),
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
-            ColorTransform.Wheels { Grade: var grade, Working: var working } => Call(ColorStep.Of(imaging_color_step_code.wheels, new imaging_wheels {
-                global = Wheel(grade.Global), shadows = Wheel(grade.Shadows), midtones = Wheel(grade.Midtones), highlights = Wheel(grade.Highlights),
+            ColorTransform.Wheels { Grade: var grade, Working: var working } => Seq(ColorStep.Of(imaging_color_step_code.wheels, new imaging_wheels {
+                global = grade.Global.Product(), shadows = grade.Shadows.Product(), midtones = grade.Midtones.Product(), highlights = grade.Highlights.Product(),
                 shadows_end = grade.ShadowsEnd, highlights_start = grade.HighlightsStart, highlights_end = grade.HighlightsStart + grade.HighlightsWidth,
                 luminance = working.Luminance, saturation = new Vector3(grade.ShadowSaturation, grade.MidtoneSaturation, grade.HighlightSaturation),
             })),
-            ColorTransform.Ramp ramp => Call(ColorStep.Of(imaging_color_step_code.ramp, bind => {
-                (Picture colors, Picture opacity) = Ramped(ramp.Colors);
+            ColorTransform.Ramp ramp => Seq(ColorStep.Of(imaging_color_step_code.ramp, bind => {
+                (Picture colors, Picture opacity) = s_ramps.GetValue(ramp.Colors, static held => new(
+                    Table(ImmutableArray.CreateRange(held.Samples, static sample => new Vector4(sample.AsVector3(), 1f))),
+                    Table(ImmutableArray.CreateRange(held.Samples, static sample => Vector4.CreateScalar(sample.W)))));
                 return new imaging_ramp {
                     luminance = ramp.Working.Luminance,
                     offset = ramp.Colors.Offset,
@@ -115,11 +118,11 @@ internal static class ColorKernels {
             (ToneCurveShape.Hable hable, var tone, var pass) => Rational(
                 ToneTypes.imaging_tone_curve_hable(tone, hable.A, hable.B, hable.C, hable.D, hable.E, hable.F, white: 1f), hable.White, curve.Working, pass),
         }],
-            ColorTransform.Aces aces => Call(ColorStep.Of(imaging_color_step_code.aces, new imaging_aces { rendering = s_renderings(((float)aces.Peak.Nits, aces.LimitingGamut)), inverted = aces.Inverted.Flag })),
-            ColorTransform.Eetf eetf => Call(ColorStep.Of(imaging_color_step_code.eetf, new imaging_eetf {
+            ColorTransform.Aces aces => Seq(ColorStep.Of(imaging_color_step_code.aces, new imaging_aces { rendering = s_renderings(((float)aces.Peak.Nits, aces.LimitingGamut)), inverted = aces.Inverted.Flag })),
+            ColorTransform.Eetf eetf => Seq(ColorStep.Of(imaging_color_step_code.eetf, new imaging_eetf {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, white = (float)eetf.White.Nits,
             })),
-            ColorTransform.Photoreceptor receptor => Call(ColorStep.Of(imaging_color_step_code.photoreceptor, bind => {
+            ColorTransform.Photoreceptor receptor => Seq(ColorStep.Of(imaging_color_step_code.photoreceptor, bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
                 return new imaging_photoreceptor {
                     intensity = receptor.Intensity, has_contrast = receptor.Contrast.IsSome.Flag, contrast = receptor.Contrast.IfNone(0f),
@@ -131,12 +134,10 @@ internal static class ColorKernels {
                 shading_texture_table Read(FrameStatistic statistic) => statistics.Exists(stat => stat.Equals(statistic))
                     ? bind(Statistic(input, statistic, receptor.Working)) : default;
             })),
-            ColorTransform.Night { Sight: var sight, Working: var working } => Call(ColorStep.Of(imaging_color_step_code.night_sight, sight.Parameters(working))),
-            ColorTransform.Film film => Call(ColorStep.Of(imaging_color_step_code.film, bind => new imaging_film { table = bind(film.Table) })),
+            ColorTransform.Night { Sight: var sight, Working: var working } => Seq(ColorStep.Of(imaging_color_step_code.night_sight, sight.Parameters(working))),
+            ColorTransform.Film film => Seq(ColorStep.Of(imaging_color_step_code.film, bind => new imaging_film { table = bind(film.Table) })),
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Encode(step, input)),
         };
-
-        static Seq<ColorStep> Call(ColorStep record) => [record];
 
         static Seq<ColorStep> Curved(shading_transfer curve, bool inverted) => [ColorStep.Of(imaging_color_step_code.transfer, new imaging_transfer { curve = curve, inverted = inverted.Flag })];
     }
@@ -150,27 +151,22 @@ internal static class ColorKernels {
             }))).ThrowIfFail();
         }, colors);
 
-    private static (Picture Colors, Picture Opacity) Ramped(RampTable ramp)
-        => s_ramps.GetValue(ramp, static held => new((
-            Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).ThrowIfFail(),
-            Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]).ThrowIfFail()))).Value;
+    private static Picture Table(ImmutableArray<Vector4> texels, Option<int> width = default)
+        => Picture.Of(PixelFrame.From(texels, new PixelContent.Values(), width).ThrowIfFail());
 
     private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, GradingStyleCode style) {
+        nint address = GraphicsSession.Export(nameof(Planners.imaging_tone_zones_table)).ThrowIfFail();
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
-        fixed (Vector4* written = texels) {
-            uint count = ((delegate* unmanaged[Cdecl]<imaging_tone_zones, GradingStyleCode, Vector4*, uint>)NativeMethods.Export(nameof(Planners.imaging_tone_zones_table)))(
-                tone.Parameters(), style, written);
-            return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
-        }
+        uint count;
+        fixed (Vector4* written = texels)
+            count = ((delegate* unmanaged[Cdecl]<imaging_tone_zones, GradingStyleCode, Vector4*, uint>)address)(tone.Parameters(), style, written);
+        return (Table(ImmutableCollectionsMarshal.AsImmutableArray(texels), InternalMetalTypes.imaging_tone_table_width), count);
     }
 
-    private static Picture Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)
-        => Rows(curves.Map(static curve => new Vector4(curve.Knots.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
-            .Cons(toSeq(curve.Knots).Map(static knot => new Vector4(knot, 0f)))));
-
-    private static Picture Rows(Seq<Seq<Vector4>> rows) {
-        int width = rows.Map(static row => row.Count).Max(1);
-        return Picture.Table([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width).ThrowIfFail();
+    private static Picture Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves) {
+        int width = 1 + curves.Map(static curve => curve.Knots.Length).Max(0);
+        return Table([.. curves.AsEnumerable().SelectMany(curve => curve.Knots.AsEnumerable().Select(static knot => new Vector4(knot, 0f))
+            .Prepend(new Vector4(curve.Knots.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)).Pad(width))], width);
     }
 
     private static imaging_monotonic_span Spanned(Option<Seq<(bool Rising, int Start, int End)>> inversion, int channel)
@@ -188,17 +184,10 @@ internal static class ColorKernels {
     }
 
     private static unsafe imaging_aces_rendering Rendered((float Peak, Gamut Limit) display)
-        => ((delegate* unmanaged[Cdecl]<float, shading_color_gamut, imaging_aces_rendering>)NativeMethods.Export(nameof(Planners.imaging_aces_rendering_for)))(display.Peak, display.Limit.Parameters());
+        => ((delegate* unmanaged[Cdecl]<float, shading_color_gamut, imaging_aces_rendering>)GraphicsSession.Export(nameof(Planners.imaging_aces_rendering_for)).ThrowIfFail())(
+            display.Peak, display.Limit.Parameters());
 
     internal static packed_float3x3 Packed(this Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
-
-    private static Seq<ColorStep> Carried(ColorTransform.Moves moves) {
-        Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();
-        return toSeq(moves.Colors.Filter(static row => row.From != row.To).Chunk(int.Max((int)imaging_color_moves_limit.rows - held.Count, 1))).Map(rows => {
-            imaging_color_move[] records = [.. (held + toSeq(rows)).Map(static row => new imaging_color_move { from = row.From, to = row.To, reach = row.Reach })];
-            return new ColorStep(imaging_color_step_code.color_moves, BoundRecord.Of(new imaging_color_moves { count = (uint)records.Length, share = moves.Share }).Joined(records));
-        });
-    }
 
     private static ColorStep Selective(Picture input, ColorTransform.HueRange range) {
         Seq<Mask> windows = range.Qualifier.Selection(range.Style, range.Working);
@@ -211,8 +200,6 @@ internal static class ColorKernels {
             Record = Selections.Chain(input, windows, shading_color_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles),
         };
     }
-
-    private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
     private static imaging_tone_curve Toned(bool inverted, float preserveHue = 0f)
         => new() { preserve_hue = preserveHue, peak = 1f, middle_gray = Metering.MiddleGray, inverted = inverted.Flag };
@@ -237,10 +224,5 @@ internal static class ColorKernels {
     // --- [LIGHTS]
 
     internal static Picture Lit(SignalLight light)
-        => s_lights.GetValue(light, static signal => new Picture.Transformed(Picture.Table([new Vector4(signal.Linear.AsVector3(), 1f)]).ThrowIfFail(), signal.Encoding));
-
-    internal static Picture Table(ReadOnlySpan<Vector4> lights, Transfer signal)
-        => Picture.Table(lights).Map(straight => new Picture.Transformed(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
-
-    internal static Picture Table(ColorEncoding encoding, params Seq<Unicolour> colors) => Table(colors.Map(encoding.Gamut.Linear).AsSpan(), encoding.Transfer);
+        => s_lights.GetValue(light, static signal => new Picture.Transformed(Table([new Vector4(signal.Linear.AsVector3(), 1f)]), signal.Encoding));
 }

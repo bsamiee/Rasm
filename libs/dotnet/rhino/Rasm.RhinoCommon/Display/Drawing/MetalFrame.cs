@@ -35,7 +35,8 @@ public sealed class MetalFrameInfo {
 
     public Seq<Point4d> ClippingPlanes { get; }
 
-    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes) => (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
+    internal unsafe MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes)
+        => (_frame, _pass, ClippingPlanes) = (frame with { device = null, command_queue = null, render_encoder = null }, pass, planes);
 
     public Guid Viewport => _pass.viewport;
     public Option<FrameScreenPort> ScreenPort => FrameScreenPort.Read(_pass.screen_port);
@@ -55,6 +56,7 @@ public sealed class MetalFrameInfo {
     public bool Auxiliary => _frame.flags.HasFlag(rhino_frame_flags.auxiliary_pass);
     public bool Printing => _frame.flags.HasFlag(rhino_frame_flags.printing);
     public bool ViewCapture => _frame.flags.HasFlag(rhino_frame_flags.view_capture);
+    public bool IsCapturing => _frame.IsCapturing;
     public uint Serial => _frame.serial;
     public uint StereoEye => _frame.stereo_eye;
     public uint FramesPerSecond => _frame.frames_per_second;
@@ -81,17 +83,24 @@ public sealed class MetalFrameInfo {
 
 [SupportedOSPlatform("macos")]
 public readonly ref struct MetalFrame {
-    private readonly nint _print;
-
     public MetalFrameInfo Facts { get; }
     public IMTLDevice Device { get; }
     public IMTLCommandQueue Queue { get; }
     public IMTLRenderCommandEncoder Encoder { get; }
 
-    private MetalFrame(MetalFrameInfo facts, IMTLDevice device, IMTLCommandQueue queue, IMTLRenderCommandEncoder encoder, nint print)
+    private readonly Option<ViewCaptureSettings> _print;
+
+    private MetalFrame(MetalFrameInfo facts, IMTLDevice device, IMTLCommandQueue queue, IMTLRenderCommandEncoder encoder, Option<ViewCaptureSettings> print)
         => (Facts, Device, Queue, Encoder, _print) = (facts, device, queue, encoder, print);
 
-    public Option<ViewCaptureSettings> CopyPrintSettings() => _print is 0 ? None : Optional(Interop.ViewCaptureFromPointer(_print));
+    public Option<ViewCaptureSettings> CopyPrintSettings() => _print.Map(static settings => new ViewCaptureSettings(settings));
+
+    private static unsafe Fin<Option<ViewCaptureSettings>> Print(MetalFrameInfo facts)
+        => facts.Printing
+            ? Native.One<nint, ViewCaptureSettings>(facts.Serial, static row => Conversions.Required(Interop.ViewCaptureFromPointer(row)),
+                    rows => NativeMethods.rhino_frame_print_read(facts.Serial, *rows)).Map(Some)
+                .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<ViewCaptureSettings>.None : error)
+            : Option<ViewCaptureSettings>.None;
 
     public void Describe(MTLRenderPipelineDescriptor descriptor) {
         descriptor.ColorAttachments[0].PixelFormat = Facts.ColorFormats.First;
@@ -106,12 +115,15 @@ public readonly ref struct MetalFrame {
         => IO.lift(() => Read(pipeline, tolerance, draws: false).Map(static read => read.Facts)).OnMainThread;
 
     public static unsafe Fin<T> Draw<T>(DisplayPipeline pipeline, double tolerance, Func<MetalFrame, Fin<T>> draw)
-        => Read(pipeline, tolerance, draws: true).Bind(read => Try.lift(Fin<T> () => (Runtime.GetINativeObject<IMTLDevice>((nint)read.Frame.device, owns: false),
-            Runtime.GetINativeObject<IMTLCommandQueue>((nint)read.Frame.command_queue, owns: false),
-            Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)read.Frame.render_encoder, owns: false)) switch {
-                ( { } device, { } queue, { } encoder) => draw(new MetalFrame(read.Facts, device, queue, encoder, (nint)read.Frame.print_info)),
-                _ => Fault.Of(RhinoReason.Missing, read.Facts.Viewport),
-            }).Run());
+        => Read(pipeline, tolerance, draws: true).Bind(read => Print(read.Facts).Bind(print => Try.lift(Fin<T> () => {
+            using ViewCaptureSettings? snapshot = print.ValueUnsafe();
+            return (Runtime.GetINativeObject<IMTLDevice>((nint)read.Frame.device, owns: false),
+                Runtime.GetINativeObject<IMTLCommandQueue>((nint)read.Frame.command_queue, owns: false),
+                Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)read.Frame.render_encoder, owns: false)) switch {
+                    ( { } device, { } queue, { } encoder) => draw(new MetalFrame(read.Facts, device, queue, encoder, print)),
+                    _ => Fault.Of(RhinoReason.Missing, read.Facts.Viewport),
+                };
+        }).Run()));
 
     private static unsafe Fin<(rhino_frame Frame, MetalFrameInfo Facts)> Read(DisplayPipeline pipeline, double tolerance, bool draws)
         => Native.Rows<(rhino_frame Frame, rhino_frame_pass Pass), rhino_frame_plane, Point4d>(pipeline, static plane => new Point4d(plane.x, plane.y, plane.z, plane.w),

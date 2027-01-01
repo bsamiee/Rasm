@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using SuperLinq;
 
 namespace Rasm.Editing.Values;
 
@@ -96,9 +95,9 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
     public Option<T> At(CellPlace at) => Holds(at) ? Cells[Index(at)] : Option<T>.None;
     public bool Holds(CellPlace at) => at.Column >= 0 && at.Column < Columns && at.Row >= 0 && at.Row < Rows;
 
-    private CellGrid<T> Changed(Seq<(CellPlace At, T Kind)> squares) {
-        Dictionary<int, T> kinds = squares.DistinctBy(static square => square.At).ToDictionary(square => Index(square.At), static square => square.Kind);
-        return kinds.Count is 0 ? this : new(Columns, [.. Cells.Select((kind, at) => kinds.GetValueOrDefault(at, kind))]);
+    private CellGrid<T> Changed(IEnumerable<(CellPlace At, T Kind)> squares) {
+        HashMap<int, T> kinds = HashMap<int, T>().TryAddRange(squares.Select(square => (Index(square.At), square.Kind)));
+        return kinds.IsEmpty ? this : new(Columns, [.. Cells.Select((kind, at) => kinds.Find(at).IfNone(kind))]);
     }
 
     private int Index(CellPlace at) => at.Row * Columns + at.Column;
@@ -106,27 +105,25 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
     // --- [DRAWING]
 
     public CellGrid<T> With(Seq<CellPlace> places, T kind, Option<(CellLine Line, T Ground)> alone = default) {
-        Seq<CellPlace> held = places.Filter(Holds).Strict();
+        Seq<CellPlace> held = places.Filter(Holds);
         return alone.Match(
             Some: one => {
-                Seq<CellPlace> last = toSeq(held.Rev().DistinctBy(one.Line.Of)).Strict();
-                return Changed(last.Map(at => (at, kind)) + last.Bind(at => Through(one.Line, at)).Map(at => (at, kind: one.Ground)));
+                HashMap<int, CellPlace> last = HashMap<int, CellPlace>().TryAddRange(held.Rev().Map(at => (one.Line.Of(at), at)));
+                return last.IsEmpty ? this : Arranged(Columns, Rows, at => last.Find(one.Line.Of(at))
+                    .Map(chosen => chosen == at ? kind : one.Ground).IfNone(Cells[Index(at)]));
             },
             None: () => Changed(held.Map(at => (at, kind))));
     }
 
-    public Seq<CellPlace> Region(CellPlace at) {
-        bool[] seen = new bool[Cells.Length];
-        return Holds(at)
-            ? toSeq(SuperEnumerable.TraverseBreadthFirst(at, place => Seq<CellPlace>(new(1, 0), new(-1, 0), new(0, 1), new(0, -1)).Map(way => place + way).Filter(Fresh).Strict())).Strict()
-            : [];
-
-        bool Fresh(CellPlace next)
-            => Holds(next) && next != at && !seen[Index(next)] && At(next) == At(at) && (seen[Index(next)] = true);
-    }
-
-    private Seq<CellPlace> Through(CellLine line, CellPlace at)
-        => toSeq(Range(0, line.Along(Whole.Last) + 1)).Map(along => line.At(line.Of(at), along));
+    public Seq<CellPlace> Region(CellPlace at)
+        => At(at).Map(kind => {
+            Seq<CellPlace> steps = [new(1, 0), new(-1, 0), new(0, 1), new(0, -1)];
+            return toSeq(LanguageExt.List.unfold((Seq(at), toHashSet(Seq(at))), (layer, seen) => {
+                Seq<CellPlace> next = layer.Bind(place => steps.Map(step => place + step))
+                    .Filter(place => !seen.Contains(place) && At(place) == Some(kind)).Distinct().Strict();
+                return layer.IsEmpty ? None : Some((layer, next, seen.TryAddRange(next)));
+            })).Flatten().Strict();
+        }).IfNone([]);
 
     // --- [ARRANGING]
 
@@ -142,7 +139,8 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
 
     public CellGrid<T> Transformed(CellTransform transform) {
         (int columns, int rows) = transform.Turns ? (Rows, Columns) : (Columns, Rows);
-        return Arranged(columns, rows, at => Cells[Index(transform.Source(at, Whole))]);
+        CellSpan whole = Whole;
+        return Arranged(columns, rows, at => Cells[Index(transform.Source(at, whole))]);
     }
 
     public CellGrid<T> Through(Seq<int> columns, Seq<int> rows, T ground) {
@@ -152,10 +150,10 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
 
     public CellGrid<T> Returned(CellGrid<T> shown, Seq<int> columns, Seq<int> rows) {
         (ImmutableArray<int> across, ImmutableArray<int> down) = (Lines(columns, Columns), Lines(rows, Rows));
-        return Changed(toSeq(shown.Cells.Select((kind, at) => (At: new CellPlace(at % shown.Columns, at / shown.Columns), Kind: kind))
+        return Changed(shown.Cells.Select((kind, at) => (At: new CellPlace(at % shown.Columns, at / shown.Columns), Kind: kind))
             .Where(square => square.At.Column < across.Length && square.At.Row < down.Length)
             .Select(square => square with { At = new(across[square.At.Column], down[square.At.Row]) })
-            .Where(square => At(square.At).Exists(held => !EqualityComparer<T>.Default.Equals(square.Kind, held)))));
+            .Where(square => At(square.At).Exists(held => !EqualityComparer<T>.Default.Equals(square.Kind, held))));
     }
 
     public CellGrid<T> Shifted(CellPlace by)
@@ -220,8 +218,7 @@ public sealed record CellPen<T>(T Kind) where T : notnull {
             T kind = EqualityComparer<T>.Default.Equals(first, Kind) ? ground : Kind;
             Seq<CellPlace> covered = Tool.Covered(stroke, grid.Region);
             Option<(CellLine, T)> lone = alone.Map(line => (line, ground));
-            Func<CellPlace, CellPlace> source = Source(grid);
-            return Repeats ? grid.With(covered.Map(source), kind, lone).Repeated(source) : grid.With(covered, kind, lone);
+            return Repeats && Source(grid) is var source ? grid.With(covered.Map(source), kind, lone).Repeated(source) : grid.With(covered, kind, lone);
         }).IfNone(grid);
 
     public CellGrid<T> Repeated(CellGrid<T> grid) => grid.Repeated(Source(grid));

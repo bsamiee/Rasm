@@ -28,8 +28,6 @@ namespace Arches.Walls;
 internal static class WallOpening {
     private const ObjectType Walls = ObjectType.Brep | ObjectType.Extrusion;
 
-    public static DictionaryCodec<Seq<Placed<MasonryOpening>>> Openings { get; } = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
-
     public static CutSolids<Arch> Cuts { get; } = new(ArchObjects.Definition, "CutWall", version: 2) {
         Solids = Lens<Arch, Seq<Guid>>.New(static arch => arch.Walls, static walls => arch => arch with { Walls = walls }),
         Cut = static (wall, arches, tolerances) => new PartwiseDifference(leaf => Scopes.Transfer(arches.Map(arch =>
@@ -48,7 +46,7 @@ internal static class WallOpening {
             CutNotice.CutRefused { Reason: var reason } => LocalText.Of("The wall keeps its last opening. {0}", ArchReason.Said(reason)).Local,
         }),
         Stated = Some<Func<RhinoDoc, Option<(GeometryBase Whole, Seq<(Guid Id, Arch State)> Cutters)>, Fin<Step<ObjectAttributes>>>>(static (doc, cut) =>
-            cut.Traverse(held => Lined(doc, held.Whole, held.Cutters)).As().Map(static rows => Openings.Edit<ObjectAttributes>(_ => rows))),
+            cut.Traverse(held => Lined(doc, held.Whole, held.Cutters)).As().Map(static rows => DictionaryCodec.Placements<MasonryOpening>().Edit<ObjectAttributes>(_ => rows))),
     };
 
     private static Fin<Seq<Placed<MasonryOpening>>> Lined(RhinoDoc doc, GeometryBase wall, Seq<(Guid Id, Arch State)> arches)
@@ -56,12 +54,11 @@ internal static class WallOpening {
             double metres = LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters);
             return arches.Traverse(arch => {
                 Option<ArchWall> fit = ArchWall.Around(wall, arch.State, tolerances);
-                uint work = MemoryMarshal.Read<uint>(arch.Id.ToByteArray());
-                return from bays in ArchGeometry.Bays(arch.State)
-                       from laid in arch.State.Ring.IsSome ? ArchGeometry.Laid(tolerances, arch.State) : Seq<(int Row, ArchStone Stone)>()
-                       let stones = laid.ToLookup(static row => row.Row, static row => row.Stone)
+                uint work = MemoryMarshal.Read<uint>(MemoryMarshal.AsBytes([arch.Id]));
+                return from bays in arch.State.Bays
+                       from rows in ArchGeometry.Rows(bays, tolerances.Absolute)
                        from lined in bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
-                           .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, toSeq(stones[held.Row]), new UnitAddress(held.Row, 0).Element(work), metres)).As()
+                           .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, rows[held.Row], new UnitAddress(held.Row, 0).Element(work), metres)).As()
                        select lined;
             }).As().Map(static rows => rows.Flatten().Strict());
         });
@@ -80,24 +77,21 @@ internal static class WallOpening {
 
     public static IO<Func<Arch, Widget>> Preview(RhinoDoc doc, RhinoObject wall)
         => from trial in Cuts.Trial(doc, wall)
-           let hidden = Seq(new ObjectLook(new ObjectScope { Objects = [wall.Id] }) { Hidden = true })
-           from shown in atomIO(Option<Brep>.None)
+           let revision = ObjectRevision.Of(wall)
+           let hidden = Seq(new ObjectLook(new ObjectScope { Objects = [revision.Id] }) { Hidden = true })
            from looks in atomIO(Seq<ObjectLook>())
            from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
-           let cut = fun((Arch arch) =>
-               from made in trial(arch).Map(static piece => Some(piece))
-                   | @catch(RhinoResults.Refused, static _ => IO.pure(Option<Brep>.None))
-               from held in shown.SwapIO(_ => made)
-               from looked in looks.SwapIO(_ => made.IsSome ? hidden : [])
-               select made)
-           select fun((Arch arch) => GuideDrawing.Opening(arch) + Widget.Deferred(arch with { Wall = None, Walls = [] }, cut(arch), Drawn,
-               waiting: () => Drawn(shown.Value), requiredForPresentation: false));
+           let relief = ArchPreview.Relief with { Edges = WireframeEdges.All }
+           let presented = Some<Action<Seq<GeometryBase>>>(pieces => ignore(looks.Swap(_ => pieces.IsEmpty ? [] : hidden)))
+           select fun((Arch arch) => GuideDrawing.Opening(arch) + relief.Of(new Primitive.Built((revision, arch with { Wall = None, Walls = [] }),
+               _ => trial(arch).Map(static piece => Seq<GeometryBase>(piece)) | @catch(RhinoResults.Refused, static _ => IO.pure(Seq<GeometryBase>()))) {
+               Retain = Some<object>(revision),
+               Presented = presented,
+               RequiredForPresentation = false,
+           }));
 
     public static IO<Unit> Open(RhinoDoc doc, Guid wall, Seq<Guid> arches)
         => Cuts.Open(doc, wall, arches).Bind(opened => IO.lift(() => Fault.Unless(opened > 0, ArchReason.WallMissed, wall)));
-
-    private static Widget Drawn(Option<Brep> wall)
-        => wall.Map(static piece => (ArchPreview.Relief with { Edges = WireframeEdges.All }).Of(piece)).IfNone(Widget.Empty);
 
     // --- [COMMAND]
 
@@ -132,7 +126,7 @@ internal static class WallOpening {
 
     public static IO<ObjectRevision> AskWall(RhinoDoc doc)
         => Pick("Wall to place the arch in", Walls, IsWall, id => Found(doc, id).Bind(wall =>
-            IO.lift(() => Fault.Unless(IsWall(wall), RhinoReason.Unsupported, id).Map(_ => new ObjectRevision(wall.Id, wall.RuntimeSerialNumber))))).Ask(doc).Flatten();
+            IO.lift(() => Fault.Unless(IsWall(wall), RhinoReason.Unsupported, id).Map(_ => ObjectRevision.Of(wall))))).Ask(doc).Flatten();
 
     private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
 

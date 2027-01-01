@@ -9,6 +9,19 @@ namespace Rasm.Masonry.Tests;
 
 public sealed class SettingOutTests {
 
+    [Theory]
+    [InlineData(0.3, 0.8, 0d, 0.3, 5)]
+    [InlineData(-0.3, 0.3, 0d, -0.3, 6)]
+    [InlineData(-0.26, 0.33, 0.05, -0.35, 7)]
+    public void TheCoursesCoverTheWallWithoutRepeatingAnEndJoint(double bottom, double top, double datum, double start, int count) {
+        (double first, WallCourses courses) = WallCourses.Between((bottom, top), 0.1, datum);
+        Assert.Equal(start, first, 12);
+        Assert.Equal(count, courses.Count);
+        Seq<double> levels = courses.Levels(first, 0.1);
+        Assert.Equal(count + 1, levels.Count);
+        Assert.All(courses.Levels(levels[^1], -0.1), (level, index) => Assert.Equal(levels[count - index], level, 12));
+    }
+
     // --- [MARKS]
 
     [Fact]
@@ -80,8 +93,8 @@ public sealed class SettingOutTests {
         ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(rise);
         Seq<Mark> marks = shape.Type.Marking(shape.Profile);
         Mark.Trace widest = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Line is MarkLine.Guide);
-        Assert.Equal(0d, Complex.Abs(widest.Through[0] - new Complex(-halfWidth, height)), 1e-9);
-        Assert.Equal(0d, Complex.Abs(widest.Through[^1] - new Complex(halfWidth, height)), 1e-9);
+        Expect.Close(new Complex(-halfWidth, height), widest.Through[0], 1e-9);
+        Expect.Close(new Complex(halfWidth, height), widest.Through[^1], 1e-9);
         Assert.Equal(height, Assert.Single(marks.OfType<Mark.Measure>()).To.Imaginary, 1e-9);
         Mark.Trace[] rest = [.. marks.OfType<Mark.Trace>().Where(static trace => trace.Line is MarkLine.Extension)];
         Assert.Equal(height > 0d ? 1 : 0, rest.Length);

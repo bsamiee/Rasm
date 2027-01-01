@@ -1,9 +1,9 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using SuperLinq;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -14,18 +14,18 @@ namespace Rasm.Imaging.Color.Views;
 
 [SmartEnum<string>]
 public sealed partial class AgXLook {
-    public static readonly AgXLook Punchy = new("punchy", [
+    public static readonly AgXLook Punchy = new(Preset.Key(), [
         .. (ToneZones.Neutral(GradingStyle.Log) with { Shadows = new() { Red = 0.2f, Green = 0.2f, Blue = 0.2f, Master = 0.35f, Start = 0.4f, Width = 0.3f } }).Graded(GradingStyle.Log).ToSeq(),
         new ColorTransform.Cdl(Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
 
-    public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
-    public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));
-    public static readonly AgXLook HighContrast = new("high-contrast", Contrasted(1.4f, 0.95f));
-    public static readonly AgXLook MediumHighContrast = new("medium-high-contrast", Contrasted(1.2f, 1f));
-    public static readonly AgXLook BaseContrast = new("base-contrast", Contrasted(1f, 1f));
-    public static readonly AgXLook MediumLowContrast = new("medium-low-contrast", Contrasted(0.9f, 1.05f));
-    public static readonly AgXLook LowContrast = new("low-contrast", Contrasted(0.8f, 1.1f));
-    public static readonly AgXLook VeryLowContrast = new("very-low-contrast", Contrasted(0.7f, 1.15f));
+    public static readonly AgXLook Greyscale = new(Preset.Key(), [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
+    public static readonly AgXLook VeryHighContrast = new(Preset.Key(), Contrasted(1.57f, 0.9f));
+    public static readonly AgXLook HighContrast = new(Preset.Key(), Contrasted(1.4f, 0.95f));
+    public static readonly AgXLook MediumHighContrast = new(Preset.Key(), Contrasted(1.2f, 1f));
+    public static readonly AgXLook BaseContrast = new(Preset.Key(), Contrasted(1f, 1f));
+    public static readonly AgXLook MediumLowContrast = new(Preset.Key(), Contrasted(0.9f, 1.05f));
+    public static readonly AgXLook LowContrast = new(Preset.Key(), Contrasted(0.8f, 1.1f));
+    public static readonly AgXLook VeryLowContrast = new(Preset.Key(), Contrasted(0.7f, 1.15f));
 
     public Seq<ColorTransform> Steps { get; }
 
@@ -35,14 +35,14 @@ public sealed partial class AgXLook {
 
 [SmartEnum<string>]
 public sealed partial class FilmicLook {
-    public static readonly FilmicLook VeryHighContrast = new("very-high-contrast", Some("filmic_to_1.20_1-00.spi1d"));
-    public static readonly FilmicLook HighContrast = new("high-contrast", Some("filmic_to_0.99_1-0075.spi1d"));
-    public static readonly FilmicLook MediumHighContrast = new("medium-high-contrast", Some("filmic_to_0-85_1-011.spi1d"));
-    public static readonly FilmicLook MediumContrast = new("medium-contrast", Some("filmic_to_0-70_1-03.spi1d"));
-    public static readonly FilmicLook MediumLowContrast = new("medium-low-contrast", Some("filmic_to_0-60_1-04.spi1d"));
-    public static readonly FilmicLook LowContrast = new("low-contrast", Some("filmic_to_0-48_1-09.spi1d"));
-    public static readonly FilmicLook VeryLowContrast = new("very-low-contrast", Some("filmic_to_0-35_1-30.spi1d"));
-    public static readonly FilmicLook Log = new("log", None);
+    public static readonly FilmicLook VeryHighContrast = new(Preset.Key(), Some("filmic_to_1.20_1-00.spi1d"));
+    public static readonly FilmicLook HighContrast = new(Preset.Key(), Some("filmic_to_0.99_1-0075.spi1d"));
+    public static readonly FilmicLook MediumHighContrast = new(Preset.Key(), Some("filmic_to_0-85_1-011.spi1d"));
+    public static readonly FilmicLook MediumContrast = new(Preset.Key(), Some("filmic_to_0-70_1-03.spi1d"));
+    public static readonly FilmicLook MediumLowContrast = new(Preset.Key(), Some("filmic_to_0-60_1-04.spi1d"));
+    public static readonly FilmicLook LowContrast = new(Preset.Key(), Some("filmic_to_0-48_1-09.spi1d"));
+    public static readonly FilmicLook VeryLowContrast = new(Preset.Key(), Some("filmic_to_0-35_1-30.spi1d"));
+    public static readonly FilmicLook Log = new(Preset.Key(), None);
 
     private readonly Option<string> _table;
 
@@ -104,22 +104,16 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public Picture Legend(ColorEncoding working, float low, float high, PixelExtent samples)
         => new Picture.Transformed(
-            Picture.Of(new PixelFrame(default, samples, samples, new PixelContent.Values(), static block => {
-                Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
-                float last = int.Max(ramp.Length - 1, 1);
-                for (int index = 0; index < ramp.Length; index++)
-                    ramp[index] = new(new Vector3(index / last), 1f);
-            })),
+            LutSpace.Ramp(samples, Vector4.UnitW, Vector4.One),
             ColorTransform.Of([
                 new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
                 Formed(working, Signal.IfNone(working)),
             ]));
 
     public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
-        Vector4[] colors = rendered.ToArray();
-        float step = colors.Length > 1 ? (high - low) / (colors.Length - 1) : 0f;
-        Seq<int> edges = toSeq(Enumerable.Range(0, colors.Length).Where(at => at is 0 || colors[at] != colors[at - 1])).Add(colors.Length);
-        return edges.Zip(edges.Tail, (start, end) => (colors[start], low + start * step, low + (end - 1) * step)).Strict();
+        float step = rendered.Length > 1 ? (high - low) / (rendered.Length - 1) : 0f;
+        return toSeq(rendered.ToArray().Index().Segment(static (sample, prior, _) => sample.Item != prior.Item)
+            .Select(run => (run[0].Item, low + run[0].Index * step, low + run[^1].Index * step))).Strict();
     }
 
     // --- [TABLES]
@@ -142,7 +136,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     internal static Fin<ViewTransform> AgXFalseColor(Option<AgXLook> look)
         => (AgX(DisplayDevice.Rec2020, look), ViewTables.Curve("AgX_False_Color.spi1d")).Apply(static (view, key) => view with {
             Steps = [
-                .. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale,
+                .. view.Steps, DisplayDevice.Rec1886.Encoding.Decode, AgXGreyscale,
                 new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2.5f), Inverted: true), new ColorTransform.ChannelCurve(key),
             ],
             Signal = Some(DisplayDevice.Rec1886.Encoding),
@@ -182,12 +176,11 @@ internal static class ViewTables {
     public static Func<(string Name, LutFormat Format), Fin<ColorTransform>> Table { get; } = memoUnsafe(static ((string Name, LutFormat Format) source) =>
         Try.lift(Fin<ColorTransform> () => {
             using Stream? stream = typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name);
-            if (stream is null)
-                return Fault.Of(ImagingReason.Missing, source.Name);
-
-            byte[] data = GC.AllocateUninitializedArray<byte>(checked((int)stream.Length));
-            stream.ReadExactly(data);
-            return source.Format.Decode(data);
+            return Optional(stream).ToFin(Fault.Of(ImagingReason.Missing, source.Name)).Bind(held => {
+                byte[] data = GC.AllocateUninitializedArray<byte>(checked((int)held.Length));
+                held.ReadExactly(data);
+                return source.Format.Decode(data);
+            });
         }).Run().MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, source.Name)));
 
     public static Fin<Lut3D> Lattice(string name)

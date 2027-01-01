@@ -1,6 +1,4 @@
-#if RHINO_SHELL
 using System;
-#endif
 using System.Collections.Generic;
 using Rhino;
 using Rhino.FileIO;
@@ -108,14 +106,14 @@ public sealed class Extension :
         return shown;
     }
 
-    protected override void InitializeDecalProperties(ref List<NamedValue> properties) => _body.Get(this, Entry.Attach).Initialize(properties);
+    protected override void InitializeDecalProperties(ref List<NamedValue> properties) => properties = _body.Get(this, Entry.Attach).Initialize(properties);
 
     public override bool EnableAssignMaterialButton() => _body.Get(this, Entry.Attach).CanAssign();
     public override bool EnableEditMaterialButton(RhinoDoc doc, Material material) => _body.Get(this, Entry.Attach).CanChange(doc, material);
     public override bool EnableCreateMaterialButton() => _body.Get(this, Entry.Attach).CanCreate();
-    public override bool OnAssignMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Assign(doc, material), ref material);
-    public override bool OnEditMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Edit(doc, material), ref material);
-    public override bool OnCreateMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Create(doc, material), ref material);
+    public override bool OnAssignMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Assign(parent, doc, material), ref material);
+    public override bool OnEditMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Edit(parent, doc, material), ref material);
+    public override bool OnCreateMaterial(nint parent, RhinoDoc doc, ref Material material) => Apply(_body.Get(this, Entry.Attach).Create(parent, doc, material), ref material);
 
     public override void SunCustomSections(List<ICollapsibleSection> sections) => _body.Get(this, Entry.Attach).Sun(sections);
     public override void RenderSettingsCustomSections(List<ICollapsibleSection> sections) => _body.Get(this, Entry.Attach).Settings(sections);
@@ -174,9 +172,9 @@ public static class Entry {
         Func<RhinoDoc, OptionsDialogPage?> Page, Func<RenderPlugIn.RenderFeature, bool> Feature, Action<bool> Current,
         Func<IEnumerable<Rhino.FileIO.FileType>, List<Rhino.FileIO.FileType>> Output, Func<Guid[]> Channels, Func<Guid?> Initial, Func<Guid, string> ChannelName,
         Func<IEnumerable<RenderContentSerializer>> Serializers, Func<RenderContent, bool> Choose, Func<IEnumerable<Guid>, List<Guid>> Content,
-        Func<IEnumerable<Guid>, List<Guid>> Sections, Func<bool> CanEdit, Func<IEnumerable<NamedValue>, (bool, List<NamedValue>)> Decal, Action<ICollection<NamedValue>> Initialize,
-        Func<bool> CanAssign, Func<RhinoDoc, Material, bool> CanChange, Func<bool> CanCreate, Func<RhinoDoc, Material, (bool, Material)> Assign,
-        Func<RhinoDoc, Material, (bool, Material)> Edit, Func<RhinoDoc, Material, (bool, Material)> Create, Action<ICollection<ICollapsibleSection>> Sun,
+        Func<IEnumerable<Guid>, List<Guid>> Sections, Func<bool> CanEdit, Func<IEnumerable<NamedValue>, (bool, List<NamedValue>)> Decal, Func<IEnumerable<NamedValue>?, List<NamedValue>> Initialize,
+        Func<bool> CanAssign, Func<RhinoDoc, Material, bool> CanChange, Func<bool> CanCreate, Func<nint, RhinoDoc, Material, (bool, Material)> Assign,
+        Func<nint, RhinoDoc, Material, (bool, Material)> Edit, Func<nint, RhinoDoc, Material, (bool, Material)> Create, Action<ICollection<ICollapsibleSection>> Sun,
         Action<ICollection<ICollapsibleSection>> Settings, Action<RenderPanels> Panels, Action<RenderTabs> Tabs, Action<CustomRenderSaveFileTypes> Save,
         Func<RenderPlugIn.PreviewRenderTypes?> PreviewType, Action<CreatePreviewEventArgs> Preview, Action<CreateTexture2dPreviewEventArgs> TexturePreview,
 #endif

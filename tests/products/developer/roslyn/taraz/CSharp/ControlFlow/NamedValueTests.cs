@@ -21,21 +21,15 @@ public sealed class NamedValueTests : CSharpRuleTest<NamedValueRule> {
 
     [Fact]
     public Task WritesAValueReadOnceInPlace()
-        => VerifyCodeFixAsync(
-            """
-        internal static class Labels {
-            internal static string Trimmed(string text) => {|TNET0110:text switch { var held => held.Trim() }|};
-            internal static int Next(int count, int step) => {|TNET0110:(count + step) switch { var total => total * 2 }|};
-            internal static int Ignored(int count) => {|TNET0110:count switch { _ => 1 }|};
-        }
-        """,
-            """
-        internal static class Labels {
-            internal static string Trimmed(string text) => text.Trim();
-            internal static int Next(int count, int step) => (count + step) * 2;
-            internal static int Ignored(int count) => 1;
-        }
-        """);
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            internal static class Labels {
+                internal static string Trimmed(string text) => {{edit("{|TNET0110:text switch { var held => held.Trim() }|}", "text.Trim()")}};
+                internal static int Next(int count, int step) => {{edit("{|TNET0110:(count + step) switch { var total => total * 2 }|}", "(count + step) * 2")}};
+                internal static int Ignored(int count) => {{edit("{|TNET0110:count switch { _ => 1 }|}", "1")}};
+            }
+            """,
+        });
 
     [Fact]
     public Task InliningMustNotRepeatOrDeferEvaluationOfTheSubject()

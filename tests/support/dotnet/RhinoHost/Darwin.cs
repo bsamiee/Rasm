@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
 using Foundation;
-using ObjCRuntime;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.Traversals;
 using Rhino;
@@ -49,43 +49,26 @@ internal static partial class RhinoPlatform {
     internal static partial RhinoDoc? Untitled()
         => IO.lift(static () => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError? error) as NSDocument
                 ?? throw new InvalidOperationException($"AppKit could not open an untitled Rhino document. {error?.LocalizedDescription}"))
-            .Using(static window => IO.lift(() => Serial(window).Bind(static serial => RhinoDoc.Live(serial)).Filter(static doc => !doc.IsHeadless)
+            .Transferring(static window => IO.lift(() => DocumentSource.SerialOf(window).Bind(static serial => RhinoDoc.Live(serial)).Filter(static doc => !doc.IsHeadless)
                     .IfNone(static () => throw new InvalidOperationException("The untitled AppKit document has no live viewed Rhino document."))),
-                static (window, outcome) => when(outcome.IsFail, IO.lift(window.Close)))
+                static window => IO.lift(window.Close))
             .Run();
 
     internal static partial void Close(uint serial) => _ = RhinoDoc.Live(serial).Iter(CloseViewed);
 
     private static void CloseViewed(RhinoDoc live) {
         uint serial = live.RuntimeSerialNumber;
-        NSDocument window = NSDocumentController.SharedDocumentController.Documents.SingleOrDefault(document => Serial(document).Exists(value => value == serial))
-            ?? throw new InvalidOperationException($"No AppKit document matches the Rhino document {serial}.");
+        NSDocument window = DocumentSource.AppKitDocument(live)
+            .IfNone(() => throw new InvalidOperationException($"No AppKit document matches the Rhino document {serial}."));
         bool modified = live.Modified;
-        _ = IO.lift(() => {
+        _ = Scopes.Restoring(IO.lift(() => {
             live.Modified = false;
             window.Close();
             return RhinoDoc.Live(serial).IsSome
                 ? throw new InvalidOperationException($"AppKit did not close the Rhino document {serial}.")
                 : unit;
-        }).IfFail(closing => IO.lift(() => RhinoDoc.Live(serial).Filter(_ => modified).Iter(_ => window.UpdateChangeCount(NSDocumentChangeType.Done)))
-            .MapFail(restoring => closing + restoring)
-            .Bind(_ => IO.fail<Unit>(closing))).Run();
+        }), IO.lift(() => RhinoDoc.Live(serial).Filter(_ => modified).Iter(_ => window.UpdateChangeCount(NSDocumentChangeType.Done)))).Run();
     }
-
-    private static Option<uint> Serial(NSDocument document) {
-        NativeHandle type = Class.GetHandle("MRDocument");
-        Selector selector = new("runtimeSerialNumber");
-        try {
-            return type != NativeHandle.Zero && document.IsKindOfClass(new Class(type)) && document.RespondsToSelector(selector)
-                ? Some(ReadDocumentSerial(document.Handle, selector.Handle)).Filter(static serial => serial != 0)
-                : None;
-        } finally {
-            GC.KeepAlive(document);
-        }
-    }
-
-    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial uint ReadDocumentSerial(nint document, nint selector);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

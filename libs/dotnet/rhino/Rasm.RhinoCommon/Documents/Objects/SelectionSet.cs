@@ -32,39 +32,41 @@ public sealed record SelectionSet(
         => new(ids.Distinct().Map(id => (id, state ?? ObjectSelection.Persistent)).Strict(), [], []);
 
     public static IO<SelectionSet> Of(RhinoDoc doc, ObjectTarget target)
-        => target.In(doc).Map(static rows => OfObjects(rows.Filter(static row => row is not GripObject).Map(static row => row.Id)) with {
-            Grips = rows.Choose(static row => row is GripObject grip ? GripReference.Of(grip).Map(static held => (held, ObjectSelection.Persistent)) : None).Strict(),
-        });
+        => target.Placed(doc).Map(static pieces => OfPlaced(pieces)).OnMainThread;
 
     public static SelectionSet OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null)
-        => new(
-            OfObjects(pieces.Filter(static piece => piece.Part.IsNone).Map(static piece => piece.Object.Id), state).Objects,
-            pieces.Choose(piece => piece.Part.Map(part => (piece.Owner.Id, part, state ?? ObjectSelection.Persistent))).Distinct().Strict(), []);
+        => From(pieces.Choose(static piece => piece.Object is GripObject grip
+            ? GripReference.Of(grip).Map(found => (grip.OwnerId, Option<ComponentIndex>.None, Some(found)))
+            : Some((piece.Owner.Id, piece.Part, Option<GripReference>.None))).Strict(), state ?? ObjectSelection.Persistent);
 
-    private Fin<(FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips)> Resolve(RhinoDoc doc) {
-        Seq<Guid> gripOwners = Grips.Map(static row => row.Grip.OwnerId).Distinct();
-        Seq<Guid> ids = (Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId) + gripOwners).Distinct();
-        return from found in Calls.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
-               let owners = found.ToFrozenDictionary(static owner => owner.Id)
-               from grips in GripReference.Resolve(Grips.Map(static row => row.Grip).Strict(), gripOwners.Map(id => owners[id]))
-               select (owners, grips);
-    }
+    private static SelectionSet From(Seq<(Guid Id, Option<ComponentIndex> Part, Option<GripReference> Grip)> rows, ObjectSelection state)
+        => new(
+            rows.Filter(static row => row.Grip.IsNone && row.Part.IsNone).Map(row => (row.Id, state)).Distinct().Strict(),
+            rows.Choose(row => row.Part.Map(part => (row.Id, part, state))).Distinct().Strict(),
+            rows.Choose(row => row.Grip.Map(grip => (grip, state))).Distinct().Strict());
+
+    private Fin<(FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips)> Resolve(RhinoDoc doc)
+        => GripReference.Resolve(doc, Grips.Map(static row => row.Grip), Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId));
 
     // --- [READS]
 
+    public static IO<SelectionSet> Previous(RhinoDoc doc) => History(() => doc.Objects.GetPreviousSelection());
+    public static IO<SelectionSet> LastChanged(RhinoDoc doc) => History(() => doc.Objects.GetLastChanged());
+
+    private static IO<SelectionSet> History(Func<ObjRef[]> read)
+        => Scopes.Acquired(Calls.Many<ObjRef>(read, minimum: 0)).Bind(Of).Bracket().OnMainThread;
+
+    public static IO<SelectionSet> Of(Seq<ObjRef> references)
+        => IO.lift(() => Calls.Each(references, static (row, index) => row.Object() switch {
+            GripObject grip => GripReference.Of(grip).ToFin(Fault.Of(RhinoReason.Missing, grip.OwnerId, index))
+                .Map(found => (Id: grip.OwnerId, Part: Option<ComponentIndex>.None, Grip: Some(found))),
+            _ => Conversions.Required(Conversions.Present(row.ObjectId), index, row.RuntimeSerialNumber)
+                .Map(id => (Id: id, Part: Conversions.Present(row.GeometryComponentIndex), Grip: Option<GripReference>.None)),
+        }).Map(static rows => From(rows, ObjectSelection.Persistent))).OnMainThread;
+
     public static IO<SelectionSet> Read(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-            HiddenObjects = true,
-            LockedObjects = true,
-            IncludeLights = true,
-            IncludeGrips = true,
-            IncludePhantoms = true,
-            IncludeMarkups = true,
-            ReferenceObjects = true,
-            SelectedObjectsFilter = true,
-            SubObjectSelected = true,
-            UseFastSelection = true,
-        }))).Map(static rows => Of(rows)).OnMainThread;
+        => new ObjectTarget.Selected(GripTargets.Grips, IncludeSubObjects: true, UseFastSelection: true) { IncludeInactive = true }
+            .In(doc).Map(static rows => Of(rows)).OnMainThread;
 
     public static SelectionSet Of(Seq<RhinoObject> rows, bool subObjects = true) {
         Seq<RhinoObject> objects = rows.Filter(static found => found is not GripObject).Strict();
@@ -75,15 +77,15 @@ public sealed record SelectionSet(
                 .Filter(static row => row.State.On).Strict());
     }
 
-    internal IO<T> Referenced<T>(RhinoDoc doc, Func<Seq<ObjRef>, IO<T>> use)
+    internal IO<T> Referenced<T>(RhinoDoc doc, Func<Seq<ObjRef>, IO<T>> apply)
         => (from resolved in IO.lift(() => Resolve(doc))
-            from whole in Scopes.Acquired(IO.lift(() => Objects.Map(static row => row.Id).Distinct().Map(id => new ObjRef(doc, id)).Strict()))
-            from parts in Scopes.Acquired(IO.lift(() => SubObjects.Distinct().Map(row => new ObjRef(doc, row.ObjectId, row.Component)).Strict()))
+            from whole in Objects.Map(static row => row.Id).Distinct().MapM(id => use(() => new ObjRef(doc, id)))
+            from parts in SubObjects.Distinct().MapM(row => use(() => new ObjRef(doc, row.ObjectId, row.Component)))
             from valid in IO.lift(() => Calls.Each(parts, static (part, index) =>
                 Fault.Unless(!part.GeometryComponentIndex.IsUnset() && part.Geometry() is not null, RhinoReason.Invalid, (part.ObjectId, part.GeometryComponentIndex), index)))
-            from grips in Scopes.Acquired(IO.lift(() => resolved.Grips.Map(static row => new ObjRef(row.Grip)).Strict()))
-            from done in use((whole + parts + grips).Strict())
-            select done).Bracket();
+            from grips in resolved.Grips.MapM(static row => use(() => new ObjRef(row.Grip)))
+            from done in apply((whole + parts + grips).Strict())
+            select done).Bracket().OnMainThread;
 
     // --- [WRITES]
 

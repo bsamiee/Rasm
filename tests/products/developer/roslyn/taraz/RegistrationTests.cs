@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Taraz.CSharp;
@@ -10,8 +11,8 @@ namespace Taraz.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RegistrationTests {
-    private static readonly DiagnosticDescriptor[] s_rules = [.. MetadataReferences
-        .DiagnosticAnalyzers([typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly])
+    private static readonly ImmutableArray<Assembly> s_assemblies = [typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly];
+    private static readonly ImmutableArray<DiagnosticDescriptor> s_rules = [.. MetadataReferences.DiagnosticAnalyzers(s_assemblies)
         .SelectMany(static analyzer => analyzer.SupportedDiagnostics)];
 
     [Fact]
@@ -46,10 +47,10 @@ public sealed class RegistrationTests {
 
     [Fact]
     public void ListedIdsResolve() {
-        CompilationStart host = new(Referenced(), new([]), [.. s_rules]);
+        CompilationStart host = new(Referenced(), new([]), s_rules);
 
         Assert.Empty(
-            from assembly in new[] { typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly }
+            from assembly in s_assemblies
             from resource in assembly.GetManifestResourceNames()
             where resource.StartsWith("Tables/", StringComparison.Ordinal) && resource.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
             from id in TableIds(assembly, resource)
@@ -57,7 +58,7 @@ public sealed class RegistrationTests {
             select $"{resource}: {id}");
     }
 
-    private static IEnumerable<string> TableIds(System.Reflection.Assembly assembly, string resource) {
+    private static IEnumerable<string> TableIds(Assembly assembly, string resource) {
         using Stream stream = assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException(resource);
         using StreamReader reader = new(stream);
         while (reader.ReadLine() is { } line) {

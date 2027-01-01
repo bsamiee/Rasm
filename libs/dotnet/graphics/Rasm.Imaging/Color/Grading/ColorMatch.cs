@@ -42,26 +42,22 @@ public sealed record ColorMatch(
     public Seq<ColorAnchor> Anchors { get; init; }
     public Seq<MatchedPart> Parts { get; init; }
 
-    private Seq<MatchedPart> Matched
-        => Parts.Add(new MatchedPart(Coverage.Whole, Reference) { References = References, Strength = Strength, Tone = Tone, Color = Color, Anchors = Anchors })
-            .Filter(static part => !part.Pictures.IsEmpty).Strict();
+    private Option<Seq<MatchedPart>> Matched
+        => Some(Parts.Add(new MatchedPart(Coverage.Whole, Reference) { References = References, Strength = Strength, Tone = Tone, Color = Color, Anchors = Anchors })
+            .Filter(static part => !part.Pictures.IsEmpty).Strict()).Filter(static parts => parts.Exists(static part => !part.Inactive));
 
     public EffectNeeds Needs
-        => Matched switch {
-            var parts when parts.ForAll(static part => part.Inactive) => EffectNeeds.None,
-            var parts => parts.Fold(new EffectNeeds { Images = Measured.ToSeq() } + Kept.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None),
-                static (needs, part) => needs + new EffectNeeds { Images = part.Pictures } + part.Where.Needs),
-        };
+        => Matched.Map(parts => parts.Fold(new EffectNeeds { Images = Measured.ToSeq() } + Kept.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None),
+            static (needs, part) => needs + new EffectNeeds { Images = part.Pictures } + part.Where.Needs)).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding linear = ColorEncoding.LinearSrgb;
         Picture source = input.Converted(context.Encoding, linear);
-        Seq<MatchedPart> parts = Matched;
-        return parts.ForAll(static part => part.Inactive) ? Option<EffectResult>.None
-            : from measured in Measured.Traverse(context.Image).As()
-              from kept in Kept.Traverse(coverage => coverage.Share(input, context)).As()
-              from regions in parts.Traverse(part => Region(part, measured)).As()
-              select Some<EffectResult>(context.Generated(new Matching.Apply(source, this, regions, kept)).Converted(linear, context.Encoding));
+        return Matched.Traverse(parts =>
+            from measured in Measured.Traverse(context.Image).As()
+            from kept in Kept.Traverse(coverage => coverage.Share(input, context)).As()
+            from regions in parts.Traverse(part => Region(part, measured)).As()
+            select (EffectResult)context.Generated(new Matching.Apply(source, this, regions, kept)).Converted(linear, context.Encoding)).As();
 
         Fin<(MatchedPart Part, Picture.Generated Changes, Option<Picture> Matte)> Region(MatchedPart part, Option<PixelFrame> measured)
             => from frames in part.Pictures.Traverse(context.Image).As()

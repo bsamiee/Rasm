@@ -26,6 +26,14 @@ public sealed class VectorPathTests {
 
     private static VectorPath Read(string data) => VectorPath.From(data).ThrowIfFail();
 
+    [Fact]
+    public void RelativeMovesAndTheirImplicitLinesAccumulateSubnormalCoordinates() {
+        VectorPath path = Read("M5e-324 -5e-324m5e-324 -5e-324 5e-324 5e-324");
+
+        Assert.Equal(new Complex(2 * double.Epsilon, -2 * double.Epsilon), path.Subpaths[1].Start);
+        Assert.Equal(new Complex(3 * double.Epsilon, -double.Epsilon), Assert.Single(path.Subpaths[1].Segments).End);
+    }
+
     [Theory]
     [InlineData("M 20 100 H 40#90", "M 20 100 L 40 100", "#90")]
     [InlineData("M 10,10 L 20,20,30", "M 10 10 L 20 20", ",30")]

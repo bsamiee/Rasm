@@ -36,9 +36,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
 
     internal Fin<IterationResult> Row(int place)
         => Rows.Match(
-            Some: rows => place is not 0 ? rows[place] : rows[0].Match<Fin<IterationResult>>(
-                Succ: row => row.With(Write),
-                Fail: error => new IterationResult(at => Write(at).Bind(_ => Fin.Fail<Unit>(error)))),
+            Some: rows => place is not 0 ? rows[place] : rows[0].BindFail(static error => new IterationResult(_ => error)).Map(row => row.With(Write)),
             None: () => place is 0 ? this : Errors.None);
 
     internal Fin<IterationResult> Matching(int count)
@@ -86,18 +84,19 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
 }
 
 public sealed record SolveRemedy(string Name, string Info, Func<IDocumentObject, IO<Seq<DocumentEdit>>> Edits) {
-    internal MessageAction Action(SolutionId solution)
-        => new((owner, _) => ignore(Session.Run((
-                from current in IO.lift(() => Fault.Unless(owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
-                    RhinoReason.Unavailable, (owner.InstanceId, solution)))
-                from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                from edits in IO.lift(() => Edits(owner)).Flatten()
-                from edited in document.Edit((Name, owner.Nomen.Name), IO.lift(() => Fault.Unless(ReferenceEquals(owner.Document, document)
-                    && owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
-                    RhinoReason.Unavailable, (owner.InstanceId, solution)).Map(_ => edits)))
-                select unit).OnMainThread)),
-            Name,
-            Info);
+    internal MessageAction Action(SolutionId solution) {
+        IO<Unit> Current(IDocumentObject owner, Document? document = null)
+            => IO.lift(() => Fault.Unless((document is null || ReferenceEquals(owner.Document, document))
+                && owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
+                RhinoReason.Unavailable, (owner.InstanceId, solution)));
+
+        return new((owner, _) => ignore(Session.Run((
+            from current in Current(owner)
+            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
+            from edits in IO.lift(() => Edits(owner)).Flatten()
+            from edited in document.Edit((Name, owner.Nomen.Name), Current(owner, document).Map(_ => edits))
+            select unit).OnMainThread)), Name, Info);
+    }
 }
 
 public sealed record SolveNotice(MessageLevel Level, string Text) {

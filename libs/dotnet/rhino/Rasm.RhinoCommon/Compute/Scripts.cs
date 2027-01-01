@@ -1,13 +1,22 @@
-using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record ScriptReply(
-    Dictionary<string, JsonElement>? Outputs = null, string? Stdout = null, string? Stderr = null, double? ElapsedMs = null,
-    string? Error = null, string? Type = null, string? Message = null, string? Traceback = null);
+    Map<string, JsonElement>? Outputs = null, string? Stdout = null, string? Stderr = null, double? ElapsedMs = null,
+    [property: JsonPropertyName("error")] string? Failure = null, string? Type = null, string? Message = null, string? Traceback = null) {
+    internal Fin<ScriptResult> Result(ScriptLanguage language)
+        => Failure switch {
+            null or "" => new ScriptResult(Outputs ?? [], Conversions.Present(Stdout), Conversions.Present(Stderr), Optional(ElapsedMs).Bind(ComputeJson.Elapsed)),
+            "ScriptingDisabled" => Fault.Of(RhinoReason.Unsupported, language.Key, inner: Conversions.Present(Message).Map(static text => Error.New(text))),
+            "ScriptError" => Fault.Of(RhinoReason.Raised, new ScriptFailure(Conversions.Present(Type), Conversions.Present(Message), Conversions.Present(Traceback),
+                Conversions.Present(Stdout), Conversions.Present(Stderr))),
+            var other => Fault.Of(RhinoReason.Failed, (language, other, Message)),
+        };
+}
 
 [SmartEnum<string>]
 public sealed partial class ScriptLanguage {
@@ -20,22 +29,16 @@ public sealed partial class ScriptLanguage {
             new Request("script/evaluate", (version, _) => ComputeJson.Written(new {
                 Language = Key,
                 Script = script,
-                Inputs = inputs.Pairs.ToDictionary(StringComparer.Ordinal),
-                Outputs = outputs.ToArray(),
+                Inputs = inputs,
+                Outputs = outputs,
                 DataVersion = version,
             }, version).Map(json => (json, ComputeJson.Release(inputs.Values)))) {
-                Explained = reply => reply.Json.Bind(static json => ComputeJson.Read<ScriptReply>(json)).ToOption().Bind(said => said.Error switch {
-                    "ScriptError" => Some<Error>(Fault.Of(RhinoReason.Raised, new ScriptFailure(
-                        Conversions.Present(said.Type), Conversions.Present(said.Message), Conversions.Present(said.Traceback), Conversions.Present(said.Stdout), Conversions.Present(said.Stderr)))),
-                    "ScriptingDisabled" => Some<Error>(Fault.Of(RhinoReason.Unsupported, Key, inner: Conversions.Present(said.Message).Map(static text => Error.New(text)))),
-                    _ => None,
-                }),
+                Explained = reply => reply.Json.Bind(Decoded) is Fin<ScriptResult>.Fail(var error) && error.Only(RhinoReason.Raised, RhinoReason.Unsupported)
+                    ? Some(error) : None,
             },
-            static (answer, _) => ComputeJson.Read<ScriptReply>(answer).Map(static held => new ScriptResult(
-                toMap((held.Outputs ?? [with(StringComparer.Ordinal)]).Select(static output => (output.Key, output.Value))),
-                Conversions.Present(held.Stdout),
-                Conversions.Present(held.Stderr),
-                Optional(held.ElapsedMs).Map(static span => NodaTime.Duration.FromMilliseconds(span)))));
+            (answer, _) => Decoded(answer));
+
+    private Fin<ScriptResult> Decoded(JsonElement answer) => ComputeJson.Read<ScriptReply>(answer).Bind(held => held.Result(this));
 }
 
 public sealed record ScriptResult(Map<string, JsonElement> Outputs, Option<string> Stdout, Option<string> Stderr, Option<NodaTime.Duration> Elapsed) {

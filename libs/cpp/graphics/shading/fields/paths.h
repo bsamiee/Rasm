@@ -403,30 +403,30 @@ MEANING("Unit direction that turns off a heading by an angle, to a side the seco
 field_branch_turned(const field_branch_bends* _Nonnull bends, packed_float3 heading, float turn, float around);
 
 [[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
-field_branches_bend(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]],
+field_branches_bend(const field_branch_station* _Nullable COUNTED_BY(count) stations __attribute__((noescape)),
     size_t count,
     const field_branch_bends* _Nonnull bends,
-    field_branch_station* _Nullable COUNTED_BY(capacity) bent [[clang::noescape]],
+    field_branch_station* _Nullable COUNTED_BY(capacity) bent __attribute__((noescape)),
     size_t capacity);
 
 [[gnu::nothrow]] MEANING("Trims trees back to a moment. A piece its tip was on ends where the tip was, and what came later goes. A girth gives each place the radius it has by then, without one it "
                          "keeps its own. Gives "
                          "the rows that takes, never more than there were, and writes them where capacity holds that many") size_t
-field_branches_trim(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]],
+field_branches_trim(const field_branch_station* _Nullable COUNTED_BY(count) stations __attribute__((noescape)),
     size_t count,
     float time,
     const field_branch_girth* _Nullable girth,
-    field_branch_station* _Nullable COUNTED_BY(capacity) trimmed [[clang::noescape]],
+    field_branch_station* _Nullable COUNTED_BY(capacity) trimmed __attribute__((noescape)),
     size_t capacity);
 
 // --- [TREE]
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over these waypoints, 0 where they need more than field_tree_leaf_limit leaves") size_t field_tree_size(
-    const field_waypoint* _Nullable COUNTED_BY(count) waypoints [[clang::noescape]], uint32_t count);
+    const field_waypoint* _Nullable COUNTED_BY(count) waypoints __attribute__((noescape)), uint32_t count);
 
 [[gnu::nothrow]] MEANING("Writes the tree a stroke is read through, of any 4-byte alignment and with no addresses in it. corner is the least turn that counts as a corner, in "
                          "radians") void
-field_tree_write(const field_waypoint* _Nullable COUNTED_BY(count) waypoints [[clang::noescape]], uint32_t count, float corner, field_tree* _Nonnull tree);
+field_tree_write(const field_waypoint* _Nullable COUNTED_BY(count) waypoints __attribute__((noescape)), uint32_t count, float corner, field_tree* _Nonnull tree);
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
 
@@ -435,7 +435,7 @@ field_tree_write(const field_waypoint* _Nullable COUNTED_BY(count) waypoints [[c
 [[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left, none of them lying on another of its own shape. Two leaves hold the halves of "
                          "each piece and stay neighbors in the "
                          "tree") void
-field_outline_tree_write(const field_tree_leaf* _Nullable COUNTED_BY(leaf_count) leaves [[clang::noescape]], uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
+field_outline_tree_write(const field_tree_leaf* _Nullable COUNTED_BY(leaf_count) leaves __attribute__((noescape)), uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus
 }

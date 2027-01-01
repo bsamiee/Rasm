@@ -112,7 +112,7 @@ internal sealed record SectionOrder(Option<Point3d> Start, Seq<(BoundaryCurve Cu
         return from rows in Calls.Each(between, (row, _) => Read(row.Section, rails).Map(held => (held.Curve, held.Plane, held.At, row.Index)).MapFail(error => error.Indexed(row.Index)))
                from present in Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, nameof(SurfaceSection))
                from alike in Calls.Each(rows, (row, _) => Fault.Unless(row.At.Count == rows[0].At.Count, RhinoReason.Mismatched, (nameof(GeometryAddress), row.At.Count), row.Index))
-               select new SectionOrder(start, rows, end);
+               select new SectionOrder(start, rows[0].At.IsEmpty ? rows : toSeq(rows.OrderBy(static row => row.At[0])).Strict(), end);
 
         static Option<Point3d> Apex(SurfaceSection section) => section is Point3d apex ? Some(apex) : None;
     }

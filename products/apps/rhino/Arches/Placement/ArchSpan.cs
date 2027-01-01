@@ -1,4 +1,5 @@
 using Arches.Walls;
+using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -97,7 +98,7 @@ internal sealed partial class ArchSpan {
 internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
     private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
 
-    public Seq<Placed<double>> Courses { get; init; }
+    public Seq<Placed<WallCourses>> Courses { get; init; }
     public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }
 
     public static ViewFrame Coordinates => new(Guid.Empty, Plane.WorldXY) { Direction = -Vector3d.ZAxis };
@@ -108,7 +109,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
            from point in Fault.Ensure(pick.Resolved, static at => at.IsValid, ArchReason.FeetMeet)
            select Resolved(point, view, pick.Face) with {
                Wall = pick.Face.Bind(ArchWall.At),
-               Courses = pick.Face.Map(static hit => ArchWall.CoursesOf(hit.Object)).IfNone([]),
+               Courses = pick.Face.Map(static hit => hit.Object.Placements<WallCourses>().IfFail([])).IfNone([]),
            };
 
     public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)

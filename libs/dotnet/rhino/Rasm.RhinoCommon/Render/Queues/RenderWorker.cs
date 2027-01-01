@@ -84,8 +84,9 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                 prior => prior.ContainsKey(here) ? unitIO
                     : (from scope in IO.env
                        from owner in WorkerId.Current
-                       from models in Scopes.Acquired(IO.lift(() => new OpenModel(scope, Open, Clock)), static model => model.Close)
-                       from ran in Queue.Use(store => Cleaned(store, owner) >> +Monad.recur(new Round(this), round => round.Worker.Served(store, owner, models, here, round)))
+                       from slot in Scopes.Acquired(IO.lift(static () => Ref(Option<Owned<(FilePath Path, RhinoDoc Document)>>.None)), static cell => Scopes.Clear(cell))
+                       let model = fun((FilePath path) => Model(scope, slot, path))
+                       from ran in Queue.Use(store => Cleaned(store, owner) >> +Monad.recur(new Round(this), round => round.Worker.Served(store, owner, model, here, round)))
                        select ran).Bracket(),
                 (prior, result) => when(result.IsFail && !prior.ContainsKey(here), s_workers.Exchange(held => held.Remove(here)).Map(unit)));
         }
@@ -116,7 +117,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                .IterM(static path => IO.lift(FolderPath.From(path)).Bind(RenderQueue.Removed))
            select unit;
 
-    private IO<Next<Round, Unit>> Served(Store store, WorkerId owner, OpenModel models, Place here, Round round) {
+    private IO<Next<Round, Unit>> Served(Store store, WorkerId owner, Func<FilePath, IO<RhinoDoc>> model, Place here, Round round) {
         IO<Round> Later(Error error, NodaTime.Duration wait, Round next) => IO.lift(() => Session.Failed(error)) >> Waited(wait).Map(_ => next with { Step = Step.Rendered });
         IO<Round> taken = Alone(from now in Queue.Now
                                 from open in Queue.Unfinished(store)
@@ -126,7 +127,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                                 let own = due.Filter(row => here.Partitions.Contains(row.Partition)).Strict()
                                 let next = own.Head.Filter(_ => first.IsNone && !(Accompanied(open, now, owner) && own.ForAll(row => round.Left.Contains(row.Id))))
                                 from done in next.Match(
-                                    Some: row => Claimed(store, owner, models, here.Partitions, round.Passed, row),
+                                    Some: row => Claimed(store, owner, model, here.Partitions, round.Passed, row),
                                     None: () => IO.pure((Step: stays || open.Exists(row => here.Partitions.Contains(row.Partition)) ? Step.Waiting : Step.Over, Left: Option<Guid>.None)))
                                 select new Round(this) {
                                     Step = done.Step,
@@ -159,7 +160,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
         => IO.lift(static () => FolderPath.From(Path.Join(RhinoApp.GetDataDirectory(localUser: true, forceDirectoryCreation: true), s_machine.To())))
             .Bind(folder => FilePublication.Serialized(new FolderAddress(folder), s_machine, body));
 
-    private IO<(Step Step, Option<Guid> Left)> Claimed(Store store, WorkerId owner, OpenModel models, HashSet<string> partitions, HashSet<Guid> passed, WorkItem<Unit, Unit> next) {
+    private IO<(Step Step, Option<Guid> Left)> Claimed(Store store, WorkerId owner, Func<FilePath, IO<RhinoDoc>> model, HashSet<string> partitions, HashSet<Guid> passed, WorkItem<Unit, Unit> next) {
         return from found in store.Run(Work.Lease(Queue.Name, owner, Silence, RenderQueue.Codec, RenderQueue.Codec, partition: Some(next.Partition)))
                from ran in found.Head.Traverse(RunLease).As()
                select (ran.IsSome ? Step.Rendered : Step.Waiting, ran.Flatten());
@@ -170,32 +171,21 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                     .ToFin(Fault.Of(RhinoReason.Missing, next.Partition)).Map(program => (Program: program, Job: job)))
                 .Match(
                     Succ: read => IO.lift(() => RenderQueue.Located(read.Job)).OnMainThread.Bind(job =>
-                        use(() => new JobTurn(this, store, lease, job, read.Program, owner, partitions, passed, next.VisibleAt)).Bind(turn => turn.Run(models)).Bracket()),
+                        use(() => new JobTurn(this, store, lease, job, read.Program, owner, partitions, passed, next.VisibleAt, model)).Bind(static turn => turn.Run).Bracket()),
                     Fail: error => store.Run(lease.Finish(WorkOutcome.DeadLetter(error.Message))).Map(static _ => false))
                 .Map(left => Conversions.Present(left, lease.Id));
     }
+
+    private IO<RhinoDoc> Model(EnvIO scope, Ref<Option<Owned<(FilePath Path, RhinoDoc Document)>>> slot, FilePath path)
+        => slot.ValueIO.Map(held => held.Map(static open => open.Value).Filter(row => row.Path == path && row.Document.IsLive)).OnMainThread
+            .Bind(live => live.Match(
+                Some: static row => IO.pure(row.Document),
+                None: () => Scopes.Clear(slot) >> Scopes.Replace(slot, Scopes.Started<(FilePath Path, RhinoDoc Document)>(ready => Open(path).Use(doc =>
+                    ready((path, doc)) >> IO.liftAsync(env => Task.Delay(Timeout.InfiniteTimeSpan, Clock, env.Token).ToUnit())))).Scoped(Some(scope)).Map(static row => row.Document)));
 }
 
-internal sealed class OpenModel(EnvIO scope, Func<FilePath, DocumentSource> source, TimeProvider clock) {
-    private readonly Ref<Option<(FilePath Path, Owned<RhinoDoc> Held)>> _open = Ref(Option<(FilePath Path, Owned<RhinoDoc> Held)>.None);
-
-    internal IO<Unit> Close => _open.Exchange(static _ => None).Bind(static prior => prior.Traverse(static open => open.Held.Release).As().Map(unit)).Uninterrupted;
-
-    internal IO<RhinoDoc> At(FilePath path)
-        => from held in _open.ValueIO
-           from live in IO.lift(() => held.Filter(open => open.Path == path && open.Held.Value.IsLive)).OnMainThread
-           from document in live.Match(Some: static open => IO.pure(open.Held.Value), None: () => Close >> Opened(path))
-           select document;
-
-    private IO<RhinoDoc> Opened(FilePath path)
-        => from opened in Scopes.Owned(Scopes.Started<RhinoDoc>(ready => source(path).Use(doc =>
-               ready(doc) >> IO.liftAsync(env => Task.Delay(Timeout.InfiniteTimeSpan, clock, env.Token).ToUnit())))).Scoped(Some(scope))
-           from kept in _open.Exchange(_ => Some((path, opened)))
-           select opened.Value;
-}
-
-internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, QueuedJob opening, RenderProgram program, WorkerId owner,
-    HashSet<string> partitions, HashSet<Guid> passed, Instant place) : IDisposable {
+file sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, QueuedJob opening, RenderProgram program, WorkerId owner,
+    HashSet<string> partitions, HashSet<Guid> passed, Instant place, Func<FilePath, IO<RhinoDoc>> model) : IDisposable {
     private static readonly Atom<HashMap<Guid, JobTurn>> s_running = Atom(HashMap<Guid, JobTurn>());
     private static readonly Atom<long> s_changes = Atom(0L);
 
@@ -206,7 +196,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private readonly Atom<(Option<Error> Blocked, bool Left)> _refused = Atom((Blocked: Option<Error>.None, Left: false));
     private readonly Atom<HashMap<SequenceNumber, QueuedFrame>> _drawn = Atom(HashMap<SequenceNumber, QueuedFrame>());
     private readonly CancellationTokenSource _stop = new();
-    private readonly SemaphoreSlim _saving = new(1);
+    private readonly AsyncSemaphore _saving = new(1);
     private readonly long _taken = worker.Clock.GetTimestamp();
 
     private QueuedJob Job => Shown(None);
@@ -253,7 +243,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     // --- [LEASE]
 
-    internal IO<bool> Run(OpenModel models)
+    internal IO<bool> Run
         => (from registered in Scopes.Acquired(s_running.SwapIO(running => running.AddOrUpdate(opening.Id, this)).Map(unit) >> Signalled,
                 _ => s_running.SwapIO(running => running.Find(opening.Id).Exists(turn => ReferenceEquals(turn, this)) ? running.Remove(opening.Id) : running).Map(unit) >> Signalled)
             from before in worker.Queue.Read(store, worker.Programs)
@@ -261,35 +251,34 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             from outcome in Work.ExecuteLease(store, lease, new WorkerOptions(worker.Silence, worker.Interval, worker.Clock) {
                 OnFailure = error => WorkOutcome.Retry(worker.Delay, Some(error.Message)),
                 OnShutdown = () => Returned,
-            }, scope => Rendered(scope, models))
-            from settled in Settled(outcome, models)
+            }, Rendered)
+            from settled in Settled(outcome)
             from refused in _refused.ValueIO
             from free in refused.Blocked.Match(Some: IO.fail<Unit>, None: static () => unitIO)
             select refused.Left).Bracket();
 
     private Seq<QueuedJob> Submitted(Seq<QueuedJob> jobs) => jobs.Filter(job => job.Submission == opening.Submission);
 
-    private IO<Unit> Settled(LeaseRunOutcome outcome, OpenModel models)
+    private IO<Unit> Settled(LeaseRunOutcome outcome)
         => outcome.Lease is LeaseOutcome.Lost ? worker.Report(new QueueEvent.Failed(Job, Fault.Of(StorageReason.Fenced, (opening.Title, owner.Host), inner: outcome.Cause), Again: true)) :
             from after in worker.Queue.Read(store, worker.Programs)
             let job = after.Find(found => found.Id == opening.Id).IfNone(() => Job)
             let together = Submitted(after).Strict()
-            from finished in when(job.Ended, IO.lift(worker.Queue.Model(opening.Submission)).Bind(models.At).Bind(doc => On(doc)(job).Finish)
+            from finished in when(job.Ended, IO.lift(worker.Queue.Model(opening.Submission)).Bind(model).Bind(doc =>
+                program.On(doc, job, IO.pure(job.Kept), _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (job.Id, job.State)))).Finish(after))
                 | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)))).As()
             from tiles in when(job.State is JobState.Finished or JobState.Cancelled, IO.lift(Tiles).Bind(RenderQueue.Removed)).As()
-            from model in when(together.Count >= opening.Together && together.ForAll(static found => found.State is JobState.Finished),
+            from removed in when(together.Count >= opening.Together && together.ForAll(static found => found.State is JobState.Finished),
                 IO.lift(worker.Queue.Model(opening.Submission)).Bind(static file => IO.lift(() => File.Delete(file.To())))).As()
             from told in worker.Report(new QueueEvent.Settled(job, after))
             select unit;
 
-    private Func<QueuedJob, (IO<JobPlan> Plan, IO<Unit> Finish)> On(RhinoDoc doc) => program.On(doc, _job.ValueIO.Map(static job => job.Kept), Keep);
-
-    private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
+    private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope)
         => IO.liftVAsync(async env => {
             using CancellationTokenSource source = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _stop.Token);
             using EnvIO linked = EnvIO.New(resources: null, token: source.Token, source: source, syncContext: env.SyncContext);
             try {
-                return await Outcome(scope, models).RunAsync(linked).ConfigureAwait(false);
+                return await Outcome(scope).RunAsync(linked).ConfigureAwait(false);
             } catch (OperationCanceledException) when (source.IsCancellationRequested) {
                 return _yields.Value.IfNone(static () => Errors.Cancelled.Throw<WorkOutcome>());
             }
@@ -297,11 +286,11 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     private static bool Recoverable(Error error) => RhinoResults.NotCancelled(error) && !StorageReason.Fenced.IsCauseOf(error);
 
-    private IO<WorkOutcome> Outcome(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
+    private IO<WorkOutcome> Outcome(LeaseScope<JsonElement, JsonElement> scope)
         => Tries > int.Max(worker.Retries, worker.FrameRetries) + 1L
             ? IO.pure(WorkOutcome.DeadLetter(_job.Value.Failure.IfNone(() => Fault.Of(RhinoReason.Unfinished, (opening.Title, Tries)).Message)))
             : (from path in IO.lift(worker.Queue.Model(opening.Submission))
-               from doc in models.At(path)
+               from doc in model(path)
                from outcome in Rendered(scope, doc)
                select outcome)
                 | @catch(Recoverable, error => Failed(scope, error, worker.Retries));
@@ -309,7 +298,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc)
         => (from shown in Scopes.Acquired(_document.SwapIO(_ => Some(doc)), _ => _document.SwapIO(static _ => None).Map(unit))
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => Conversions.Present(RhinoApp.IsClosing, Returned)).Map(unit) >> Stopped)
-            from plan in On(doc)(Job).Plan
+            from plan in program.On(doc, Job, _job.ValueIO.Map(static job => job.Kept), Keep).Plan
             from positions in IO.lift(() => plan.Positions(_job.Value))
             from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, positions, new WorkProgress<Unit>(opening.Frames))
                 : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, positions, meter))
@@ -455,7 +444,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
         => IO.lift(() => change(_job.Value.Kept)).Bind(next => _job.SwapIO(job => job with { Kept = Some(next) })).Map(unit);
 
     private IO<QueuedJob> Save(LeaseScope<JsonElement, JsonElement> scope, Func<QueuedJob, QueuedJob> change)
-        => (from turn in Scopes.Acquired(IO.liftAsync(env => _saving.WaitAsync(env.Token).ToUnit()), _ => IO.lift(() => ignore(_saving.Release())))
+        => (from turn in use(IO.liftAsync(env => _saving.EnterAsync(env.Token)))
             from next in _job.SwapIO(change)
             from saved in scope.Checkpoint(RenderQueue.Encoded(next))
             from told in Signalled

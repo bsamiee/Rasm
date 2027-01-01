@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
@@ -73,7 +72,7 @@ public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linet
         => (this switch {
             BuiltInLinetype pattern => IO.pure(pattern.Index),
             ComponentRef<Linetype> address when address.Value is < 0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, address.Value)),
-            ComponentRef<Linetype> address => address.Find(doc.Linetypes).Map(static held => held.Index),
+            ComponentRef<Linetype> address => address.Find(doc).Map(static held => held.Index),
             Linetype custom => IO.fail<int>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
         }).OnMainThread;
 
@@ -100,7 +99,12 @@ public sealed record LinetypeShape(GeometryBase Geometry, double LocalOffset);
 public sealed class Linetypes : CurrentTable<Linetype> {
     public static Linetypes Table { get; } = new();
 
-    private Linetypes() { }
+    private Linetypes() : base(
+        new(static doc => doc.Linetypes, static row => new(row), static doc => doc.Linetypes.GetUnusedLinetypeName(),
+            static (doc, row) => doc.Linetypes.Add(row), static (doc, row, index) => doc.Linetypes.Modify(row, index, quiet: true),
+            Reference: Some(static (RhinoDoc doc, Linetype row) => doc.Linetypes.AddReferenceLinetype(row)),
+            Restore: Some(static (RhinoDoc doc, int index) => doc.Linetypes.Undelete(index))),
+        static doc => doc.Linetypes.CurrentLinetypeIndex, static (doc, index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true)) { }
 
     private static Seq<double> Segments(Linetype linetype)
         => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
@@ -111,9 +115,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     private static Seq<Point2d> Taper(Linetype linetype) => toSeq(linetype.GetTaperPoints()).Strict();
 
     // --- [ROWS]
-
-    protected override Option<Func<RhinoDoc, Linetype, int>> Reference => Some<Func<RhinoDoc, Linetype, int>>(static (doc, row) => doc.Linetypes.AddReferenceLinetype(row));
-    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Linetypes.Undelete(index));
 
     protected override Seq<(Func<Linetype, object?> Read, Func<Linetype, Step<Linetype>> Take)> Contents => [
         (static row => Segments(row), static prior => SetPattern(Pattern(prior))),
@@ -130,23 +131,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                     _ => false,
                 }, RhinoReason.Declined, shape.Geometry.ObjectType, at));
             })).Map(unit).Bracket())),
-        Texts(static row => row.GetUserStrings(), static row => row),
     ];
-
-    protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
-
-    protected override IO<Option<Linetype>> Located(RhinoDoc doc, ComponentRef<Linetype> address, bool deleted)
-        => address switch {
-            int index when index < 0 => IO.lift(() => Optional(doc.Linetypes.FindIndex(index))).OnMainThread,
-            Guid or int or string => base.Located(doc, address, deleted),
-        };
-
-    protected override Linetype Copy(Linetype live) => new(live);
-    protected override string FreeName(RhinoDoc doc) => doc.Linetypes.GetUnusedLinetypeName();
-    protected override int Insert(RhinoDoc doc, Linetype row) => doc.Linetypes.Add(row);
-    protected override bool Write(RhinoDoc doc, Linetype row, int index) => doc.Linetypes.Modify(row, index, quiet: true);
-    protected override int CurrentIndex(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
-    protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
 
     protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
         Func<Linetype, bool> used = base.InUse(doc);

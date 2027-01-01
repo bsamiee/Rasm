@@ -29,38 +29,41 @@ public sealed record Shares : IInterpolated<Shares> {
                ? new Shares(weights.Map(weight => new Share(weight, weight / total)), total)
                : new Shares(weights.Map(_ => new Share(1d, 1d / weights.Count)), weights.Count);
 
-    private Shares Filled(Seq<Share> rows, Func<int, bool> stated) {
-        Seq<Share> giving = rows.Choose((at, row) => stated(at) ? None : Some(row)).Strict();
-        double left = Left(rows.Map((row, at) => stated(at) ? row.Weight : 0d));
-        (double weights, double proportions) = (giving.Sum(static row => row.Weight), giving.Sum(static row => row.Proportion));
-        return new(rows.Map((row, at) => stated(at) ? row : Given(row)), _total);
+    private Shares Filled(Seq<Share> rows, Func<Share, bool> keeps, Option<(int Index, double Part)> edit = default) {
+        Seq<Share> others = rows.Choose((at, row) => edit.Exists(change => change.Index == at) ? None : Some(row));
+        (double taken, double weights, double proportions, int count) = others.Fold((Taken: 0d, Weight: 0d, Proportion: 0d, Count: 0),
+            (sum, row) => keeps(row) ? sum with { Taken = sum.Taken + row.Weight }
+                : (sum.Taken, sum.Weight + row.Weight, sum.Proportion + row.Proportion, sum.Count + 1));
+        double free = Left(taken);
+        double assigned = edit.Map(change => count is 0 ? free : double.Min(change.Part * _total, free)).IfNone(0d);
+        double left = Left(taken + assigned);
+        return new(rows.Map((row, at) => edit.Exists(change => change.Index == at) ? Weighed(row, assigned) : keeps(row) ? row : Given(row)), _total);
 
         Share Given(Share row) {
-            double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / giving.Count);
+            double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / count);
             return Weighed(row, weight) with { Remembered = weight > 0d ? 0d : row.Proportion };
         }
     }
 
     private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Remembered = 0d };
-    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
+    private double Left(double taken) => _total - taken is var left && left > _total * 1e-12d ? left : 0d;
 
     // --- [EDITS]
 
     public Fin<Shares> With(int index, double share)
         => from row in Row(index)
            from valid in Fault.Unless(share is >= 0d and <= 1d, EditingReason.Range, share)
-           select Stated(Rows, index, share, static other => other.Held);
+           select Filled(Rows, static other => other.Held, (index, share));
 
     public Fin<Shares> Added(double share)
         => Fault.Unless(share is >= 0d and <= 1d, EditingReason.Range, share)
-            .Map(_ => Stated(Rows.Add(new Share(0d, 0d)), Rows.Count, share, Kept(Rows)));
+            .Map(_ => Filled(Rows.Add(new Share(0d, 0d)), Kept(Rows), (Rows.Count, share)));
 
     public Fin<Shares> Without(int index)
         => from row in Row(index)
            from left in Fault.Unless(Rows.Count > 1, EditingReason.Missing, index)
            let rest = Rows.Omitted(index)
-           let kept = Kept(rest)
-           select Filled(rest, at => kept(rest[at]));
+           select Filled(rest, Kept(rest));
 
     public Fin<Shares> Moved(int index, int to)
         => from row in Row(index)
@@ -83,13 +86,6 @@ public sealed record Shares : IInterpolated<Shares> {
         => Row(index).Map(_ => new Shares(Rows.Map((row, at) => at == index ? row with { Held = held } : row), _total));
 
     private static Func<Share, bool> Kept(Seq<Share> others) => others.Exists(static row => !row.Held) ? static row => row.Held : static _ => false;
-
-    private Shares Stated(Seq<Share> rows, int index, double share, Func<Share, bool> keeps) {
-        double free = Left(rows.Map((row, at) => at != index && keeps(row) ? row.Weight : 0d));
-        bool yields = rows.Map((row, at) => at != index && !keeps(row)).Exists(identity);
-        double weight = yields ? double.Min(share * _total, free) : free;
-        return Filled(rows.Map((row, at) => at == index ? Weighed(row, weight) : row).Strict(), at => at == index || keeps(rows[at]));
-    }
 
     private Fin<Share> Row(int index)
         => Fault.Unless(index >= 0 && index < Rows.Count, EditingReason.Missing, index).Map(_ => Rows[index]);
@@ -114,15 +110,17 @@ public sealed record Shares : IInterpolated<Shares> {
     public Fin<Seq<int>> Apportioned(int total, bool requireEveryShare = true) {
         int positive = Rows.Filter(static row => row.Part > 0d).Count;
         int least = total >= positive || requireEveryShare ? 1 : 0;
-        Seq<int> start = Rows.Map(row => row.Part > 0d ? int.Max(least, (int)double.Floor(row.Part * total)) : 0).Strict();
-        int missing = total - start.Sum(identity);
-        return Fault.Unless(total >= positive * least, EditingReason.Unfit, total)
-            .Map(_ => toSeq(Range(0, int.Abs(missing))).Fold(start, (given, _) => Stepped(given, int.Sign(missing))));
+        return Fault.Unless(total >= positive * least, EditingReason.Unfit, total).Map(_ => {
+            Seq<int> start = Rows.Map(row => row.Part > 0d ? int.Max(least, (int)double.Floor(row.Part * total)) : 0).Strict();
+            int missing = (int)(total - start.Sum(static count => (long)count));
+            int step = int.Sign(missing);
+            return missing is 0 ? start : toSeq(Enumerable.Range(0, int.Abs(missing)).Aggregate(start.Map(Ranked).ToImmutableSortedSet(), (pending, _) => {
+                (double Cost, int Index, int Count) first = pending.Min;
+                return pending.Remove(first).Add(Ranked(first.Count + step, first.Index));
+            }).OrderBy(static row => row.Index).Select(static row => row.Count)).Strict();
 
-        Seq<int> Stepped(Seq<int> given, int step) {
-            int chosen = given.Map(static (count, at) => (Count: count, At: at)).Filter(row => Rows[row.At].Part > 0d && row.Count + step >= least)
-                .MaxBy(row => step * (Rows[row.At].Part * total - row.Count)).At;
-            return given.Map((count, at) => at == chosen ? count + step : count).Strict();
-        }
+            (double Cost, int Index, int Count) Ranked(int count, int index)
+                => (Rows[index].Part > 0d && (step > 0 || count > least) ? step * (count - Rows[index].Part * total) : double.PositiveInfinity, index, count);
+        });
     }
 }

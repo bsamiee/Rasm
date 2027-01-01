@@ -238,7 +238,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
         private IEnumerable<IOperation> Sources(IOperation value, OperationAnalysisContext analysis)
             => SkipConversions(value) switch {
                 var source when IsSentinel(source) => [],
-                ILocalReferenceOperation local => host.Flow(local, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(local),
+                ILocalReferenceOperation local => host.Flow(analysis, local).Definitions(local),
                 IVariableDeclaratorOperation { Initializer.Value: var initial } => [initial],
                 ISimpleAssignmentOperation { Value: var assigned } => [assigned],
                 ICoalesceOperation { WhenNull: var otherwise } => [otherwise],

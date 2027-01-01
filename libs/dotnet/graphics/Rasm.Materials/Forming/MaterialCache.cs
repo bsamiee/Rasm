@@ -20,7 +20,7 @@ public sealed record MaterialCache(string Folder) {
         MaterialLibrary library, MaterialDesign design, MaterialDomain.Tile tile, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => from bare in IO.lift(Fault.Unless(tile.Instance is { Walls.IsEmpty: true, Strokes.IsEmpty: true } && tile.Surroundings == new MaterialSurroundings(), MaterialReason.Invalid, nameof(MaterialDomain.Surroundings)))
            from identity in design.Identity
-           let asked = properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict()
+           let asked = MaterialRaster.Asked(properties)
            from maps in Maps(Key(identity, library, tile, asked), stream => (from program in use(library.Compile(design))
                                                                              from raster in use(program.Raster(tile, memory, pace))
                                                                              from written in raster.Archive(stream, asked, Format, progress: progress)

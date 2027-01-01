@@ -18,19 +18,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_typeface {
-    const ON_Font* _Nullable font;
-    rhino_text family;
-    rhino_text postscript_name;
-    uint32_t managed_font_serial;
-    uint32_t weight;
-    uint32_t style;
-    uint32_t stretch;
-    bool underlined;
-    bool strikeout;
-    uint8_t reserved[6];
-} rhino_typeface;
-
 typedef enum rhino_text_layout : uint32_t { rhino_text_layout_shaped, rhino_text_layout_code_points } rhino_text_layout;
 
 typedef struct rhino_text_mesh_parameters {
@@ -38,8 +25,9 @@ typedef struct rhino_text_mesh_parameters {
     double tolerance;
     double line_space_scale;
     rhino_text_layout layout;
+    uint32_t managed_font_serial;
     bool kerning;
-    uint8_t reserved[3];
+    uint8_t reserved[7];
 } rhino_text_mesh_parameters;
 
 typedef struct rhino_glyph_mesh_metrics {
@@ -67,7 +55,7 @@ typedef struct rhino_text_run {
     rhino_text display;
     rhino_text stacked_top;
     rhino_text stacked_bottom;
-    rhino_typeface typeface;
+    const ON_Font* _Nullable font;
     double text_height;
     double line_space_scale;
     double height_scale_factor;
@@ -98,9 +86,9 @@ typedef struct rhino_annotation_display {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_font_metrics_read(const rhino_typeface* typeface, rhino_rows metrics);
+[[gnu::nothrow]] rhino_status rhino_font_metrics_read(const ON_Font* font, rhino_rows metrics);
 
-[[gnu::nothrow]] rhino_status rhino_text_mesh_create(const rhino_typeface* typeface, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh);
+[[gnu::nothrow]] rhino_status rhino_text_mesh_create(const ON_Font* _Nullable font, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs);
 
@@ -110,7 +98,7 @@ typedef struct rhino_annotation_display {
 
 [[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer);
 
-[[gnu::nothrow]] rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_annotation_display* display);
+[[gnu::nothrow]] rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_rows display);
 
 #pragma clang assume_nonnull end
 

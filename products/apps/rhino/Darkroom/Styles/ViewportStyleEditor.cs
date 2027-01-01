@@ -296,7 +296,7 @@ internal static class ViewportStyleEditor {
             .Filter(static section => !section.Settings.IsEmpty).Strict();
 
     private static string WordOf(Seq<Key> keys, int most = int.MaxValue) {
-        Seq<Key> segments = keys.Bind(static key => new Key.Path([key]).Segments).Strict();
+        Seq<Key> segments = keys.Flattened;
         return string.Concat(segments.Skip(int.Max(0, segments.Count - most)).Map(static key => key is Key.Named { Name: var name } ? name.Split('.')[^1] : key.Identifier));
     }
 

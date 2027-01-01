@@ -33,7 +33,8 @@ internal static class GradePanel {
 
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
         CultureInfo culture = form.State.Format.Culture;
-        Seq<Effect> listed = EffectRows.Visible(workspace).Strict();
+        EffectChain stack = workspace.Stack;
+        int listed = stack.Effects.Count(EffectRows.Listed(stack, workspace.View.Open));
         View Tool(Overlays.RailTool tool) {
             View button = tool.Row.Button(form.State, LabelPresentation.IconOnly);
             return tool.Open(workspace.View) ? button.WithState(StyleState.Chosen) : button;
@@ -68,12 +69,12 @@ internal static class GradePanel {
                 Folded = true,
             }.Button(form.State)).ToSeq(),
         ], actions: [Tool(Overlays.Levels), Tool(Overlays.Light)], gap: Gap.Inset);
-        string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
+        string add = Wording.Write(culture, listed is 0 ? "Picture.First" : "Picture.AddEffect");
         View effects = PanelLayout.Section(Wording.Write(culture, "Picture.Effects"),
-            listed.IsEmpty ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)], [
-                .. listed.IsEmpty ? [] : Seq(Tool(Overlays.Layers)),
+            listed is 0 ? [] : [EffectRows.List(form.State, Detail).Button(form.State).Stretched(PhysicalAxis.Horizontal)], [
+                .. listed is 0 ? [] : Seq(Tool(Overlays.Layers)),
                 (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
-            ], culture.Figure(listed.Count), Gap.Inset);
+            ], culture.Figure(listed), Gap.Inset);
         View Detail(Effect effect) {
             Option<PictureDifference> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key key = new Key.Named(nameof(EffectDifference)).Under(Item.KeyOf(effect.Id));

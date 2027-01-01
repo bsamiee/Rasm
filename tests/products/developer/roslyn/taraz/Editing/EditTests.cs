@@ -1,14 +1,11 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
-using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.Editing;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class EditTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task RepeatingTupleNamesCanSpendOnlyTheTwoNamesFreedByTheMethodAndParameter()
         => VerifyCodeFixAsync("""
@@ -49,62 +46,50 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
 
     [Fact]
     public Task CrossingFilesMovesTheCastAndRemovesOnlyItsDeclaration()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            TestState = {
-                Sources = {
-                    ("/Totals.cs", """
-                    public static partial class Totals {
-                        public static long Cost(int count) => Wide(count) * count;
-                    }
-                    """),
-                    ("/Units.cs", """
-                    public static partial class Totals {
-                        public const int Minimum = 1;
-                        private static long {|TNET0101:Wide|}(int units) => (long)units;
-                    }
-                    """),
-                },
-            },
-            FixedState = {
-                Sources = {
-                    ("/Totals.cs", """
-                    public static partial class Totals {
-                        public static long Cost(int count) => (long)count * count;
-                    }
-                    """),
-                    ("/Units.cs", """
-                    public static partial class Totals {
-                        public const int Minimum = 1;
-                    }
-                    """),
-                },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        => VerifyEditsAsync([
+            ("/Totals.cs", """
+            public static partial class Totals {
+                public static long Cost(int count) => Wide(count) * count;
+            }
+            """,
+            """
+            public static partial class Totals {
+                public static long Cost(int count) => (long)count * count;
+            }
+            """),
+            ("/Units.cs", """
+            public static partial class Totals {
+                public const int Minimum = 1;
+                private static long {|TNET0101:Wide|}(int units) => (long)units;
+            }
+            """,
+            """
+            public static partial class Totals {
+                public const int Minimum = 1;
+            }
+            """),
+        ]);
 
     [Fact]
     public Task MovingAnImportedConstantCannotBindItToTheReadersImport()
-        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-            TestState = {
-                Sources = {
-                    ("/Retail.cs", """
-                    using static Retail;
+        => VerifyFilesAsync([
+            ("/Retail.cs", """
+            using static Retail;
 
-                    public static class Retail { public const int Fee = 20; }
-                    public static partial class Pricing {
-                        public static int Charge(int cents) => Fee + Cost(cents);
-                    }
-                    """),
-                    ("/Wholesale.cs", """
-                    using static Wholesale;
+            public static class Retail { public const int Fee = 20; }
+            public static partial class Pricing {
+                public static int Charge(int cents) => Fee + Cost(cents);
+            }
+            """),
+            ("/Wholesale.cs", """
+            using static Wholesale;
 
-                    public static class Wholesale { public const int Fee = 5; }
-                    public static partial class Pricing {
-                        private static int Cost(int cents) => cents + Fee;
-                    }
-                    """),
-                },
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            public static class Wholesale { public const int Fee = 5; }
+            public static partial class Pricing {
+                private static int Cost(int cents) => cents + Fee;
+            }
+            """),
+        ]);
 
     [Fact]
     public Task SubstitutionCannotCaptureTheOuterPriceAsTheLambdaParameter()
@@ -125,8 +110,45 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
             private static long Wide(int cents) => cents;
             public static decimal Rate(int dollars) => dollars;
             public static decimal Rate(long cents) => cents / 100m;
+            public static System.Type Currency(int cents) => Unit(AsCents(cents));
+            private static long AsCents(int value) => value;
+            public static System.Type Unit<T>(T amount) => typeof(T);
         }
         """);
+
+    [Theory]
+    [InlineData("int", "long", "object")]
+    [InlineData("int?", "long?", "object?")]
+    public Task FoldingPreservesTheBoxedTypeAndIntermediateRounding(string input, string widened, string boxed)
+        => VerifyAsync(new() {
+            Rewrite = edit => $$"""
+            public static class Telemetry {
+                public static {{boxed}} Identifier({{input}} serial) => Widen(serial);
+                public static double Reading(int ticks) => Quantize(ticks);
+                public static {{boxed}} Timestamp({{input}} seconds) => {{edit("Epoch(seconds)", $"({widened})seconds")}};
+
+                private static {{widened}} Widen({{input}} serial) => serial;
+                private static float Quantize(int ticks) => ticks;
+            {{edit($"    private static {widened} {{|TNET0101:Epoch|}}({input} seconds) => ({widened})seconds;\n", "")}}}
+            """,
+        });
+
+    [Fact]
+    public Task TypeSubstitutionMustPreserveCapturedArgumentText()
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+            using System;
+            using System.Runtime.CompilerServices;
+
+            public static class Labels {
+                public static string Count() => Inferred<int>();
+                public static string Amount() => {{edit("Named<decimal>()", "Describe(typeof(decimal), \"Amount\")")}};
+                public static string Describe(Type type, [CallerArgumentExpression(nameof(type))] string label = "") => label + type.Name;
+
+                private static string Inferred<T>() => Describe(typeof(T));
+            {{edit("    private static string {|TNET0101:Named|}<T>() => Describe(typeof(T), \"Amount\");\n", "")}}}
+            """,
+        });
 
     [Fact]
     public Task ABranchCanOpenTheThirdLevelButCannotOpenAFourth()
@@ -153,31 +175,23 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
         """);
 
     [Fact]
-    public Task FixAllRetainsBothNestedEditsInEvaluationOrderInOnePass()
-        => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {
+    public Task FixAllAppliesOnlyTheSelectedRuleWhenTwoFoldsShareAReader()
+        => VerifyAsync(new() {
+            NumberOfIncrementalIterations = 2,
+            NumberOfFixAllIterations = 2,
             TestCode = """
-                using LanguageExt;
+                public static class Invoice {
+                    public static decimal Fees(decimal price) => Tax(price) + Commission(price);
 
-                public static class Pricing {
-                    public static Option<int> Total(Option<string> input)
-                        => {|TNET0808:{|TNET0808:input.Map(Parse).Flatten()|}.Map(Discount).Flatten()|};
+                    private static decimal {|TNET0101:Tax|}(decimal price) => price * 0.05m;
 
-                    private static Option<int> Parse(string value) => value.Length;
-                    private static Option<int> Discount(int amount) => amount / 2;
+                    internal static decimal {|TNET0102:Commission|}(decimal price) => price * 0.02m;
                 }
                 """,
             FixedCode = """
-                using LanguageExt;
-
-                public static class Pricing {
-                    public static Option<int> Total(Option<string> input)
-                        => input.Bind(Parse).Bind(Discount);
-
-                    private static Option<int> Parse(string value) => value.Length;
-                    private static Option<int> Discount(int amount) => amount / 2;
+                public static class Invoice {
+                    public static decimal Fees(decimal price) => price * 0.05m + price * 0.02m;
                 }
                 """,
-            NumberOfIncrementalIterations = 2,
-            NumberOfFixAllIterations = 1,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        });
 }

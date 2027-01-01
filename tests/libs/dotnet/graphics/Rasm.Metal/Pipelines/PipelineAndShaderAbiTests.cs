@@ -121,7 +121,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.5f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
+        using IMTLTexture output = host.Texture(extent);
         Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(2d, WrapMode.Clamp));
         ConcurrentQueue<double> reported = new();
         TaskCompletionSource terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -130,10 +130,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             _ = value >= 1d && terminal.TrySetResult();
         });
 
-        CancellationToken token = TestContext.Current.CancellationToken;
-        using Submission submission = await TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []), progress: Some(progress)).RunAsync(token);
-        _ = await submission.Completed.RunAsync(token);
-        await terminal.Task.WaitAsync(token);
+        using Submission submission = await TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []), progress: Some(progress)).RunTestAsync();
+        _ = await submission.Completed.RunTestAsync();
+        await terminal.Task.WaitAsync(TestContext.Current.CancellationToken);
         double[] readings = [.. reported];
 
         Assert.InRange(readings[0], double.Epsilon, double.BitDecrement(1d));
@@ -144,18 +143,16 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
 
     [Fact(Timeout = 15000)]
     public async Task ConcurrentDispatchesOfOneProgramKeepTheirOwnColorCoefficients() {
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
-        Vector4[] empty = PixelSamples.Create(extent.Width, extent.Height, Vector4.Zero);
-        using IMTLTexture pending = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0.5f, 0.75f, 1f)));
-        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, empty);
-        using IMTLTexture first = TextureSamples.Texture(host.Device, extent, empty);
-        using IMTLTexture second = TextureSamples.Texture(host.Device, extent, empty);
-        using EnvIO scope = EnvIO.New(token: cancellation);
+        using IMTLTexture pending = host.Texture(extent, new(0.25f, 0.5f, 0.75f, 1f));
+        using IMTLTexture input = host.Texture(extent);
+        using IMTLTexture first = host.Texture(extent);
+        using IMTLTexture second = host.Texture(extent);
+        using EnvIO scope = EnvIO.New(token: TestContext.Current.CancellationToken);
         await host.HeldAsync(pending, input, async held => {
             Submission[] submitted = await Fixtures.TogetherAsync(() => SubmittedAsync(first, new Vector3(2f, 0.5f, 1f)), () => SubmittedAsync(second, new Vector3(1f, 1.5f, 0.5f)));
             held.Release();
-            await Task.WhenAll(submitted.Select(submission => submission.Completed.RunAsync(cancellation).AsTask()));
+            await Task.WhenAll(submitted.Select(submission => submission.Completed.RunTestAsync().AsTask()));
         });
 
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.25f, 0.0625f, 0.5625f, 1f)), TextureSamples.Read(first), 1e-5f);

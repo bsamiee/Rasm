@@ -12,7 +12,7 @@ namespace Rasm.Metal.Benchmarks.Frames;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("FramePresenter", "Metal", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("FramePresenter", "Metal", BenchHost.ProcessCounters)]
 public class FramePresenterBenchmarks : RendererBenchmarks {
     private static readonly Meter s_metrics = new(nameof(FramePresenterBenchmarks));
     private static readonly Histogram<double> s_gpuDuration = s_metrics.CreateHistogram<double>("metal.gpu.duration", "s");
@@ -40,11 +40,7 @@ public class FramePresenterBenchmarks : RendererBenchmarks {
         _ = Draw();
         Verify();
 
-        IMTLTexture Allocated(MTLPixelFormat format, MTLTextureUsage usage) {
-            using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(format, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
-            (descriptor.StorageMode, descriptor.Usage) = (MTLStorageMode.Shared, usage);
-            return use(() => Resource.Device.CreateTexture(descriptor) ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateTexture))).Run(Scope);
-        }
+        IMTLTexture Allocated(MTLPixelFormat format, MTLTextureUsage usage) => use(() => TextureSamples.Allocate(Resource.Device, extent, format, usage)).Run(Scope);
     }
 
     private void Fill(IMTLTexture picture) {
@@ -79,7 +75,8 @@ public class FramePresenterBenchmarks : RendererBenchmarks {
 
     protected override void Verify() {
         _ = DigestValidator.Required(_picture);
-        Half[] shown = ReadPixels<Half>(DigestValidator.Required(_target), PixelSamples.Channels);
+        Half[] shown = TextureSamples.ReadRgba16(DigestValidator.Required(_target));
+        DigestValidator.RequireEqual(nameof(Draw), _source.Length, shown.Length);
         DigestValidator.Require(nameof(Draw), _source.Zip(shown).All(static pair => float.Abs((float)pair.First - (float)pair.Second) < 0.01f));
     }
 }

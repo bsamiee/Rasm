@@ -73,6 +73,12 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq()).Bind(static readout => readout.Fields);
 
     internal bool Interactive => Input is not PartInput.Passive || Click.IsSome || Secondary.IsSome;
+    internal bool EnabledForInput => Enabled && Group.ForAll(static group => group.EnabledForInput) && Input switch {
+        PartInput.Choose { Of: var bound } => bound.Settable,
+        PartInput.Hold { Drag.Motions: var motions } => motions.ForAll(static motion => motion.By.Settable),
+        PartInput.Enclose { Members: var members } => members.ForAll(static member => member.Flag.Settable),
+        PartInput.Passive or PartInput.Press or PartInput.Carry => true,
+    };
     internal bool Scrollable => Step.IsSome || Scroll.IsSome || !Fields.IsEmpty;
 
     internal WidgetPart Passive => this with {

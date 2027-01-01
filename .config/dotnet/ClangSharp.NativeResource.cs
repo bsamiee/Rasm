@@ -16,26 +16,26 @@ internal sealed class NativeResource : SafeHandleZeroOrMinusOneIsInvalid {
     internal NativeResource(nint address, Action<nint> destroy, NativeResource? owner = null) : base(ownsHandle: true) {
         _destroy = destroy;
         SetHandle(address);
-        Follow(IsInvalid ? null : owner);
+        _owner = IsInvalid ? null : owner?.Counted();
+    }
+
+    internal NativeResource Counted() {
+        bool held = false;
+        DangerousAddRef(ref held);
+        return this;
     }
 
     internal T Retained<T>(Func<nint, T> use) {
-        bool held = false;
-        DangerousAddRef(ref held);
+        NativeResource held = Counted();
         try {
-            return use(handle);
+            return use(held.handle);
         } finally {
-            DangerousRelease();
+            held.DangerousRelease();
         }
     }
 
     internal void Follow(NativeResource? owner)
-        => Retained(_ => {
-            bool held = false;
-            owner?.DangerousAddRef(ref held);
-            Interlocked.Exchange(ref _owner, owner)?.DangerousRelease();
-            return held;
-        });
+        => Retained(_ => Interlocked.Exchange(ref _owner, owner?.Counted()))?.DangerousRelease();
 
     protected override bool ReleaseHandle() {
         try {
@@ -80,9 +80,13 @@ internal static unsafe class NativeCall {
     internal static T Watched<T>(IProgress<double>? progress, Watching<T> call, CancellationToken cancellation) {
         (uint Cancelled, double Share)[] signal = [default];
         using CancellationTokenRegistration registration = cancellation.UnsafeRegister(_ => Volatile.Write(ref signal[0].Cancelled, 1U), state: null);
-        using Timer? reports = progress is null ? null : new(_ => progress.Report(Volatile.Read(ref signal[0].Share)), state: null, s_reports, s_reports);
-        fixed ((uint Cancelled, double Share)* state = signal)
-            return call(&state->Cancelled, &state->Share);
+        using Timer? reports = progress is null ? null : new(_ => Volatile.Read(ref progress)?.Report(Volatile.Read(ref signal[0].Share)), state: null, s_reports, s_reports);
+        try {
+            fixed ((uint Cancelled, double Share)* state = signal)
+                return call(&state->Cancelled, &state->Share);
+        } finally {
+            Volatile.Write(ref progress, null);
+        }
     }
 
     internal static UnmanagedMemoryStream Shaders(Assembly assembly, string? resource = null) {

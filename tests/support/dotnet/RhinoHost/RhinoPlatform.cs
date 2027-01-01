@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Views;
@@ -20,7 +21,7 @@ namespace Rasm.RhinoCommon.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RhinoMode {
+internal enum RhinoMode {
     Headless = 0,
     Interface = 1,
 }
@@ -115,6 +116,9 @@ internal static partial class RhinoPlatform {
             ? value
             : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
+    internal static void ResolveVia(Func<AssemblyName, string?> path)
+        => AssemblyLoadContext.Default.Resolving += (context, name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
+
     internal static partial void Prepare(string application);
     internal static partial string[] Enter(DirectoryInfo home);
     internal static partial void RequestWindowedLicense();
@@ -139,11 +143,11 @@ internal static partial class RhinoProcess {
     private static readonly TaskCompletionSource<Fin<Unit>> s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly ConcurrentDictionary<Assembly, AsyncLazy<Fin<Unit>>> s_applied = new();
 
-    internal static bool Booted => s_booted.Ready;
+    private static bool Booted => s_booted.Ready;
     internal static IO<Unit> StopRequested => IO.lift(static () => ignore(s_shutdownRequested.TrySetResult())).Uninterrupted;
     internal static IO<Unit> Native => Grasshopper.Bind(Bound);
 
-    internal static IO<Unit> Stopped
+    private static IO<Unit> Stopped
         => StopRequested >> IO.liftAsync(static environment => s_stopped.Task.WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
 
     private static IO<PlugIn> Grasshopper
@@ -157,7 +161,7 @@ internal static partial class RhinoProcess {
 
     internal static IO<Unit> Finished(string phase, Action<string> write)
         => IO.lift(static () => Booted)
-            .Bind(booted => when(booted, Calls.Each(Seq(Session.Close.OnMainThread, Faults.Checked(phase, write), Stopped)).Map(unit)).As());
+            .Bind(booted => when(booted, Seq(Session.Close.OnMainThread, Faults.Checked(phase, write), Stopped).RunEvery()).As());
 
     internal static IO<RhinoDoc> Opened(RhinoMode mode)
         => IO.lift(() => Conversions.Required(mode switch {
@@ -231,21 +235,15 @@ internal static partial class RhinoProcess {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Fin<Unit> Hosted(Task<int> run, string[] arguments) {
-        HostUtils.OnExceptionReport += Faults.Reported;
-        RhinoApp.LicenseStateChanged += s_booted.LicenseChanged;
-        Fin<Unit> pumped = Try.lift(() => {
-            using RhinoCore core = new(["/batchmode", "/nosplash", .. arguments], RhinoPlatform.Mode switch {
-                RhinoMode.Headless => WindowStyle.NoWindow,
-                RhinoMode.Interface => WindowStyle.Hidden,
-            });
-            try {
-                return Pumped(core, run);
-            } finally {
-                RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged;
-            }
-        }).Run();
-        Fin<Unit> faults = Try.lift(static () => Faults.Check(Booted ? "during shutdown" : "during startup")).Run();
-        return (pumped, faults).Apply(static (_, _) => unit).As();
+        IO<Unit> pump = use(() => new RhinoCore(["/batchmode", "/nosplash", .. arguments], RhinoPlatform.Mode switch {
+            RhinoMode.Headless => WindowStyle.NoWindow,
+            RhinoMode.Interface => WindowStyle.Hidden,
+        })).Map(core => Pumped(core, run));
+        IO<Unit> licensed = (IO.lift(static () => RhinoApp.LicenseStateChanged += s_booted.LicenseChanged) >> pump)
+            .Ensuring(IO.lift(static () => RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged)).Bracket();
+        return (IO.lift(static () => HostUtils.OnExceptionReport += Faults.Reported) >> licensed)
+            .Ensuring(IO.lift(static () => HostUtils.OnExceptionReport -= Faults.Reported))
+            .Ensuring(IO.lift(static () => Faults.Check(Booted ? "during shutdown" : "during startup"))).RunSafe();
     }
 
     private static Unit Pumped(RhinoCore core, Task<int> run) {

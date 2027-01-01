@@ -1,4 +1,3 @@
-using Taraz.CSharp;
 using Taraz.CSharp.State;
 using Xunit;
 
@@ -9,9 +8,8 @@ namespace Taraz.Tests.CSharp.State;
 public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
     [Fact]
     public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict()
-        => new CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Cache.cs", """
+        => VerifyFilesAsync([
+            ("/Cache.cs", """
             using System.Collections.Concurrent;
             using System.IO;
 
@@ -23,7 +21,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                     => entries.GetOrAdd(key, static _ => Factories.Size());
             }
             """),
-                ("/Factories.cs", """
+            ("/Factories.cs", """
             using System.IO;
 
             internal static class Factories {
@@ -36,8 +34,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 }
             }
             """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 
     [Fact]
     public Task FollowsStoredFactoriesAndDistinguishesSharedAliasesFromLocalParseResults()

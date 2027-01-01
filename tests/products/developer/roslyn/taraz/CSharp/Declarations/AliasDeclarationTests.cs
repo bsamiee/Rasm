@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Taraz.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -35,9 +34,8 @@ public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule>
 
     [Fact]
     public Task OnlyAGlobalAliasCanDisambiguateExternalTypesUsedInSeparateFiles()
-        => new CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Scheduled.cs", """
+        => VerifyFilesAsync([
+            ("/Scheduled.cs", """
             global using Scheduled = System.Threading.Timer;
             using {|TNET0107:Local|} = System.Threading.Timer;
 
@@ -46,15 +44,14 @@ public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule>
                 internal static Local? Second => null;
             }
             """),
-                ("/Display.cs", """
+            ("/Display.cs", """
             using System.Timers;
 
             internal static class Display {
                 internal static Timer? Clock => null;
             }
             """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 
     [Fact]
     public Task BothClashingExternalTypesRequireTheAliasInTheirOwnFile()
@@ -82,8 +79,8 @@ public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule>
         """);
 
     [Fact]
-    public Task AnEscapedKeywordStillDeclaresAnAliasBesideARequiredExternAlias() {
-        CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> test = new() {
+    public Task AnEscapedKeywordStillDeclaresAnAliasBesideARequiredExternAlias()
+        => VerifyAsync(new() {
             TestCode = """
                 extern alias Grid;
                 using {|TNET0107:@class|} = Grid::Vendor;
@@ -93,35 +90,31 @@ public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule>
                     internal static @class::Cell Escaped() => new();
                 }
                 """,
-        };
-        test.TestState.AdditionalProjects["Dependency"].DocumentationMode = DocumentationMode.Parse;
-        test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
-            namespace Vendor;
-            public sealed class Cell;
-            """);
-        test.TestState.AdditionalProjectReferences.Add("Dependency");
-        test.SolutionTransforms.Add(static (solution, project) => solution.WithProjectReferences(project,
-            solution.GetProject(project)!.ProjectReferences.Select(static reference => new ProjectReference(reference.ProjectId, ["Grid"]))));
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
+            Dependency = """
+                namespace Vendor;
+                public sealed class Cell;
+                """,
+            SolutionTransforms = {
+                static (solution, project) => solution.WithProjectReferences(project,
+                    solution.GetProject(project)!.ProjectReferences.Select(static reference => new ProjectReference(reference.ProjectId, ["Grid"]))),
+            },
+        });
 
     [Fact]
     public Task AGeneratedGlobalAliasDoesNotExcuseAHandwrittenAliasInItsConsumer()
-        => new CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> {
-            TestState = { Sources = {
-                ("/Sdk.g.cs", """
+        => VerifyFilesAsync([
+            ("/Sdk.g.cs", """
                 global using Info = global::System.IO.FileInfo;
                 global using static global::System.IO.Path;
                 internal static class SDK {
                     internal static Info Describe(string path) => new(GetFullPath(path));
                 }
                 """),
-                ("/Client.cs", """
+            ("/Client.cs", """
                 using {|TNET0107:Local|} = System.IO.FileInfo;
                 internal static class Client {
                     internal static Local Describe(string path) => SDK.Describe(path);
                 }
                 """),
-            }, },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        ]);
 }

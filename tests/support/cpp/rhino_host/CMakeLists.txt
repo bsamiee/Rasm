@@ -1,4 +1,4 @@
-project(rasm-rhino-bench LANGUAGES CXX OBJCXX)
+project(rasm-rhino-bench)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -8,9 +8,13 @@ set(rhino_sdk_cpp_Runtime_ROOT "" CACHE PATH "Rhino application bundle suites an
 block(SCOPE_FOR VARIABLES)
     set(apps "${rhino_sdk_cpp_Runtime_ROOT}")
     if(NOT apps)
-        find_package(rhino_sdk_cpp REQUIRED)
-        string(REGEX MATCH "^[0-9]+" major "${rhino_sdk_cpp_VERSION}")
-        set(apps "$ENV{HOME}/Applications/Rhino ${major}.app" "/Applications/Rhino ${major}.app")
+        get_property(version TARGET rhino_sdk_cpp::RhCore PROPERTY SDK_VERSION)
+        string(REGEX MATCH "^[0-9]+" major "${version}")
+        set(home "$ENV{HOME}")
+        if(DEFINED ENV{HOST_USER_HOME})
+            set(home "$ENV{HOST_USER_HOME}")
+        endif()
+        set(apps "${home}/Applications/Rhino ${major}.app" "/Applications/Rhino ${major}.app")
     endif()
     add_library(rhino_sdk_cpp::Runtime INTERFACE IMPORTED GLOBAL)
     foreach(app IN LISTS apps)
@@ -30,21 +34,21 @@ install-name: '@rpath/libOpenImageIORH.dylib'
 ]=]
         @ONLY
     )
-    add_library(rhino_sdk_cpp::OpenImageIO INTERFACE IMPORTED GLOBAL)
-    target_link_libraries(rhino_sdk_cpp::OpenImageIO INTERFACE rhino_sdk_cpp::Runtime)
-    target_link_options(rhino_sdk_cpp::OpenImageIO INTERFACE "LINKER:-needed_library,${image_io}")
+    target_link_options(rhino_sdk_cpp::Runtime INTERFACE "LINKER:-needed_library,${image_io}")
+    set_property(TARGET rhino_sdk_cpp::Runtime PROPERTY INTERFACE_LINK_DEPENDS "${image_io}")
 endblock()
 
 # --- [DOCUMENTS]
 
+set(fixture_libraries "$<COMPILE_ONLY:rasm-rhino-objects>" rasm-outcomes rhino_sdk_cpp::RhCore Boost::scope)
 set(document_headers geometry_kernel.hxx headless_document.hxx library_session.hxx top_view.hxx)
 set_source_files_properties(${document_headers} PROPERTIES LANGUAGE OBJCXX)
 
 add_library(rasm-rhino-document-fixture STATIC geometry_kernel.mm headless_document.mm)
 target_sources(rasm-rhino-document-fixture PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ${document_headers})
-target_link_libraries(rasm-rhino-document-fixture PUBLIC "$<COMPILE_ONLY:rasm-rhino-objects>" rhino_sdk_cpp::RhCore Boost::scope PRIVATE rasm-background)
+target_link_libraries(rasm-rhino-document-fixture PUBLIC ${fixture_libraries} PRIVATE rasm-background)
 target_frameworks(rasm-rhino-document-fixture PUBLIC CoreFoundation)
-target_frameworks(rasm-rhino-document-fixture PRIVATE Foundation)
+target_frameworks(rasm-rhino-document-fixture PRIVATE AppKit Foundation)
 reuse_objcxx_headers(rasm-rhino-document-fixture rasm-rhino-objects)
 
 # --- [SCENES]
@@ -52,7 +56,7 @@ reuse_objcxx_headers(rasm-rhino-document-fixture rasm-rhino-objects)
 add_library(rasm-rhino-scene-fixture INTERFACE)
 target_sources(rasm-rhino-scene-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES evaluated_list.hxx)
 set_source_files_properties(evaluated_list.hxx PROPERTIES LANGUAGE OBJCXX)
-target_link_libraries(rasm-rhino-scene-fixture INTERFACE "$<COMPILE_ONLY:rasm-rhino-objects>" rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
+target_link_libraries(rasm-rhino-scene-fixture INTERFACE ${fixture_libraries})
 target_frameworks(rasm-rhino-scene-fixture INTERFACE Foundation)
 
 # --- [RUNNERS]
@@ -66,22 +70,14 @@ target_sources(rasm-rhino-bench INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ru
 set_source_files_properties(runtime.hxx PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(
     rasm-rhino-bench
-    INTERFACE
-        rasm-bench
-        rasm-rhino-document-fixture
-        "$<COMPILE_ONLY:rasm-rhino>"
-        rasm-rhino-objects
-        $<TARGET_OBJECTS:rasm-rhino-objects>
-        rhino_sdk_cpp::OpenImageIO
-        magic_enum::magic_enum
-        unordered_dense::unordered_dense
+    INTERFACE rasm-bench rasm-rhino-document-fixture rasm-rhino-objects $<TARGET_OBJECTS:rasm-rhino-objects> rhino_sdk_cpp::Runtime magic_enum::magic_enum
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(add_rhino_suite target)
     add_folder_executable(${target} ${ARGN})
-    target_link_libraries(${target} PRIVATE rasm-rhino-suite rhino_sdk_cpp::OpenImageIO)
+    target_link_libraries(${target} PRIVATE rasm-rhino-suite rhino_sdk_cpp::Runtime)
     reuse_objcxx_headers(${target} rasm-rhino-objects)
     discover_cases(
         ${target}
@@ -94,21 +90,21 @@ function(add_rhino_suite target)
         rhino
     )
 
-    file(GLOB_RECURSE files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS "*_test.cpp" "*_test.mm")
-    list(TRANSFORM files REPLACE "/.*$" "" OUTPUT_VARIABLE subjects)
-    list(TRANSFORM subjects REPLACE "^.*[.].*$" ".")
-    list(REMOVE_DUPLICATES subjects)
-    foreach(subject IN LISTS subjects)
+    get_property(files TARGET ${target} PROPERTY SOURCES)
+    list(FILTER files INCLUDE REGEX "_test[.](cpp|mm)$")
+    foreach(source IN LISTS files)
+        cmake_path(RELATIVE_PATH source)
+        cmake_path(GET source STEM LAST_ONLY tag)
         set(name "${target}")
-        set(cases ${files})
-        if(subject STREQUAL ".")
-            list(FILTER cases EXCLUDE REGEX "/")
-        else()
-            string(APPEND name "::${subject}")
-            list(FILTER cases INCLUDE REGEX "^${subject}/")
+        if(source MATCHES "^([^/]+)/")
+            string(APPEND name "::${CMAKE_MATCH_1}")
         endif()
-        list(TRANSFORM cases REPLACE "^(.*/)?([^/]+)[.][^.]+$" "[#\\2]~[isolated]")
-        list(JOIN cases "," spec)
+        list(APPEND subjects "${name}")
+        list(APPEND cases_${name} "[#${tag}]~[isolated]")
+    endforeach()
+    list(REMOVE_DUPLICATES subjects)
+    foreach(name IN LISTS subjects)
+        list(JOIN cases_${name} "," spec)
         add_test(
             NAME "${name}"
             COMMAND ${target} "${spec}" --filenames-as-tags --warn=NoAssertions --durations=yes

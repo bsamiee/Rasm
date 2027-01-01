@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.Versioning;
+using BitFaster.Caching.Atomic;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -17,6 +18,7 @@ using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Reconstruction;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
@@ -33,6 +35,7 @@ namespace Rasm.RhinoCommon.Imaging;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
+    private static readonly IO<MetalRenderer> s_renderer = Scopes.PerSession(Scopes.Acquired(MetalRenderer.Default));
     private static EffectFiles Shared { get; } = EffectFiles.Create();
 
     [field: MaybeNull]
@@ -67,7 +70,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<PipelinePosition> Position { get; init; }
     private Atom<Option<ModelSights>> Sighted { get; init; } = Atom(Option<ModelSights>.None);
 
-    internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default);
+    public static IO<MetalRenderer> DrawingWith(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null)
+        => denoiser is null ? s_renderer : Scopes.PerSession(Scopes.Acquired(use(MetalRenderer.Default).Bind(renderer => renderer.With(denoiser)).Bracket()));
+
+    internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => Scopes.Acquired(MetalRenderer.Default));
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
     internal StackRun Over(RenderedView view) => this with {
@@ -91,7 +97,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         Option<EffectNeeds> additional = default, Option<Picture> input = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
         return Scene(chain, size, source, held, needs.Subject ? Some(subject) : None, needs, None, loaded: false).Bind(context =>
-            chain.Graph(Scaled(input.IfNone(static () => new Picture.Frame()), source, size, Resampling.Lanczos), context, Files));
+            chain.Graph(input.IfNone(static () => new Picture.Frame()).Scaled(source, size, Resampling.Lanczos), context, Files));
     }
 
     private IO<EffectContext> Scene(EffectChain chain,
@@ -175,7 +181,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
         Picture Plane(PlaneRole role) => RenderGuide.For(role).Map(guide => frame.Deferred(guide.Channel, new PixelContent.Values(), near)).IfNone(new Picture.Guide(role));
 
-        Picture Placed(Picture picture, Resampling sampling) => near.IsSome ? picture : Windowed(Scaled(picture, frame.Extent, whole, sampling), whole, size, sampling, part);
+        Picture Placed(Picture picture, Resampling sampling) => near.IsSome ? picture : Windowed(picture.Scaled(frame.Extent, whole, sampling), whole, size, sampling, part);
     }
 
     private static HashMap<PlaneRole, Picture> Measured(Seq<PlaneRole> wanted, Seq<PlaneRole> held, Func<PlaneRole, Picture> plane, PixelExtent extent, Option<float> meters)
@@ -204,7 +210,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Resampling sampling, Option<Rectangle> window, bool loaded = false)
         => loaded ? input : window.Match(
             Some: Picture (crop) => new Picture.Filtered(input, new ImageFilter.Crop(crop)),
-            None: () => Scaled(input, source, size, sampling));
+            None: () => input.Scaled(source, size, sampling));
 
     private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<CameraView> camera)
         => use(() => doc.Lights.Sun)
@@ -235,9 +241,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private static Fin<Vector4> Numeric(Vector3d vector, float weight)
         => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, RhinoReason.OutOfRange, vector)
             .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
-
-    internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Resampling sampling)
-        => source.Equals(size) ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
     internal static Resampling Sampled(PlaneRole role) => role.IsColor || role == PlaneRole.Normal ? Resampling.Linear : Resampling.Nearest;
 
@@ -278,7 +281,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                select submission;
 
         IO<Option<Submission>> Submitted(EffectGraph graph, Seq<RenderGuide> held)
-            => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
+            => from renderer in Renderer.Match(Some: IO.pure, None: () => Scopes.Acquired(MetalRenderer.For(channels.Write.Device)))
                from left in IO.lift(frame.Position.Left(graph))
                from submission in renderer.Submit(left,
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static guide => guide.Plane, guide => (FrameTexture)channels.Guides[guide.Channel.Id])) {
@@ -344,11 +347,11 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     public IO<(Seq<PixelReader> Pictures, T Value)> Streams<T>(RenderedView view, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from size in view.Frame.Size
-           let run = Over(view)
            let window = view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from output in IO.lift(PixelExtent.Validated(window.Width, window.Height))
-           from renderer in Drawing
+           from renderer in Renderer.Match(Some: IO.pure, None: static () => DrawingWith())
+           let run = Over(view) with { Renderer = Some(renderer) }
            let fits = WindowedPicture.Fits(extent, renderer)
            from streams in fits && 4L * window.Width * window.Height >= (long)size.Width * size.Height
                ? run.Whole(renderer, view.Frame, Conversions.Present(window.Size != size, window), output, choose)
@@ -413,11 +416,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                 .Map(context => ((Picture)new Picture.Frame(), context, new FramePixels(extent)));
 
         Func<Rectangle, IO<(Picture Input, EffectContext Context, FramePixels Pixels)>> Part(EffectChain chain, IRenderedFrame given, FrameOverview overview)
-            => window => from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))
-                         from light in given.Plane(RenderChannel.Rgba, FrameImaging.Light(Working), window)
-                         from planes in guides.MapM(guide => given.Plane(guide.Channel, new PixelContent.Values(), window).Map(plane => (guide.Plane, plane.Rebased())))
+            => window => from pixels in FrameSource.Read(given, FrameImaging.Light(Working), guides, window)
+                         let size = pixels.Light.Size
                          from context in Scene(chain, size, extent, roles, chain.Needs.Subject ? Some(overview.Subject) : None, chain.Needs, Some(window), loaded: true, Some(overview))
-                         select ((Picture)new Picture.Frame(), context, new FramePixels(size) { Frame = light.Rebased(), Guides = toHashMap(planes) });
+                         select ((Picture)new Picture.Frame(), context, new FramePixels(size) { Frame = pixels.Light, Guides = toHashMap(pixels.Guides.Map(static row => (row.Role.Plane, row.Frame))) });
     }
 
     private static Picture Cut(Picture pass, Rectangle part) => new Picture.Filtered(pass, new ImageFilter.Crop(part));
@@ -439,22 +441,20 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<PixelFrame> Subject, HashMap<PlaneRole, Picture> Guides) {
     internal static FrameOverview Of(IRenderedFrame frame, PixelExtent size, Gamut working, Seq<RenderGuide> guides) {
         byte[] key = Guid.NewGuid().ToByteArray();
-        IO<PixelFrame> light = Read(RenderChannel.Rgba, FrameImaging.Light(working), Resampling.Linear);
-        return new(size, Plane(RenderChannel.Rgba, FrameImaging.Light(working), light), light.Bind(FrameImaging.Subject),
+        PixelContent colors = FrameImaging.Light(working);
+        IO<PixelFrame> light = Read(RenderChannel.Rgba, colors, Resampling.Linear);
+        return new(size, Plane(RenderChannel.Rgba, colors, light), Shared(light.Bind(FrameImaging.Subject)),
             toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), Read(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane)))))));
 
         Picture Plane(RenderChannel.Standard channel, PixelContent content, IO<PixelFrame> read)
             => new Picture.Image(new PixelSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelReader)pixels)));
 
-        IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Resampling sampling) {
-            Atom<Option<PixelFrame>> held = Atom(Option<PixelFrame>.None);
-            return held.ValueIO.Bind(known => known.Match(
-                Some: IO.pure,
-                None: () => from all in frame.Stream(channel, content)
-                            from smaller in IO.lift(all.Reduced(size, averaged: sampling == Resampling.Linear))
-                            from read in smaller.Cut()
-                            from kept in held.SwapIO(_ => Some(read))
-                            select read));
+        IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Resampling sampling)
+            => Shared(frame.Stream(channel, content).Bind(all => IO.lift(all.Reduced(size, averaged: sampling == Resampling.Linear))).Bind(static smaller => smaller.Cut()));
+
+        static IO<PixelFrame> Shared(IO<PixelFrame> read) {
+            AsyncAtomicFactory<IO<PixelFrame>, PixelFrame> held = new();
+            return IO.liftVAsync(caller => held.GetValueAsync(read, static (load, scope) => load.RunAsync(scope).AsTask(), caller));
         }
     }
 }

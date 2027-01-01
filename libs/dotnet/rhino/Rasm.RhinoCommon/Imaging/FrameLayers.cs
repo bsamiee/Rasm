@@ -1,8 +1,6 @@
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -10,11 +8,11 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Display.Cameras;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
@@ -34,10 +32,6 @@ public sealed record FrameLayer(RenderChannel.Standard Source, FrameLayerKind Ki
 }
 
 public sealed record FrameLayers {
-    private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, Func<ushort, bool> missing, Action<ushort> mark) : IAction2D {
-        public void Invoke(int i, int j) => RenderOwnerId.Decoded(ids.Span[i, j].X).Filter(missing).Iter(mark);
-    }
-
     public Option<Seq<RenderChannel>> Channels { get; init; }
     public ChannelNaming Naming { get; init; } = new("rgba", static role => RenderGuide.For(role).Map(static guide => guide.Key).IfNone(role.ToString), "position", "inverse-depth", Matrix4x4.Identity, Matrix4x4.Identity);
     public bool ViewSpace { get; init; }
@@ -83,77 +77,74 @@ public sealed record FrameLayers {
     private IO<Seq<FrameLayer>> Layered(IRenderedFrame frame, RhinoDoc doc, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> normals, Seq<RenderOwnerId> owners) {
         Gamut working = frame.Working.IfNone(Working);
         PixelContent content = channel.Wireframe || channel == RenderGuide.Albedo.Channel ? FrameImaging.Light(working) : new PixelContent.Values();
-        Option<RenderGuide> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel);
+        Option<PlaneRole> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel).Map(static guide => guide.Plane);
         float meters = (float)LengthUnit.Scale(full.Unit, in LengthUnit.Meters);
+        bool depth = channel == RenderGuide.Depth.Channel;
         return from stream in frame.Stream(channel, content)
                let plane = PixelReader.Together(stream.Extent, window, [content], region => stream.Read(region).Map(static part => Seq(part)))[0]
                from identities in owners.IsEmpty
                    ? IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>())
-                   : Present(plane).Bind(present => IO.lift(() => Identified(doc, working, owners, present)).OnMainThread)
-               from single in IO.lift(PixelExtent.Validated(1, 1))
-               from named in IO.lift(At(new PixelFrame(window.Location, single, plane.Extent, content, static block => block.Clear()), identities))
-               from layers in IO.lift(named.Map((row, index) => (Row: row, Index: index)).Traverse(held =>
-                   Streamed(plane, working, held.Row.Layer, part => At(part, identities).Map(rows => rows[held.Index].Layer.Pixels)).Map(layer => new FrameLayer(channel, held.Row.Kind, layer))).As())
+                   : Present(plane).Bind(present => Identified(doc, working, owners, present).OnMainThread)
+               from position in IO.lift(Conversions.Present(Position && depth, window).Traverse(CameraAt).As())
+               let input = new Picture.Frame()
+               let sample = Sample(role.Fold<Picture>(input, (source, guide) => guide.Measured(source, stream.Extent, Some(meters))))
+               let mattes = role.ToSeq().Bind(guide => Naming.Mattes(guide, identities))
+               from layers in IO.lift((Seq(Streamed(plane, FrameLayerKind.Sample, sample, part => Sample(Measured(part)).Pixels))
+                   + Conversions.Present(depth, FrameLayerKind.InverseDepth).Map(kind => Streamed(plane, kind, Naming.InverseDepth(input),
+                       part => Naming.InverseDepth(Measured(part)).Pixels)).ToSeq()
+                   + position.Map(camera => Streamed(plane, FrameLayerKind.Position, Naming.Position(input, camera),
+                       part => CameraAt(part.Window).Map(view => Naming.Position(Measured(part), view).Pixels))).ToSeq()
+                   + mattes.Map(matte => Streamed(plane, FrameLayerKind.Matte, matte, part => PositionalOperation.Matte.Of(Measured(part), matte.Pixels))))
+                   .Traverse(identity).As())
                select layers.Strict();
 
-        Fin<Seq<(FrameLayerKind Kind, ExrLayer<Picture> Layer)>> At(PixelFrame part, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
-            Picture plane = role.Fold(Picture.Of(part.Rebased()), (input, guide) => guide.Plane.Measured(input, part.Size, Some(meters)));
-            ExrLayer<Picture> sample = role.Map(guide => Naming.Guide(guide.Plane, plane, normals))
-                .IfNone(() => new ExrLayer<Picture>(channel.Channel.ToString(), plane, channel.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
-            bool depth = channel == RenderGuide.Depth.Channel;
-            return from position in Conversions.Present(Position && depth, part.Window).Traverse(area => full.Cropped(area).Bind(static view => view.Imaging)).As()
-                   from mattes in role.Traverse(guide => Naming.Mattes(guide.Plane, plane, identities)).As()
-                   select Seq((Kind: FrameLayerKind.Sample, Layer: sample))
-                       + Conversions.Present(depth, FrameLayerKind.InverseDepth).Map(kind => (Kind: kind, Layer: Naming.InverseDepth(plane))).ToSeq()
-                       + position.Map(camera => (Kind: FrameLayerKind.Position, Layer: Naming.Position(plane, camera))).ToSeq()
-                       + mattes.IfNone([]).Map(static matte => (Kind: FrameLayerKind.Matte, Layer: matte));
-        }
-    }
+        Fin<Camera> CameraAt(Rectangle area) => full.Cropped(area).Bind(static view => view.Imaging);
+        Picture Measured(PixelFrame part) => role.Fold(Picture.Of(part.Rebased()), (input, guide) => guide.Measured(input, part.Size, Some(meters)));
 
-    private static Fin<ExrLayer<PixelReader>> Streamed(PixelReader plane, Gamut working, ExrLayer<Picture> layer, Func<PixelFrame, Fin<Picture>> picture) {
-        PixelContent content = layer.Pixels is Picture.Image ? plane.Content : layer.Pixels.Content.Encoded(ColorEncoding.Linear(working));
-        PixelReader drawn = layer.Pixels is Picture.Image ? plane : plane with {
-            Content = content,
-            Read = region => from part in plane.Read(region)
-                             from pass in IO.lift(picture(part))
-                             from renderer in MetalRenderer.Default
-                             from rendered in renderer.Rendered(pass, part.Size)
-                             select new PixelFrame(part.Origin, part.Size, part.Extent, content, block => rendered.Block.CopyTo(block)),
-        };
-        return drawn.Rebased().Map(pixels => layer.Map(_ => pixels));
+        ExrLayer<Picture> Sample(Picture input) => role.Map(guide => Naming.Guide(guide, input, normals))
+            .IfNone(() => new ExrLayer<Picture>(channel.Channel.ToString(), input, channel.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
+
+        Fin<FrameLayer> Streamed<T>(PixelReader plane, FrameLayerKind kind, ExrLayer<T> layer, Func<PixelFrame, Fin<Picture>> picture) where T : notnull {
+            PixelContent output = layer.Pixels is Picture pass ? pass.Content.Encoded(ColorEncoding.Linear(working)) : new PixelContent.Values();
+            PixelReader drawn = layer.Pixels is Picture.Frame ? plane : plane with {
+                Content = output,
+                Read = region => (from part in plane.Read(region)
+                                  from image in IO.lift(picture(part))
+                                  from renderer in Scopes.Acquired(MetalRenderer.Default)
+                                  from rendered in renderer.Rendered(image, part.Size)
+                                  select new PixelFrame(part.Origin, part.Extent, output, rendered.View.Span)).Bracket(),
+            };
+            return drawn.Rebased().Map(pixels => new FrameLayer(channel, kind, layer.Map(_ => pixels)));
+        }
     }
 
     // --- [IDENTITIES]
 
-    private static Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(RhinoDoc doc, Gamut working, Seq<RenderOwnerId> owners, bool[] present) {
-        return toSeq(owners.Filter(owner => present[owner.Id]).Bind(owner => owner.Owners.Map(id => (owner.Id, Shown: Shown(owner.Channel, id))))
-                .GroupBy(static owner => owner.Id, static owner => owner.Shown)
+    private static IO<Seq<(ushort Id, Option<string> Name, Vector3 Color)>> Identified(RhinoDoc doc, Gamut working, Seq<RenderOwnerId> owners, bool[] present) {
+        return owners.Filter(owner => present[owner.Id]).Bind(owner => owner.Owners.Map(id => (owner.Id, owner.Channel, Owner: id)))
+            .MapM(row => Shown(row.Channel, row.Owner).Map(shown => (row.Id, Shown: shown)))
+            .Map(rows => toSeq(rows.GroupBy(static owner => owner.Id, static owner => owner.Shown)
                 .OrderBy(static group => group.Key)
                 .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq())
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
                 .Select(owner => (owner.Id, Name: Conversions.Present(string.Join(", ", owner.Names)),
                     Color: working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
-            .Strict();
+                .Strict());
 
-        (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Guid owner)
+        IO<(Option<string> Name, Color Color)> Shown(RenderWindow.StandardChannels channel, Guid owner)
             => (channel is RenderWindow.StandardChannels.ObjectIds
-                    ? Optional(doc.Objects.FindId(owner)).Map(item => (SceneMember.Named(item), item.Attributes.DrawColor(doc)))
-                    : Optional(doc.RenderMaterials.Find(owner)).Map(Simulated))
-                .IfNone(() => (Some(owner.ToString("D", CultureInfo.InvariantCulture)), Color.White));
-
-        static (Option<string> Name, Color Color) Simulated(RenderMaterial material) {
-            using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
-            return (Conversions.Present(material.Name), simulated.DiffuseColor);
-        }
+                    ? Optional(doc.Objects.FindId(owner)).Map(item => IO.pure((SceneMember.Named(item), item.Attributes.DrawColor(doc))))
+                    : Optional(doc.RenderMaterials.Find(owner)).Map(material => MaterialSampling.Simulated(material,
+                        simulated => (Conversions.Present(material.Name), simulated.DiffuseColor))))
+                .IfNone(() => IO.pure((Some(owner.ToString("D", CultureInfo.InvariantCulture)), Color.White)));
     }
 
-    private static IO<bool[]> Present(PixelReader ids) {
-        int rows = int.Max(1, (1 << 24) / ids.Window.Width);
-        return IO.lift(static () => new bool[ushort.MaxValue + 1]).Bind(present =>
-            Enumerable.Sequence(ids.Window.Top, ids.Window.Bottom - 1, rows).IterM(top =>
-                ids.Read(Rectangle.Intersect(ids.Window, ids.Window with { Y = top, Height = rows })).Bind(part => IO.lift(() => {
-                    ReadOnlyMemory2D<Vector4> view = part.View;
-                    ParallelHelper.For2D(..view.Height, ..view.Width, new Marking(view, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], value: true)));
-                }))).Map(_ => present));
-    }
+    private static IO<bool[]> Present(PixelReader ids)
+        => from pixels in IO.lift(ids.Rebased())
+           let present = new bool[ushort.MaxValue + 1]
+           from marked in pixels.ReadRows(AlphaConvention.Opaque, (_, rows) => {
+               foreach (Vector4 pixel in rows)
+                   if (RenderOwnerId.Decoded(pixel.X).ToNullable() is { } id) present[id] = true;
+           })
+           select present;
 }

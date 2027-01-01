@@ -222,15 +222,17 @@ auto majors_of(const Ruler_context& context, const rhino_graduation& graduation)
     const double step = graduation.step;
     const double limit = std::min(context.length / std::max(context.ruler.get().tick_spacing * context.dpi, 1.0) + 2.0, static_cast<double>(std::numeric_limits<int>::max()));
     const auto marked = [&] {
-        std::vector<Major> majors = std::views::zip_transform(
-                                        [&context](std::uint32_t index, const rhino_scalar& mark) {
-                                            const double value = evaluate(context.reader, mark);
-                                            return context.visible.Includes(value) ? std::optional{Major{.value = value, .index = static_cast<double>(index)}} : std::nullopt;
-                                        },
-                                        std::views::indices(graduation.marks.count),
-                                        slice(context.reader.rows().scalars, graduation.marks))
-                                    | std::views::join
-                                    | std::ranges::to<std::vector>();
+        const auto sample = [&](const auto& entry) {
+            const auto& [index, mark] = entry;
+            return Major{.value = evaluate(context.reader, mark), .index = static_cast<double>(index)};
+        };
+        const auto visible = [&](const Major& major) { return context.visible.Includes(major.value); };
+        auto majors = slice(context.reader.rows().scalars, graduation.marks)
+                      | std::views::enumerate
+                      | std::views::transform(sample)
+                      | std::views::filter(visible)
+                      | std::views::take(static_cast<std::size_t>(limit) + 1UZ)
+                      | std::ranges::to<std::vector>();
         return !majors.empty() && static_cast<double>(majors.size()) <= limit ? std::optional{std::move(majors)} : std::nullopt;
     };
     const auto regular = [&] {
@@ -285,9 +287,8 @@ auto ranking_of(const Ruler_context& context, std::span<const std::vector<Major>
     const bool labeled = magic_enum::enum_flags_test(context.ruler.get().flags, rhino_ruler_flags_labels);
     const auto first_fitting = [&](std::size_t from, std::invocable<std::size_t> auto ranked) {
         return std::ranges::fold_left(std::views::iota(from, graduations.size()), Ranking{}, [&](Ranking held, std::size_t index) {
-            std::optional<Rank> rank = held.fitted ? std::nullopt : std::invoke(ranked, index);
-            const bool fitted = rank && fits(port, *rank);
-            return !rank ? std::move(held) : fitted ? Ranking{.crowded = std::move(held.crowded), .fitted = std::move(rank)} : Ranking{.crowded = std::move(rank)};
+            auto rank = held.fitted ? std::nullopt : std::invoke(ranked, index);
+            return !rank ? std::move(held) : fits(port, *rank) ? Ranking{.crowded = std::move(held.crowded), .fitted = std::move(rank)} : Ranking{.crowded = std::move(rank)};
         });
     };
     std::optional<Rank> ticks = first_fitting(0U, [&](std::size_t index) { return rank_of(context, index, {}, context.ruler.get().tick_spacing * context.dpi, false); }).fitted;
@@ -366,6 +367,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
         return context.track.get().fraction_of(value).transform([&](double fraction) { return context.fractions.ClampedNormalizedParameterAt(fraction); }).value_or(0.0);
     };
     const std::vector<Tick> ticks = ticks_of(context, ranking);
+    const bool grid = ruler.across.t0 < ruler.across.t1;
     const auto edge = [&](const Tick& tick, const Ruler_frame& at, double side) {
         return ticks_on(ruler, side) ? tick_end(context, at, side, length_of(context, at, tick.length)).value_or(at.point) : at.point;
     };
@@ -386,9 +388,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
         | std::views::join);
     std::ranges::for_each(ticks, [&](const Tick& tick) {
         std::ranges::for_each(tick.across, [&](const Ruler_frame& crossing) {
-            const double along = along_drawn(tick.value);
-            const bool grid = ruler.across.t0 < ruler.across.t1;
-            const auto sides = std::array{1.0, -1.0};
+            constexpr std::array sides{1.0, -1.0};
             const auto clipped = [&](const ON_Line& line) {
                 return clip_interval(context.view.get().projection.clip, line, context.clipping, true).and_then([&](const ON_Interval& span) {
                     return valid(ON_Line{line.PointAt(span.Min()), line.PointAt(span.Max())});
@@ -398,14 +398,10 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
                 return grid ? clipped(ON_Line{crossing.point + ruler.across.t0 * crossing.facing, crossing.point + ruler.across.t1 * crossing.facing})
                             : tick_end(context, crossing, side, length_of(context, crossing, tick.length)).and_then([&](const ON_3dPoint& end) { return clipped(ON_Line{crossing.point, end}); });
             };
-            auto lines = sides | std::views::filter([&](double side) { return grid ? side > 0.0 : ticks_on(ruler, side); }) | std::views::transform(line_on) | std::views::join;
             const std::size_t before = marks.lines.size();
-            std::ranges::for_each(lines, [&](const ON_Line& line) {
-                marks.lines.push_back(line);
-                marks.line_positions.push_back(along);
-                marks.major.push_back(tick.fixed);
-            });
-            marks.stations.append_range(marks.lines.size() != before ? std::optional{Ruler_station{.value = tick.value, .major = tick.fixed}} : std::nullopt);
+            marks.lines.append_range(sides | std::views::filter([&](double side) { return grid ? side > 0.0 : ticks_on(ruler, side); }) | std::views::transform(line_on) | std::views::join);
+            const auto count = static_cast<std::uint8_t>(marks.lines.size() - before);
+            marks.stations.append_range(count > 0U ? std::optional{Ruler_station{.value = tick.value, .major = tick.fixed, .line_count = count, .along = along_drawn(tick.value)}} : std::nullopt);
         });
     });
 }
@@ -518,8 +514,6 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, cons
     Marks& marks = built.marks;
     marks.cells.clear();
     marks.lines.clear();
-    marks.line_positions.clear();
-    marks.major.clear();
     marks.labels.clear();
     marks.tick_graduation.reset();
     marks.stations.clear();

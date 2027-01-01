@@ -11,7 +11,7 @@ public sealed class SchemeTests {
     [Fact]
     public async Task ASchemeStoredInAnyCasingIsListedAndTheActiveOneOnce() {
         string name = Guid.NewGuid().ToString("N");
-        (Seq<Scheme> installed, Scheme active) = await RhinoHost.RunAsync((
+        (Seq<Scheme> installed, Scheme active) = await RhinoHost.RunOnMainThreadAsync(
             from folder in IO.lift(static () => Directory.CreateDirectory(Path.Join(FileSettings.GetDataFolder(currentUser: true), "settings")))
             from stored in use(IO.lift(() => {
                 string path = Path.Join(folder.FullName, $"settings-sCheme__{name}.xml");
@@ -19,7 +19,7 @@ public sealed class SchemeTests {
                 return path;
             }), static path => IO.lift(() => File.Delete(path)))
             from rows in Scheme.Installed
-            select (rows, Scheme.TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Scheme.Default)).Bracket().OnMainThread);
+            select (rows, Scheme.TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Scheme.Default));
 
         Assert.Single(installed, scheme => scheme == Scheme.Create(name.ToUpperInvariant()));
         Assert.Single(installed, scheme => scheme == active);

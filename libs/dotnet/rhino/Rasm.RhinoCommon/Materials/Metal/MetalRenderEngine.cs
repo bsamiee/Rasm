@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -41,7 +42,7 @@ internal sealed class ModelScene {
 
     private sealed record Lying(Guid Mesh, int Channel, Transform Repeat, Transform Frame);
 
-    private sealed record Stated(float Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments) {
+    private sealed record Stated((float Color, float Texture) Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments) {
         internal HashSet<SceneEnvironment> Skies => toHashSet(Environments.Values);
         internal HashSet<uint> Materials => toHashSet(toSeq(Worn.Values) + Floor.ToSeq());
     }
@@ -76,19 +77,19 @@ internal sealed class ModelScene {
     private readonly double _meters;
     private readonly Point3d _origin;
     private readonly LanguageExt.Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
-    private readonly LanguageExt.Ref<HashMap<SceneEnvironment, Owned<Func<SceneSurroundings>>>> _skies = Ref(HashMap<SceneEnvironment, Owned<Func<SceneSurroundings>>>());
+    private readonly LanguageExt.Ref<HashMap<SceneEnvironment, Owned<IO<SceneSurroundings>>>> _skies = Ref(HashMap<SceneEnvironment, Owned<IO<SceneSurroundings>>>());
     private readonly LanguageExt.Ref<HashMap<uint, Owned<Cover>>> _read = Ref(HashMap<uint, Owned<Cover>>());
     private readonly Func<(double Altitude, Option<Transform> Laid), MeshBody> _levels;
     private readonly Atom<Stated> _stated;
-    private readonly Atom<Model> _model;
+    private readonly LanguageExt.Ref<Model> _model;
     private float[] _pixels = [];
 
-    private ModelScene(EngineStart start, MetalMaterials library, SceneSampling sampling, EnvIO run, Tolerances tolerances, float gamma) {
+    private ModelScene(EngineStart start, MetalMaterials library, SceneSampling sampling, EnvIO run, Tolerances tolerances, (float Color, float Texture) gamma) {
         (_start, _library, _sampling, _run, _tolerances) = (start, library, sampling, run, tolerances);
         (_meters, _origin) = (Quantities.From(1d, start.Document.ModelUnits).Meters.ToDouble(), start.Camera.Target);
         _levels = memoUnsafe<(double Altitude, Option<Transform> Laid), MeshBody>(Level);
         _stated = Atom(new Stated(gamma, [], None, []));
-        _model = Atom(new Model(gamma, new MaterialScene { Light = new SceneLighting(Dark), Origin = Some(Metric(_origin)) }));
+        _model = Ref(new Model(gamma.Color, new MaterialScene { Light = new SceneLighting(Dark), Origin = Some(Metric(_origin)) }));
     }
 
     private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
@@ -98,13 +99,13 @@ internal sealed class ModelScene {
            from able in IO.lift(() => Fault.Unless(library.Scenes.Supported, RhinoReason.Unsupported, nameof(MetalMaterials.Device)))
            from run in IO.env
            from tolerances in Tolerances.Read(start.Document)
-           from gamma in Lights.PreProcessGamma(start.Document)
+           from gamma in Lights.PreProcessGammas(start.Document)
            let model = new ModelScene(start, library, sampling, run, tolerances, gamma)
            from reading in start.Scene.Reads(model.Read)
            select new RenderWork(model.Drawn);
 
     private (double X, double Y, double Z) Metric(Point3d at) => (at.X * _meters, at.Y * _meters, at.Z * _meters);
-    private Vector3 Near(Point3d at) => new((float)((at.X - _origin.X) * _meters), (float)((at.Y - _origin.Y) * _meters), (float)((at.Z - _origin.Z) * _meters));
+    private static Vector3 Single(Vector3d value) => new((float)value.X, (float)value.Y, (float)value.Z);
     private Option<Shape> Held(Guid mesh) => _shapes.Value.Find(mesh).Map(static owned => owned.Value);
 
     private static IO<T> Else<T>(IO<T> work, Func<T> otherwise, string subject)
@@ -185,8 +186,8 @@ internal sealed class ModelScene {
         ReadOnlySpan<Vector4> open = MemoryMarshal.Cast<float, Vector4>(bare);
         ReadOnlySpan<Vector4> held = MemoryMarshal.Cast<float, Vector4>(cast);
         bool sky = model.Backdrop && !model.Scene.Shapes.IsEmpty;
-        Vector3 top = sky ? default : Linear(model.Behind.Top, model.Gamma);
-        Vector3 bottom = sky ? default : Linear(model.Behind.Bottom, model.Gamma);
+        Vector3 top = sky ? default : MaterialSampling.Linear(model.Behind.Top, model.Gamma);
+        Vector3 bottom = sky ? default : MaterialSampling.Linear(model.Behind.Bottom, model.Gamma);
         for (int row = 0; row < size.Height; row++) {
             Vector3 background = Vector3.Lerp(top, bottom, (row + 0.5f) / size.Height);
             Span<Vector4> line = rows.GetRowSpan(row);
@@ -216,30 +217,33 @@ internal sealed class ModelScene {
             Environments = Edited(held.Environments, changes.Environments, static sky => Some(sky)),
         };
         return !every && stated == held ? IO.pure(unitIO)
-            : from gamma in every ? Lights.PreProcessGamma(_start.Document) : IO.pure(held.Gamma)
+            : from gamma in changes.Workflow.Match(Some: Lights.PreProcessGammas, None: () => IO.pure(held.Gamma))
               let known = every ? [] : held.Materials
               let materials = stated.Materials
               from covers in toSeq(materials).Filter(id => !known.Contains(id)).Strict().MapM(id =>
-                  Scopes.Owned(Else(Covered(id), Plain, nameof(RenderMaterial))).Scoped(Some(_run)).Map(cover => (id, cover)))
+                  Scopes.Owned(Else(Covered(id, gamma), Plain, nameof(RenderMaterial))).Scoped(Some(_run)).Map(cover => (id, cover)))
               let skies = stated.Skies
               let preceding = held.Skies
               from lent in toSeq(skies).Filter(sky => every || !preceding.Contains(sky)).Strict().MapM(sky =>
-                  Scopes.Owned(Else(Lit(sky, gamma), static () => static () => Dark, nameof(RenderEnvironment))).Scoped(Some(_run)).Map(light => (sky, light)))
+                  Scopes.Owned(Else(Lit(sky, gamma), static () => IO.pure(Dark), nameof(RenderEnvironment))).Scoped(Some(_run)).Map(light => (sky, light)))
               let next = stated with { Gamma = gamma }
               from kept in _stated.SwapIO(current => ReferenceEquals(current, held) ? next : current)
               from install in ReferenceEquals(kept, next)
-                  ? IO.pure(Installed(_read, materials, covers) >> Installed(_skies, skies, lent))
-                  : (covers.IterM(static pair => pair.cover.Release) >> lent.IterM(static pair => pair.light.Release)).Bind(_ => Read(changes))
+                  ? IO.pure(atomicIO(() => {
+                      _ = _model.Swap(model => model with { Gamma = gamma.Color });
+                      return Installed(_read, materials, covers) + Installed(_skies, skies, lent);
+                  }).Bind(static releases => releases.RunEvery()).Uninterrupted)
+                  : (covers.Map(static pair => pair.cover.Release) + lent.Map(static pair => pair.light.Release)).RunEvery().Uninterrupted.Bind(_ => Read(changes))
               select install;
 
-        static IO<Unit> Installed<TKey, T>(LanguageExt.Ref<HashMap<TKey, Owned<T>>> slot, HashSet<TKey> needed, Seq<(TKey Key, Owned<T> Value)> fresh) where TKey : notnull {
-            HashSet<TKey> added = toHashSet(fresh.Map(static row => row.Key));
-            return slot.Exchange(rows => rows.Filter((key, _) => needed.Contains(key)).AddOrUpdateRange(fresh)).Bind(prior =>
-                toSeq(prior.AsIterable()).Filter(row => !needed.Contains(row.Key) || added.Contains(row.Key)).Strict().IterM(static row => row.Value.Release));
+        static Seq<IO<Unit>> Installed<TKey, T>(LanguageExt.Ref<HashMap<TKey, Owned<T>>> slot, HashSet<TKey> needed, Seq<(TKey Key, Owned<T> Value)> fresh) where TKey : notnull {
+            HashMap<TKey, Owned<T>> prior = slot.Value;
+            HashMap<TKey, Owned<T>> next = slot.Swap(rows => rows.Intersect(needed).AddOrUpdateRange(fresh));
+            return toSeq(prior.Values.Except(next.Values)).Map(static held => held.Release);
         }
     }
 
-    private IO<Func<SceneSurroundings>> Lit(SceneEnvironment sky, float gamma)
+    private IO<IO<SceneSurroundings>> Lit(SceneEnvironment sky, (float Color, float Texture) gamma)
         => from content in _start.Scene.Content(sky.Id)
            from environment in IO.lift(content.Environment.ToFin(Fault.Of(RhinoReason.Missing, sky.Id)))
            from light in MaterialPainter.Around(environment, gamma)
@@ -255,7 +259,7 @@ internal sealed class ModelScene {
         bool reshapes = grounded != held.Grounded || changes.Workflow.IsSome || changes.Ground.IsSome || settling.IsSome || !changes.Meshes.IsEmpty || !changes.Instances.IsEmpty
             || !changes.Materials.IsEmpty || !changes.Transforms.IsEmpty || !changes.ClippingPlanes.IsEmpty;
         return !relights && !reshapes ? IO.pure(held)
-            : (relights ? Relit(changes.Workflow.IsSome ? held with { Gamma = _stated.Value.Gamma } : held, changes) : IO.pure(held))
+            : (relights ? Relit(held, changes) : IO.pure(held))
            .Bind(lit => reshapes ? Reshaped(lit with { Grounded = grounded }, changes, settling) : IO.pure(lit));
     }
 
@@ -342,7 +346,7 @@ internal sealed class ModelScene {
         => Held(instance.MeshId).Filter(static shape => shape.Mesh.Faces.Count > 0).Match(Some: shape => {
             return from split in IO.lift(SurfaceMeasurement.Split(placement))
                    from turn in IO.lift(Conversions.Turn(split.Turn))
-                   let stretch = MemoryMarshal.Cast<float, Matrix4x4>(split.Stretch.ToFloatArray(rowDominant: false))[0]
+                   let stretch = SurfaceMeasurement.Turned(split.Stretch)
                    from faces in clips.Map(static (clip, index) => (Clip: clip, Index: index)).MapM(row => Closed(id, apart.Filter(_ => !shape.Solid).IfNone(Seq((Id: id, Shape: shape))), placement, row.Clip).Map(caps => (row.Index, Parts: clips
                        .Filter(other => !ReferenceEquals(other, row.Clip)).Fold(caps.Map(cap => Set(cap.Body, cap.Middle, stretch)).Strict(), Cut))))
                    select (Shown(clips.Fold(Seq(Set(laid.IfNone(shape.Body), shape.Middle, stretch)), Cut), cover.Shown, 0, turn)
@@ -354,9 +358,9 @@ internal sealed class ModelScene {
             }
 
             Seq<(MeshBody Body, Point3d At)> Cut(Seq<(MeshBody Body, Point3d At)> parts, SceneClip clip) {
-                Vector3 normal = Within(clip.Plane.ZAxis, placement);
+                Vector3 normal = Single(placement.Transpose() * clip.Plane.ZAxis);
                 return parts.Bind(part => {
-                    float height = (float)((part.At - clip.Plane.Origin) * clip.Plane.ZAxis);
+                    float height = (float)clip.Plane.DistanceTo(part.At);
                     return (part.Body.Behind(new(normal, height)).ToSeq() + clip.Depth.Bind(depth => part.Body.Behind(new(-normal, (float)depth - height))).ToSeq()).Map(body => (body, part.At));
                 }).Strict();
             }
@@ -367,11 +371,6 @@ internal sealed class ModelScene {
                 });
         }, None: static () => IO.pure(Seq<SceneShape>()));
 
-    private static Vector3 Within(Vector3d normal, Transform placement) => new(
-        (float)(normal.X * placement.M00 + normal.Y * placement.M10 + normal.Z * placement.M20),
-        (float)(normal.X * placement.M01 + normal.Y * placement.M11 + normal.Z * placement.M21),
-        (float)(normal.X * placement.M02 + normal.Y * placement.M12 + normal.Z * placement.M22));
-
     private Seq<Polyline> Sawn(Shape shape, Rhino.Geometry.Plane cut) {
         lock (shape.Cache)
             return Conversions.Rows(Intersection.MeshPlane(shape.Mesh, shape.Cache, cut, _tolerances.MeshIntersection)).Strict();
@@ -379,7 +378,7 @@ internal sealed class ModelScene {
 
     private IO<Seq<(MeshBody Body, Point3d Middle)>> Closed(uint id, Seq<(uint Id, Shape Shape)> parts, Transform placement, SceneClip clip) {
         return (from back in IO.lift(Fin<Transform> () => placement.TryGetInverse(out Transform inverse) ? inverse : Fault.Of(RhinoReason.Invalid, placement))
-                let normal = Within(clip.Plane.ZAxis, placement)
+                let normal = Single(placement.Transpose() * clip.Plane.ZAxis)
                 let ends = Seq((At: clip.Plane.Origin, Out: normal)) + clip.Depth.Map(depth => (At: clip.Plane.Origin + depth * clip.Plane.ZAxis, Out: -normal)).ToSeq()
                 from closed in ends.MapM(end => Cap(back, end.At, end.Out))
                 select closed.Flatten().Strict()).Bracket();
@@ -434,13 +433,13 @@ internal sealed class ModelScene {
         return new(even, even);
     }
 
-    private IO<Cover> Covered(uint id) {
+    private IO<Cover> Covered(uint id, (float Color, float Texture) gamma) {
         return _start.Scene.Content(id).Bind(content => content.Material.Match(Some: Restored, None: static () => IO.pure(Plain())));
 
         IO<Cover> Restored(RenderMaterial material)
             => ObjectForming.Saved(material).Bind(saved => saved.Match(
                 Some: own => IO.lift(own.Maps.Stored).Bind(maps => Baked(maps, own.Channel)),
-                None: () => IO.lift(() => MaterialFinish.Of(material)).Bind(finish => finish.Match(Some: Formed, None: () => ObjectForming.Even(_start.Document, material).Map(Even)))));
+                None: () => IO.lift(() => MaterialFinish.Of(material)).Bind(finish => finish.Match(Some: Formed, None: () => ObjectForming.Even(material, gamma).Map(Even)))));
     }
 
     private IO<Cover> Baked(MaterialMaps maps, int channel) {
@@ -472,19 +471,8 @@ internal sealed class ModelScene {
         for (ulong left = mask; left is not 0; left &= left - 1) {
             int row = BitOperations.TrailingZeroCount(left);
             layer.Span.Fill(values[row]);
-            foreach (PropertyPlane plane in maps.Planes) {
-                int start = (int)plane.Property - row * 4;
-                for (int lane = int.Max(0, -start); lane < int.Min(plane.Property.Lanes, 4 - start); lane++) {
-                    ReadOnlySpan2D<float> source = plane.Lane(lane).Span;
-                    Span2D<Vector4> target = layer.Span.AsSpan2D(height, width);
-                    for (int y = 0; y < height; y++) {
-                        ReadOnlySpan<float> line = source.GetRowSpan(y);
-                        Span<Vector4> pixels = target.GetRowSpan(y);
-                        for (int x = 0; x < width; x++)
-                            pixels[x][start + lane] = line[x];
-                    }
-                }
-            }
+            foreach (PropertyPlane plane in maps.Planes)
+                plane.CopyTo(layer.Span.AsSpan2D(height, width), (int)plane.Property - row * Vector128<float>.Count);
 
             fixed (Vector4* first = layer.Span)
                 texture.ReplaceRegion(MTLRegion.Create3D(0, 0, 0, width, height, 1), 0, (nuint)BitOperations.PopCount(mask ^ left), (nint)first, stride, stride * (nuint)height);
@@ -512,8 +500,8 @@ internal sealed class ModelScene {
         Option<Func<float, SceneLamp>> sun = changes.Sun.Match(Some: Lamp, None: () => held.Sun);
         HashSet<SceneEnvironment> skies = toHashSet(environments.Values);
         return from pending in _skies.Exchange(static _ => [])
-               from fresh in toSeq(pending.AsIterable()).MapM(row => Else(IO.lift(row.Value.Value), static () => Dark, nameof(RenderEnvironment))
-                   .Ensuring(row.Value.Release).Map(light => (row.Key, light)))
+               from fresh in toSeq(pending.AsIterable()).MapM(row => Else(row.Value.Value, static () => Dark, nameof(RenderEnvironment)).Map(light => (row.Key, light)))
+                   .Ensuring(pending.Values.Select(static owned => owned.Release).RunEvery())
                let around = held.Around.Filter((sky, _) => skies.Contains(sky)).AddOrUpdateRange(fresh)
                let seen = environments.Map(sky => around.Find(sky).IfNone(Dark))
                select held with {
@@ -543,11 +531,11 @@ internal sealed class ModelScene {
         const float Tube = 10f;
         const float Least = 0.005f;
         (Color4f color, float intensity) = (new Color4f(light.Diffuse), (float)light.Intensity);
-        (Vector3 at, float radius) = (Near(light.Location), (float)(light.Radius * _meters));
-        Vector3 along = new((float)(light.Direction.X * _meters), (float)(light.Direction.Y * _meters), (float)(light.Direction.Z * _meters));
+        (Vector3 at, float radius) = (Single((light.Location - _origin) * _meters), (float)(light.Radius * _meters));
+        Vector3 along = Single(light.Direction * _meters);
         Vector3 toward = Vector3.Normalize(along);
         (UnitsNet.Angle sun, UnitsNet.Angle ball) = (UnitsNet.Angle.FromDegrees(light.Radius / 2d), UnitsNet.Angle.FromRadians(double.Asin(double.Min(radius, 1d))));
-        (Vector3 across, Vector3 up) = (Half(light.Width), Half(light.Length));
+        (Vector3 across, Vector3 up) = (Single(light.Width * _meters / 2d), Single(light.Length * _meters / 2d));
         Option<Func<Vector3, SceneLamp>> made = light switch { { IsSunLight: true } or { IsDirectionalLight: true } => Of(shone => EffectLamp.Facing(new Vector4(-toward, 0f), SkyLighting.Facing * shone, sun)),
             { IsPointLight: true } => Of(shone => EffectLamp.Facing(new Vector4(at, 1f), SkyLighting.Facing * shone, ball)),
             { IsSpotLight: true } => Spot(light.SpotAngleRadians, light.HotSpot),
@@ -555,9 +543,7 @@ internal sealed class ModelScene {
             { IsLinearLight: true } => Of(shone => new EffectLamp.Tube(at, at + along, UnitsNet.Length.FromMeters(float.Max(across.Length(), Least)), Tube * shone)),
             _ => None,
         };
-        return made.Filter(_ => light.IsEnabled && intensity > 0f).Map(lamp => (Func<float, SceneLamp>)(gamma => lamp(intensity * Linear(color, gamma))));
-
-        Vector3 Half(Vector3d side) => new((float)(side.X * _meters / 2d), (float)(side.Y * _meters / 2d), (float)(side.Z * _meters / 2d));
+        return made.Filter(_ => light.IsEnabled && intensity > 0f).Map(lamp => (Func<float, SceneLamp>)(gamma => lamp(intensity * MaterialSampling.Linear(color, gamma))));
 
         static Option<Func<Vector3, SceneLamp>> Of(Func<Vector3, EffectLamp> lamp) => Some<Func<Vector3, SceneLamp>>(shone => lamp(shone));
 
@@ -570,8 +556,6 @@ internal sealed class ModelScene {
             });
         }
     }
-
-    private static Vector3 Linear(Color4f color, float gamma) => Color4f.ApplyGamma(color, gamma) switch { var light => new(light.R, light.G, light.B) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

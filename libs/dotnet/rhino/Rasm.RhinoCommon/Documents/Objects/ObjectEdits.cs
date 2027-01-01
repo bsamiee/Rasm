@@ -168,22 +168,27 @@ public static unsafe class ObjectEdits {
         return geometry switch {
             Light light => doc.Lights.Modify(id, light),
             DetailView frame => doc.Objects.FindId(id) is DetailViewObject live && Framed(live, frame),
-            _ => doc.Objects.Replace(id, geometry, ignoreModes) || geometry switch {
-                Brep brep => doc.Objects.Replace(id, brep),
-                Extrusion extrusion => doc.Objects.Replace(id, extrusion),
-                Surface surface => doc.Objects.Replace(id, surface),
-                SubD subd => doc.Objects.Replace(id, subd),
-                Mesh mesh => doc.Objects.Replace(id, mesh),
-                Curve curve => doc.Objects.Replace(id, curve),
-                TextEntity text => doc.Objects.Replace(id, text),
-                Leader leader => doc.Objects.Replace(id, leader),
-                TextDot dot => doc.Objects.Replace(id, dot),
-                Hatch hatch => doc.Objects.Replace(id, hatch),
-                Point point => doc.Objects.Replace(id, point),
-                PointCloud cloud => doc.Objects.Replace(id, cloud),
-                _ => false,
-            },
+            _ => Replaced(),
         };
+
+        bool Replaced() {
+            using ObjRef target = new(doc, id);
+            return doc.Objects.Replace(target, geometry, ignoreModes) || geometry switch {
+                Brep brep => doc.Objects.Replace(target, brep),
+                Extrusion extrusion => doc.Objects.Replace(target, extrusion),
+                Surface surface => doc.Objects.Replace(target, surface),
+                SubD subd => doc.Objects.Replace(target, subd),
+                Mesh mesh => doc.Objects.Replace(target, mesh),
+                Curve curve => doc.Objects.Replace(target, curve),
+                TextEntity text => doc.Objects.Replace(target, text),
+                Leader leader => doc.Objects.Replace(target, leader),
+                TextDot dot => doc.Objects.Replace(target, dot),
+                Hatch hatch => doc.Objects.Replace(target, hatch),
+                Point point => doc.Objects.Replace(target, point),
+                PointCloud cloud => doc.Objects.Replace(target, cloud),
+                _ => false,
+            };
+        }
 
         static bool Framed(DetailViewObject live, DetailView frame) {
             live.m_edited_geometry = frame;
@@ -209,9 +214,9 @@ public static unsafe class ObjectEdits {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
         EditStage<T> stage = Staging<T>(doc);
         return (from rows in target.In(doc).Map(found => found.Map(static (item, index) => (Object: item, Index: index))
-                    .Filter(row => mode.Admits(doc, row.Object)).Map(static row => (Owner: ObjectRevision.Of(row.Object), row.Index)).Strict())
+                    .Filter(row => mode.Admits(doc, row.Object)).Map(static row => (Owner: ObjectRevision.Of(row.Object), row.Index)).Strict()).OnMainThread
                 from finished in atomIO(0)
-                let turn = new AsyncSemaphore(1)
+                from turn in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
                 from staged in rows.MapM(workers.IfNone(System.Environment.ProcessorCount), row =>
                     from made in Scopes.Acquired(Scopes.Transfer(Copied(row.Owner, turn), Made)).Try().runFin.As()
                     from count in finished.SwapIO(static count => count + 1)
@@ -221,7 +226,7 @@ public static unsafe class ObjectEdits {
                     env.Token.ThrowIfCancellationRequested();
                     return unit;
                 })
-                let placed = rows.Map((row, at) => (Row: row, Made: staged[at])).MapM(entry => Placed(entry.Row.Owner, entry.Row.Index, entry.Made))
+                let placed = rows.Zip(staged).MapM(entry => Placed(entry.First.Owner, entry.First.Index, entry.Second))
                 from outcomes in staged.Exists(static made => made.IsSucc) ? Commits.Commit(doc, name, placed, redraw) : placed
                 select outcomes).Bracket();
 
@@ -242,7 +247,6 @@ public static unsafe class ObjectEdits {
             => (from made in IO.lift(staged)
                 from live in Live(owner)
                 from written in unless(stage.Unchanged(live, made), Replace(doc, owner.Id, made, mode, preserveGrips).Map(unit)).As()
-                from dropped in IO.lift(made.Dispose)
                 select written).Try().runFin.As().Map(outcome => (owner.Id, outcome.MapFail(error => Located(owner.Id, index, error))));
     }
 
@@ -256,7 +260,7 @@ public static unsafe class ObjectEdits {
 
         IO<Seq<Guid>> Protected(ObjectTarget held)
             => Edit<GeometryBase>(doc, held, _ => [Step.Transformed<GeometryBase>(transform)], modes)
-                >> Attributes(doc, held, _ => [Step.Write<ObjectAttributes>(style => IO.lift(() => ignore(style.Transform(transform))))], modes);
+                >> Attributes(doc, held, _ => [Step.Of<ObjectAttributes>(style => transform.IsIdentity || style.Transform(transform))], modes);
     }
 
     // --- [ANALYSIS]
@@ -271,14 +275,21 @@ public static unsafe class ObjectEdits {
             from pieces in found.MapM(source => Section(source, plane, name, thickness, tolerances.Absolute)).Scoped(Some(scope))
             select pieces.Flatten().Strict()).Bracket()).OnMainThread;
 
-    private static IO<Seq<GeometryPair>> Section(RhinoObject source, Plane plane, string name, Option<double> thickness, double tolerance)
-        => from made in Calls.Of(() => thickness.Match(
-               Some: width => (source.CreateSlices(plane, name, width, tolerance, out ObjectAttributes[] rows), rows),
-               None: () => (source.CreateSections(plane, name, tolerance, out ObjectAttributes[] rows), rows)))
-           from geometry in Scopes.Acquired(IO.pure(toSeq(made.Value)))
-           from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
-           from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
-           select geometry.Zip(attributes, static (shape, style) => new GeometryPair(shape, Some(style))).Strict();
+    private static IO<Seq<GeometryPair>> Section(RhinoObject source, Plane plane, string name, Option<double> thickness, double tolerance) {
+        return Scopes.Captured(() => thickness.Match(
+                Some: width => (Geometry: source.CreateSlices(plane, name, width, tolerance, out ObjectAttributes[] rows), Attributes: rows),
+                None: () => (Geometry: source.CreateSections(plane, name, tolerance, out ObjectAttributes[] rows), Attributes: rows)),
+                static made => [.. made.Geometry ?? [], .. made.Attributes ?? []])
+            .Bind(made => IO.lift(Paired(made.Geometry, made.Attributes)));
+
+        Fin<Seq<GeometryPair>> Paired(GeometryBase[]? geometry, ObjectAttributes[]? attributes)
+            => geometry is null || geometry.Length != (attributes?.Length ?? 0)
+                ? Fault.Of(RhinoReason.Mismatched, (source.Id, geometry?.Length, attributes?.Length))
+                : Calls.Each(toSeq(geometry), (shape, index) =>
+                    from held in Calls.Validated<GeometryBase>(shape, source.Id, index)
+                    from style in Calls.Validated<ObjectAttributes>(attributes?[index], source.Id, index)
+                    select new GeometryPair(held, Some(style)));
+    }
 
     // --- [FACTS]
 

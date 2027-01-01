@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -84,35 +83,44 @@ struct Captive_grips {
 
 // --- [STAGING]
 
+namespace {
+
+template <typename Object>
+auto staged_object(std::optional<const ON_3dmObjectAttributes&> attributes, std::predicate<Object&> auto install) -> std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error> {
+    auto object = attributes ? std::make_unique<Object>(*attributes) : std::make_unique<Object>();
+    return require(std::invoke(install, *object), values::Rhino_error::invalid).transform([&object] { return std::unique_ptr<CRhinoObject>{std::move(object)}; });
+}
+
+template <typename Object, typename Geometry>
+auto staged_object(std::optional<const ON_3dmObjectAttributes&> attributes, const Geometry& source, bool (Object::*set)(const Geometry&)) {
+    return staged_object<Object>(attributes, std::bind_back(set, std::cref(source)));
+}
+
+}
+
 auto object_from(const ON_Geometry& geometry, std::optional<const CRhinoObject&> original, std::optional<const ON_3dmObjectAttributes&> attributes)
     -> std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error> {
     const auto effective = attributes.or_else([original] { return original.transform([](const CRhinoObject& source) static -> const ON_3dmObjectAttributes& { return source.Attributes(); }); });
-    const auto create = [&effective]<typename Object>(std::in_place_type_t<Object>, std::predicate<Object&> auto install) {
-        auto object = effective ? std::make_unique<Object>(*effective) : std::make_unique<Object>();
-        return require(install(*object), values::Rhino_error::invalid).transform([&object] { return std::unique_ptr<CRhinoObject>{std::move(object)}; });
-    };
-    const auto dimension = [&](auto type, const auto& source) {
-        return create(type, [&](auto& object) {
+    const auto dimension = [&effective]<typename Object>(std::in_place_type_t<Object>, const auto& source) {
+        return staged_object<Object>(effective, [&source](Object& object) {
             object.SetDimension(&source);
             return object.GetDimension() != nullptr;
         });
     };
     return values::visit_object<ON_ClippingPlaneSurface, ON_DetailView, ON_MorphControl, ON_NurbsCage, ON_Centermark, ON_DimOrdinate>(geometry,
         Overloaded{
-            [&](const ON_ClippingPlaneSurface& source) { return create(std::in_place_type<CRhinoClippingPlaneObject>, [&](auto& object) { return object.SetClippingPlaneSurface(source); }); },
-            [&](const ON_DetailView& source) { return create(std::in_place_type<CRhinoDetailViewObject>, [&](auto& object) { return object.SetDetailView(source); }); },
+            [&](const ON_ClippingPlaneSurface& source) { return staged_object(effective, source, &CRhinoClippingPlaneObject::SetClippingPlaneSurface); },
+            [&](const ON_DetailView& source) { return staged_object(effective, source, &CRhinoDetailViewObject::SetDetailView); },
             [&](const ON_MorphControl& source) {
-                return create(std::in_place_type<CRhinoMorphControl>, [&](auto& object) {
-                    const auto previous =
-                        original.and_then([](const CRhinoObject& prior) static { return borrowed(CRhinoMorphControl::Cast(&prior)); }).and_then([](const CRhinoMorphControl& control) static {
-                            return borrowed(control.Control());
-                        });
-                    ON_MorphControl next{source};
-                    next.m_captive_id = previous ? previous->m_captive_id : ON_UuidList{};
-                    return object.SetControl(next);
-                });
+                const auto previous =
+                    original.and_then([](const CRhinoObject& prior) static { return borrowed(CRhinoMorphControl::Cast(&prior)); }).and_then([](const CRhinoMorphControl& control) static {
+                        return borrowed(control.Control());
+                    });
+                ON_MorphControl next{source};
+                next.m_captive_id = previous ? previous->m_captive_id : ON_UuidList{};
+                return staged_object(effective, next, &CRhinoMorphControl::SetControl);
             },
-            [&](const ON_NurbsCage& source) { return create(std::in_place_type<CRhinoCageObject>, [&](auto& object) { return object.SetCage(source); }); },
+            [&](const ON_NurbsCage& source) { return staged_object(effective, source, &CRhinoCageObject::SetCage); },
             [&](const ON_Centermark& source) { return dimension(std::in_place_type<CRhinoCentermark>, source); },
             [&](const ON_DimOrdinate& source) { return dimension(std::in_place_type<CRhinoDimOrdinate>, source); }
         },
@@ -121,8 +129,18 @@ auto object_from(const ON_Geometry& geometry, std::optional<const CRhinoObject&>
 
 namespace {
 
-auto live_object(unsigned int document, ON_UUID id) -> std::optional<const CRhinoObject&> {
-    return borrowed(CRhinoObject::FromId(document, id)).and_then([](const CRhinoObject& object) static { return borrowed(object.IsDeleted() ? nullptr : &object); });
+auto live_object(unsigned int document, ON_UUID id) -> std::optional<const CRhinoObject&> { return borrowed(CRhinoObject::FromId(document, id)); }
+
+auto live_object(unsigned int document, unsigned int serial) -> std::optional<const CRhinoObject&> {
+    const auto* const object = CRhinoObject::FromRuntimeSerialNumber(document, serial);
+    return borrowed(object != nullptr && !object->IsDeleted() ? object : nullptr);
+}
+
+template <typename Object>
+auto live_object(const rhino_object& object, bool editing) {
+    return (editing ? values::open_document(object.document) : values::document_of(object.document))
+        .and_then([&object](const CRhinoDoc& doc) { return present(live_object(doc.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::missing); })
+        .and_then([](const CRhinoObject& found) static { return values::as<Object>(found); });
 }
 
 auto is_editable(const CRhinoObject& object) -> bool { return !object.IsReference() && object.IsNormal(); }
@@ -131,8 +149,7 @@ auto is_grip_replaceable(const CRhinoObject& object) -> bool { return object.Gri
 
 auto taken_over(unsigned int document, unsigned int serial, std::unique_ptr<CRhinoObject> accepted) -> std::optional<const CRhinoObject&> {
     const auto* const owned = accepted.release();
-    const auto* const live = CRhinoObject::FromRuntimeSerialNumber(document, serial);
-    return borrowed(live == owned && !live->IsDeleted() ? live : nullptr);
+    return live_object(document, serial).and_then([owned](const CRhinoObject& live) { return borrowed(&live == owned ? &live : nullptr); });
 }
 
 auto with_grip_status(const CRhinoObject& original, bool keep, std::invocable auto replace) -> std::expected<rhino_uuid, values::Rhino_error> {
@@ -179,36 +196,37 @@ auto lattice_of(const ON_Geometry& shape) -> std::optional<const ON_NurbsCage&> 
     });
 }
 
-auto staged_replacement(const CRhinoObject& original, const ON_Geometry& shape) -> std::optional<std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error>> {
+auto replace_geometry(const CRhinoObject& original, const ON_Geometry& shape, bool ignore_modes, bool keep_grips) -> std::expected<rhino_uuid, values::Rhino_error> {
+    const auto install = [&](std::unique_ptr<CRhinoObject> next) { return with_grip_status(original, keep_grips, [&] { return install_object(original, std::move(next), ignore_modes); }); };
     const auto volume = [&](const CRhinoMorphControl& control) {
         return build_from(
             [&original](const ON_MorphControl& stated, const ON_MorphControl& previous) {
-                ON_MorphControl next{stated};
-                next.m_sporh_bQuickPreview = previous.m_sporh_bQuickPreview;
-                next.m_sporh_bPreserveStructure = previous.m_sporh_bPreserveStructure;
-                next.m_sporh_tolerance = previous.m_sporh_tolerance;
-                return require(stated.m_varient == previous.m_varient, values::Rhino_error::mismatched).and_then([&] { return object_from(next, original, std::nullopt); });
+                return require(stated.m_varient == previous.m_varient, values::Rhino_error::mismatched).and_then([&] {
+                    ON_MorphControl next{stated};
+                    next.m_captive_id = previous.m_captive_id;
+                    next.m_sporh_bQuickPreview = previous.m_sporh_bQuickPreview;
+                    next.m_sporh_bPreserveStructure = previous.m_sporh_bPreserveStructure;
+                    next.m_sporh_tolerance = previous.m_sporh_tolerance;
+                    return staged_object(original.Attributes(), next, &CRhinoMorphControl::SetControl);
+                });
             },
             values::as<ON_MorphControl>(shape),
-            present(control.Control(), values::Rhino_error::invalid));
+            present(control.Control(), values::Rhino_error::invalid))
+            .and_then(install);
     };
     const auto cage = [&](const CRhinoCageObject&) {
-        return present(lattice_of(shape), values::Rhino_error::mismatched).and_then([&original](const ON_NurbsCage& lattice) { return object_from(lattice, original, std::nullopt); });
+        return present(lattice_of(shape), values::Rhino_error::mismatched)
+            .and_then([&original](const ON_NurbsCage& lattice) { return staged_object(original.Attributes(), lattice, &CRhinoCageObject::SetCage); })
+            .and_then(install);
     };
-    return borrowed(CRhinoMorphControl::Cast(&original)).transform(volume).or_else([&] { return borrowed(CRhinoCageObject::Cast(&original)).transform(cage); });
-}
-
-auto replace_geometry(const CRhinoObject& original, const ON_Geometry& shape, bool ignore_modes, bool keep_grips) -> std::expected<rhino_uuid, values::Rhino_error> {
     const auto replace = [&, document = original.DocumentRuntimeSerialNumber(), id = original.ModelObjectId()] {
         const auto* const installed = original.Document()->ReplaceObject(CRhinoObjRef{&original}, shape, ignore_modes);
         const auto live = live_object(document, id);
         return live.and_then([installed](const CRhinoObject& found) { return borrowed(&found == installed ? &found : nullptr); });
     };
     return all(require(!original.IsReference(), values::Rhino_error::declined), require(!keep_grips || is_grip_replaceable(original), values::Rhino_error::unsupported)).and_then([&] {
-        auto staged = staged_replacement(original, shape);
-        return !staged ? with_grip_status(original, keep_grips, replace) : std::move(*staged).and_then([&](std::unique_ptr<CRhinoObject> next) {
-            return with_grip_status(original, keep_grips, [&] { return install_object(original, std::move(next), ignore_modes); });
-        });
+        return values::visit_object<CRhinoMorphControl, CRhinoCageObject, CRhinoObject>(
+            original, Overloaded{volume, cage, [&](const CRhinoObject&) { return with_grip_status(original, keep_grips, replace); }});
     });
 }
 
@@ -228,13 +246,14 @@ extern "C" rhino_status rhino_object_geometry_set(
     rhino_object object, const ON_Geometry* geometry, const ON_3dmObjectAttributes* _Nullable attributes, bool ignore_modes, bool keep_grips, rhino_uuid* id) noexcept {
     return values::boundary(
         borrowed(id),
-        [=, &object, stated = borrowed(attributes)](const ON_Geometry& shape) {
-            const auto replace = [&] {
-                return require(!stated, values::Rhino_error::invalid).and_then([&object] { return values::object_of(object); }).and_then([&](const CRhinoObject& original) {
+        [=, stated = borrowed(attributes)](const ON_Geometry& shape) {
+            const auto target = std::bit_cast<ON_UUID>(object.id);
+            const bool adding = ON_UuidIsNil(target);
+            return require(adding || !stated, values::Rhino_error::invalid).and_then([&] { return values::open_document(object.document); }).and_then([&](CRhinoDoc& doc) {
+                return adding ? add_geometry(doc, shape, stated) : present(live_object(object.document, target), values::Rhino_error::missing).and_then([&](const CRhinoObject& original) {
                     return replace_geometry(original, shape, ignore_modes, keep_grips);
                 });
-            };
-            return ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)) ? values::document_of(object.document).and_then([&](CRhinoDoc& doc) { return add_geometry(doc, shape, stated); }) : replace();
+            });
         },
         borrowed(geometry));
 }
@@ -243,24 +262,18 @@ extern "C" rhino_status rhino_object_geometry_set(
 
 extern "C" rhino_status rhino_clipping_dynamic_display_set(rhino_object object, const bool* _Nullable enabled, bool* held) noexcept {
     return values::boundary(borrowed(held), [&object, stated = borrowed(enabled)] {
-        return values::object_of(object)
-            .and_then([](const CRhinoObject& found) static { return values::as<CRhinoClippingPlaneObject>(found); })
-            .and_then([stated](const CRhinoClippingPlaneObject& plane) {
-                return require(!stated || !plane.IsReference(), values::Rhino_error::declined).transform([&] {
-                    std::ranges::for_each(stated, [&plane](bool next) { const_cast<CRhinoClippingPlaneObject&>(plane).EnableDynamicDisplay(next); });
-                    return plane.IsDynamicDisplayEnabled();
-                });
+        return live_object<CRhinoClippingPlaneObject>(object, stated.has_value()).and_then([stated](const CRhinoClippingPlaneObject& plane) {
+            return require(!stated || !plane.IsReference(), values::Rhino_error::declined).transform([&] {
+                std::ranges::for_each(stated, [&plane](bool next) { const_cast<CRhinoClippingPlaneObject&>(plane).EnableDynamicDisplay(next); });
+                return plane.IsDynamicDisplayEnabled();
             });
+        });
     });
 }
 
 // --- [CAPTIVES]
 
 namespace {
-
-auto control_of(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, values::Rhino_error> {
-    return values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoMorphControl>(found); });
-}
 
 auto captive_ids_of(const CRhinoMorphControl& control [[clang::lifetimebound]]) -> std::optional<const ON_UuidList&> {
     return borrowed(control.Control()).transform([](const ON_MorphControl& shape) static -> const ON_UuidList& { return shape.m_captive_id; });
@@ -281,26 +294,24 @@ auto only_in(Matches matches) -> std::expected<std::reference_wrapper<Match>, va
 }
 
 auto controller_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, values::Rhino_error> {
-    const auto find = [id = object.ModelObjectId(), document = object.DocumentRuntimeSerialNumber()] {
-        return in_controllers(document, [id](auto controls) {
+    return values::as<CRhinoMorphControl>(object).or_else([&object](values::Rhino_error) {
+        return in_controllers(object.DocumentRuntimeSerialNumber(), [id = object.ModelObjectId()](auto controls) {
             const auto holds = [id](const CRhinoMorphControl& candidate) { return captive_ids_of(candidate).transform([id](const ON_UuidList& ids) { return ids.FindUuid(id); }).value_or(false); };
             return only_in(std::move(controls) | std::views::filter(holds));
         });
-    };
-    return values::as<CRhinoMorphControl>(object).or_else([&](values::Rhino_error) { return find(); });
+    });
 }
 
-auto captured_elsewhere(const CRhinoMorphControl& control) {
-    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
-    in_controllers(control.DocumentRuntimeSerialNumber(), [&control, &ids](auto controls) {
-        auto others =
-            std::move(controls) | std::views::filter([&control](const CRhinoMorphControl& candidate) { return &candidate != &control; }) | std::views::transform(captive_ids_of) | std::views::join;
-        std::ranges::for_each(others, [&ids](const ON_UuidList& held) {
-            const auto rows = std::views::counted(held.Array(), held.Count());
-            ids.insert(rows.begin(), rows.end());
+auto captured_elsewhere(const CRhinoMorphControl& control) -> ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> {
+    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> captured;
+    in_controllers(control.DocumentRuntimeSerialNumber(), [&](auto controls) {
+        const auto other = [&control](const CRhinoMorphControl& candidate) { return &candidate != &control; };
+        std::ranges::for_each(std::move(controls) | std::views::filter(other) | std::views::transform(captive_ids_of) | std::views::join, [&captured](const ON_UuidList& held) {
+            const auto ids = std::views::counted(held.Array(), held.Count());
+            captured.insert(ids.begin(), ids.end());
         });
     });
-    return ids;
+    return captured;
 }
 
 auto stage_captive(const CRhinoObject& source) -> std::expected<Staged_captive, values::Rhino_error> {
@@ -331,8 +342,9 @@ auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhino
         std::ranges::for_each(installed, [&](Staged_captive& entry) { values::contain([&] { return replace_object(document, entry.installed, std::move(entry.rollback), true); }); });
     });
     const auto install = [document](Staged_captive& entry) {
-        const auto replacement = entry.replacement->RuntimeSerialNumber();
-        return present(replace_object(document, entry.original, std::move(entry.replacement)), values::Rhino_error::declined).transform([&](const CRhinoObject&) { entry.installed = replacement; });
+        return present(replace_object(document, entry.original, std::move(entry.replacement)), values::Rhino_error::declined).transform([&entry](const CRhinoObject& installed) {
+            entry.installed = installed.RuntimeSerialNumber();
+        });
     };
     return all(with_grip_status(original, true, [&] {
         const auto installed = each(captives, install, values::naming(refused)) ? replace_object(document, serial, std::move(control)) : std::nullopt;
@@ -342,15 +354,15 @@ auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhino
 }
 
 auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting, std::span<const ON_UUID> joining, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
-    const auto stage = [&original, elsewhere = captured_elsewhere(original)](const ON_UUID& id) {
-        return require(id != original.ModelObjectId(), values::Rhino_error::invalid)
-            .and_then([&] { return require(!elsewhere.contains(id), values::Rhino_error::declined); })
-            .and_then([&] { return present(live_object(original.DocumentRuntimeSerialNumber(), id), values::Rhino_error::missing); })
-            .and_then(stage_captive);
-    };
     return require(is_editable(original) && is_grip_replaceable(original), values::Rhino_error::declined)
-        .and_then([&] { return object_from(resting, original, std::nullopt); })
+        .and_then([&] { return staged_object(original.Attributes(), resting, &CRhinoMorphControl::SetControl); })
         .and_then([&](std::unique_ptr<CRhinoObject> control) {
+            const auto stage = [&original, elsewhere = captured_elsewhere(original)](const ON_UUID& id) {
+                return require(id != original.ModelObjectId(), values::Rhino_error::invalid)
+                    .and_then([&] { return require(!elsewhere.contains(id), values::Rhino_error::declined); })
+                    .and_then([&] { return present(live_object(original.DocumentRuntimeSerialNumber(), id), values::Rhino_error::missing); })
+                    .and_then(stage_captive);
+            };
             const auto join = [holder = CRhinoMorphControl::Cast(control.get())](
                                   const Staged_captive& entry) { return require(RhinoCaptureObject(holder, entry.replacement.get()), values::Rhino_error::declined); };
             return traverse(joining, std::cref(stage), values::naming(refused)).and_then([&](std::vector<Staged_captive> staged) {
@@ -386,7 +398,7 @@ auto selection_of(const CRhinoObject& object) -> Selected_object {
 auto restore_selection(unsigned int document, std::span<const Selected_object> selection) -> void {
     std::ranges::for_each(borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)), [](CRhinoDoc& doc) static { doc.UnselectAll(); });
     std::ranges::for_each(selection, [&](const Selected_object& row) {
-        const auto current = [&] { return row.grip_serial == 0U ? live_object(document, row.id) : borrowed(CRhinoObject::FromRuntimeSerialNumber(document, row.grip_serial)); };
+        const auto current = [&] { return row.grip_serial == 0U ? live_object(document, row.id) : live_object(document, row.grip_serial); };
         std::ranges::for_each(current(), [&](const CRhinoObject& live) { live.Select(row.selected > 0, false, row.selected == 2, true, true, true); });
         std::ranges::for_each(current(), [&](const CRhinoObject& live) { live.Highlight(row.highlighted); });
         std::ranges::for_each(row.parts, [&](ON_COMPONENT_INDEX part) { std::ranges::for_each(current(), [&](const CRhinoObject& live) { live.SelectSubObject(part, true, false); }); });
@@ -395,8 +407,8 @@ auto restore_selection(unsigned int document, std::span<const Selected_object> s
 }
 
 auto release_document(unsigned int document) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
-    return values::document_of(document).and_then([document](CRhinoDoc& doc) {
-        return require(!doc.IsClosing() && !doc.IsHeadless() && doc.InCommand() == 0 && document == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() && document == CRhinoDoc::TargetDocSerialNumber(),
+    return values::open_document(document).and_then([document](CRhinoDoc& doc) {
+        return require(!doc.IsHeadless() && doc.InCommand() == 0 && document == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() && document == CRhinoDoc::TargetDocSerialNumber(),
             values::Rhino_error::unsupported)
             .transform([&doc] { return std::ref(doc); });
     });
@@ -411,7 +423,7 @@ auto live_captives(const CRhinoMorphControl& control, std::span<const ON_UUID> i
                     return require(&captive != &control && held.FindUuid(id), values::Rhino_error::declined).and_then([&] { return std::invoke(project, captive); });
                 });
         };
-        return traverse(ids, std::cref(find), values::naming(refused));
+        return values::simple_array_of(ids, std::cref(find), values::naming(refused));
     });
 }
 
@@ -420,12 +432,9 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
     const auto serial = control.RuntimeSerialNumber();
     return live_captives(control, ids, refused, [](const CRhinoObject& captive) static {
         return require(captive.GripsOn() == 0, values::Rhino_error::declined).transform([&] { return Captive_grips{.id = captive.ModelObjectId(), .serial = captive.RuntimeSerialNumber()}; });
-    }).and_then([&](std::vector<Captive_grips> targets) {
+    }).and_then([&](ON_SimpleArray<Captive_grips> targets) {
         Captive_grips added_owner_grips{.id = std::bit_cast<ON_UUID>(owner.id), .serial = serial};
-        const auto current = [document = owner.document](unsigned int runtime) {
-            const auto* const object = CRhinoObject::FromRuntimeSerialNumber(document, runtime);
-            return borrowed(object != nullptr && !object->IsDeleted() ? object : nullptr);
-        };
+        const auto current = [document = owner.document](unsigned int runtime) { return live_object(document, runtime); };
         const auto remove_grips = [&current](const Captive_grips& added) {
             auto live = current(added.serial) | std::views::filter([&added](const CRhinoObject& object) { return added.installed != nullptr && object.m_grips == added.installed; });
             std::ranges::for_each(live, [](const CRhinoObject& object) static { const_cast<CRhinoObject&>(object).EnableGrips(false); });
@@ -441,21 +450,16 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
                                        && captive_ids_of(live).transform([&](const ON_UuidList& held) { return held.FindUuid(target.id); }).value_or(false),
                         values::Rhino_error::declined)
                         .and_then([&] {
-                            const auto ungripped = std::array{std::ref(target), std::ref(added_owner_grips)}
-                                                   | std::views::filter([&current](const Captive_grips& row) { return current(row.serial).transform(&CRhinoObject::GripsOn) == 0; })
-                                                   | std::ranges::to<std::vector>();
-                            const auto record = boost::scope::make_scope_exit([&] noexcept {
-                                values::contain([&] {
-                                    std::ranges::for_each(ungripped,
-                                        [&current](Captive_grips& added) { std::ranges::for_each(current(added.serial), [&added](const CRhinoObject& held) { added.installed = held.m_grips; }); });
-                                });
-                            });
-                            const auto* const installed = RhinoTurnOnCaptiveGrips(&live, &captive);
+                            const auto remember_owner = [&] noexcept {
+                                values::contain([&] { std::ranges::for_each(current(serial), [&](const CRhinoObject& held) { added_owner_grips.installed = held.m_grips; }); });
+                            };
+                            const auto record_owner = boost::scope::make_scope_exit(remember_owner, [off = live.GripsOn() == 0] noexcept { return off; });
+                            target.installed = RhinoTurnOnCaptiveGrips(&live, &captive);
                             const auto target_now = current(target.serial);
-                            return require(installed != nullptr && target_now && target_now->m_grips == installed, values::Rhino_error::declined);
+                            return require(target.installed != nullptr && target_now && target_now->m_grips == target.installed, values::Rhino_error::declined);
                         });
                 },
-                control_of(owner),
+                live_object<CRhinoMorphControl>(owner, true),
                 present(live_object(owner.document, target.id), values::Rhino_error::missing));
         };
         return each(targets, show, values::naming(refused)).transform([&] { undo.set_active(false); });
@@ -474,7 +478,7 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
         const auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { restore_selection(document, selection); }); });
         doc.SetSelectedObjects(targets, true, false, true, false, false);
         const auto selected_count = selected_in(document, std::ranges::distance);
-        return control_of(owner)
+        return live_object<CRhinoMorphControl>(owner, true)
             .and_then([&](const CRhinoMorphControl& live) {
                 const auto* const shape = live.Control();
                 return require(live.RuntimeSerialNumber() == serial && is_editable(live) && shape != nullptr && std::cmp_equal(selected_count, ids.size())
@@ -488,7 +492,7 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
             })
             .and_then([document] { return release_document(document); })
             .and_then([](CRhinoDoc& live) static { return require(live.ExecuteCommand(L"_-ReleaseFromCage") == CRhinoCommand::success, values::Rhino_error::declined); })
-            .and_then([&owner] { return control_of(owner); })
+            .and_then([&owner] { return live_object<CRhinoMorphControl>(owner, false); })
             .and_then([](const CRhinoMorphControl& remaining) static { return present(remaining.Control(), values::Rhino_error::invalid); })
             .and_then([&](const ON_MorphControl& shape) {
                 const auto released = [&](const ON_UUID& id) {
@@ -500,17 +504,15 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
             });
     };
     return live_captives(control, ids, refused, [](const CRhinoObject& captive) static {
-        return require(CRhinoMorphControl::Cast(&captive) == nullptr && is_editable(captive) && captive.IsSelectable(true, true), values::Rhino_error::declined).transform([&] {
-            return std::cref(captive);
+        return require(CRhinoMorphControl::Cast(&captive) == nullptr && is_editable(captive) && captive.IsSelectable(true, true), values::Rhino_error::declined).transform([&captive] {
+            return &captive;
         });
-    }).and_then([](const auto& targets) static {
-          return values::simple_array_of(targets, [](const CRhinoObject& target) static { return &target; });
-      }).and_then(release);
+    }).and_then(release);
 }
 
 auto distinct_ids(std::span<const rhino_uuid> captives) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
     auto ids = captives | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
-    const bool unrepeated = (ids | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()).size() == ids.size();
+    const bool unrepeated = ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>{ids.begin(), ids.end()}.size() == ids.size();
     return require(unrepeated, values::Rhino_error::invalid).transform([&ids] { return std::move(ids); });
 }
 
@@ -555,7 +557,9 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
 extern "C" rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed, int32_t* refused) noexcept {
     return values::boundary(
         changed,
-        [=](std::int32_t& named) { return build_from(std::bind_back(change_captives, change, std::ref(named)), control_of(control), values::elements_of(captives, count).and_then(distinct_ids)); },
+        [=](std::int32_t& named) {
+            return build_from(std::bind_back(change_captives, change, std::ref(named)), live_object<CRhinoMorphControl>(control, true), values::elements_of(captives, count).and_then(distinct_ids));
+        },
         values::cleared(refused, -1));
 }
 
@@ -573,7 +577,8 @@ auto grip_at(const CRhinoObjectGrips& grips, std::int32_t index) -> std::expecte
     return present(grips.m_grip_list.At(index), values::Rhino_error::out_of_range).and_then([](auto grip) static { return present(grip.get(), values::Rhino_error::missing); });
 }
 
-auto live_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
+auto live_grip(std::uint32_t serial, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
+    const auto document = doc.RuntimeSerialNumber();
     const auto* const grip = CRhinoGripObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial));
     const auto* const owner = grip != nullptr && !grip->IsDeleted() ? grip->Owner() : nullptr;
     return present(owner != nullptr && !owner->IsDeleted() && owner->DocumentRuntimeSerialNumber() == document ? owner->m_grips : nullptr, values::Rhino_error::missing)
@@ -582,23 +587,18 @@ auto live_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<st
         });
 }
 
-auto installed_grip(std::uint32_t document, std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
-    return values::require_main_thread().and_then([=] { return live_grip(document, serial); });
-}
-
 auto subd_component_of(const CRhinoGripObject& grip) -> unsigned int { return grip.SubDComponentPtr().ComponentId(); }
 
 auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_line& pointer, const rhino_vector& delta, std::span<const std::uint32_t> serials, std::int32_t& refused) {
     return build_from(
         [&](const CRhinoViewport& view, const ON_Line& ray, const ON_3dVector& displacement) {
+            const auto resolve = [document](std::uint32_t serial) { return values::open_document(document).and_then(std::bind_front(live_grip, serial)); };
             const auto drag = [&, viewport_serial = view.RuntimeSerialNumber()](std::uint32_t serial) {
                 return build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
-                    live_grip(document, serial),
+                    resolve(serial),
                     present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
             };
-            return each(
-                serials, [document](std::uint32_t serial) { return all(live_grip(document, serial)); }, values::naming(refused))
-                .and_then([&] { return each(serials, drag, values::naming(refused)); });
+            return each(serials, [&resolve](std::uint32_t serial) { return all(resolve(serial)); }, values::naming(refused)).and_then([&] { return each(serials, drag, values::naming(refused)); });
         },
         viewport::viewport_in(document, viewport),
         values::line_of(pointer),
@@ -672,22 +672,26 @@ extern "C" rhino_status rhino_grip_find(rhino_object owner, rhino_grip_cv cv, ui
 
 extern "C" rhino_status rhino_grip_read(uint32_t document, uint32_t grip, bool wrap, rhino_rows cvs, rhino_rows neighbors) noexcept {
     return values::boundary([=] {
-        return installed_grip(document, grip).and_then([&](const CRhinoGripObject& live) {
-            ON_SimpleArray<CRhinoGripObject*> adjacent;
-            live.GetNeighborGrips(adjacent, wrap);
-            const auto serials = adjacent
-                                 | values::present_objects
-                                 | std::views::filter(std::not_fn(&CRhinoObject::IsDeleted))
-                                 | std::views::transform(&CRhinoObject::RuntimeSerialNumber)
-                                 | std::ranges::to<std::vector>();
-            return values::answer(cvs, cvs_of(live)).and_then([&] { return values::answer(neighbors, serials); });
+        return values::document_of(document).and_then(std::bind_front(live_grip, grip)).and_then([&](const CRhinoGripObject& live) {
+            const auto adjacent_serials = [&] {
+                ON_SimpleArray<CRhinoGripObject*> adjacent;
+                live.GetNeighborGrips(adjacent, wrap);
+                return adjacent
+                       | values::present_objects
+                       | std::views::filter(std::not_fn(&CRhinoObject::IsDeleted))
+                       | std::views::transform(&CRhinoObject::RuntimeSerialNumber)
+                       | std::ranges::to<std::vector>();
+            };
+            const auto serials = neighbors.receive == nullptr ? std::vector<unsigned int>{} : adjacent_serials();
+            return each(values::receiver_of(cvs), [&live](const rhino_rows& receiver) { return values::answer(receiver, cvs_of(live)); }).and_then([&] { return values::answer(neighbors, serials); });
         });
     });
 }
 
 extern "C" rhino_status rhino_grip_xform_set(uint32_t document, uint32_t grip, const bool* _Nullable enabled, rhino_grip_xform* xform) noexcept {
     return values::boundary(borrowed(xform), [document, grip, stated = borrowed(enabled)] {
-        return installed_grip(document, grip).transform([stated](CRhinoGripObject& live) {
+        const auto found = stated ? values::open_document(document) : values::document_of(document);
+        return found.and_then(std::bind_front(live_grip, grip)).transform([stated](CRhinoGripObject& live) {
             std::ranges::for_each(stated, [&live](bool next) { live.EnableGetGripPointXform(next); });
             ON_Xform value{ON_Xform::IdentityTransformation};
             const bool full = live.GetGripPointXform(value);

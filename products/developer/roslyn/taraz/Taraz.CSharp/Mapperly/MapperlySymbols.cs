@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
@@ -25,21 +24,21 @@ internal sealed class MapperlySymbols(CompilationStart host) {
         "P:Riok.Mapperly.Abstractions.MapPropertyAttribute.Use", "P:Riok.Mapperly.Abstractions.MapPropertyFromSourceAttribute.Use",
         "P:Riok.Mapperly.Abstractions.MapValueAttribute.Use");
 
-    private readonly ISymbol? _ignore = host.Members("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Ignore").FirstOrDefault();
-    private readonly ISymbol? _default = host.Members("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Default").FirstOrDefault();
-    private readonly ISymbol? _autoUserMappings = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.AutoUserMappings").FirstOrDefault();
-    private readonly ISymbol? _useDeepCloning = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.UseDeepCloning").FirstOrDefault();
-    private readonly ISymbol? _includedMembers = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.IncludedMembers").FirstOrDefault();
-    private readonly ISymbol? _preferParameterlessConstructors = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.PreferParameterlessConstructors").FirstOrDefault();
-    private readonly ISymbol? _namingStrategy = host.Members("P:Riok.Mapperly.Abstractions.MapperAttribute.PropertyNameMappingStrategy").FirstOrDefault();
+    private readonly ISymbol? _ignore = host.Member("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Ignore");
+    private readonly ISymbol? _default = host.Member("P:Riok.Mapperly.Abstractions.UserMappingAttribute.Default");
+    private readonly ISymbol? _autoUserMappings = host.Member("P:Riok.Mapperly.Abstractions.MapperAttribute.AutoUserMappings");
+    private readonly ISymbol? _useDeepCloning = host.Member("P:Riok.Mapperly.Abstractions.MapperAttribute.UseDeepCloning");
+    private readonly ISymbol? _includedMembers = host.Member("P:Riok.Mapperly.Abstractions.MapperAttribute.IncludedMembers");
+    private readonly ISymbol? _preferParameterlessConstructors = host.Member("P:Riok.Mapperly.Abstractions.MapperAttribute.PreferParameterlessConstructors");
+    private readonly ISymbol? _namingStrategy = host.Member("P:Riok.Mapperly.Abstractions.MapperAttribute.PropertyNameMappingStrategy");
 
     private readonly ImmutableArray<IFieldSymbol> _strategies = [
         .. host.Type("T:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy")?.GetMembers().OfType<IFieldSymbol>().Where(static item => item.HasConstantValue) ?? [],
     ];
 
-    private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
-    private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
-    private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
+    private readonly ISymbol? _caseInsensitive = host.Member("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive");
+    private readonly ISymbol? _snakeCase = host.Member("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase");
+    private readonly ISymbol? _upperSnakeCase = host.Member("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase");
 
     internal INamedTypeSymbol? MapperAttribute { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperAttribute");
     internal INamedTypeSymbol? MapProperty { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapPropertyAttribute");
@@ -108,9 +107,11 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             .FirstOrDefault(role => IsSame(role, _referenceHandler) || IsSame(role, _mappingTarget) || IsSame(role, _mappingTargetOriginalValue)))];
         int sources = roles.Count(static role => role is null);
         int targets = roles.Count(role => IsSame(role, _mappingTarget));
-        return !roles.Where(role => IsSame(role, _referenceHandler)).Skip(1).Any() && (method.ReturnsVoid
-            ? sources == (targets is 1 ? 1 : 2) && targets <= 1 && !roles.Any(role => IsSame(role, _mappingTargetOriginalValue))
-            : sources is 1 && targets is 0 && !roles.Where(role => IsSame(role, _mappingTargetOriginalValue)).Skip(1).Any());
+        int originals = roles.Count(role => IsSame(role, _mappingTargetOriginalValue));
+        int handlers = roles.Length - sources - targets - originals;
+        return handlers <= 1 && (method.ReturnsVoid
+            ? sources + targets is 2 && targets <= 1 && originals is 0
+            : sources is 1 && targets is 0 && originals <= 1);
     }
 
     private bool IsDefaultMapping(IMethodSymbol method, AttributeData mapper)

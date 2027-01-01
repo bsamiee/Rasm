@@ -29,8 +29,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<string> Pattern { get; init; }
 
     public override View Build(BuildContext context) {
-        CultureInfo culture = Value.Formatted(context.Format).Culture;
-        CalendarSystem system = Axis.Time.CalendarOf(culture);
+        QuantityFormat format = Value.Formatted(context.Format);
+        CalendarSystem system = Axis.Time.CalendarOf(format.Culture);
         return Value switch {
             Bound<LocalDate> date => Dated(date, Clock.Dates, Min, Max),
             Bound<LocalTime> time => Dated(time, Clock.Times(cyclic: MinTime.IsNone && MaxTime.IsNone), Clock.Epoch, Clock.Epoch),
@@ -42,21 +42,30 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
         static Option<LocalDate> In(Option<LocalDate> day, CalendarSystem calendar) => day.Bind(held => Clock.InCalendar(held, calendar).ToOption());
 
+        static Bound<TValue> Seeded<TValue>(Bound<TValue> bound, TValue seed) where TValue : notnull
+            => bound.Value.IsSome ? bound : bound with { Edited = edit => bound.Edited(edit with { Value = edit.Value || Some(seed) }) };
+
         View Dated<TDate>(Bound<TDate> bound, Clock<TDate> clock, Option<LocalDate> first, Option<LocalDate> last) where TDate : notnull, IComparable<TDate> {
-            TDate seed = (bound.Value || bound.Reference || bound.Default).IfNone(clock.At(Clock.Epoch, LocalTime.Midnight));
+            TDate seed = (bound.Value || bound.Reference || bound.Default).IfNone(() => clock.At((first || last).IfNone(Clock.Epoch), MinTime.IfNone(LocalTime.Midnight)));
+            Bound<TDate> source = Seeded(bound, seed);
             LocalDate day = clock.Days.Map(days => days.Get(seed)).IfNone(Clock.Epoch);
             CalendarSystem calendar = !clock.ByMonth && day.Cons(first.ToSeq() + last.ToSeq()).ForAll(date => Clock.InCalendar(date, system).IsSucc) ? system : day.Calendar;
-            Bound<TDate> shown = clock.Days.Filter(_ => !clock.ByMonth).Map(days => bound.Focused(held => clock.In(held, calendar).ToOption(),
-                (held, next) => clock.In(next, days.Get(held).Calendar), restored: bound.Restored)).IfNone(bound);
+            Bound<TDate> shown = clock.Days.Filter(_ => !clock.ByMonth).Map(days => source.Focused(held => clock.In(held, calendar).ToOption(),
+                (held, next) => clock.In(next, days.Get(held).Calendar), restored: bound.Restored)).IfNone(source);
             return new DateEditor<TDate>(shown, clock, clock.In(seed, calendar).IfFail(seed),
                 In(first, calendar).Map(date => clock.At(date, MinTime.IfNone(LocalTime.Midnight))),
-                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, culture).Drawn(Kind, Pattern);
+                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, format).Drawn(Kind, Pattern);
         }
 
         View Interval(Bound<DateInterval> interval) {
-            CalendarSystem calendar = (interval.Value || interval.Reference || interval.Default).Map(static held => held.Start.Calendar).IfNone(system);
+            Option<DateInterval> basis = interval.Value || interval.Reference || interval.Default;
+            CalendarSystem calendar = basis.Map(static held => held.Calendar).IfNone(system);
             Option<LocalDate> min = In(Min, calendar);
             Option<LocalDate> max = In(Max, calendar);
+            Bound<DateInterval> source = Seeded(interval, basis.IfNone(() => {
+                LocalDate seed = (min || max || In(Clock.Epoch, calendar)).IfNone(Clock.Epoch);
+                return new DateInterval(seed, seed);
+            }));
             return new Flex(PhysicalAxis.Horizontal,
                 Dated(Endpoint(start: true), Clock.Dates, min, interval.Value.Map(held => max.Fold(held.End, LocalDate.Min)) || max),
                 CommandAppearance.Chevron(UnitPoint.Trailing),
@@ -65,41 +74,41 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 Width = Sizing.Fill,
             }.Showing(interval);
 
-            Bound<LocalDate> Endpoint(bool start) => interval.Focused(
+            Bound<LocalDate> Endpoint(bool start) => source.Focused(
                 held => Some(start ? held.Start : held.End), (held, day) => {
-                    (LocalDate from, LocalDate to) = start ? (day, held.End) : (held.Start, day);
+                    (LocalDate from, LocalDate to) = basis.IsNone ? (day, day) : start ? (day, held.End) : (held.Start, day);
                     return from <= to ? new DateInterval(from, to) : Fault.Of(SkiaReason.Order, (from, to));
                 }) with { Key = new Key.Named(start ? nameof(DateInterval.Start) : nameof(DateInterval.End)).Under(interval.Key) };
         }
     }
 }
 
-file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDate Held, Option<TDate> Low, Option<TDate> High, CalendarSystem Calendar, CultureInfo Culture)
+file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDate Held, Option<TDate> Low, Option<TDate> High, CalendarSystem Calendar, QuantityFormat Format)
     where TDate : notnull, IComparable<TDate> {
     internal View Drawn(ControlKind kind, Option<string> stated) {
-        IPattern<TDate> pattern = Clock.Pattern(stated, Culture, Held);
-        TextField entry = TextField.Projected(Value, Displayed, (held, typed) => Clock.Pattern(stated, Culture, held.IfNone(Held)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
+        IPattern<TDate> pattern = Clock.Pattern(stated, Format.Culture, Held);
+        TextField entry = TextField.Projected(Value, Displayed, (held, typed) => held.Filter(value => !value.Equals(Held))
+            .Map(value => Clock.Pattern(stated, Format.Culture, value)).IfNone(pattern).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => Clock.In(parsed.Value, Calendar).Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
-            var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
-        });
+                var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
+            });
         return kind == ControlKind.Scrub ? Scrub() : entry with {
-            Opens = Clock.Days.Filter(_ => Clock.ByMonth || Value.Value.IsSome).Map(days => new FieldList(() => Clock.ByMonth ? Months(days) : Days(days))),
+            Opens = Clock.Days.Map<Func<View, View.Opening>>(days => owner => new(owner, () => Picker(days))),
         };
 
-        string Displayed(TDate held) => Culture.WithDigits(pattern.Format(held));
+        string Displayed(TDate held) => Format.Culture.WithDigits(pattern.Format(held));
         Option<TDate> End(TDate held, int sign) => (sign < 0 ? Low : High).Filter(Fits) || Bounded(Clock.Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
         Option<TDate> Placed(TDate held, double share, StepSize size) => Bounded(Clock.Positioned(held, double.Clamp(share, 0d, 1d), size));
 
-        View Scrub() => FieldGrips.Scrubbed(
-            new Interaction.Drag<TDate>(Value, Grips.Of<TDate>(
+        View Scrub() => new Interaction.Drag<TDate>(Value, Grips.Of<TDate>(
                 held => Grips.Numbered([UnitPoint.Center.Vector with { X = (float)Clock.Share(held) }]),
                 (held, grip, modifiers) => Placed(held, grip.At.X, modifiers.StepSize)) with {
-                Adjusted = Some((TDate held, Key _, Adjustment change) => change switch {
-                    Adjustment.Step step => Try.lift(() => Clock.Shifted(held, step.Count, step.StepSize)).Run().Match(Succ: Bounded, Fail: _ => End(held, step.Count)),
-                    Adjustment.End end => End(held, end.Sign),
-                    double number => Placed(held, number, StepSize.Normal),
-                }),
-            }).Speaking(_ => Value.Value.Map(Displayed)), entry).Stretched(PhysicalAxis.Horizontal).Showing(Value);
+            Adjusted = Some((TDate held, Key _, Adjustment change) => change switch {
+                Adjustment.Step step => Try.lift(() => Clock.Shifted(held, step.Count, step.StepSize)).Run().Match(Succ: Bounded, Fail: _ => End(held, step.Count)),
+                Adjustment.End end => End(held, end.Sign),
+                double number => Placed(held, number, StepSize.Normal),
+            }),
+        }).Speaking(_ => Value.Value.Map(Displayed)).Scrubbed(new View.Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 }, entry).Stretched(PhysicalAxis.Horizontal).Showing(Value);
     }
 
     // --- [LIMITS]
@@ -113,7 +122,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
 
     private static Key.Named DayKey(LocalDate date) => new(LocalDatePattern.Iso.Format(date));
 
-    private string Titled(LocalDate day) => Culture.WithDigits(YearMonthPattern.Create("G", Culture, day.ToYearMonth()).Format(day.ToYearMonth()));
+    private string Titled(YearMonth month) => Format.Culture.WithDigits(YearMonthPattern.Create("G", Format.Culture, month).Format(month));
 
     private View Turn(Lens<TDate, LocalDate> days, int sign, bool year) {
         string key = (sign < 0, year) switch {
@@ -126,7 +135,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
         View chevron = CommandAppearance.Chevron(sign < 0 ? UnitPoint.Leading : UnitPoint.Trailing);
         return Buttons.Pressable([year && !Clock.ByMonth ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Interaction>(_ => new Interaction.Press(_ => Value.Edited(new Edit<TDate>(EditPhase.Commit, current => Turned(current).IfNone(current))))),
-            new AccessibilityProperties { Label = Readout.Words.Write(Culture, key, ("period", destination.Map(held => Titled(days.Get(held))).IfNone("none"))) }) with {
+            new AccessibilityProperties { Label = Readout.Words.Write(Format.Culture, key, ("period", destination.Map(held => Titled(days.Get(held).ToYearMonth())).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(Value.Key),
         };
 
@@ -139,72 +148,78 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
         }
     }
 
-    private View.Flex Months(Lens<TDate, LocalDate> days) {
+    private View.Flex Picker(Lens<TDate, LocalDate> days) {
         LocalDate shown = days.Get(Held);
-        YearMonthPattern label = YearMonthPattern.Create("MMMM", Culture, shown.ToYearMonth());
-        return new(PhysicalAxis.Vertical,
-            new View.Flex(PhysicalAxis.Horizontal, Turn(days, -1, year: true), new View.Text(Culture.Figure(shown.Year)) { Role = TypeRole.Title }.Stretched(PhysicalAxis.Horizontal),
-                Turn(days, 1, year: true)) { Align = UnitPoint.Center },
-            Choices<TDate>.Of(Value, toSeq(Range(1, Calendar.GetMonthsInYear(shown.Year))).Map(slot => days.Set(new LocalDate(shown.Year, slot, 1, Calendar), Held)).Filter(Fits),
-                held => new Item<TDate>(label.Format(days.Get(held).ToYearMonth())), Culture, Some<Func<TDate, Key>>(held => DayKey(days.Get(held))))
-                .Picking(Search.Everything, Value.Value, chosen => Value.Write(EditPhase.Commit, chosen))) { Gap = Gap.Row };
+        YearMonth month = shown.ToYearMonth();
+        View title = new View.Text(Clock.ByMonth ? Format.Culture.Figure(shown.Year) : Titled(month)) { Role = TypeRole.Title, Width = Sizing.Fill };
+        Seq<View> center = Clock.ByMonth ? [title] : [Turn(days, -1, year: false), title, Turn(days, 1, year: false)];
+        return new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Horizontal, [Turn(days, -1, year: true), .. center, Turn(days, 1, year: true)]) {
+            Align = UnitPoint.Center,
+        }, Clock.ByMonth ? Months() : Days(days, month)) { Gap = Gap.Row };
+
+        View Months() {
+            YearMonthPattern label = YearMonthPattern.Create("MMMM", Format.Culture, month);
+            return Choices<TDate>.Of(Value, toSeq(Range(1, Calendar.GetMonthsInYear(shown.Year))).Map(slot => days.Set(new LocalDate(shown.Year, slot, 1, Calendar), Held)).Filter(Fits),
+                held => new Item<TDate>(Format.Culture.WithDigits(label.Format(days.Get(held).ToYearMonth()))), Format, Some<Func<TDate, Key>>(held => DayKey(days.Get(held))))
+                .Picking(Search.Everything, Value.Value, chosen => Value.Write(EditPhase.Commit, chosen));
+        }
     }
 
-    private View.Flex Days(Lens<TDate, LocalDate> days) {
-        LocalDate shown = days.Get(Held);
-        DateInterval span = shown.ToYearMonth().ToDateInterval();
-        DayOfWeek first = Culture.DateTimeFormat.FirstDayOfWeek;
+    private View Days(Lens<TDate, LocalDate> days, YearMonth month) {
+        DateInterval span = month.ToDateInterval();
+        DateTimeFormatInfo dates = Format.Culture.DateTimeFormat;
+        DayOfWeek first = dates.FirstDayOfWeek;
         int leading = (span.Start.DayOfWeek.ToDayOfWeek() - first + NodaConstants.DaysPerWeek) % NodaConstants.DaysPerWeek;
         int weeks = (leading + span.Length - 1) / NodaConstants.DaysPerWeek + 1;
         Seq<int> weekdays = toSeq(Range(0, NodaConstants.DaysPerWeek)).Strict();
-        LocalDatePattern spoken = LocalDatePattern.Create("D", Culture).WithCalendar(shown.Calendar);
-        Seq<Option<LocalDate>> cells = toSeq(Enumerable.Range(-leading, weeks * NodaConstants.DaysPerWeek))
-            .Map(offset => Try.lift(() => span.Start.PlusDays(offset)).Run().ToOption()).Strict();
-        Seq<(Key Key, LocalDate Date)> offered = cells.Somes().Filter(day => Low.ForAll(low => day >= days.Get(low)) && High.ForAll(high => day <= days.Get(high)))
-            .Map(static day => ((Key)DayKey(day), day)).Strict();
+        LocalDatePattern spoken = LocalDatePattern.Create("D", Format.Culture, span.Start);
+        Seq<Option<(Key Key, LocalDate Date)>> cells = (Adjacent(-leading, leading) + toSeq(span).Map(static day => Some(day))
+            + Adjacent(span.Length, weeks * NodaConstants.DaysPerWeek - leading - span.Length))
+            .Map(static day => day.Map(static date => ((Key)DayKey(date), date))).Strict();
+        Option<LocalDate> low = Low.Map(days.Get);
+        Option<LocalDate> high = High.Map(days.Get);
+        Seq<(Key Key, LocalDate Date)> offered = cells.Somes().Filter(cell => low.ForAll(day => cell.Date >= day) && high.ForAll(day => cell.Date <= day)).Strict();
         HashMap<Key, LocalDate> byKey = toHashMap(offered);
         Interaction.Choose choose = new(offered.Map(static day => day.Key), Keyed.Chosen(Value, current => Some<Key>(DayKey(days.Get(current))),
             (current, key) => byKey.Find(key).Bind(date => Bounded(days.Set(date, current))))) { Picks = true };
-        Seq<View> headers = weekdays.Map(offset => (View)new View.Text(Culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
+        Seq<View> headers = weekdays.Map(offset => (View)new View.Text(dates.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
             Accessibility = new() {
                 Role = AccessibilityRole.GridCell,
-                Grid = new AccessibilityGrid { RowIndex = 0, ColumnIndex = offset, IsHeader = true },
+                Grid = new AccessibilityGrid { RowIndex = 0, ColumnIndex = offset, HeaderAxis = PhysicalAxis.Horizontal },
             },
         });
-        return new(PhysicalAxis.Vertical,
-            new View.Flex(PhysicalAxis.Horizontal, Turn(days, -1, year: true), Turn(days, -1, year: false),
-                new View.Text(Titled(shown)) { Role = TypeRole.Title, Width = Sizing.Fill }, Turn(days, 1, year: false), Turn(days, 1, year: true)) {
-                Align = UnitPoint.Center,
+        Key grid = new Key.Named(nameof(Days)).Under(Value.Key);
+        Tracks columns = new(weekdays.Map(static _ => Sizing.Fill)) { Shared = grid };
+        return choose.Drawn(member => new View.Flex(PhysicalAxis.Vertical, headers.Cons(toSeq(cells.AsEnumerable().Chunk(NodaConstants.DaysPerWeek))
+                .Map((week, row) => toSeq(week).Map((day, column) => day.Map(cell => Cell(member, cell.Key, cell.Date, row + 1, column)).IfNone(View.Empty))))
+                .Map((week, row) => (View)new View.Grid(columns, [week]) {
+                    Width = Sizing.Fill,
+                    Accessibility = new() { Role = AccessibilityRole.Row, Grid = new AccessibilityGrid { RowIndex = row } },
+                })) {
+            Key = grid,
+            Accessibility = new() {
+                Role = AccessibilityRole.Grid,
+                Label = Value.Name,
+                Grid = new AccessibilityGrid { RowCount = weeks + 1, ColumnCount = NodaConstants.DaysPerWeek },
             },
-            choose.Drawn(member => new View.Grid(new Tracks(weekdays.Map(static _ => Sizing.Fill)),
-                headers.Cons(toSeq(Range(0, weeks)).Map(row => weekdays.Map(column => cells[row * NodaConstants.DaysPerWeek + column]
-                    .Map(day => Cell(member, day, row, column)).IfNone(static () => new View.Layers()))))) {
-                Key = new Key.Named(nameof(Days)).Under(Value.Key),
-                Accessibility = new() {
-                    Role = AccessibilityRole.Grid,
-                    Label = Value.Name,
-                    Grid = new AccessibilityGrid { RowCount = weeks + 1, ColumnCount = NodaConstants.DaysPerWeek },
-                },
-            })) {
-            Gap = Gap.Row,
-        };
+        });
 
-        View Cell(Func<View, Key, View> member, LocalDate date, int row, int column) {
-            Key key = DayKey(date);
+        Seq<Option<LocalDate>> Adjacent(int start, int count)
+            => toSeq(Enumerable.Range(start, count)).Map(offset => Try.lift(() => span.Start.PlusDays(offset)).Run().ToOption());
+
+        View Cell(Func<View, Key, View> member, Key key, LocalDate date, int row, int column) {
             bool selectable = byKey.ContainsKey(key);
-            View cell = new View.Text(Culture.Figure(date.Day)) {
+            View cell = new View.Text(Format.Culture.Figure(date.Day)) {
                 Key = key,
                 Role = TypeRole.Body,
                 Style = new(StyleRole.Cell) {
-                    States = (date == shown ? [StyleState.Chosen] : HashSet<StyleState>())
-                        .Union(date.Month == shown.Month ? [] : [StyleState.Muted])
-                        .Union(selectable ? [] : [StyleState.Disabled]),
+                    States = (span.Contains(date) ? HashSet<StyleState>() : [StyleState.Muted]).Union(selectable ? [] : [StyleState.Disabled]),
                 },
                 Accessibility = new() {
                     Role = AccessibilityRole.GridCell,
-                    Label = Culture.WithDigits(spoken.Format(date)),
-                    Grid = new AccessibilityGrid { RowIndex = row + 1, ColumnIndex = column },
+                    Label = Format.Culture.WithDigits(spoken.Format(date)),
+                    Grid = new AccessibilityGrid { RowIndex = row, ColumnIndex = column },
                 },
             };
             return selectable ? member(cell, key) : cell;

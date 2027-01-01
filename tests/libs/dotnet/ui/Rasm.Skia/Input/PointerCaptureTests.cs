@@ -1,5 +1,4 @@
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
@@ -11,7 +10,6 @@ using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
-using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 
@@ -24,7 +22,7 @@ public sealed class PointerCaptureTests(RasterFixture raster) {
     public void APrimaryDragStaysWithItsPaneOutsideTheHitShapeInThePanesOwnPoints() {
         Key slider = new Key.Named("slider");
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        View track = new Interaction.Drag<float>(new Bound<float>(slider, "Value", Some(20f), DrawnViews.Observe(edits)) { Settable = true },
+        View track = new Interaction.Drag<float>(RasterFixture.Recorded(slider, "Value", Some(20f), edits),
             Grips.Along(PhysicalAxis.Horizontal, Lens.identity<float>()))
             .Drawn(new PlotPlane.Track(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()) with {
             Key = slider,

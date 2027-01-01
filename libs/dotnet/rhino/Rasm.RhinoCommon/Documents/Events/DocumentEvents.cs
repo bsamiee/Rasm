@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Events;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -30,25 +31,42 @@ public sealed record ObjectTableChange(Option<uint> DocumentSerialNumber, Object
 }
 
 public sealed record ObjectReplacement(uint DocumentSerialNumber, ObjectRevision Deleted, ObjectRevision Added) {
-    internal StrongBox<RhinoReplaceObjectEventArgs?> Lent { private get; init; } = new();
+    private readonly int _thread = System.Environment.CurrentManagedThreadId;
+    private readonly StrongBox<RhinoReplaceObjectEventArgs?> _raised = new();
 
     public Guid ObjectId => Deleted.Id;
-    public RhinoObject? OldRhinoObject => Volatile.Read(ref Lent.Value) is { } args ? args.OldRhinoObject : RhinoObject.FromRuntimeSerialNumber(Deleted.RuntimeSerialNumber);
-    public RhinoObject? NewRhinoObject => Volatile.Read(ref Lent.Value) is { } args ? args.NewRhinoObject : RhinoObject.FromRuntimeSerialNumber(Added.RuntimeSerialNumber);
+    private RhinoReplaceObjectEventArgs? Raised => _thread == System.Environment.CurrentManagedThreadId ? _raised.Value : null;
+    public RhinoObject? OldRhinoObject => Raised is { } args ? args.OldRhinoObject : RhinoObject.FromRuntimeSerialNumber(Deleted.RuntimeSerialNumber);
+    public RhinoObject? NewRhinoObject => Raised is { } args ? args.NewRhinoObject : RhinoObject.FromRuntimeSerialNumber(Added.RuntimeSerialNumber);
+
+    internal static void Deliver(RhinoReplaceObjectEventArgs args, Action<ObjectReplacement> deliver) {
+        RhinoObject? added = args.NewRhinoObject;
+        ObjectReplacement change = new(args.DocumentSerialNumber,
+            new ObjectRevision(args.ObjectId, args.OldRhinoObject?.RuntimeSerialNumber ?? 0u),
+            new ObjectRevision(added?.Id ?? Guid.Empty, added?.RuntimeSerialNumber ?? 0u));
+        change._raised.Value = args;
+        try {
+            deliver(change);
+        } finally {
+            change._raised.Value = null;
+        }
+    }
 }
 
 public sealed class AttributesChange {
-    private readonly StrongBox<RhinoModifyObjectAttributesEventArgs?> _lent;
-
     public uint DocumentSerialNumber { get; }
     public RhinoObject RhinoObject { get; }
 
-    internal AttributesChange(RhinoModifyObjectAttributesEventArgs args, StrongBox<RhinoModifyObjectAttributesEventArgs?> lent)
-        => (DocumentSerialNumber, RhinoObject, _lent) = (args.DocumentSerialNumber, args.RhinoObject, lent);
+    internal AttributesChange(RhinoModifyObjectAttributesEventArgs args) {
+        DocumentSerialNumber = args.DocumentSerialNumber;
+        RhinoObject = args.RhinoObject;
+        OldAttributes = args.OldAttributes.Duplicate();
+        NewAttributes = args.NewAttributes.Duplicate();
+    }
 
     public RhinoDoc? Document => RhinoDoc.FromRuntimeSerialNumber(DocumentSerialNumber);
-    public ObjectAttributes? OldAttributes => field ??= Volatile.Read(ref _lent.Value)?.OldAttributes.Duplicate();
-    public ObjectAttributes NewAttributes => RhinoObject.Attributes;
+    public ObjectAttributes OldAttributes { get; }
+    public ObjectAttributes NewAttributes { get; }
 }
 
 public sealed record TransformedObjects(
@@ -101,15 +119,17 @@ public static unsafe class DocumentEvents {
     private static readonly SharedWatcher s_allDocumentsWatcher = new(includeHeadlessDocuments: true);
 
     private static DocumentEvent<TArgs> Raised<TArgs>(
-        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, Option<uint>> document, [CallerMemberName] string label = "")
-        => HostEvent.Of(add, remove, label).Documented(document);
+        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, Option<uint>> document,
+        Action<TArgs>? preserve = null, [CallerMemberName] string label = "")
+        => HostEvent.Of(add, remove, label).Choose(args => {
+            preserve?.Invoke(args);
+            return Some(args);
+        }).Documented(document);
 
     private static DocumentEvent<TArgs> Watched<TArgs>(Func<EventWatcher, HostEvent<TArgs>> watch, Func<TArgs, Option<uint>> document, [CallerMemberName] string label = "")
-        => new(label, (sources, wanted, deliver) => when(
-                IO.lift(() => !RhinoApp.IsRunningHeadless || sources.HasFlag(HeadlessSources.Application)),
-                Scopes.Attached((sources.HasFlag(HeadlessSources.Documents) ? s_allDocumentsWatcher : s_visibleWatcher).Acquire
-                    .Bind(watcher => watch(watcher).Choose(args => Conversions.Present(wanted.IsNone || document(args) == wanted, args)).Subscribe(deliver)))).As(),
-            document);
+        => new(label, (sources, wanted, deliver) => DocumentEvent<TArgs>.Listen(sources, wanted, heard =>
+            Scopes.Attached((wanted.IsSome || sources.HasFlag(HeadlessSources.Documents) || RhinoApp.IsRunningHeadless ? s_allDocumentsWatcher : s_visibleWatcher)
+                .Acquire.Bind(watcher => watch(watcher).Subscribe(heard))), document, deliver), document);
 
     private static Option<uint> DocumentSerial(DocumentEventArgs args) => Conversions.Present(args.DocumentSerialNumber);
 
@@ -131,23 +151,18 @@ public static unsafe class DocumentEvents {
         uint document, Seq<ObjectRevision> selected, Seq<ObjectRevision> deselected, Option<int> cleared)
         => Conversions.Present(document is not 0u && !(selected.IsEmpty && deselected.IsEmpty && cleared.IsNone), (document, selected, deselected, cleared));
 
-    private static Func<Action<TFacts>, EventHandler<TArgs>> Lending<TArgs, TFacts>(Func<TArgs, StrongBox<TArgs?>, TFacts> read) where TArgs : EventArgs
-        => deliver => (_, args) => {
-            StrongBox<TArgs?> lent = new(args);
-            try {
-                deliver(read(args, lent));
-            } finally {
-                Volatile.Write(ref lent.Value, value: null);
-            }
-        };
-
     internal static HostEvent<TValue> Paired<TKey, TValue>(
         HostEvent<(TKey Key, TValue Value)> opening, HostEvent<TKey> finished, Func<TValue, Option<uint>> document, string label) where TKey : notnull
+        => Paired(opening, finished, static key => key, static (value, _) => value, document, label);
+
+    private static HostEvent<TValue> Paired<TKey, TValue, TEnd>(
+        HostEvent<(TKey Key, TValue Value)> opening, HostEvent<TEnd> finished, Func<TEnd, TKey> key, Func<TValue, TEnd, TValue> settled,
+        Func<TValue, Option<uint>> document, string label) where TKey : notnull
         => new(label, deliver => Scopes.Attached(
             from pending in IO.lift(static () => new ConcurrentDictionary<TKey, (TValue Value, bool OnMainThread)>())
             let forget = fun((Func<(TValue Value, bool OnMainThread), bool> ended) => toSeq(pending).Filter(entry => ended(entry.Value)).Iter(entry => ignore(pending.TryRemove(entry))))
             from opened in opening.Subscribe(raised => pending[raised.Key] = (raised.Value, RhinoApp.IsOnMainThread))
-            from settled in finished.Choose(key => pending.TryRemove(key, out (TValue Value, bool OnMainThread) held) ? Some(held.Value) : Option<TValue>.None).Subscribe(deliver)
+            from completed in finished.Choose(end => pending.TryRemove(key(end), out var held) ? Some(settled(held.Value, end)) : Option<TValue>.None).Subscribe(deliver)
             from idle in MainLoop.Idle.Choose(_ => Conversions.Present(!pending.IsEmpty, unit)).Subscribe(_ => forget(static held => held.OnMainThread))
             from closed in Closing.WithHeadless().Marks().Subscribe(serial => forget(held => document(held.Value) == Some(serial)))
             select unit));
@@ -194,7 +209,7 @@ public static unsafe class DocumentEvents {
                 Scopes.Replace(follows, serial, doc.Follow(follow(doc)).Map(unit))).As().Map(unit))
                 | @catch(error => error.Only(RhinoReason.Unfinished, RhinoReason.Missing) && RhinoDoc.Live(serial).IsNone, static _ => unitIO)).Scoped(scope).OnMainThread)
             from post in coalesce switch {
-                true => MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit)),
+                true => MainLoop.Mailbox<uint, IO<Unit>>(static changes => changes.Values.RunEvery()),
                 false => IO.pure(fun(static (uint _, IO<Unit> work) => work)),
             }
             from closed in Closing.WithHeadless(headless).Marks().Within(serial => Scopes.Clear(follows, serial))
@@ -202,7 +217,7 @@ public static unsafe class DocumentEvents {
                     + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
                 .Within(serial => post(serial, followed(serial)))
             from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
-            from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
+            from started in present.Map(doc => followed(doc.RuntimeSerialNumber)).RunEvery()
             select unit)).As().OnMainThread;
 
     private static Fault<RhinoReason> Ended(RhinoDoc doc) => Fault.Of(RhinoReason.Unfinished, doc.RuntimeSerialNumber);
@@ -240,6 +255,14 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<DocumentEventArgs> PropertiesChanged { get; } = Raised<DocumentEventArgs>(
         static h => RhinoDoc.DocumentPropertiesChanged += h, static h => RhinoDoc.DocumentPropertiesChanged -= h, DocumentSerial);
 
+    public static DocumentEvent<(uint DocumentSerialNumber, bool Modified)> ModifiedChanged { get; } = NativeEvents.Of(rhino_event_flags.modified_changed,
+            static raised => Some((DocumentSerialNumber: raised->document, Modified: raised->data.document.modified)),
+            static change => Conversions.Present(change.DocumentSerialNumber), delivery: rhino_event_delivery.posted)
+        | HostEvent.Of<RhinoDoc.ModifiedChangedEventArgs>(static h => RhinoDoc.ModifiedChanged += h, static h => RhinoDoc.ModifiedChanged -= h)
+            .Choose(static args => Conversions.Serial(args.Document).Map(serial => (DocumentSerialNumber: serial, args.Modified)))
+            .PerTurn().Choose(static changes => changes)
+            .Documented(static change => Some(change.DocumentSerialNumber));
+
     public static DocumentEvent<(RhinoDoc Document, bool Merge)> ViewsPreparing { get; } = NativeEvents.Of(rhino_event_flags.before_post_read_view_update,
         static raised => Conversions.Document(raised->document).Map(document => (Document: document, Merge: raised->data.document.merge)),
         static change => Conversions.Serial(change.Document));
@@ -261,7 +284,7 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<UndoChange> UndoRedone { get; } =
         HostEvent.Of<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h)
             .Choose(UndoChange.Of)
-            .Documented(static change => Some(change.DocumentSerialNumber));
+            .Documented(static change => Some(change.DocumentSerialNumber)).WithHeadless();
 
     // --- [OBJECTS]
 
@@ -271,11 +294,9 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<ObjectTableChange> ObjectPurged { get; } = Objects(static (watcher, h) => watcher.PurgeRhinoObject += h, static (watcher, h) => watcher.PurgeRhinoObject -= h);
 
     public static DocumentEvent<ObjectReplacement> ObjectReplacing { get; } = Watched(
-        static watcher => HostEvent.Of(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h,
-            Lending<RhinoReplaceObjectEventArgs, ObjectReplacement>(static (args, lent) => new(
-                args.DocumentSerialNumber,
-                new ObjectRevision(args.ObjectId, args.OldRhinoObject?.RuntimeSerialNumber ?? 0u),
-                new ObjectRevision(args.NewRhinoObject?.Id ?? Guid.Empty, args.NewRhinoObject?.RuntimeSerialNumber ?? 0u)) { Lent = lent }), nameof(ObjectReplacing)),
+        static watcher => HostEvent.Of<EventHandler<RhinoReplaceObjectEventArgs>, ObjectReplacement>(
+            h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h,
+            static deliver => (_, args) => ObjectReplacement.Deliver(args, deliver), nameof(ObjectReplacing)),
         static change => Conversions.Present(change.DocumentSerialNumber));
 
     public static DocumentEvent<ObjectReplacement> ObjectReplaced { get; } = NativeEvents.Of(rhino_event_flags.object_replaced,
@@ -284,7 +305,9 @@ public static unsafe class DocumentEvents {
         | new DocumentEvent<ObjectReplacement>(nameof(ObjectReplaced), static (headless, wanted, deliver) => {
             return Paired(
                 Heard(ObjectReplacing).Choose(static change => Some((Key: (change.DocumentSerialNumber, change.Added.RuntimeSerialNumber), Value: change))),
-                (Heard(ObjectAdded) + Heard(ObjectUndeleted)).Choose(static change => change.DocumentSerialNumber.Map(serial => (serial, change.Revision.RuntimeSerialNumber))),
+                (Heard(ObjectAdded) + Heard(ObjectUndeleted)).Choose(static change => change.DocumentSerialNumber.Map(serial => (Document: serial, change.Revision))),
+                static end => (end.Document, end.Revision.RuntimeSerialNumber),
+                static (change, end) => change with { Added = end.Revision },
                 static change => Some(change.DocumentSerialNumber), nameof(ObjectReplaced)).Subscribe(deliver);
 
             HostEvent<T> Heard<T>(DocumentEvent<T> source) => new(source.Label, heard => source.Watch(headless, wanted, heard));
@@ -296,15 +319,15 @@ public static unsafe class DocumentEvents {
             .Documented(static moved => moved.DocumentSerialNumber);
 
     public static DocumentEvent<TransformedObjects> ObjectsTransformed { get; } = Paired(
-            ObjectsTransforming.Choose(static moved => Some((moved.TransformEventId, moved))),
+            ObjectsTransforming.WithHeadless().Choose(static moved => Some((moved.TransformEventId, moved))),
             HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
                 .Choose(static after => Some(after.TransformEventId)),
             static moved => moved.DocumentSerialNumber, nameof(ObjectsTransformed))
         .Documented(static moved => moved.DocumentSerialNumber);
 
     public static DocumentEvent<AttributesChange> AttributesChanged { get; } =
-        HostEvent.Of(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h,
-                Lending<RhinoModifyObjectAttributesEventArgs, AttributesChange>(static (args, lent) => new(args, lent)), nameof(AttributesChanged))
+        HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
+            .Choose(static args => Some(new AttributesChange(args))).Shared()
             .Documented(static change => Conversions.Present(change.DocumentSerialNumber));
 
     public static DocumentEvent<(uint DocumentSerialNumber, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, Option<int> Cleared)> SelectionChanged { get; } = NativeEvents.Of(
@@ -346,29 +369,30 @@ public static unsafe class DocumentEvents {
         static h => RhinoObject.AnalysisModeChanged += h, static h => RhinoObject.AnalysisModeChanged -= h, static args => Conversions.Present(args.DocumentSerialNumber));
 
     public static DocumentEvent<RhinoDoc.TextureMappingEventArgs> MappingChanged { get; } = Raised<RhinoDoc.TextureMappingEventArgs>(
-        static h => RhinoDoc.TextureMappingEvent += h, static h => RhinoDoc.TextureMappingEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.TextureMappingEvent += h, static h => RhinoDoc.TextureMappingEvent -= h, static args => Conversions.Serial(args.Document),
+        static args => _ = (args.NewMapping, args.OldMapping));
 
     internal static HostEvent<ObjectTableChange> ObjectChanges(RhinoDoc doc) => ObjectAdded.In(doc) + ObjectDeleted.In(doc) + ObjectUndeleted.In(doc);
 
     // --- [TABLES]
 
     public static DocumentEvent<LayerTableEventArgs> LayersChanged { get; } = Raised<LayerTableEventArgs>(
-        static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h, static args => Conversions.Serial(args.Document), static args => args.OldState?.EnsurePrivateCopy());
 
     public static DocumentEvent<LinetypeTableEventArgs> LinetypesChanged { get; } = Raised<LinetypeTableEventArgs>(
-        static h => RhinoDoc.LinetypeTableEvent += h, static h => RhinoDoc.LinetypeTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.LinetypeTableEvent += h, static h => RhinoDoc.LinetypeTableEvent -= h, static args => Conversions.Serial(args.Document), static args => _ = args.OldState);
 
     public static DocumentEvent<HatchPatternTableEventArgs> HatchPatternsChanged { get; } = Raised<HatchPatternTableEventArgs>(
-        static h => RhinoDoc.HatchPatternTableEvent += h, static h => RhinoDoc.HatchPatternTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.HatchPatternTableEvent += h, static h => RhinoDoc.HatchPatternTableEvent -= h, static args => Conversions.Serial(args.Document), static args => _ = args.OldState);
 
     public static DocumentEvent<DimStyleTableEventArgs> DimensionStylesChanged { get; } = Raised<DimStyleTableEventArgs>(
-        static h => RhinoDoc.DimensionStyleTableEvent += h, static h => RhinoDoc.DimensionStyleTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.DimensionStyleTableEvent += h, static h => RhinoDoc.DimensionStyleTableEvent -= h, static args => Conversions.Serial(args.Document), static args => args.OldState?.EnsurePrivateCopy());
 
     public static DocumentEvent<SectionStyleTableEventArgs> SectionStylesChanged { get; } = Raised<SectionStyleTableEventArgs>(
-        static h => RhinoDoc.SectionStyleTableEvent += h, static h => RhinoDoc.SectionStyleTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.SectionStyleTableEvent += h, static h => RhinoDoc.SectionStyleTableEvent -= h, static args => Conversions.Serial(args.Document), static args => _ = args.OldState);
 
     public static DocumentEvent<MaterialTableEventArgs> MaterialsChanged { get; } = Raised<MaterialTableEventArgs>(
-        static h => RhinoDoc.MaterialTableEvent += h, static h => RhinoDoc.MaterialTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.MaterialTableEvent += h, static h => RhinoDoc.MaterialTableEvent -= h, static args => Conversions.Serial(args.Document), static args => args.OldSettings?.EnsurePrivateCopy());
 
     public static DocumentEvent<(RenderContentKind Kind, RhinoDoc.RenderContentTableEventArgs Change)> ContentsChanged { get; } =
         (Content(RenderContentKind.Material, static h => RhinoDoc.RenderMaterialsTableEvent += h, static h => RhinoDoc.RenderMaterialsTableEvent -= h)
@@ -377,16 +401,16 @@ public static unsafe class DocumentEvents {
         .Documented(static change => Conversions.Serial(change.Change.Document));
 
     public static DocumentEvent<LightTableEventArgs> LightsChanged { get; } = Raised<LightTableEventArgs>(
-        static h => RhinoDoc.LightTableEvent += h, static h => RhinoDoc.LightTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.LightTableEvent += h, static h => RhinoDoc.LightTableEvent -= h, static args => Conversions.Serial(args.Document), static args => args.OldState?.EnsurePrivateCopy());
 
     public static DocumentEvent<GroupTableEventArgs> GroupsChanged { get; } = Raised<GroupTableEventArgs>(
         static h => RhinoDoc.GroupTableEvent += h, static h => RhinoDoc.GroupTableEvent -= h, static args => Conversions.Serial(args.Document));
 
     public static DocumentEvent<InstanceDefinitionTableEventArgs> BlocksChanged { get; } = Raised<InstanceDefinitionTableEventArgs>(
-        static h => RhinoDoc.InstanceDefinitionTableEvent += h, static h => RhinoDoc.InstanceDefinitionTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.InstanceDefinitionTableEvent += h, static h => RhinoDoc.InstanceDefinitionTableEvent -= h, static args => Conversions.Serial(args.Document), static args => args.OldState?.EnsurePrivateCopy());
 
     public static DocumentEvent<MarkupTableEventArgs> MarkupsChanged { get; } = Raised<MarkupTableEventArgs>(
-        static h => RhinoDoc.MarkupTableEvent += h, static h => RhinoDoc.MarkupTableEvent -= h, static args => Conversions.Serial(args.Document));
+        static h => RhinoDoc.MarkupTableEvent += h, static h => RhinoDoc.MarkupTableEvent -= h, static args => Conversions.Serial(args.Document), static args => _ = args.OldState);
 
     public static DocumentEvent<MarkupViewChangedEventArgs> MarkupViewChanged { get; } = Raised<MarkupViewChangedEventArgs>(
         static h => RhinoDoc.MarkupViewChanged += h, static h => RhinoDoc.MarkupViewChanged -= h, static args => Conversions.Serial(args.Document));
@@ -396,14 +420,21 @@ public static unsafe class DocumentEvents {
 
     public static IO<Unit> FilterLayerDeletion(
         Func<(RhinoDoc Document, Seq<Layer> Layers, bool Quiet), Seq<Layer>> deletable, Option<RhinoDoc> document = default, HeadlessSources headless = HeadlessSources.Application)
-        => NativeEvents.Watched(
-            nameof(FilterLayerDeletion), rhino_event_flags.delete_layer_check, document.IsSome ? HeadlessSources.All : headless,
-            document.Bind(static doc => Conversions.Serial(doc)), rhino_event_delivery.any_thread, raised => {
+        => FilterLayerDeletion((serial, indices, quiet) => Conversions.Document(serial).Map(doc => deletable((
+            doc, indices.Choose(index => Optional(doc.Layers.FindIndex(index))).Strict(), quiet)).Map(static layer => layer.Index).Strict()).IfNone([]),
+            document, headless, rhino_event_delivery.main_thread);
+
+    public static IO<Unit> FilterLayerDeletion(Func<uint, Seq<int>, bool, Seq<int>> deletable, Option<RhinoDoc> document = default,
+        HeadlessSources headless = HeadlessSources.Application)
+        => FilterLayerDeletion(deletable, document, headless, rhino_event_delivery.any_thread);
+
+    private static IO<Unit> FilterLayerDeletion(Func<uint, Seq<int>, bool, Seq<int>> deletable, Option<RhinoDoc> document, HeadlessSources headless, rhino_event_delivery delivery)
+        => NativeEvents.Watched(nameof(FilterLayerDeletion), rhino_event_flags.delete_layer_check, document.IsSome ? HeadlessSources.All : headless,
+            document.Bind(static doc => Conversions.Serial(doc)), delivery, raised => {
                 rhino_layer_deletion_event asked = raised->data.layer_deletion;
                 Span<int> layers = new(asked.layers, checked((int)asked.count));
                 Seq<int> indices = [.. layers];
-                HashSet<int> allowed = Conversions.Document(raised->document).Map(doc => toHashSet(deletable((
-                    doc, indices.Choose(index => Optional(doc.Layers.FindIndex(index))).Strict(), asked.quiet)).Map(static layer => layer.Index))).IfNone([]);
+                HashSet<int> allowed = toHashSet(deletable(raised->document, indices, asked.quiet));
                 indices.Map(index => allowed.Contains(index) ? index : -1).Strict().AsSpan().CopyTo(layers);
                 return rhino_status.done;
             });

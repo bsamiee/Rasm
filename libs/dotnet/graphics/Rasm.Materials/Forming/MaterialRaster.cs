@@ -33,11 +33,9 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
     internal static void Code(Seq<TextureLane> lanes, Span<material_lane> channels) {
         for (int at = 0; at < int.Min(lanes.Count, channels.Length); at++) {
             TextureLane lane = lanes[at];
-            LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
-            channels[at] = new() {
-                property = lane.Property, lane = (uint)lane.Index,
-                least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
-            };
+            (float low, float high) = lane.Range.Map(static range => (range.Low, range.High)).IfNone((0f, lane.Inverted ? 1f : 0f));
+            (float least, float most) = lane.Inverted ? (high, low) : (low, high);
+            channels[at] = new() { property = lane.Property, lane = (uint)lane.Index, least = least, most = most };
         }
     }
 }
@@ -106,8 +104,8 @@ public sealed unsafe class MaterialRaster : IDisposable {
     public PixelExtent Extent { get; }
     public MapPlacement Placement { get; }
 
-    private MaterialRaster(MaterialSession session, Ref<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
-        => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
+    private MaterialRaster(MaterialSession session, Ref<Option<Unfinished>> unfinished, (PixelExtent Extent, MapPlacement Placement) surface)
+        => (_session, _unfinished, Extent, Placement) = (session, unfinished, surface.Extent, surface.Placement);
 
     internal MaterialLibrary Library => _session.Library;
     private Rectangle Whole => new(0, 0, Extent.Width, Extent.Height);
@@ -126,21 +124,22 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => IO.lift(() => {
             Ref<Option<Unfinished>> unfinished = Ref(Option<Unfinished>.None);
             material_interface* table = program.Library.Table;
-            return from planned in MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
-                material_bake* made = null;
-                return (table->bake_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
-            }, (address, next, owner, around, error) => table->bake_edit((material_bake*)address, next, owner, around, error), address => {
-                table->bake_destroy((material_bake*)address);
-                ignore(Abandoned(unfinished));
-            })
-                   from extent in PixelExtent.Validated((int)planned.Domain.width, (int)planned.Domain.height)
-                   select new MaterialRaster(planned.Session, unfinished, extent, domain.Placement(planned.Domain));
+            return from planned in MaterialSession.Of<material_bake>(program, domain,
+                       (form, instance, over, around, made, error) => table->bake_create(form, instance, over, around, memory, pace.Parameters, made, error),
+                       (address, next, owner, around, error) => table->bake_edit((material_bake*)address, next, owner, around, error), address => {
+                           table->bake_destroy((material_bake*)address);
+                           ignore(Abandoned(unfinished));
+                       })
+                   select new MaterialRaster(planned.Session, unfinished, domain switch {
+                       MaterialDomain.Tile tile => (tile.Extent, new MapPlacement.Tile(UnitsNet.Length.FromMeters((double)planned.Texel * tile.Extent.Width)) { Edges = tile.Edges }),
+                       MaterialDomain.Object { Atlas: var atlas } => (atlas.Positions.Extent, new MapPlacement.Unwrapped(atlas.UvMap, atlas.Pitch)),
+                   });
         });
 
     private static Unit Abandoned(Ref<Option<Unfinished>> unfinished)
         => atomic(() => (Held: unfinished.Value, Next: unfinished.Swap(static _ => None)).Held).Iter(static held => held.Planes.Dispose());
 
-    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
+    internal static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
 
     private static Option<IProgress<double>> Part(Option<IProgress<double>> progress, double before, double share)
         => progress.Map<IProgress<double>>(whole => new Portion(whole, before, share));

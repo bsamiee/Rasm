@@ -1,4 +1,6 @@
 using System.Numerics;
+using Rasm.Geometry.Statics;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Masonry.Tests;
@@ -6,6 +8,29 @@ namespace Rasm.Masonry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RingStabilityTests {
+    [Theory]
+    [InlineData(13, 0.15)]
+    [InlineData(12, 2d * ArchProfile.Tolerance)]
+    [InlineData(13, 3d * ArchProfile.Tolerance)]
+    [InlineData(12, 4d * ArchProfile.Tolerance)]
+    public void EachSemicircularStoneCarriesTheWeightAndCentroidOfItsAnnularSector(int count, double thickness) {
+        RingSection section = RingSection.Of(ArchShape.First(ArchType.Semicircular), new ArchRing(thickness) { Count = count }).ThrowIfFail();
+        Assert.All(section.Stones, static stone => Assert.True(stone.Face.IsSimple(ArchProfile.Tolerance)));
+        RigidBlockRing ring = section.Loaded().ThrowIfFail();
+        const double Inner = 0.5;
+        double outer = Inner + thickness;
+        double half = double.Pi / (2d * count);
+        double area = half * thickness * (outer + Inner);
+        double radius = 2d * (outer * outer + outer * Inner + Inner * Inner) * double.Sin(half) / (3d * (outer + Inner) * half);
+        Assert.Equal(count, ring.Blocks.Count);
+        Assert.All(ring.Blocks, (block, index) => {
+            Load weight = Assert.Single(block);
+            Complex center = Complex.FromPolarCoordinates(radius, double.Pi - (2 * index + 1) * half);
+            Expect.Close(-area * Complex.ImaginaryOne, weight.Force, 1e-15);
+            Expect.Close(center, weight.At, 1e-15 / area);
+        });
+    }
+
     [Fact]
     public void ASlopingSpanStatesTheSamePushWhicheverFootIsTheLower() {
         RingSection section = RingSection.Of(ArchShape.First(ArchType.Semicircular), new ArchRing(0.15)).ThrowIfFail();

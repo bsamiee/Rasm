@@ -13,7 +13,6 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
-using Rasm.Traversals;
 using Rasm.Unicode;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -25,7 +24,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
     internal bool Wraps { get; init; }
     internal Option<IO<Unit>> Cleared { get; init; }
     internal Seq<View> Actions { get; init; }
-    internal Option<FieldList> Opens { get; init; }
+    internal Option<Func<View, View.Opening>> Opens { get; init; }
     internal StyleRole Role { get; init; } = StyleRole.Field;
     internal HashSet<StyleState> States { get; init; }
     internal StyleSheet Rules { get; init; } = StyleSheet.Empty;
@@ -33,7 +32,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
     internal AccessibilityProperties Accessibility { get; init; } = AccessibilityProperties.Empty;
 
     internal View Drawn(CultureInfo culture) {
-        Option<FieldList> opens = Opens.Filter(_ => Value.Settable);
+        Option<Func<View, View.Opening>> opens = Opens.Filter(_ => Value.Settable);
         View face = new View.Flex(PhysicalAxis.Horizontal,
             Content
             + Cleared.Filter(_ => Value.Settable).Map<View>(clear => Buttons.Dismiss(new Key.Named(nameof(Cleared)).Under(Value.Key),
@@ -41,27 +40,26 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
             + Actions
             + opens.Map(static _ => CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed])).ToSeq()) {
             Wraps = Wraps,
+            Width = Sizing.Fill,
             Gap = Wraps ? Gap.Row : Gap.Cell,
             Align = UnitPoint.Center,
             Style = new(Role) { States = States.Union(Value.States).Union(Value.Settable ? [] : [StyleState.Borderless]), Rules = Rules },
         };
-        View field = opens.Map<View>(list => new View.Opening(face with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }, list.All) { Matching = list.Matching }).IfNone(face);
+        View field = opens.Map<View>(open => open(face)).IfNone(face);
         return (field with {
             Key = Key,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Behavior = Behavior with { Help = Behavior.Help || CommandAppearance.HelpTip(Value.Help) },
             Accessibility = Accessibility,
         }).Showing(Value);
     }
 }
 
-internal sealed record FieldList(Func<View> All) {
-    internal Option<Func<string, Option<View>>> Matching { get; init; }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EditingViews {
+    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
+
     extension<T>(Content<T> content) where T : notnull {
         public HashSet<StyleState> States
             => content switch {
@@ -88,24 +86,20 @@ public static class EditingViews {
         public Seq<Span> Marked(string text, CultureInfo culture) => search.Marked(text, [text], [], culture);
 
         public Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture) {
-            Seq<int> characters = text.AsSpan().ContainsAnyExceptInRange('\0', '\u007f') ? TextBoundaries.Graphemes(text) : [];
-            Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> marks = (under
-                    + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>())))
-                .Map(mark => (Start: Edge(mark.At.Start, after: false), End: Edge(mark.At.End, after: true), mark.Role, mark.States))
-                .Filter(static mark => mark.Start < mark.End).Strict();
+            Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> ranges = under
+                + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()));
+            Seq<int> characters = ranges.IsEmpty ? [] : TextBoundaries.Graphemes(text);
+            Seq<(int Start, int End, Option<StyleRole> Role, HashSet<StyleState> States)> marks = ranges.Map(mark => {
+                System.Range at = TextBoundaries.Covering(characters, mark.At);
+                return (Start: at.Start.Value, End: at.End.Value, mark.Role, mark.States);
+            }).Filter(static mark => mark.Start < mark.End).Strict();
             return marks.IsEmpty ? runs.Filter(static run => run.Text.Length > 0)
-                : Span.Cut(runs, marks.Bind(static mark => Seq(mark.Start, mark.End)))
-                    .Offsets(0, static (at, piece) => at + piece.Text.Length, (piece, at) => marks
-                        .Filter(mark => mark.Start <= at && mark.End >= at + piece.Text.Length)
-                        .Fold(piece, static (held, mark) => held with {
+                : Span.Pieces(runs, marks.Bind(static mark => Seq(mark.Start, mark.End)))
+                    .Map(piece => marks.Filter(mark => mark.Start <= piece.Start && mark.End >= piece.Start + piece.Span.Text.Length)
+                        .Fold(piece.Span, static (held, mark) => held with {
                             Role = mark.Role.Map(role => held.Role.Map(role.Over).IfNone(role)) | held.Role,
                             States = held.States.Union(mark.States),
                         }));
-
-            int Edge(Index at, bool after) {
-                int offset = int.Clamp(at.GetOffset(text.Length), 0, text.Length);
-                return characters.IsEmpty ? offset : TextBoundaries.Nearest(characters, offset, after);
-            }
         }
     }
 
@@ -182,11 +176,11 @@ public static class EditingViews {
                 Accessibility = new() { Role = AccessibilityRole.Group },
             }.Showing(value);
 
-        internal View Stopped<TStop>(Key key, View marker, Func<T, Key, Option<TStop>> read, Func<T, Key, TStop, T> write, Func<Bound<TStop>, View> editor) where TStop : notnull {
+        internal View Stopped<TStop>(Key key, View marker, Func<T, int, Option<TStop>> read, Func<T, int, TStop, T> write, Func<Bound<TStop>, View> editor) where TStop : notnull {
             View stop = marker with { Style = StyleRole.Stop };
-            return !value.Settable ? stop : new View.Opening(stop, () => editor(value.Focused(held => read(held, key), (held, next) => write(held, key, next)) with {
+            return Grips.Index(key).Filter(_ => value.Settable).Map<View>(index => new View.Opening(stop, () => editor(value.Focused(held => read(held, index), (held, next) => write(held, index, next)) with {
                 Key = key.Under(value.Key),
-            })) { Trigger = new Trigger.Secondary() };
+            })) { Trigger = new Trigger.Secondary() }).IfNone(stop);
         }
     }
 
@@ -199,6 +193,15 @@ public static class EditingViews {
     }
 
     extension<T>(Interaction.Drag<T> drag) where T : notnull {
+        internal View.Grid Scrubbed(View caption, View entry, Option<View> help = default, Option<Key> shared = default)
+            => new(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, Seq(
+                new View.Layers(
+                    caption is View.Text text ? text with { VerticalAlignment = Fraction.Half } : caption,
+                    (drag with { Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)) }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal)).Grown()) {
+                    Style = ElementStyle.None with { States = drag.Value.States.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
+                    Behavior = Behavior.None with { Help = help },
+                }, entry));
+
         internal Interaction.Drag<T> Speaking(Func<Key, Option<string>> value)
             => drag with {
                 Face = (key, at) => {
@@ -210,17 +213,4 @@ public static class EditingViews {
 
     internal static string Numbered(Bound bound, CultureInfo culture, int index, int count)
         => count <= 1 ? bound.Name : Readout.Words.Write(culture, "Value.Component", ("field", bound.Name), ("index", index + 1));
-}
-
-internal static class FieldGrips {
-    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
-
-    internal static View.Grid Scrubbed<T>(Interaction.Drag<T> drag, View entry, Option<View> help = default, Option<Key> shared = default) where T : notnull
-        => new(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, Seq(
-            new View.Layers(
-                new View.Text(drag.Value.Name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half },
-                (drag with { Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)) }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal)).Grown()) {
-                Style = ElementStyle.None with { States = drag.Value.States.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
-                Behavior = Behavior.None with { Help = help },
-            }, entry));
 }

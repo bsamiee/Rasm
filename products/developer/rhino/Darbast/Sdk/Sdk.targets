@@ -27,8 +27,12 @@
         <_Shell>$(IntermediateOutputPath)$(TargetName).Shell$(_ShellExtension)</_Shell>
         <_PlugInIcon Condition="Exists('icons/mark.ico')">icons/mark.ico</_PlugInIcon>
         <_PackageIcon Condition="Exists('icons/mark.png')">icons/mark.png</_PackageIcon>
-        <_PlugInIcon Condition="Exists('icons/mark.svg')">$(_IconDir)PlugIn.ico</_PlugInIcon>
-        <_PackageIcon Condition="Exists('icons/mark.svg')">$(_IconDir)icon.png</_PackageIcon>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Plug-In Mark" Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')">
+        <_Mark>$(_IconDir)plugin/mark.svg</_Mark>
+        <_PlugInIcon>$(_IconDir)PlugIn.ico</_PlugInIcon>
+        <_PackageIcon>$(_IconDir)icon.png</_PackageIcon>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -37,13 +41,14 @@
         <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
         <Using Include="RhinoEntry.Declaration&lt;$(PlugInDefinition)&gt;" Static="true" Condition="'$(TargetExt)' != '.gha'" />
         <Using Include="RhinoEntry.Components&lt;$(GrasshopperDefinition)&gt;" Static="true" Condition="'$(GrasshopperDefinition)' != ''" />
-        <_ShellSource Include="$(MSBuildThisFileDirectory)PlugIn.cs" Condition="'$(TargetExt)' != '.gha'" />
-        <_ShellSource Include="$(MSBuildThisFileDirectory)Grasshopper.cs" Condition="'$(GrasshopperDefinition)' != ''" />
-        <Compile Include="@(_ShellSource)" Link="%(Filename)%(Extension)" />
+        <_EntryPoint Include="$(MSBuildThisFileDirectory)PlugIn.cs" Condition="'$(TargetExt)' != '.gha'" />
+        <_EntryPoint Include="$(MSBuildThisFileDirectory)Grasshopper.cs" Condition="'$(GrasshopperDefinition)' != ''" />
+        <Compile Include="@(_EntryPoint)" Link="%(Filename)%(Extension)" />
+        <_ShellSource Include="@(_EntryPoint);$(MSBuildThisFileDirectory)Body.cs;$(MSBuildThisFileDirectory)AssemblyMetadata.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)" />
         <YakKeyword Include="grasshopper2" Condition="'$(GrasshopperDefinition)' != ''" />
         <YakKeyword Include="@(GrasshopperIoId->'ioid:%(Identity)')" />
-        <None Include="@(IntermediateAssembly)" TargetPath="$(TargetName).dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        <None Include="$(_Shell)" TargetPath="$(TargetName)$(_ShellExtension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <_PlugInFile Include="@(IntermediateAssembly)" TargetPath="$(TargetName).dll" />
+        <_PlugInFile Include="$(_Shell)" TargetPath="$(TargetName)$(_ShellExtension)" />
         <None Include="$(_PackageIcon)" TargetPath="icon.png" CopyToPublishDirectory="PreserveNewest" Condition="'$(_PackageIcon)' != ''" />
         <None Update="layouts/**/*.rhw" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <EmbeddedResource Include="messages/*.json" Exclude="@(EmbeddedResource)" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
@@ -60,18 +65,11 @@
         </PlugInDescription>
         <AssemblyAttribute Include="@(PlugInDescription->'Rhino.PlugIns.PlugInDescriptionAttribute')" />
         <RhinoIcon Include="icons/*.svg" />
-        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" Condition="Exists('icons/mark.svg')" />
-        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="Exists('icons/mark.svg')" />
-    </ItemGroup>
-
-    <ItemGroup Label="Grasshopper Deliverables" Condition="'$(PlugInId)' != ''">
-        <_GrasshopperDocumentation Include="Documentation/**" />
-        <_GrasshopperSnippet Include="snippets/*.ghz" />
-        <_GrasshopperStyle Include="styles/*.ghskin;styles/*.ghdic;styles/*.ghstyle;styles/*.rules" />
-        <None Remove="@(_GrasshopperDocumentation);@(_GrasshopperSnippet);@(_GrasshopperStyle)" />
-        <None Include="@(_GrasshopperDocumentation)" TargetPath="Documentation/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        <None Include="@(_GrasshopperSnippet)" TargetPath="Snippets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        <None Include="@(_GrasshopperStyle)" TargetPath="Styles/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <_PlugInFile Include="Documentation/**" TargetPath="Documentation/%(RecursiveDir)%(Filename)%(Extension)" />
+        <_PlugInFile Include="snippets/*.ghz" TargetPath="Snippets/%(Filename)%(Extension)" />
+        <_PlugInFile Include="styles/*.ghskin;styles/*.ghdic;styles/*.ghstyle;styles/*.rules" TargetPath="Styles/%(Filename)%(Extension)" />
+        <None Remove="@(_PlugInFile)" />
+        <None Include="@(_PlugInFile)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup Label="Grasshopper Icons">
@@ -92,24 +90,33 @@
         <_PaintedIcon Include="@(_ThemedIcon->'%(Painted)')" />
         <EmbeddedResource Include="@(_PaintedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
         <EmbeddedResource Include="@(_PaintedIcon->'%(ResourcePath)')" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
-        <FileWrites Include="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');@(_IconTone)" />
+        <_IconOutput Include="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)')" />
         <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
+    </ItemGroup>
+
+    <ItemGroup Label="Plug-In Mark" Condition="'$(_Mark)' != ''">
+        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" />
+        <_ThemedIcon Include="icons/mark.svg" Stylesheet="$(_IconDir)plugin.css" Painted="$(_Mark)" />
+        <_IconOutput Include="$(_Mark);$(_PlugInIcon);$(_PackageIcon)" />
+        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PaintIcons" BeforeTargets="CoreCompile" Condition="'@(RhinoIcon)' != '' and '$(DesignTimeBuild)' != 'true'"
-        Inputs="$(MSBuildAllProjects);@(RhinoIcon)" Outputs="@(_PaintedIcon);@(_PaintedIcon->'%(ResourcePath)');$(_PlugInIcon);$(_PackageIcon)">
+        Inputs="$(MSBuildAllProjects);@(RhinoIcon)" Outputs="@(_IconOutput)">
         <PropertyGroup>
             <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>
         </PropertyGroup>
-        <MakeDir Directories="$(_IconDir);$(_IconDir)icons" />
+        <MakeDir Directories="$(_IconDir)icons;$(_IconDir)plugin" />
         <WriteLinesToFile File="%(_IconTone.FullPath)" Lines="svg { color: %(_IconTone.Color) } $(_IconParts)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.FullPath)&quot; &quot;%(_ThemedIcon.Painted)&quot;" />
         <Copy SourceFiles="@(_PaintedIcon)" DestinationFiles="@(_PaintedIcon->'%(ResourcePath)')" />
-        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; icons/mark.svg &quot;$(_IconDir)plugin.svg&quot;" />
-        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="svg_to_ico -i &quot;$(_IconDir)plugin.svg&quot; -o &quot;$(_PlugInIcon)&quot; -s 256 -s 48 -s 32 -s 24 -s 16" />
-        <Exec Condition="'$(PlugInId)' != '' and Exists('icons/mark.svg')" Command="resvg -w 64 &quot;$(_IconDir)plugin.svg&quot; &quot;$(_PackageIcon)&quot;" />
+        <Exec Condition="'$(_Mark)' != ''" Command="svg_to_ico -i &quot;$(_Mark)&quot; -o &quot;$(_PlugInIcon)&quot; -s 256 -s 48 -s 32 -s 24 -s 16" />
+        <Exec Condition="'$(_Mark)' != ''" Command="resvg -w 64 &quot;$(_Mark)&quot; &quot;$(_PackageIcon)&quot;" />
+        <ItemGroup>
+            <FileWrites Include="@(_IconOutput);@(_IconTone)" />
+        </ItemGroup>
     </Target>
 
     <Target Name="PreparePlugInShell" BeforeTargets="CoreCompile" Condition="'$(RhinoShellProject)' == '$(MSBuildProjectFullPath)'">
@@ -118,7 +125,7 @@
         </PropertyGroup>
         <ItemGroup>
             <Compile Remove="@(Compile)" />
-            <Compile Include="@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)" />
+            <Compile Include="@(_ShellSource)" />
             <_CoreCompileResourceInputs Remove="@(_CoreCompileResourceInputs)" />
             <_CoreCompileResourceInputs Include="$(_PlugInIcon)" />
             <IntermediateAssembly Remove="@(IntermediateAssembly)" />
@@ -127,7 +134,7 @@
     </Target>
 
     <Target Name="BuildPlugInShell" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(DesignTimeBuild)' != 'true' and '$(RhinoShellProject)' == ''"
-        Inputs="$(MSBuildAllProjects);@(_ShellSource);$(MSBuildThisFileDirectory)Body.cs;$(GeneratedAssemblyInfoFile);$(_PlugInIcon);@(ReferencePathWithRefAssemblies)" Outputs="$(_Shell)">
+        Inputs="$(MSBuildAllProjects);@(_ShellSource);$(_PlugInIcon);@(ReferencePathWithRefAssemblies)" Outputs="$(_Shell)">
         <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
             Properties="RhinoShellProject=$(MSBuildProjectFullPath);BuildProjectReferences=false;ProduceReferenceAssembly=false;GenerateDocumentationFile=false;DebugType=embedded" />
         <ItemGroup>
@@ -141,7 +148,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(DesignTimeBuild)' != 'true' and '@(RhinoToolbarWriter)' != ''"
+    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" Condition="'$(PlugInId)' != '' and '$(RhinoShellProject)' == '' and '$(DesignTimeBuild)' != 'true' and '@(RhinoToolbarWriter)' != ''"
         Inputs="$(MSBuildAllProjects);@(IntermediateAssembly);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter)" Outputs="$(IntermediateOutputPath)$(TargetName).rui">
         <PropertyGroup>
             <_Toolbar>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).rui'))</_Toolbar>
@@ -170,9 +177,10 @@
             <Code Type="Fragment" Language="cs"><![CDATA[
                 var names = StringComparer.OrdinalIgnoreCase;
                 var assemblies = (Projects ?? Array.Empty<ITaskItem>()).ToLookup(item => item.GetMetadata("Filename"), item => item.GetMetadata("SupportedPlatforms"), names);
-                var paths = Files.Select(item => item.GetMetadata("RelativePath").Replace('\\', '/')).Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal);
+                var paths = Files.Select(item => item.GetMetadata("RelativePath").Replace('\\', '/')).Distinct(StringComparer.Ordinal).OrderBy(path => path, StringComparer.Ordinal).ToArray();
                 bool Included(string path, string platform) {
-                    var runtime = path.Split('/').SkipWhile(part => !names.Equals(part, "runtimes")).Skip(1).FirstOrDefault()?.Split('-')[0];
+                    var runtime = path.EndsWith(".mtl4archive", StringComparison.OrdinalIgnoreCase) ? "osx"
+                        : path.Split('/').SkipWhile(part => !names.Equals(part, "runtimes")).Skip(1).FirstOrDefault()?.Split('-')[0];
                     var assembly = Path.GetFileNameWithoutExtension(path);
                     var owner = assembly.EndsWith(".resources", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(assembly) : assembly;
                     return runtime switch {
@@ -195,11 +203,9 @@
             <_YakManifest>$(IntermediateOutputPath)manifest.yml</_YakManifest>
             <_YakFiles>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'yak-files.json'))</_YakFiles>
             <_YakDescription>$(Description.Replace(`'`, `''`))</_YakDescription>
-            <_HostYakPlatform Condition="$([MSBuild]::IsOSPlatform('OSX'))">macOS</_HostYakPlatform>
-            <_HostYakPlatform Condition="$([MSBuild]::IsOSPlatform('Windows'))">Windows</_HostYakPlatform>
         </PropertyGroup>
         <ItemGroup>
-            <_YakPlatform Include="@(SupportedPlatform)" Condition="'$(PackAllNativeRuntimes)' == 'true' or '@(PlugInNativeLibrary)' == '' or '%(SupportedPlatform.Identity)' == '$(_HostYakPlatform)'" />
+            <_YakPlatform Include="@(SupportedPlatform)" Condition="'$(PackAllNativeRuntimes)' == 'true' or '@(PlugInNativeLibrary)' == '' or $([MSBuild]::IsOSPlatform('%(SupportedPlatform.Identity)'))" />
             <_YakAuthor Include="$(Authors)" />
             <_YakKeyword Include="guid:$(PlugInId.ToLowerInvariant());$(PackageTags);@(YakKeyword)" />
             <_YakManifestLine Include="name: $(AssemblyName);version: $(Version);authors:" />
@@ -210,14 +216,15 @@
             <_YakManifestLine Include="icon: icon.png" Condition="'$(_PackageIcon)' != ''" />
             <_YakManifestLine Include="keywords:" />
             <_YakManifestLine Include="@(_YakKeyword->Distinct()->'- %(Identity)')" />
-            <ResolvedFileToPublish Remove="@(PlugInExcludedPublishFile);@(ResolvedFileToPublish->WithMetadataValue('Extension', '.mtl4archive'))" />
+            <ResolvedFileToPublish Remove="@(PlugInExcludedPublishFile)" />
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish->WithMetadataValue('Extension', '.mtl4archive'))" Condition="'$(Configuration)' != 'Release'" />
+            <ResolvedFileToPublish Include="@(PlugInNativeLibrary)" CopyToPublishDirectory="IfDifferent" />
             <ResolvedFileToPublish Include="$(_YakManifest)" RelativePath="manifest.yml" CopyToPublishDirectory="IfDifferent" />
             <FileWrites Include="$(_YakManifest);$(_YakFiles)" />
         </ItemGroup>
         <WriteLinesToFile File="$(_YakManifest)" Lines="@(_YakManifestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <WriteYakFiles Destination="$(_YakFiles)" Platforms="@(_YakPlatform)" Projects="@(_ResolvedProjectReferencePaths)" Files="@(ResolvedFileToPublish);@(PlugInNativeLibrary)" />
+        <WriteYakFiles Destination="$(_YakFiles)" Platforms="@(_YakPlatform)" Projects="@(_ResolvedProjectReferencePaths)" Files="@(ResolvedFileToPublish)" />
         <ItemGroup>
-            <ResolvedFileToPublish Include="@(PlugInNativeLibrary)" CopyToPublishDirectory="IfDifferent" />
             <ResolvedFileToPublish Include="$(_YakFiles)" RelativePath="yak-files.json" CopyToPublishDirectory="IfDifferent" />
         </ItemGroup>
     </Target>

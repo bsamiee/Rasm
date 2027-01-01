@@ -48,8 +48,8 @@ public sealed class TableTests(RasterFixture ui) {
         (SKRect from, SKRect to) = (Framed(mount, keys[0]), Framed(mount, keys[2]));
         SKPoint below = new(to.MidX, to.Bottom - 1f);
 
-        _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, below), 40, None),
-            (Pointer(EditPhase.Commit, below), 70, None));
+        _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10), (Pointer(EditPhase.Preview, below), 40),
+            (Pointer(EditPhase.Commit, below), 70));
 
         Assert.Equal((Seq(keys[0]), keys[2], DropPosition.After), Assert.Single(moved.Value));
     }
@@ -58,15 +58,18 @@ public sealed class TableTests(RasterFixture ui) {
     public void AThirdHeaderPressRemovesTheSort() {
         Key column = new Key.Named("name");
         Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
-        Func<View> draw = () => Tabled([new Key.Named("brick")], identity, [new Column<Key>(column, "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
-            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
+        View Draw() => Tabled([new Key.Named("brick")], identity, [new Column<Key>(column, "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
+            Sort = Recorded(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), sorts),
         };
-        Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
+        Mount mount = ui.Open(Draw(), new SKSize(400f, 300f));
         SKRect header = Assert.Single(mount.Accessibility[Pane].Flattened, node => node.Path.Last == Some(column) && node.Properties.Label == Some("Name")).Frame;
         SKPoint center = new(header.MidX, header.MidY);
 
-        _ = Enumerable.Range(0, 3).Aggregate(mount, (held, press) => Dispatch(held,
-            (Pointer(EditPhase.Begin, center), press * 20 + 10, None), (Pointer(EditPhase.Commit, center), press * 20 + 20, Some(draw))));
+        _ = Enumerable.Range(1, 3).Aggregate(mount, (held, press) => {
+            int commit = press * 20;
+            Mount sorted = Dispatch(held, (Pointer(EditPhase.Begin, center), commit - 10), (Pointer(EditPhase.Commit, center), commit));
+            return Show(sorted, Draw(), NodaTime.Duration.FromMilliseconds(commit + 1));
+        });
 
         Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(column, ListSortDirection.Ascending)], [(column, ListSortDirection.Descending)], []],
             sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));

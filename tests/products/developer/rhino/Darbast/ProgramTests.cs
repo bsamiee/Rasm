@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Xml;
+using System.Xml.Linq;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
@@ -52,18 +52,15 @@ public sealed class ProgramTests(Fixtures fixtures) {
         int status = Program.Main([Path.Join(folder.FullName, "Plot.csproj"), typeof(PlotHandler).Assembly.Location, output, references]);
 
         Assert.Equal(0, status);
-        XmlDocument published = new();
-        published.Load(output);
-        XmlElement root = Assert.IsType<XmlElement>(published.DocumentElement);
-        Assert.Equal(typeof(PlotPlugIn).Assembly.GetCustomAttribute<GuidAttribute>()?.Value, root.GetAttribute("plug_in_guid"));
-        XmlNode? button = root.SelectSingleNode("tool_bars/tool_bar/tool_bar_item/left_macro_id");
-        Assert.NotNull(button);
-        Guid command = Guid.Parse(button.InnerText);
-        XmlNode? macro = root.SelectSingleNode($"macros/macro_item[@guid='{command:D}']");
-        Assert.NotNull(macro);
-        Assert.Equal("! _Open", macro["script"]?.InnerText);
-        Assert.Equal("Open", macro["text"]?["locale_1033"]?.InnerText);
-        Guid icon = Guid.Parse(Assert.IsType<XmlElement>(macro).GetAttribute("bitmap_id"));
-        Assert.NotNull(root.SelectSingleNode($"icons/icon[@guid='{icon:D}']/light/*[local-name()='svg']"));
+        XElement root = XElement.Load(output);
+        Assert.Null(root.Element("obsolete"));
+        Assert.Equal(typeof(PlotPlugIn).Assembly.GetCustomAttribute<GuidAttribute>()?.Value, (string?)root.Attribute("plug_in_guid"));
+        Guid command = (Guid)Assert.Single(root.Elements("tool_bars").Elements("tool_bar").Elements("tool_bar_item").Elements("left_macro_id"));
+        XElement macro = Assert.Single(root.Elements("macros").Elements("macro_item"), item => (Guid?)item.Attribute("guid") == command);
+        Assert.Equal("! _Open", Assert.Single(macro.Elements("script")).Value);
+        Assert.Equal("Open", Assert.Single(macro.Elements("text").Elements("locale_1033")).Value);
+        Guid icon = (Guid)Assert.Single(macro.Attributes("bitmap_id"));
+        XElement image = Assert.Single(root.Elements("icons").Elements("icon"), item => (Guid?)item.Attribute("guid") == icon);
+        Assert.Single(image.Elements("light").Elements(), static element => element.Name.LocalName is "svg");
     }
 }

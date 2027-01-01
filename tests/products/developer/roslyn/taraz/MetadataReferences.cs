@@ -8,17 +8,18 @@ namespace Taraz.Tests;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-public static class MetadataReferences {
-    public static string TargetFramework { get; } = Metadata(nameof(TargetFramework));
-    public static ImmutableArray<MetadataReference> Framework { get; } = References(nameof(Framework));
-    public static ImmutableArray<MetadataReference> Standard { get; } = References(nameof(Standard));
-    public static ImmutableArray<MetadataReference> Runtime { get; } = References(nameof(Runtime));
-    public static ImmutableArray<MetadataReference> Packages { get; } = References(nameof(Packages));
-    public static ImmutableArray<MetadataReference> Default { get; } = [.. Framework, .. Packages];
+internal static class MetadataReferences {
+    internal static string TargetFramework { get; } = typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(static attribute => string.Equals(attribute.Key, nameof(TargetFramework), StringComparison.Ordinal)).Value ?? throw new InvalidDataException(nameof(TargetFramework));
+    private static ImmutableArray<MetadataReference> Framework { get; } = References(nameof(Framework));
+    internal static ImmutableArray<MetadataReference> Standard { get; } = References(nameof(Standard));
+    internal static ImmutableArray<MetadataReference> Runtime { get; } = References(nameof(Runtime));
+    internal static ImmutableArray<MetadataReference> Packages { get; } = References(nameof(Packages));
+    internal static ImmutableArray<MetadataReference> Default { get; } = [.. Framework, .. Packages];
 
-    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(Assembly.LoadFrom))];
+    internal static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(Assembly.LoadFrom))];
 
-    public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
+    internal static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
 
     internal static IEnumerable<DiagnosticAnalyzer> DiagnosticAnalyzers(IEnumerable<Assembly> assemblies)
@@ -27,9 +28,6 @@ public static class MetadataReferences {
             .Where(static type => !type.IsAbstract && type.IsDefined(typeof(DiagnosticAnalyzerAttribute), inherit: false))
             .Select(Activator.CreateInstance)
             .OfType<DiagnosticAnalyzer>();
-
-    private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);
 
     private static IEnumerable<string> Files(string group)
         => Directory.EnumerateFiles(Path.Join(AppContext.BaseDirectory, "Fixtures", group), "*.dll").Order(StringComparer.Ordinal);

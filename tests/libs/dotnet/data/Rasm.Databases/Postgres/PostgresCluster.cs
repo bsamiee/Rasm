@@ -2,6 +2,7 @@ using System.Data.Common;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
+using NodaTime;
 using Npgsql;
 using NpgsqlTypes;
 using Rasm.Databases.Postgres;
@@ -53,7 +54,10 @@ public sealed class PostgresCluster : PostgresServer {
 
     private readonly Pooler _pool;
 
-    public PostgresServer Standby { get; }
+    internal static Instant Start { get; } = Instant.FromUtc(2026, 1, 1, 0, 0);
+    internal static IO<Instant> Now { get; } = IO.pure(Start);
+
+    internal PostgresServer Standby { get; }
 
     public PostgresCluster(IMessageSink sink) : base(sink) {
         Standby = new Replica(sink, this);
@@ -69,13 +73,14 @@ public sealed class PostgresCluster : PostgresServer {
         await Task.WhenAll(new IAsyncLifetime[] { Standby, _pool }.Select(static node => node.InitializeAsync().AsTask()));
     }
 
-    public async Task<(string Direct, PostgresAddress Address)> DatabaseAsync(CancellationToken token, Option<StoreSchema> schema = default) {
-        string direct = await CreateDatabaseAsync(token);
+    internal async Task<(string Direct, PostgresAddress Address)> DatabaseAsync(Option<StoreSchema> schema = default) {
+        string direct = await CreateDatabaseAsync(TestContext.Current.CancellationToken);
         return (direct, new PostgresAddress(new PostgresConnections(direct)) { Schema = schema, ServerClock = false });
     }
 
-    public async Task<(string Direct, PostgresAddress Address)> ReplicatedAsync(CancellationToken token, Option<StoreSchema> schema = default) {
-        (string direct, PostgresAddress address) = await DatabaseAsync(token, schema);
+    internal async Task<(string Direct, PostgresAddress Address)> ReplicatedAsync(Option<StoreSchema> schema = default) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        (string direct, PostgresAddress address) = await DatabaseAsync(schema);
         await using DbCommand position = CreateCommand("SELECT pg_current_wal_insert_lsn()");
         NpgsqlLogSequenceNumber created = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
         await using DbCommand catchUp = Standby.CreateCommand($"WAIT FOR LSN '{created}' WITH (TIMEOUT '10s')");
@@ -83,7 +88,7 @@ public sealed class PostgresCluster : PostgresServer {
         return (direct, address with { Connections = Routes(direct) });
     }
 
-    public PostgresConnections Routes(string direct) {
+    internal PostgresConnections Routes(string direct) {
         NpgsqlConnectionStringBuilder pooled = new(direct) {
             Host = _pool.Container.Hostname, Port = _pool.Container.GetMappedPublicPort(PostgreSqlBuilder.PostgreSqlPort),
         };

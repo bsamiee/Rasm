@@ -8,6 +8,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Textures;
+using SuperLinq;
 
 namespace Rasm.Metal.Commands;
 
@@ -26,34 +27,31 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             });
     }
 
+    private static readonly SchedulingInterface s_interface = new(typeof(NativeMethods), static () => NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest));
+
     internal NativeResource Native { get; }
 
-    private GraphicsSession(graphics_session* session)
-        => Native = new NativeResource((nint)session, static address => NativeMethods.graphics_session_destroy((graphics_session*)address));
+    private GraphicsSession(nint session)
+        => Native = new NativeResource(session, static address => NativeMethods.graphics_session_destroy((graphics_session*)address));
 
     internal scheduling_usage Usage => Native.Retained(static session => NativeMethods.graphics_session_usage_read((graphics_session*)session));
 
     // --- [OPENING]
 
+    internal static Fin<nint> Export(string symbol) => s_interface.Run<nint>(() => NativeMethods.Export(symbol));
+
     internal static Fin<GraphicsSession> Of(MetalRenderer renderer)
-        => renderer.Opened(renderer.Pipelines, queue => Try.lift(() => Opened(queue, renderer.Textures, renderer.Pipelines)).Run()
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error));
+        => renderer.Opened(renderer.Pipelines, queue => s_interface.Run(() => Opened(queue, renderer.Textures, renderer.Pipelines)));
 
     private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures, PipelineFiles pipelines) {
         using PinnedMemory pins = new();
         scheduling_opening opening = pipelines.Opening(path => (nint)pins.Text(path), textures);
-        scheduling_opening* stated = &opening;
         graphics_session* session = null;
-        graphics_session** opened = &session;
         void* error = null;
-        void** told = &error;
-        return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(error: null, typeof(NativeMethods))
-            .Bind(_ => {
-                scheduling_status status = NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told);
-                GC.KeepAlive(queue);
-                return status.Answered(*told, nameof(IMTL4CommandQueue));
-            })
-            .Map(_ => new GraphicsSession(*opened));
+        scheduling_status status = NativeMethods.graphics_session_open((void*)(nint)queue.Handle, &opening, &session, &error);
+        GC.KeepAlive(queue);
+        nint address = (nint)session;
+        return status.Answered(error, nameof(IMTL4CommandQueue)).Map(_ => new GraphicsSession(address));
     }
 
     // --- [RECORDING]
@@ -72,11 +70,11 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         Fin<HashMap<uint, IMTLResource>> Encode(graphics_session* session, graphics_shaders* shaders, graphics_stream* frames) {
             using PinnedMemory pins = new();
             Seq<PlannedResource> resources = written + read;
-            Option<PlannedResource>[] given = [.. toSeq(Range(0, resources.Map(static resource => (int)resource.Role + 1).Max(0)))
-                .Map(role => resources.Find(resource => resource.Role == role && resource.Object.IsSome))];
-            graphics_resource[] roles = [.. given.Select(static held => held.Bind(static resource => resource.Object.Map(known => new graphics_resource {
-                @object = (void*)(nint)known.Handle, offset = resource.Offset, version = resource.Version,
-            })).IfNone(default(graphics_resource)))];
+            PlannedResource[] given = resources.Rev().Filter(static resource => resource.Object.IsSome)
+                .ToArrayByIndex(resources.Map(static resource => (int)resource.Role + 1).Max(0), static resource => (int)resource.Role);
+            graphics_resource[] roles = System.Array.ConvertAll(given, static resource => new graphics_resource {
+                @object = (void*)resource.Object.Map(static known => (nint)known.Handle).IfNone(0), offset = resource.Offset, version = resource.Version,
+            });
             graphics_operation stated = new() {
                 planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
                 record = (void*)operation.Record(pins), shaders = shaders, stream = frames,
@@ -89,7 +87,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
                 ? Prepare().Bind(_ => Write()) : error);
             GC.KeepAlive(reached);
             return recorded.Map(_ => {
-                Option<IMTLResource>[] held = [.. roles.Select((role, at) => given[at].Bind(static resource => resource.Object)
+                Option<IMTLResource>[] held = [.. roles.Select((role, at) => given[at].Object
                     || Optional(Runtime.GetINativeObject<IMTLResource>((nint)role.@object, owns: true)).Map(stream.Resources.Hold))];
                 return toHashMap(written.Choose(resource => held[resource.Role].Map(known => (resource.Role, known))));
             });

@@ -1,6 +1,5 @@
 using Darkroom.Filmstrips;
 using Darkroom.Looks;
-using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
@@ -51,7 +50,6 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ResultsRejectAStalePrintByShotIdentityEvenAfterTheQueueChangesOrder() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (QueuedRender gate, QueuedRender roof, QueuedRender court, QueuedRender pool, QueuedRender missing)
             = (Studio.Shot("Gate"), Studio.Shot("Roof"), Studio.Shot("Court"), Studio.Shot("Pool"), Studio.Shot("Lobby"));
         JobState finished = new JobState.Finished(s_end);
@@ -59,9 +57,8 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
             [], []) {
             Kept = toHashMap(Seq(gate, roof, court, pool).Map(shot => (shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, s_end.ToDateTimeUtc())))),
         };
-        Workspace room = Studio.Room(doc) with {
+        Workspace room = (await Studio.RoomAsync(fixtures, pool, court, gate, missing, roof)) with {
             Run = run,
-            Queue = new ViewList([pool, court, gate, missing, roof], OutputCapture.Default),
             View = new WorkspaceView { LeftOut = [court.Id] },
         };
 
@@ -73,9 +70,8 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task OnlyANewFinishedRunReopensItsResultsAndFailedPrintsRemainVisible() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = Studio.Shot("Pool");
-        Workspace room = Studio.Room(doc) with { Queue = ViewList.Empty.Added(shot) };
+        Workspace room = await Studio.RoomAsync(fixtures, shot);
         HashMap<Guid, KeptGeneration> print = [(shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch))];
         Workspace After(JobState state, HashMap<Guid, KeptGeneration> prints) => room with {
             Run = room.Run with { Work = Some(Studio.Run((shot, state, prints.Count))), Kept = print, RunPrints = prints },
@@ -100,15 +96,13 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AViewWithALookOfItsOwnShowsItAfterAPreviewAndKeepsAnEditFromTheDocument() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         EffectChain document = EffectCatalog.Standard.Initial;
         EffectChain Printed(float mix) => document.Applied(new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default) with { Mix = mix })).ThrowIfFail();
         EffectChain hovered = Printed(0.75f);
         Look.Stack look = new(Guid.NewGuid(), "Ink", RenderSettingsSource.Stored, Printed(0.25f));
         QueuedRender view = Studio.Shot("Pool") with { Look = Some(look.Id) };
-        Workspace plain = Studio.Room(doc) with {
+        Workspace plain = (await Studio.RoomAsync(fixtures, view)) with {
             Looks = new([look], []),
-            Queue = new ViewList([view], OutputCapture.Default),
             View = new WorkspaceView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Chain(hovered)) },
         };
         Workspace released = plain with { View = plain.View with { Plain = false } };
@@ -128,12 +122,11 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task EscapeClosesEditorsToolAndFilmsRevealsTheHiddenPanelAndLeavesTheRunGoing() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = Studio.Shot("Pool");
-        Workspace room = Studio.Room(doc);
+        Workspace room = await Studio.RoomAsync(fixtures);
         Guid first = Assert.Single(room.Stack.Effects.OfType<Effect<ImageFormation>>()).Id;
         Guid last = Assert.Single(room.Stack.Effects.OfType<Effect<OutputDither>>()).Id;
-        FilePath file = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
+        FilePath file = await fixtures.FileAsync("Garden.exr");
         WorkspaceView view = new() {
             Open = [first, last],
             OutputProof = Some<OutputProof>(new OutputProof.Planned(file, new FileIdentity.Companion(new OutputExport.StMap(), None, None))),
@@ -170,16 +163,15 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task DuplicateSelectsTheNewCopyBesideTheOriginal() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender source = Studio.Shot("Terrace");
-        Workspace after = await RhinoHost.RunAsync((
+        Workspace after = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from queued in ViewList.Of(doc).Write(new Commit<ViewList>("Queue Terrace", queue => queue.Added(source)))
             from selected in Workspace.Write(doc, view => view with { Entry = Some(source.Id) })
             from shown in Workspace.Read(doc)
             let duplicate = Assert.Single(ViewRows.Entries.Face(shown, source).Actions.OfType<Command<QueuedRender>.Run>(), static action => action.Name == Some("Duplicate"))
             from copied in IO.lift(duplicate.Effect(source)).Flatten()
             from result in Workspace.Read(doc)
-            select result).OnMainThread);
+            select result);
 
         QueuedRender copy = Assert.Single(after.Queue.Entries.Tail);
         Assert.Equal((Some("Terrace copy"), Some(copy.Id)), (copy.Name, after.View.Entry));

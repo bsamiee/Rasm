@@ -210,12 +210,8 @@ public sealed class PortTests {
             let pin = Definition.Create<Allowance, IParameter>()
             from placed in graph.Document.Edit(("Place", nameof(Allowance)), DocumentEdit.Place(pin, PointF.Empty))
             from attached in graph.Document.Edit(("Attach", nameof(Allowance)), DocumentEdit.Pin(Assert.IsType<IPin>(pin, exactMatch: false), graph.Component))
-            from pinned in Definition.Solved<int>(graph)
-            from undone in graph.Document.Undo()
-            from unpinned in Definition.Solved<int>(graph)
-            from redone in graph.Document.Redo()
-            from reattached in Definition.Solved<int>(graph)
-            from observed in IO.lift(() => Assert.Equal((Seq(16), Seq(21), Seq(16)), (pinned, unpinned, reattached)))
+            from outputs in Definition.Replayed<int>(graph)
+            from observed in IO.lift(() => Assert.Equal((Seq(16), Seq(21), Seq(16)), outputs))
             select unit).Bracket());
 
     [Fact]
@@ -226,16 +222,12 @@ public sealed class PortTests {
             from below in graph.Document.Edit(("Remove", "Digit"), DocumentEdit.RemoveParameter(digits, digits.Parameters.Input(0))).Try().Run().As()
             from inserted in graph.Document.Edit(("Insert", "Digit"), DocumentEdit.CreateParameter(digits, Side.Input, 1))
             from above in graph.Document.Edit(("Append", "Digit"), DocumentEdit.CreateParameter(digits, Side.Input, 3)).Try().Run().As()
-            from expanded in Definition.Solved<int>(graph)
-            from undone in graph.Document.Undo()
-            from original in Definition.Solved<int>(graph)
-            from redone in graph.Document.Redo()
-            from replayed in Definition.Solved<int>(graph)
+            from outputs in Definition.Replayed<int>(graph)
             from observed in IO.lift(() => {
                 Assert.Equal([Access.Item, Access.Item, Access.Item], digits.Parameters.Inputs.Select(static input => Assert.IsType<IParameter<int>>(input, exactMatch: false).Access));
                 Assert.Equal((digits.InstanceId, Side.Input, 0), Expect.FailedReason(below, RhinoReason.Declined).Subject);
                 Assert.Equal((digits.InstanceId, Side.Input, 3), Expect.FailedReason(above, RhinoReason.Declined).Subject);
-                Assert.Equal((Seq(257), Seq(27), Seq(257)), (expanded, original, replayed));
+                Assert.Equal((Seq(257), Seq(27), Seq(257)), outputs);
             })
             select unit).Bracket());
 
@@ -286,10 +278,10 @@ public sealed class PortTests {
     [Fact]
     public Task AnEmptySocketOfARecordCaseNamesTheDefaultThatAppliesOnceTheCaseIsSupplied()
         => RhinoHost.RunAsync((
+            from edge in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
             from graph in Definition.With<Fading>()
             let inputs = toHashMap(toSeq(graph.Component.Parameters.Inputs).Map(static input => (PortCodec.Keyed(input).Label, input)))
-            from filled in graph.Document.Edit(("Fill", "Edge"), DocumentEdit.SetData(inputs["fade_Beside_Edge"],
-                Garden.TreeFromList<Curve>([new LineCurve(Point3d.Origin, new Point3d(1, 0, 0))])))
+            from filled in graph.Document.Edit(("Fill", "Edge"), DocumentEdit.SetData(inputs["fade_Beside_Edge"], Garden.TreeFromList<Curve>([edge])))
             from faded in Definition.Solved<double>(graph)
             from observed in IO.lift(() => {
                 Assert.Equal(0, inputs["fade_Beside_Reach"].PersistentDataWeak.ItemCount);

@@ -47,12 +47,10 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
                 _ => null,
             };
 
-        IOperation? AwaitedTask(IOperation value) => value is IInvocationOperation { Instance: { } task } call && IsOneOf(call.TargetMethod, sdk.Awaiters) ? task : null;
-
         bool IsPending(IOperation task, IOperation wait, DataFlow flow) {
-            ImmutableArray<IOperation> posts = flow.ReachingDefinitions(task, AwaitedTask);
+            ImmutableArray<IOperation> posts = flow.ReachingDefinitions(task, sdk.AwaitedTask);
             ImmutableHashSet<SyntaxNode> sites = [.. posts.Select(static origin => origin.Syntax)];
-            bool SameTasks(IOperation value) => sites.SetEquals(flow.ReachingDefinitions(value, AwaitedTask).Select(static origin => origin.Syntax));
+            bool SameTasks(IOperation value) => sites.SetEquals(flow.ReachingDefinitions(value, sdk.AwaitedTask).Select(static origin => origin.Syntax));
 
             return !posts.IsEmpty && posts.All(origin => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, dispatchers))
                 && !flow.Guarded(wait, (condition, outcome) => outcome && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var property }
@@ -69,13 +67,13 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
             new AnalyzerAction.MemberReference(dispatchers.IsEmpty ? [] : sdk.Waits, (wait, analysis)
                 => wait is not IMethodReferenceOperation && CallGraph.Instance(wait) is { } task && CallGraph.Arguments(wait).All(IsUnlimited)
                     && ReleaseName(wait, analysis.ContainingSymbol) is { } release
-                    && IsPending(task, wait, host.Flow(wait, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    && IsPending(task, wait, host.Flow(analysis))
                     ? [Diagnostic.Create(Descriptors.BlockedRelease, wait.Syntax.GetLocation(), wait.Syntax, release)]
                     : []),
             new AnalyzerAction.MemberReference(sdk.BlockingDispatchers, (dispatch, analysis)
                 => dispatch is IInvocationOperation { TargetMethod: var dispatcher } call && analysis.ContainingSymbol is IMethodSymbol release
                     && CallGraph.EnclosingFunction(call) is null && RunsInFinalizer(release, analysis.CancellationToken)
-                    && (release.Parameters is not [var disposing] || !host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                    && (release.Parameters is not [var disposing] || !host.Flow(analysis)
                         .Guarded(call, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing)))
                     ? [Diagnostic.Create(Descriptors.BlockedRelease, NameLocation(call), DisplayName(dispatcher), "a finalizer")]
                     : []),

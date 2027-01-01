@@ -226,7 +226,7 @@ internal sealed class WidgetAppearance {
     private Option<ColorGradient> Graded(Gradient ramp) {
         (Point3d start, Point3d end) = (ramp.From.Value(Scope), ramp.To.Value(Scope));
         return from bounds in Conversions.Present(ramp.Type is GradientType.Linear or GradientType.Radial && start.IsValid && end.IsValid && start != end, (start, end))
-               let colors = GradientStop.Arranged(ramp.Stops, Scope).Choose(row => row.Stop.ColorAt(Scope, _resolve)
+               let colors = GradientStop.Arranged(ramp.Stops, Scope).Choose(row => row.Stop.Color.Sampled(Scope, _resolve)
                    .Map(color => new ColorStop(Faded(RhinoTheme.ToColor(color), Opacity), row.At))).Strict()
                where colors.Exists(static stop => stop.Color.A > 0)
                select Gradient(bounds, colors);

@@ -21,11 +21,7 @@ public sealed unsafe class MeshShape : IDisposable {
         Origin = body.Origin;
     }
 
-    internal IO<nint> Held => use(() => {
-        bool held = false;
-        _shape.DangerousAddRef(ref held);
-        return _shape.DangerousGetHandle();
-    }, _ => IO.lift(_shape.DangerousRelease));
+    internal IO<nint> Held => use(_shape.Counted, static held => IO.lift(held.DangerousRelease)).Map(static held => held.DangerousGetHandle());
 
     public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from loaded in Loaded

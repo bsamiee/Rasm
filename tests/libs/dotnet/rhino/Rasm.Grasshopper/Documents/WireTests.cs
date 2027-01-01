@@ -22,7 +22,7 @@ public sealed class WireTests {
 
     [Fact]
     public Task MovingAnExistingWireAtOneEndPreservesTheOtherOrderThroughUndoAndRedo()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(4, (2, 1), (0, 3), (0, 1))
             from moved in graph.Document.Edit(("Reorder", "Wire"), DocumentEdit.Connect(graph[0], graph[1], atTarget: 0))
             from repeated in graph.Document.Edit(("Reconnect", "Wire"), DocumentEdit.Connect(graph[0], graph[1]))
@@ -34,7 +34,7 @@ public sealed class WireTests {
                 graph.Document.Undo.Redo();
                 Assert.Equal((Seq(0, 2), Seq(3, 1)), (graph.Sources(1), graph.Recipients(0)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
@@ -66,7 +66,7 @@ public sealed class WireTests {
 
     [Fact]
     public Task SplicingAFanOutReplacesTheMiddleAtEveryEndpointAndOneUndoRestoresIt()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(6, (5, 3), (1, 2), (0, 2), (2, 4), (2, 3))
             from spliced in graph.Document.Edit(("Splice", "Fan"), DocumentEdit.Splice(graph[2]))
             from observed in IO.lift(() => {
@@ -76,14 +76,14 @@ public sealed class WireTests {
                 graph.Document.Undo.Undo();
                 Assert.Equal((Seq(1, 0), Seq(4, 3), Seq(5, 2)), (graph.Sources(2), graph.Recipients(2), graph.Sources(3)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Theory]
     [InlineData(Side.Input, 5, 2)]
     [InlineData(Side.Output, 2, 5)]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task InsertingAtEitherEndMovesTheWholeOrderedFanAndUndoReconnectsTheOriginalPort(Side side, int left, int right)
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in RelayGraph.Of(5, (1, 2), (0, 2), (2, 4), (2, 3))
             let inserted = new Relay()
             from split in graph.Document.Edit(("Insert", "Relay"), DocumentEdit.Insert(inserted, graph[2], side))
@@ -97,7 +97,7 @@ public sealed class WireTests {
                 Assert.Null(graph.Document.Objects.Find(inserted.InstanceId));
                 Assert.Equal((Seq(1, 0), Seq(4, 3)), (graph.Sources(2), graph.Recipients(2)));
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
@@ -171,7 +171,7 @@ public sealed class WireTests {
     [InlineData(true, false)]
     [InlineData(false, false)]
     public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(bool incoming, bool outgoing)
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunOnMainThreadAsync(
             from graph in Definition.With<Subtraction>()
             let next = Definition.Create<Subtraction, Component>()
             let relays = toSeq(Enumerable.Range(0, 4)).Map(static _ => new Relay()).Strict()
@@ -194,5 +194,5 @@ public sealed class WireTests {
                 graph.Document.Undo.Redo();
                 Assert.Equal(cut, held());
             })
-            select unit).Bracket().OnMainThread);
+            select unit);
 }

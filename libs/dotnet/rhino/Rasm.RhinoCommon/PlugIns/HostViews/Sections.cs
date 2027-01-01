@@ -3,7 +3,6 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.Commands;
-using Rhino;
 using Rhino.UI;
 using Rhino.UI.Controls;
 
@@ -12,34 +11,33 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class HostedSection : IDisposable {
-    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>> actions) : IHeaderButtonHandler {
+    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>> actions, IO<RowScope> scope, Option<HostSession> owner) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
             Bitmap prior = iconOut;
             (bool shown, iconOut, sToolTipOut) = actions.At(index)
                 .Map(action => (true,
-                    Session.Run(action.Presentation.Drawn.Traverse(icon => Icons.Raster(icon, IconSlot.PanelButton, Some(section))).As()).ToOption().Flatten().IfNone(prior),
+                    Session.Run(action.Presentation.Drawn.Traverse(icon => Icons.Raster(icon, IconSlot.PanelButton, Some(section))).As(), owner: owner).ToOption().Flatten().IfNone(prior),
                     action.Presentation.Tooltip(static english => LocalText.Of(english).Local).IfNone(action.Presentation.Text)))
                 .IfNone((false, prior, sToolTipOut));
             return shown;
         }
 
-        public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
+        public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Map(Execute).IfNone(IO.pure(value: false)), owner: owner).IfFail(alternative: false);
 
-        private static IO<bool> Execute(CommandItem<IO<Unit>> item)
-            => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-               from enabled in Condition.Applies(item.Enabled, doc)
-               from run in when(enabled, item.Action.IfNone(unitIO)).As()
-               select enabled;
+        private IO<bool> Execute(CommandItem<IO<Unit>> item)
+            => (from row in scope
+                from enabled in Condition.Applies(item.Enabled, row.Document)
+                let action = item.Action.Filter(_ => enabled)
+                from run in action.IfNone(unitIO)
+                select action.IsSome).OnMainThread;
 
         public Rectangle ButtonRect(int index, Rectangle rectHeader)
-            => actions.At(index).Map(_ => Session.Run(IconSlot.PanelButton.Device(Some(section))).Match(
-                Succ: size =>
-                    (Math.Min(size.Width, rectHeader.Height), index + 1L) switch {
-                        (int side, long count) when side > 0 && count * side <= rectHeader.Width =>
-                            new Rectangle(rectHeader.Right - (int)(count * side), rectHeader.Top + (rectHeader.Height - side) / 2, side, side),
-                        _ => Rectangle.Empty,
-                    },
-                Fail: static _ => Rectangle.Empty)).IfNone(Rectangle.Empty);
+            => (from action in actions.At(index)
+                from size in Session.Run(IconSlot.PanelButton.Device(Some(section)), owner: owner).ToOption()
+                let side = Math.Min(size.Width, rectHeader.Height)
+                let width = (index + 1L) * side
+                where side > 0 && width <= rectHeader.Width
+                select new Rectangle(rectHeader.Right - (int)width, rectHeader.Top + (rectHeader.Height - side) / 2, side, side)).IfNone(Rectangle.Empty);
 
         public void DeleteThis() { }
     }
@@ -53,13 +51,15 @@ public sealed class HostedSection : IDisposable {
     public Option<IHeaderButtonHandler> Header { get; }
 
     public HostedSection(
-        EtoCollapsibleSection section, HostView.Section view, IO<RowScope> scope, Option<HostEvent<Unit>> changed = default, Func<bool>? excluded = null, bool visible = true) {
+        EtoCollapsibleSection section, HostView.Section view, IO<RowScope> scope, Option<HostEvent<Unit>> changed = default, Func<bool>? excluded = null, bool visible = true, Option<HostSession> owner = default) {
         (_section, _changed, _excluded, _visible) = (section, changed, excluded ?? (static () => false), visible);
-        _hosted = new HostedView(section, () => scope.Bind(held => view.Open(held)));
-        Seq<CommandItem<IO<Unit>>> offered = view.Actions.Filter(static action => action.Presentation.Platforms.IsCurrent).Strict();
-        Header = offered.IsEmpty ? None : Some<IHeaderButtonHandler>(new Buttons(section, offered));
-        ignore(Session.Run(HostedView.Loaded(section, Listening).Scoped(_hosted.Scope)));
+        _hosted = new HostedView(section, () => scope.Bind(view.Open), owner);
+        Seq<CommandItem<IO<Unit>>> offered = view.Actions.Choose(static action => action.Clicks(static platform => platform.IsCurrent).Left).Strict();
+        Header = offered.IsEmpty ? None : Some<IHeaderButtonHandler>(new Buttons(section, offered, scope, _hosted.Owner));
+        ignore(Session.Run(HostedView.Loaded(section, Listening).Scoped(_hosted.Scope), owner: _hosted.Owner));
     }
+
+    internal Guid PlugInId => _hosted.Owner.Bind(static owner => owner.Product.ToOption()).IfNone(Guid.Empty);
 
     public int Height
         => _hosted.Current.Filter(static mounted => mounted.Content.Visible)
@@ -69,7 +69,7 @@ public sealed class HostedSection : IDisposable {
     private Option<Expander> Expander => Optional(_section.FindParent<Expander>());
 
     public Unit Reread() => _hosted.Reread();
-    public Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
+    public Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread, owner: _hosted.Owner));
 
     private IO<Unit> Evaluated
         => IO.lift(() => _section.Loaded && _excluded()
@@ -91,9 +91,9 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     private readonly HostView.Section _view;
     private readonly HostedSection _hosted;
 
-    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<RowScope>> scope) {
+    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<RowScope>> scope, Option<HostSession> owner) {
         _view = view;
-        _hosted = new HostedSection(this, view, scope(this), visible: false);
+        _hosted = new HostedSection(this, view, scope(this), visible: false, owner: owner);
     }
 
     // --- [IDENTITY]
@@ -101,7 +101,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     Guid ICollapsibleSection.Id => _view.Id;
     public override string SettingsTag => _view.Id.ToString("D");
     public override LocalizeStringPair Caption => _view.Title;
-    public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
+    public override Guid PlugInId => _hosted.PlugInId;
     public override int SectionHeight => _hosted.Height;
     public override bool Hidden => _hosted.Hidden;
 

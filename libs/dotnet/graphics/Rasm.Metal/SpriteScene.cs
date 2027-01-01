@@ -65,12 +65,10 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
         ]).Run(Camera.Lens.Extent, version: None, outputs.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
     }
 
-    private effect_sprites Stated() {
-        Matrix4x4 eye = Camera.ViewToWorld;
-        return Drawing.Parameters(
+    private effect_sprites Stated()
+        => Drawing.Parameters(
             capacity: (uint)Rows.Count,
-            sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ),
+            sun: Sun.Map(way => Vector3.Normalize(Vector3.TransformNormal(way, Matrix4x4.Transpose(Camera.ViewToWorld)))).IfNone(Vector3.UnitZ),
             view: Camera.Metric(), froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
             bokeh_iris_circumradius: Drawing.Bokeh.Iris.Circumradius, focus: Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)));
-    }
 }

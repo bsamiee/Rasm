@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Numerics;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Unicode;
@@ -9,7 +10,8 @@ namespace Rasm.Drafting.Sheets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SizeTable<T>(T Value, params Seq<(UnitsNet.Length ShortSideAbove, T Value)> Larger) {
-    public T At(SheetSize size) => Larger.Filter(row => size.Sides.Short > row.ShortSideAbove).Last.Map(static row => row.Value).IfNone(Value);
+    internal Seq<T> Values => Value.Cons(Larger.Map(static row => row.Value));
+    public T At(SheetSize size) => Larger.FindBack(row => size.Sides.Short > row.ShortSideAbove).Map(static row => row.Value).IfNone(Value);
 
     public static implicit operator SizeTable<T>(T value) => new(value);
 }
@@ -25,8 +27,19 @@ public sealed record SheetBounds(UnitsNet.Length Left, UnitsNet.Length Bottom, U
 
     public bool Contains(UnitsNet.Length x, UnitsNet.Length y) => x >= Left && x <= Right && y >= Bottom && y <= Top;
 
+    internal static Complex Millimeters((UnitsNet.Length X, UnitsNet.Length Y) at) => new(at.X.Millimeters.ToDouble(), at.Y.Millimeters.ToDouble());
+    internal static (UnitsNet.Length X, UnitsNet.Length Y) OnPaper(Complex at) => (UnitsNet.Length.FromMillimeters(at.Real), UnitsNet.Length.FromMillimeters(at.Imaginary));
+
+    internal static Seq<(Complex From, Complex To)> Sides(Seq<(UnitsNet.Length X, UnitsNet.Length Y)> outline) {
+        Seq<Complex> corners = outline.Map(Millimeters).Strict();
+        return corners.Zip(corners.Tail + corners.Head.ToSeq()).Filter(static side => side.First != side.Second).Strict();
+    }
+
     internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && !QuantityValue.IsNegative(length.Value);
     internal static bool Positive(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && length > UnitsNet.Length.Zero;
+
+    internal static Fin<Seq<Unit>> Dimensions(Seq<UnitsNet.Length> lengths, Func<UnitsNet.Length, bool> accepts)
+        => lengths.Map((length, index) => Fault.Unless(accepts(length), DraftingReason.Range, length, index)).Traverse(identity).As();
 }
 
 public enum ZoneDivision {
@@ -38,7 +51,7 @@ public enum ZoneDivision {
 public sealed record ZoneGrid {
     public static readonly ZoneGrid Iso5457 = new(
         ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), RevisionScheme.Iso7200.Letters, ListSortDirection.Descending, ListSortDirection.Ascending,
-        UnitsNet.Length.FromMillimeters(3.5m), new(Value: false, (UnitsNet.Length.FromMillimeters(210), true))) { Source = Publication.Iso5457.At("4.4") };
+        UnitsNet.Length.FromMillimeters(3.5m), new(Value: false, (SheetSize.A4.Sides.Short, true))) { Source = Publication.Iso5457.At("4.4") };
 
     public static readonly ZoneGrid JisZ8311 = new(
         ZoneDivision.Even, UnitsNet.Length.FromMillimeters(75), RevisionScheme.Iso7200.Letters, ListSortDirection.Descending, ListSortDirection.Ascending,
@@ -126,10 +139,8 @@ public sealed record SheetFrame {
     public static Fin<SheetFrame> Validated(
         UnitsNet.Length binding, SizeTable<UnitsNet.Length> border, LineWidth frameLine, LineWidth gridLine, Option<ZoneGrid> zones = default,
         Option<(UnitsNet.Length Reach, LineWidth Line)> centring = default, Option<(UnitsNet.Length Long, UnitsNet.Length Short)> trimming = default)
-        => (binding.Cons(border.Value.Cons(border.Larger.Map(static row => row.Value)))
-                + centring.Map(static mark => mark.Reach).ToSeq()
-                + trimming.Map(static mark => Seq(mark.Long, mark.Short)).ToSeq().Flatten())
-            .Map(static (length, index) => Fault.Unless(SheetBounds.Measured(length), DraftingReason.Range, length, index)).Traverse(static held => held).As()
+        => SheetBounds.Dimensions(binding.Cons(border.Values) + centring.Map(static mark => mark.Reach).ToSeq()
+                + trimming.ToSeq().Bind(static mark => Seq(mark.Long, mark.Short)), SheetBounds.Measured)
             .Map(_ => new SheetFrame(binding, border, frameLine, gridLine, zones, centring, trimming));
 }
 
@@ -147,7 +158,9 @@ public sealed record DrawingMarks(
     Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
     Seq<DrawingLabel> Labels = default,
     Seq<(HatchFill Fill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>> Outlines)> Fills = default,
-    Seq<(string Name, DrawingMarks Sample)> Key = default) {
+    Seq<(string Name, DrawingMarks Sample)> Key = default) : Monoid<DrawingMarks> {
+    public static DrawingMarks Empty { get; } = new();
+
     public Option<SheetBounds> Bounds => Measured(static label => label.Height * (TextBoundaries.Graphemes(label.Text).Count - 1) * 0.7m);
 
     public DrawingMarks Ruled(Option<LineWidth> fallback = default) => this with {
@@ -157,14 +170,16 @@ public sealed record DrawingMarks(
         Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
     };
 
-    public Option<SheetBounds> Measured(Func<DrawingLabel, UnitsNet.Length> advance)
-        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(label => {
+    public Option<SheetBounds> Measured(Func<DrawingLabel, UnitsNet.Length> advance) {
+        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points = Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(label => {
             UnitsNet.Length width = advance(label);
             UnitsNet.Length left = label.At.X - label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => width / 2, LabelAnchor.Right => width };
             return Seq((X: left, Y: label.At.Y - label.Height / 2), (X: left + width, Y: label.At.Y + label.Height / 2));
-        })).Fold(Option<SheetBounds>.None, static (held, at) => Some(held.Match(
-            Some: box => new SheetBounds(UnitMath.Min(box.Left, at.X), UnitMath.Min(box.Bottom, at.Y), UnitMath.Max(box.Right, at.X), UnitMath.Max(box.Top, at.Y)),
-            None: () => new SheetBounds(at.X, at.Y, at.X, at.Y))));
+        });
+        return points.Head.Map(first => points.Tail.Fold((Left: first.X, Bottom: first.Y, Right: first.X, Top: first.Y), static (box, at) =>
+            (UnitMath.Min(box.Left, at.X), UnitMath.Min(box.Bottom, at.Y), UnitMath.Max(box.Right, at.X), UnitMath.Max(box.Top, at.Y))))
+            .Map(static box => new SheetBounds(box.Left, box.Bottom, box.Right, box.Top));
+    }
 
     public DrawingMarks Moved(UnitsNet.Length x, UnitsNet.Length y) => Placed(at => (at.X + x, at.Y + y), identity);
     public DrawingMarks Scaled(DrawingScale scale) => Placed(at => (scale.ToPaper(at.X), scale.ToPaper(at.Y)), scale.ToPaper);
@@ -174,6 +189,8 @@ public sealed record DrawingMarks(
         Labels = Labels.Map(label => label with { At = place(label.At), Height = size(label.Height) }).Strict(),
         Fills = Fills.Map(area => (area.Fill, area.Outlines.Map(line => line.Map(place).Strict()).Strict())).Strict(),
     };
+
+    DrawingMarks Semigroup<DrawingMarks>.Combine(DrawingMarks rhs) => this + rhs;
 
     public static DrawingMarks operator +(DrawingMarks left, DrawingMarks right)
         => new(left.Strokes + right.Strokes, left.Labels + right.Labels, left.Fills + right.Fills, left.Key + right.Key);

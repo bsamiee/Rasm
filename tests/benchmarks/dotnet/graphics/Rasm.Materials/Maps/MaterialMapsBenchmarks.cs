@@ -10,7 +10,7 @@ namespace Rasm.Materials.Benchmarks.Maps;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Maps", CpuCounterDiagnoser.ProcessCounters)]
+[BenchmarkCategory("Maps", BenchHost.ProcessCounters)]
 public class MaterialMapsBenchmarks {
     private const float Steepest = 1f;
     private const float Moisture = 0.25f;

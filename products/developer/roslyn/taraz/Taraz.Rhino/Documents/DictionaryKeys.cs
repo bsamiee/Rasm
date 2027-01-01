@@ -142,7 +142,7 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
                     && Read(read) is ({ } owner, var key, var fallback, var enumType) && !IsCapturedAsSyntax(read, host)
                     && !Catching(read).Any(handler => handler.ExceptionType is INamedTypeSymbol caught && InheritsFrom(missingKey, caught)
                         && SingleOperation(handler.Handler) is not IThrowOperation && handler.Filter is null or { ConstantValue.Value: true })
-                    && new KeyRead(read, owner, key, fallback, enumType, contract, sdk, host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken)).IsUnchecked
+                    && new KeyRead(read, owner, key, fallback, enumType, contract, sdk, host.Flow(analysis)).IsUnchecked
                     ? [Diagnostic.Create(Descriptors.UncheckedKeyRead, read.Syntax.GetLocation(), read.Syntax, DisplayName(contract.Attempt))]
                     : []),
         ];

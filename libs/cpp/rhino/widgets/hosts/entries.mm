@@ -17,7 +17,6 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -25,6 +24,7 @@
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
+#include "rhino/identities.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/viewport/displays.hxx"
@@ -80,8 +80,7 @@ auto admits_entry(const Overlay& owner, const Held_part& held, const CRhinoViewp
         const auto shown = held.list->evaluation(viewport.RuntimeSerialNumber());
         return shown && std::ranges::any_of(indices_of(held.row().primitives), [&](std::uint32_t at) { return shown->built[at].pictured.has_value(); });
     };
-    return belongs_to(held.row(), viewport.ViewportId()) && !waits(owner, *held.list, viewport) && !held.list->marked[held.index].hidden && !is_disabled(*held.list, held.index)
-           && !magic_enum::enum_flags_test(held.rows->presence, rhino_presence_flags_hidden) && (!held.rows->facts[held.index].picture || pictured());
+    return held.available_in(viewport) && !waits(owner, *held.list, viewport) && (!held.rows->facts[held.index].picture || pictured());
 }
 
 auto fields_at(const Overlay& owner, Part part, unsigned int viewport) {
@@ -414,25 +413,19 @@ auto Entry::step(double steps, Clock::time_point now) -> void {
 auto Entry::advance(Overlay& owner, Part target, Direction direction, Clock::time_point now) -> bool {
     const auto serial = IsBoundToViewport();
     const auto document = capture_->document;
-    const auto rows = list_->rows;
     const auto port = viewport::viewport_of(serial);
     const auto selected = owner.part_of(target).and_then([&](const Held_part& row) { return resolve_field(owner, row, serial, *source_, field_); });
     const auto adjacent = selected && selected->box.IsValid() ? next_of(fields_at(owner, target, serial), field_key(*selected), direction, field_key) : std::nullopt;
     const auto destination = [&](Part part) {
         return owner.part_of(part).and_then([&](const Held_part& row) {
             const auto field = part == target ? adjacent : first_field(owner, row, serial, direction);
-            return field.transform([&](const Field& offered) { return std::pair{row.reference(), offered}; });
+            return field.transform([&](const Field& offered) { return std::pair{row, offered}; });
         });
     };
     const auto across = [&] {
         const auto parts = stops_of(owner, *port);
         const auto following = [&](auto ordered) {
-            auto choices = ordered
-                           | std::views::drop_while([target](Part part) { return part != target; })
-                           | std::views::drop(1)
-                           | std::views::filter([target](Part part) { return part.list == target.list; })
-                           | std::views::transform(destination)
-                           | std::views::join;
+            auto choices = ordered | std::views::drop_while([target](Part part) { return part != target; }) | std::views::drop(1) | std::views::transform(destination) | std::views::join;
             const auto first = choices.begin();
             return first == choices.end() ? std::nullopt : std::optional{*first};
         };
@@ -448,18 +441,17 @@ auto Entry::advance(Overlay& owner, Part target, Direction direction, Clock::tim
     std::ranges::for_each(context, [&](CRhinoDoc& doc) {
         const auto canvas = owner.canvas;
         const auto leave = [&] {
-            const auto last = borrowed(canvas.get()).and_then([&](Canvas& surface) {
-                return surface.HasKeyboardFocus() && !surface.MoveKeyboardFocusToSibling(direction == Direction::forward, &doc) ? std::optional<Canvas&>{surface} : std::nullopt;
-            });
-            std::ranges::for_each(last, [&doc](Canvas& surface) { surface.release_keyboard_focus(doc); });
+            const auto last = borrowed(canvas && canvas->HasKeyboardFocus() ? canvas.get() : nullptr);
+            std::ranges::for_each(last, [document, direction](Canvas& surface) { surface.release_keyboard_focus(document, direction); });
         };
-        const auto enter = [&](const Part_reference& stop, const Field& offered) {
+        const auto enter = [&](const Held_part& destination_row, const Field& offered) {
+            const auto stop = destination_row.reference();
             const auto unfocused = owner.part_of(stop).transform(&Held_part::part).and_then([&](Part part) { return owner.focused() == part ? std::nullopt : std::optional{part}; });
             std::ranges::for_each(unfocused, [&](Part part) { take_focus(owner, doc, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now, serial); });
-            const auto current = ready() && document_of(*capture_) ? owner.part_of(stop) : std::nullopt;
-            std::ranges::for_each(current, [&](const Held_part& row) {
-                const auto field = owner.focused() == row.part() ? resolve_field(owner, row, serial, *rows, offered) : std::nullopt;
-                std::ranges::for_each(field, [&](const Field& resolved) { return enter_value(owner, doc, row.part(), std::nullopt, now, resolved, serial); });
+            const auto current = ready() ? owner.part_of(stop) : std::nullopt;
+            const auto field = current && owner.focused() == current->part() ? resolve_field(owner, *current, serial, *destination_row.rows, offered) : std::nullopt;
+            std::ranges::for_each(field, [&](const Field& resolved) {
+                return values::open_document(document).and_then([&](CRhinoDoc& live) { return enter_value(owner, live, current->part(), std::nullopt, now, resolved, serial); });
             });
         };
         next ? enter(next->first, next->second) : leave();
@@ -546,7 +538,7 @@ auto Entry::close(Overlay& overlay, Clock::time_point now, bool keep) -> void {
         std::ranges::for_each(reported, [](const Entry& closed) static { closed.notify_field(rhino_display_event_kind_field_closed); });
         const auto unfocused = borrowed(!overlay.entry && overlay.canvas && overlay.focus == prior && !overlay.canvas->HasKeyboardFocus() ? overlay.canvas.get() : nullptr);
         std::ranges::for_each(unfocused, [&](Canvas& canvas) {
-            const auto refocus = [&] { std::ranges::for_each(document_of(*entry.capture_), [&](CRhinoDoc& document) { canvas.take_keyboard_focus(document, FocusReason::Unknown); }); };
+            const auto refocus = [&] { std::ranges::for_each(document_of(*entry.capture_), [&](CRhinoDoc& document) { canvas.SetKeyboardFocus(&document); }); };
             owned && (overlay.gesture.authority() == entry.capture_ || overlay.focused()) ? refocus() : overlay.blur(now);
         });
         std::ranges::for_each(uncovered, [](const List& list) static { redraw(list); });
@@ -614,7 +606,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
         std::ranges::for_each(borrowed(earlier.get()), [&](Entry& held) { held.close(overlay, now); });
         const bool idle = !dragging && (!earlier || (!overlay.entry && overlay.gesture.stage() == Stage::idle));
         const auto settled = [&] {
-            abandon(overlay, now);
+            overlay.gesture.abandon(overlay.gesture.authority(), now);
             settle(*current->list, now);
             return overlay.part_of(requested);
         };

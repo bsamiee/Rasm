@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Reflection;
 
@@ -31,14 +32,13 @@ public sealed class DeclaredSignatureRule() : CompilationStartAnalyzer(Descripto
         return [
             new AnalyzerAction.MemberReference(dynamicInvokes, (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } invoked } call && Argument(call, 0) is { } vector
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && host.Flow(analysis) is var flow
                     && ArgumentSource(vector, flow) is { } sequence
                     && flow.ReachingDefinitions(sequence, value => value is IInvocationOperation projection
                         && IsOneOf(projection.TargetMethod, projections) ? Receiver(projection) : null)
                         is [IInvocationOperation { Instance: { } method } read] && IsOneOf(read.TargetMethod, parameters)
                     && flow.ReachingDefinitions(method) is [var target] && IsOneOf(TargetSymbol(target), delegateMethods)
-                    && (target is IInvocationOperation lookup ? Receiver(lookup) : CallGraph.Instance(target)) is { } called && flow.SameOrigin(called, invoked,
-                        static property => property is { IsReadOnly: true, GetMethod: { } getter } && IsNonVirtual(getter) && HasBackingField(property))
+                    && (target is IInvocationOperation lookup ? Receiver(lookup) : CallGraph.Instance(target)) is { } called && flow.SameOrigin(called, invoked, DeclaredOperations.IsStable)
                         ? [Diagnostic.Create(Descriptors.DeclaredSignature, read.Syntax.GetLocation(), read.Syntax, called.Syntax)]
                         : []),
         ];

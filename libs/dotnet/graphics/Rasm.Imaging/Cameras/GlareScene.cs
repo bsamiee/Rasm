@@ -68,19 +68,19 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     ];
 
     private bool Spreads => Strength > 0f && (Glare.Air.Scatters || Causes.Exists(static cause => !cause.Dark));
-    private Option<Coverage> Soiled => Glare.Dirt is 0f || !Spreads ? None : Some(Soil);
+    private Coverage Soiled => Glare.Dirt is 0f || !Spreads ? Coverage.Whole : Soil;
 
     public bool Idle => Star.IsNone && !Spreads;
 
     public EffectNeeds Needs
-        => new EffectNeeds { Images = Star.IsSome ? Opening.ToSeq() : [] } + From.Needs + Soiled.Map(static soil => soil.Needs).IfNone(EffectNeeds.None) + (Glare.Air.Scatters ? new() { OptionalGuides = [PlaneRole.Depth] } : EffectNeeds.None);
+        => new EffectNeeds { Images = Star.IsSome ? Opening.ToSeq() : [] } + From.Needs + Soiled.Needs + (Glare.Air.Scatters ? new() { OptionalGuides = [PlaneRole.Depth] } : EffectNeeds.None);
 
     public Option<EffectReach> Reach(EffectContext context)
         => from placed in From.Reach(context)
-           from soiled in Soiled.Traverse(soil => soil.Reach(context)).As()
+           from soiled in Soiled.Reach(context)
            from spikes in Star.Traverse(star => new PointSpread.Diffraction(star, context.Working).Reach(context.Canvas).ToOption()).As()
            from spread in Spreads ? Near(context) : new EffectReach(0)
-           select (placed | soiled.IfNone(new EffectReach(0))) + new EffectReach(spikes.IfNone(0)) + spread;
+           select (placed | soiled) + new EffectReach(spikes.IfNone(0)) + spread;
 
     private Option<EffectReach> Near(EffectContext context)
         => from size in EffectContext.OverviewOf(context.Canvas).ToOption()
@@ -94,9 +94,9 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
         double radian = Radian(context);
         return from near in Lit(input, context, radian)
                from far in Spreads && context.Window.IsSome ? Afar(input, context, radian).Map(Some) : Option<(Picture Light, int Halvings)>.None
-               from soil in Soiled.Traverse(held => held.Plane(input, context)).As()
+               from soil in Soiled.Plane(input, context)
                select Some<EffectResult>(context.Encoded(!Spreads ? near.Light : new Picture.Filtered(near.Light, near.Spread with {
-                   Soil = soil.Flatten(),
+                   Soil = soil,
                    Window = context.Window,
                    Far = far.Map(static held => held.Light),
                    Halvings = far.Map(static held => held.Halvings).IfNone(0),

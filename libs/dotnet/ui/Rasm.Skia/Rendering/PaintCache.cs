@@ -1,9 +1,11 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 
@@ -11,15 +13,20 @@ namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record SceneAssets(Seq<LayoutNode> Roots, HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> Art, Seq<(LayoutNode Layout, View.Image Image)> Images);
+internal sealed class SceneAssets(Seq<LayoutNode> roots, HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> art, Seq<(LayoutNode Layout, View.Image Image)> images) {
+    internal Seq<LayoutNode> Roots { get; } = roots;
+    internal HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> Art { get; } = art;
+    internal Seq<ArtKey> Keys { get; } = art.Values.ToSeq().Distinct().Strict();
+    internal Seq<ImageSource> Pictures { get; } = images.Map(static held => held.Image.Source).Filter(static source => source is not ImageSource.Encoded).Distinct().Strict();
+    internal Seq<(LayoutNode Layout, View.Image Image)> Encoded { get; } = images.Filter(static held => held.Image.Source is ImageSource.Encoded).Strict();
+}
 
 internal sealed record PaintAssets(SceneAssets Scene, HashMap<ArtKey, LoadedArtwork> Art, HashMap<LayoutNode, DecodedKey> Requests, HashMap<DecodedKey, Decoded> Encoded,
-    HashMap<ImageSource.Backed, SKImage> Backed) {
+    HashMap<ImageSource, SKImage> Pictures) {
     internal Option<SKImage> Frame(ResourceLease resources, LayoutNode layout, View.Image image, NodaTime.Duration now)
         => image.Source switch {
-            ImageSource.Still { Image: var still } => Some(still),
-            ImageSource.Backed backed => Backed.Find(backed),
-            ImageSource.Encoded => Requests.Find(layout).Bind(Encoded.Find).Bind(frames => frames.At(resources, now)),
+            ImageSource.Still or ImageSource.Backed => Pictures.Find(image.Source),
+            ImageSource.Encoded => Requests.Find(layout).Bind(Encoded.Find).Map(frames => frames.At(resources, now)),
         };
 }
 
@@ -31,45 +38,52 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
 
     private readonly ConditionalWeakTable<FontCatalog, Decoding> _media = [];
     private bool _disposed;
-    private Option<SceneAssets> _retained;
+    private readonly ConditionalWeakTable<LayoutNode, SceneAssets> _scenes = [];
 
     internal ColorBoundary Boundary { get; private set; } = ColorBoundary.Of(target.ColorSpace ?? SkiaColors.Srgb, target.ColorType, 1f);
 
-    internal ResourceCache<TextLayout, Outline> Letters { get; } = new(Release, pool);
-    internal ResourceCache<OutlineKey, Outline> Outlines { get; } = new(Release, pool);
-    internal ResourceCache<(MarkKey Mark, bool Interior), Outline> Traces { get; } = new(Release, pool);
-    internal ResourceCache<(Outline Shape, StrokeLine Line), SKPath> Dashes { get; } = new(Release, pool);
+    internal ResourceCache<TextLayout, Outline> Letters { get; } = new(Release, pool, static (_, outline) => Bytes(outline.Path));
+    internal ResourceCache<OutlineKey, Outline> Outlines { get; } = new(Release, pool, static (_, outline) => Bytes(outline.Path));
+    internal ResourceCache<(MarkKey Mark, bool Interior), Outline> Traces { get; } = new(Release, pool, static (_, outline) => Bytes(outline.Path));
+    internal ResourceCache<(Outline Shape, StrokeLine Line), SKPath> Dashes { get; } = new(Release, pool, static (_, path) => Bytes(path));
 
     internal ResourceCache<MarkKey, Seq<(int Step, Outline Cells)>> Levels { get; } = new(
-        static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool);
+        static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool, static (_, levels) => levels.Sum(static level => Bytes(level.Cells.Path)));
 
-    internal ResourceCache<(LayoutNode Root, float Headroom, SKMatrix Device), SKPicture> SubtreePictures { get; } = new(Release, pool);
-    internal ResourceCache<(View.Canvas Drawing, SKSize Size), SKPicture> Drawings { get; } = new(Release, pool);
+    internal ResourceCache<(LayoutNode Root, float Headroom, SKMatrix Device), SKPicture> SubtreePictures { get; } = new(Release, pool, static (_, picture) => picture.ApproximateBytesUsed);
+    internal ResourceCache<(View.Canvas Drawing, SKSize Size), SKPicture> Drawings { get; } = new(Release, pool, static (_, picture) => picture.ApproximateBytesUsed);
 
-    private ResourceCache<(FontCatalog Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
-    private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool);
+    private ResourceCache<(FontCatalog Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool, static (_, art) => art.ApproximateBytes);
+    private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool, static (_, frames) => frames.ApproximateBytes);
 
-    internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } = new(Release, pool);
-    internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool);
+    internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } =
+        new(Release, pool, static (_, sprite) => sprite.Map(Bytes).IfNone(0L));
+    internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool, static (key, blob) =>
+        blob.IsSome ? key.Set.Glyphs.Sum(static held => (long)held.Run.Glyphs.Length) * (sizeof(ushort) + Unsafe.SizeOf<SKRotationScaleMatrix>()) : 0L);
 
     internal ResourceCache<(OutlineKey Outline, float Density, float Sigma), Option<Paint.Image>> Slopes { get; } = new(
-        static value => value.Iter(static map => map.Source.Dispose()), pool);
+        static value => value.Iter(static map => map.Source.Dispose()), pool, static (_, slope) => slope.Map(static map => Bytes(map.Source)).IfNone(0L));
 
     internal ResourceCache<(FillKey Fill, Option<(Backdrop Backdrop, Option<uint> SlopeId)> Behind), Option<SKImageFilter>> Filters { get; } = new(Release, pool);
-    internal ResourceCache<(FillKey Fill, Option<StrokeLine> Line, float Alpha), Option<SKPaint>> Brushes { get; } = new(Release, pool);
+    internal ResourceCache<(FillKey Fill, Paint Source, Option<StrokeLine> Line, float Alpha), Option<SKPaint>> Brushes { get; } = new(Release, pool);
 
-    internal ResourceCache<(LayoutNode Layout, uint ImageId, SKRect Crop, SKRect Target, SKSamplingOptions Sampling, HashMap<StyleState, float> Tones, bool Extended),
+    internal ResourceCache<(ColorRamp Scale, uint ImageId, SKRect Crop, SKRect Target, SKSamplingOptions Sampling, bool Extended),
         Option<SKPaint>> Valued { get; } = new(Release, pool);
 
-    internal ResourceCache<MarkPicture, Option<SKPicture>> Marks { get; } = new(Release, pool);
+    internal ResourceCache<MarkPicture, Option<SKPicture>> Marks { get; } = new(Release, pool, static (key, picture) =>
+        picture.Map(held => held.ApproximateBytesUsed + (key.Mark is { Figure: Figure.Field field, Frame.Plane.Separable: true }
+            ? field.CellFormat.BytesSize64 : 0L)).IfNone(0L));
 
-    private ResourceCache<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, pool);
-    private ResourceCache<(uint ImageId, Option<SKRectI> Subset, bool Mipmapped), Option<SKImage>> Prepared { get; } = new(Release, pool);
-    private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
-    private ResourceCache<(FontCatalog Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
+    private ResourceCache<ImageSource.Backed, (SKImage Image, IDisposable Owner)> Pictures { get; } = new(
+        static held => Disposables.DisposeAll([held.Image.Dispose, held.Owner.Dispose]), pool, static (_, held) => Bytes(held.Image));
+    private ResourceCache<(uint ImageId, Option<SKRectI> Subset, bool Mipmapped), Option<SKImage>> Prepared { get; } = new(Release, pool, static (_, image) => image.Map(Bytes).IfNone(0L));
+    private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool, static (_, picture) => picture.ApproximateBytesUsed);
+    private ResourceCache<(FontCatalog Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } =
+        new(Release, pool, static (_, picture) => picture.Map(static held => held.ApproximateBytesUsed).IfNone(0));
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend, float Blur, Option<StrokeLine> Line), SKPaint> Solids { get; } = new(Release, pool);
-    private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
+    private ResourceCache<(LayoutNode.Text Layout, string Text, Option<(int Start, int End)> Marked, Seq<ImeClause> Clauses),
+        (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
 
     internal RenderCachePolicy Policy => pool.Policy;
     internal bool Detached => detached;
@@ -78,6 +92,8 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
 
     private static void Release(IDisposable held) => held.Dispose();
     private static void Release<T>(Option<T> held) where T : IDisposable => held.Iter(static value => value.Dispose());
+    private static long Bytes(SKPath path) => (long)path.PointCount * Unsafe.SizeOf<SKPoint>() + path.VerbCount;
+    private static long Bytes(SKImage image) => image.Info.BytesSize64 * (image.IsTextureBacked ? 4L : 3L) / 3L;
 
     // --- [LAYERS]
 
@@ -112,14 +128,12 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
 
     internal Option<SKPaint> Cast(ResourceLease resources, Seq<(Shadow Shadow, SKColorF Color)> stack)
         => stack.Head.Map(_ => Casts.GetOrAdd(resources, stack, () => {
-            Seq<(bool Inside, SKImageFilter Filter)> cast = stack.Map(static held => (held.Shadow.Inside, held.Shadow.Filtered(held.Color))).Strict();
-            try {
-                using SKImageFilter merged = SKImageFilter.CreateMerge([.. cast.Filter(static held => !held.Inside).Map(static held => held.Filter), s_source,
-                    .. cast.Filter(static held => held.Inside).Map(static held => held.Filter)]);
-                return new SKPaint { ImageFilter = merged };
-            } finally {
-                Disposables.DisposeAll(cast.Map<Action>(static held => held.Filter.Dispose));
-            }
+            using ResourceLease layers = new();
+            (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
+            using SKImageFilter merged = SKImageFilter.CreateMerge([.. outside.Map(Filtered), s_source, .. inside.Map(Filtered)]);
+            return new SKPaint { ImageFilter = merged };
+
+            SKImageFilter Filtered((Shadow Shadow, SKColorF Color) held) => layers.Pin(held.Shadow.Filtered(held.Color));
         }));
 
     // --- [PAINTS]
@@ -133,7 +147,7 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
         });
 
     internal (TextLayout Set, Inking Ink, TextLayout CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)
-        => Drafts.GetOrAdd(resources, (layout, selection), () => {
+        => Drafts.GetOrAdd(resources, (layout, selection.Text, selection.Marked, selection.Clauses), () => {
             View.Text written = layout.Written with { Spans = [selection.Text] };
             (TextLayout set, Inking ink) = Composed(written);
             return (set, ink, selection.Text.Length is 0 && written.Placeholder.IsSome ? Composed(written with { Placeholder = None }).Laid : set);
@@ -142,8 +156,8 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
         });
 
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
-        => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
-            () => Recorded(key.Frame, canvas => canvas.DrawPath(outline.Path, Solid(resources, color)))));
+        => Glyphs.GetOrAdd(resources, (key, color), () => Outline.Keyed(this, resources, key)
+            .Map(outline => Recorded(key.Frame, canvas => canvas.DrawPath(outline.Path, Solid(resources, color))))).ToOption();
 
     // --- [IMAGES]
 
@@ -157,19 +171,25 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
         SKRectI bounds = source.Info.Rect;
         SKRectI subset = SKRectI.Intersect(SKRectI.Ceiling(crop, outwards: true), bounds);
         Option<SKImage> isolated = sampling != SKSamplingOptions.Default && !subset.IsEmpty && subset != bounds
-            ? Prepared.GetOrAdd(resources, (source.UniqueId, Some(subset), false), () => Optional(Cropped(source, subset)))
+            ? Ready(source, Some(subset), mips: false, () => Cropped(source, subset))
             : None;
         SKImage image = isolated.IfNone(source);
         SKRect area = isolated.IsSome ? NodePlace.Absolute(crop, new SKPoint(-subset.Left, -subset.Top)) : crop;
         bool mipmapped = rendering.PrefersMipmaps(density);
         Option<SKImage> uploaded = (backend is PaintDevice.Graphite or PaintDevice.Ganesh { Context: GRContext }) && (!image.IsTextureBacked || mipmapped)
-            ? Prepared.GetOrAdd(resources, (image.UniqueId, None, mipmapped), () => Optional(backend switch {
+            ? Ready(image, None, mipmapped, () => backend switch {
                 PaintDevice.Graphite graphite => image.ToTextureImage(graphite.Recorder, mipmapped),
                 PaintDevice.Ganesh { Context: GRContext context } => image.ToTextureImage(context, mipmapped),
                 PaintDevice.Raster or PaintDevice.Ganesh => null,
-            }).Filter(texture => !ReferenceEquals(texture, image)))
+            })
             : None;
         return (uploaded.IfNone(image), area, sampling);
+
+        Option<SKImage> Ready(SKImage input, Option<SKRectI> region, bool mips, Func<SKImage?> prepare)
+            => Prepared.GetOrAdd(resources, (input.UniqueId, region, mips), () =>
+                Optional(prepare()).ToFin(Fault.Of(SkiaReason.Refused, input.Info)).Map(result => ReferenceEquals(result, input) ? None : Some(result)))
+                .IfFail(static error => error.ForAllM(static leaf => leaf.HasReason(SkiaReason.Refused) ? Fin.Succ(unit) : leaf).As().IsSucc
+                    ? None : throw error.ToException());
     }
 
     internal static float Tier(float density) => density is > 0f and < float.PositiveInfinity ? MathF.ScaleB(1f, MathF.ILogB(density * (1f - Slack)) + 1) : 0f;
@@ -238,22 +258,18 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
 
     // --- [RETENTION]
 
-    internal async Task PrefetchAsync(Painting painting, float scale, Action? invalidate, CancellationToken cancellation) {
+    internal async Task PrefetchAsync(Painting painting, Seq<(LayoutNode Layout, View.Image Image)> images, float scale, Action invalidate, CancellationToken cancellation) {
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, pool.Stopping);
-        SKMatrix scaled = SKMatrix.CreateScale(scale, scale);
-        await Parallel.ForEachAsync(
-            painting.Roots.Bind(static root => root.Preorder)
-                .Choose(layout => layout.View.Case<View.Image>().Bind(image => Requested(painting, layout, image, scaled)))
-                .Filter(static key => !key.Source.Animated).Distinct(),
-            linked.Token,
+        float density = float.IsFinite(scale) ? float.Abs(scale) : 0f;
+        await Parallel.ForEachAsync(images.Choose(held => Requested(painting, held.Layout, held.Image, density)).Distinct(), linked.Token,
             (key, stopping) => {
                 bool created = false;
-                Fin<Unit> ready = Decoded.Use(key, () => Decoding.DecodeStill(key, stopping).Map(decoded => {
+                Fin<Unit> ready = Decoded.Use(key, () => {
                     created = true;
-                    return decoded;
-                }), static _ => unit);
+                    return Decoding.Decode(key, stopping);
+                }, static _ => unit);
                 if (created && ready.IsSucc && !stopping.IsCancellationRequested)
-                    invalidate?.Invoke();
+                    invalidate();
 
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
@@ -266,58 +282,63 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
             Boundary = ColorBoundary.Of(Boundary.Destination, target.ColorType, headroom);
 
         Seq<LayoutNode> roots = painting.Roots;
-        SceneAssets scene = _retained.Filter(held => held.Roots == roots).IfNone(() => Scene(roots));
-        _retained = Some(scene);
-        Decoding media = _media.GetOrAdd(painting.Fonts, static (fonts, format) => new Decoding(format, fonts), target);
-        HashMap<LayoutNode, DecodedKey> requests = toHashMap(scene.Images.Choose(held =>
-            Requested(painting, held.Layout, held.Image, device).Map(key => (held.Layout, key))));
-        return (scene.Art.Values.ToSeq().Distinct().Traverse(key => Arts.GetOrAdd(resources, (painting.Fonts, key), () => media.Load(key)).Map(art => (key, art))).As(),
-                requests.Values.ToSeq().Distinct().Traverse(key => Decoded.GetOrAdd(resources, key, () => Decoding.Decode(key)).Map(frames => (key, frames))).As(),
-                scene.Images.Choose(static held => held.Image.Source is ImageSource.Backed backed ? Some(backed) : None).Distinct()
-                    .Traverse(source => Pictures.GetOrAdd(resources, source, static backed => backed.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, backed.Info)),
-                        lease => lease.Open(backend).Bind(image => Detached ? image.Using(CopyRaster) : image)).Map(image => (source, image))).As(),
-                PinStillImages(resources, scene.Images))
-            .Apply((arts, decoded, opened, _) => new PaintAssets(scene, toHashMap(arts), requests, toHashMap(decoded), toHashMap(opened))).As();
+        if (!_scenes.TryGetValue(painting.Root, out SceneAssets? scene) || scene.Roots != roots) {
+            scene = new SceneAssets(roots, toHashMap(from root in roots
+                                                     from layout in root.Preorder
+                                                     from art in layout.Artwork.Distinct()
+                                                     select ((layout, art), Keyed(layout, art))), painting.Images.Strict());
+            _scenes.AddOrUpdate(painting.Root, scene);
+        }
+
+        float density = scene.Encoded.IsEmpty ? 0f : Scales(device, painting.Bounds).Maximum;
+        HashMap<LayoutNode, DecodedKey> requests = toHashMap(scene.Encoded.Choose(held =>
+            Requested(painting, held.Layout, held.Image, density).Map(key => (held.Layout, key))));
+        return (scene.Keys.Traverse(key => Arts.GetOrAdd(resources, (painting.Fonts, key),
+                    () => _media.GetOrAdd(painting.Fonts, static (fonts, format) => new Decoding(format, fonts), target).Load(key)).Map(art => (key, art))).As(),
+                requests.Values.ToSeq().Distinct().Traverse(key => Frames(resources, key).Map(frames => (key, frames))).As(),
+                scene.Pictures.Traverse(source => Opened(resources, source, painting.Now).Map(image => (source, image))).As())
+            .Apply((arts, decoded, opened) => new PaintAssets(scene, toHashMap(arts), requests, toHashMap(decoded), toHashMap(opened))).As();
     }
+
+    private Fin<Decoded> Frames(ResourceLease resources, DecodedKey key) => Decoded.GetOrAdd(resources, key, () => Decoding.Decode(key, CancellationToken.None));
+
+    internal Fin<SKImage> Opened(ResourceLease resources, ImageSource source, NodaTime.Duration now)
+        => source switch {
+            ImageSource.Still still => still.Leased().Map(lease => resources.Pin(still, lease).Image),
+            ImageSource.Backed backed => Pictures.GetOrAdd(resources, backed, () => backed.Leased().Transferring(owner =>
+                backed.Open(backend).Bind(image => Detached ? image.Using(CopyRaster) : image).Map(image => (image, owner)))).Map(static held => held.Image),
+            ImageSource.Encoded encoded => Frames(resources, new(encoded, encoded.Info.Size, SKSamplingOptions.Default)).Map(frames => frames.At(resources, now)),
+        };
 
     internal Option<SKPicture> ArtFrame(ResourceLease resources, FontCatalog fonts, ArtKey key, LoadedArtwork art, NodaTime.Duration now)
         => art.Sample(now).Match(
             Some: frame => ArtFrames.GetOrAdd(resources, (fonts, key, frame), () => art.Frame(frame)),
             None: () => art.Frame(0d));
 
-    private static Option<DecodedKey> Requested(Painting painting, LayoutNode layout, View.Image image, SKMatrix device) {
-        if (image.Source is not ImageSource.Encoded encoded)
+    private static Option<DecodedKey> Requested(Painting painting, LayoutNode layout, View.Image image, float density) {
+        if (image.Source is not ImageSource.Encoded encoded || !ImageRules.FinitePositive(layout.ContentBox.Size))
             return None;
 
         SKMatrix placement = painting.PlacementIndex.Bind(places => places.At(layout.Path))
             .Filter(placed => ReferenceEquals(placed.Layout, layout))
             .Map(static placed => placed.Place.Transform.PreConcat(SKMatrix.CreateTranslation(placed.Frame.Left, placed.Frame.Top)))
             .IfNone(() => layout.Transform.IfNone(SKMatrix.Identity));
-        return Decoding.Requested(layout, image, encoded,
-            float.Min(Scales(device, painting.Bounds).Maximum * Tier(Scales(placement, layout.ContentBox).Maximum), float.MaxValue));
+        float scale = float.Min(density * Tier(Scales(placement, layout.ContentBox).Maximum), float.MaxValue);
+        ImageRules rules = image.Rules;
+        SKSizeI native = encoded.Info.Size;
+        SKSizeI requested = rules.ResolvePixels(layout.ContentBox.Size, scale, Some(native));
+        SKSamplingOptions sampling = rules.Scale.IsSome ? SKSamplingOptions.Default : rules.Rendering.RasterMinification;
+        SKSizeI pixels = encoded.Animated || sampling == SKSamplingOptions.Default
+            ? rules.FootprintPolicy.Rasterized(native.Width, native.Height, 1f, Some(native))
+            : requested;
+        return requested.IsEmpty ? None : Some(new DecodedKey(encoded, pixels, pixels == native ? SKSamplingOptions.Default : sampling));
     }
 
     private static Fin<SKImage> CopyRaster(SKImage image) {
         SKImageInfo info = image.Info;
-        using SKBitmap bitmap = new();
-        if (!bitmap.TryAllocPixels(info) || !image.ReadPixels(info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
-            return Fault.Of(SkiaReason.Refused, info);
-
-        bitmap.SetImmutable();
-        return Optional(SKImage.FromBitmap(bitmap)).ToFin(Fault.Of(SkiaReason.Refused, info));
-    }
-
-    private static Fin<Unit> PinStillImages(ResourceLease resources, Seq<(LayoutNode Layout, View.Image Image)> images)
-        => images.Choose(static held => held.Image.Source is ImageSource.Still still ? Some(still) : None).Distinct()
-            .Traverse(still => still.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, still.Info)).Map(held => fun(() => resources.Pin(held))())).As().Map(static _ => unit);
-
-    private static SceneAssets Scene(Seq<LayoutNode> roots) {
-        Seq<LayoutNode> drawn = roots.Bind(static root => root.Preorder).Strict();
-        return new(roots,
-            toHashMap(from layout in drawn
-                      from art in layout.Artwork.Distinct()
-                      select ((layout, art), Keyed(layout, art))),
-            drawn.Choose(layout => layout.View.Case<View.Image>().Map(image => (layout, image))).Strict());
+        using SKData pixels = SKData.Create(info.BytesSize64);
+        return (image.ReadPixels(info, pixels.Data, info.RowBytes, 0, 0) ? Optional(SKImage.FromPixels(info, pixels)) : None)
+            .ToFin(Fault.Of(SkiaReason.Refused, info));
     }
 
     private static ArtKey Keyed(LayoutNode layout, Icon.Art art) {
@@ -338,8 +359,10 @@ internal sealed class PaintCache(PaintDevice backend, SKImageInfo target, SKSurf
     internal void RequireLive() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
 
     public void Dispose() {
-        if (!Interlocked.Exchange(ref _disposed, value: true))
+        if (!Interlocked.Exchange(ref _disposed, value: true)) {
+            _scenes.Clear();
             pool.Dispose();
+        }
     }
 }
 
@@ -361,13 +384,7 @@ internal readonly ref struct CanvasScope : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Disposables {
-    internal static void DisposeAll(Seq<Action> actions) {
-        Seq<Error> errors = actions.Choose(static action => Try.lift(action).Run().Match(
-            Succ: static _ => Option<Error>.None,
-            Fail: static error => Some(error))).Strict();
-        if (!errors.IsEmpty)
-            throw (errors.Count is 1 ? errors[0] : Error.Many(errors)).ToException();
-    }
+    internal static void DisposeAll(Seq<Action> actions) => _ = actions.Traverse(static action => Try.lift(action).Run()).As().ThrowIfFail();
 
     extension<T>(T resource) where T : IDisposable {
         internal TResult Using<TResult>(Func<T, TResult> use) {

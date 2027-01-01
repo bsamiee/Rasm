@@ -16,7 +16,7 @@ public abstract record DocumentData {
     private static bool ReadsDocument(FileReadOptions options) => options.OpenMode || options.NewMode;
     private static bool WritesDocument(FileWriteOptions options) => !options.WriteSelectedObjectsOnly;
 
-    internal abstract IO<Option<Func<Fin<ArchivableDictionary>>>> Pending(RhinoDoc doc, FileWriteOptions options);
+    internal abstract IO<Option<IO<ArchivableDictionary>>> Pending(RhinoDoc doc, FileWriteOptions options);
     internal abstract Fin<Option<IO<Unit>>> Restored(RhinoDoc doc, ArchivableDictionary stored);
 
     protected static Atom<HashMap<string, ArchivableDictionary>> Kept(RhinoDoc doc, Guid plugIn)
@@ -28,26 +28,30 @@ public abstract record DocumentData {
         => Entries(doc, plugIn, options, data).Map(static entries => !entries.IsEmpty);
 
     public static IO<Unit> Write(RhinoDoc doc, Guid plugIn, BinaryArchiveWriter writer, FileWriteOptions options, Seq<DocumentData> data)
-        => (from entries in Entries(doc, plugIn, options, data)
-            let root = new ArchivableDictionary()
-            from stored in IO.lift(() => entries.Map(entry => entry.Payload().Bind(payload => root.Put(entry.Name, payload))).Strict())
-            from written in IO.lift(() => {
-                writer.WriteDictionary(root);
-                return Fault.Unless(!writer.WriteErrorOccured, RhinoReason.Unwritable, plugIn);
-            })
-            from complete in IO.lift(stored.Traverse(identity).As())
-            select written).Uninterrupted;
+        => from entries in Entries(doc, plugIn, options, data)
+           let root = new ArchivableDictionary()
+           from errors in entries.ChooseM(entry => entry.Payload.Bind(payload => IO.lift(() => root.Put(entry.Name, payload))).Map(static _ => Option<Error>.None)
+               | @catch(RhinoResults.NotCancelled, error => IO.pure(Some<Error>(Fault.Of(RhinoReason.Unwritable, entry.Name, inner: error)))))
+           from written in IO.lift(() => {
+               writer.WriteDictionary(root);
+               return Fault.Unless(!writer.WriteErrorOccured, RhinoReason.Unwritable, plugIn);
+           }).Uninterrupted
+           from complete in IO.lift(errors.IsEmpty ? Fin.Succ(unit) : Error.Many(errors))
+           select written;
 
-    private static IO<Seq<(string Name, Func<Fin<ArchivableDictionary>> Payload)>> Entries(RhinoDoc doc, Guid plugIn, FileWriteOptions options, Seq<DocumentData> data)
+    private static IO<Seq<(string Name, IO<ArchivableDictionary> Payload)>> Entries(RhinoDoc doc, Guid plugIn, FileWriteOptions options, Seq<DocumentData> data)
         => options.WriteGeometryOnly || !options.WriteUserData
-            ? IO.pure(Seq<(string Name, Func<Fin<ArchivableDictionary>> Payload)>())
+            ? IO.pure(Seq<(string Name, IO<ArchivableDictionary> Payload)>())
             : from kept in Kept(doc, plugIn).ValueIO
-              from pending in data.Filter(row => !kept.ContainsKey(row.Name) && row.Writes(options))
-                  .MapM(row => row.Pending(doc, options).Map(found => found.Map(payload => (row.Name, Payload: payload))))
               let known = kept.IsEmpty ? null : data.ToLookup(static row => row.Name, StringComparer.Ordinal)
-              select (pending.Somes() + toSeq(kept.AsIterable())
-                  .Filter(entry => known?[entry.Key].FirstOrDefault()?.Writes(options) ?? WritesDocument(options))
-                  .Map(static entry => (Name: entry.Key, Payload: fun(() => Fin.Succ(entry.Value))))).Strict();
+              let pending = data.Filter(row => !kept.ContainsKey(row.Name)).Map(row => (row.Name, row.Writes, Read: row.Pending(doc, options)))
+              let retained = toSeq(kept.AsIterable()).Map(entry => (Name: entry.Key, Writes: known?[entry.Key].FirstOrDefault()?.Writes ?? WritesDocument,
+                  Read: IO.pure(Some(IO.pure(entry.Value)))))
+              from entries in (pending + retained).ChooseM(entry =>
+                  (IO.lift(() => entry.Writes(options)).Bind(eligible => eligible ? entry.Read : IO.pure(Option<IO<ArchivableDictionary>>.None))
+                      | @catch(RhinoResults.NotCancelled, error => IO.pure(Some(IO.fail<ArchivableDictionary>(error)))))
+                  .Map(found => found.Map(payload => (entry.Name, Payload: payload))))
+              select entries;
 
     // --- [READS]
 
@@ -58,13 +62,13 @@ public abstract record DocumentData {
             select unit).Uninterrupted;
 
     private static IO<Unit> Opened(RhinoDoc doc, Guid plugIn, FileReadOptions options, ArchivableDictionary root, string name, Option<DocumentData> known)
-        => when(known.Match(Some: row => row.Reads(options), None: () => ReadsDocument(options)),
+        => IO.lift(() => known.Match(Some: row => row.Reads(options), None: () => ReadsDocument(options))).Bind(eligible => when(eligible,
                 from stored in IO.lift(() => root.Required<ArchivableDictionary>(name))
-                from restore in IO.lift(() => known.Match(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
+                from restore in IO.lift(() => known.Match<Fin<Option<IO<Unit>>>>(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
                 from restored in restore.IfNone(unitIO)
                 from kept in Kept(doc, plugIn).SwapIO(held => restore.IsSome ? held.Remove(name) : held.AddOrUpdate(name, stored))
-                select unit).As()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error));
+                select unit).As())
+            .MapFail(error => RhinoResults.NotCancelled(error) ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error);
 }
 
 public sealed record DocumentData<T>(
@@ -80,8 +84,9 @@ public sealed record DocumentData<T>(
         => AttachedData.Read(file, plugIn, reader => IO.lift(() => AttachedData.Dictionary(reader, plugIn)))
             .Bind(roots => IO.lift(() => roots.Traverse(root => Codec.Read(root, Transform.Identity)).As().Map(static found => found.Somes().Head)));
 
-    internal override IO<Option<Func<Fin<ArchivableDictionary>>>> Pending(RhinoDoc doc, FileWriteOptions options)
-        => Held(doc, options).Map(held => Conversions.Present(!held.Equals(Default), () => Codec.ToDictionary(held)));
+    internal override IO<Option<IO<ArchivableDictionary>>> Pending(RhinoDoc doc, FileWriteOptions options)
+        => IO.lift(() => Held(doc, options)).Flatten()
+            .Map(held => Conversions.Present(!held.Equals(Default), IO.lift(() => Codec.ToDictionary(held))));
 
     internal override Fin<Option<IO<Unit>>> Restored(RhinoDoc doc, ArchivableDictionary stored)
         => Codec.FromDictionary(stored).Map(record => record switch {

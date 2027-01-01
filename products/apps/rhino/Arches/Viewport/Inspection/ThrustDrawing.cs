@@ -132,13 +132,14 @@ internal static class ThrustDrawing {
         Option<int> stone = current && local && !state.Held ? ArchParts.HoveredStone(state.Hovered) : None;
         Option<int> selectedBed = picked.Map(static held => held.Bed) | edited;
         bool stoneReadout = stone.IsSome && !arch.Thrust;
+        int lead = arch.Arch.Row.Lead;
         int middle = bays.Count / 2;
         Key focus = new Key.Named(nameof(BayFocus)).Under(Owner(arch.Owner));
         Option<int> prior = state.Inspecting && primary ? state.Destination<BayFocus>(focus).Map(static bay => bay.Index) : None;
-        int selectedBay = (picked.Map(static held => held.Bay) | (edited | stone).Map(static _ => 0) | prior)
-            .Filter(index => index >= 0 && index < bays.Count).IfNone(middle);
+        int selectedBay = (picked.Map(static held => held.Bay) | (edited | stone).Map(_ => lead) | prior | Some(middle))
+            .Filter(index => bays.At(index).Exists(static bay => bay.Ring.IsSome)).IfNone(() => arch.Arch.StoneBay.IfNone(lead));
         int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), TimingCurve.Instant).Index : selectedBay;
-        Widget drawing = Monoid.combine((stoneReadout ? bays.Take(1) : bays).Map((bay, index) => ThrustSolutions.Known(bay).Match(
+        Widget drawing = Monoid.combine(bays.Map((bay, index) => stoneReadout && index != lead ? Widget.Empty : ThrustSolutions.Known(bay).Match(
             Some: result => result.Match(Succ: standing => Drawn(bay, index, standing), Fail: error => Status(Unavailable(bay, error))),
             None: () => ThrustSolutions.Prepare(bay) + Estimated(bay) + Status(Awaited(bay)))));
         return modal ? drawing.Passive() : drawing;
@@ -306,7 +307,7 @@ internal static class ThrustDrawing {
             SKRect ink = shadow.Around(new SKRect(-w, -h, w, h));
             Key slot = new Key.Named(nameof(ForcePlot)).Under(Owner(owner));
             bool inside = view.Screen.Scaled(state.Presence.EffectiveScale).Within(source, ink,
-                anchor.Span.Start.Cons(anchor.At(anchor.Shape.Profile.Line.Sampled())).Add(anchor.Span.End));
+                anchor.Span.Start.Cons(anchor.At(anchor.Shape.Profile.Line.Sampled(tolerance: ArchStone.Drawn))).Add(anchor.Span.End));
             CalloutSiting siting = view.Siting with {
                 Toward = inside ? None : Some(row ? new Vector2d(0d, 1d) : new Vector2d(1d, 0d)),
                 KeepClear = view.Screen.Project(anchor.Top).ToSeq()

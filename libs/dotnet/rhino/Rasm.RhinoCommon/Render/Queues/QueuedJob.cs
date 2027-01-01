@@ -90,7 +90,7 @@ public sealed record QueuedJob(string Program, int Version, string Title, int Fr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueForecast {
-    private sealed record Plan(Seq<Option<Instant>> Machines, Seq<(QueuedJob Job, Instant Due)> Left, Seq<Guid> Ahead, HashMap<Guid, QueuedJob> Placed);
+    private sealed record Plan(Lst<Option<Instant>> Machines, Seq<(QueuedJob Job, Instant Due)> Left, Seq<Guid> Ahead, HashMap<Guid, QueuedJob> Placed);
 
     internal static Seq<QueuedJob> Of(Seq<WorkItem<JsonElement, JsonElement>> items, Instant now, HashSet<string> served) {
         HashSet<string> known = served.AddOrUpdateRange(items.Filter(item => Held(item, now)).Map(static item => item.Partition));
@@ -103,7 +103,7 @@ internal static class QueueForecast {
         Seq<QueuedJob> running = jobs.Filter(static job => job.State is JobState.Rendering).Strict();
         Seq<(QueuedJob Job, Instant Due)> waiting = jobs.Zip(items).Filter(static row => row.First.State is JobState.Waiting { Served: true })
             .Map(static row => (row.First, row.Second.VisibleAt)).Strict();
-        Plan opening = new(running.IsEmpty ? [Some(now)] : running.Map(static job => job.Finishes), waiting, running.Map(static job => job.Id), []);
+        Plan opening = new(running.IsEmpty ? [Some(now)] : [.. running.Map(static job => job.Finishes)], waiting, running.Map(static job => job.Id), []);
         Plan plan = waiting.Fold(opening, (state, _) => Placed(state, now));
         return jobs.Map(job => plan.Placed.Find(job.Id).IfNone(job)).Strict();
     }
@@ -149,18 +149,16 @@ internal static class QueueForecast {
     }
 
     private static Plan Placed(Plan plan, Instant now) {
-        (int machine, Option<Instant> free) = plan.Machines.Map(static (at, index) => (Index: index, At: at))
-            .Fold((Index: 0, At: Option<Instant>.None), static (best, row) => row.At.Exists(at => best.At.ForAll(held => at < held)) ? row : best);
+        (int machine, Option<Instant> free) = plan.Machines.Index().MinBy(row => (row.Item.IsNone, row.Item.IfNone(now)));
         Instant available = free.IfNone(now);
-        (QueuedJob job, Instant due) = plan.Left.OrderBy(row => Instant.Max(row.Due, available))
-            .ThenByDescending(static row => row.Job.Priority).ThenBy(static row => row.Due).ThenBy(static row => row.Job.Id).First();
+        (QueuedJob job, Instant due) = plan.Left.AsEnumerable().MinBy(row => (Instant.Max(row.Due, available), -(long)row.Job.Priority, row.Due, row.Job.Id));
         Option<Instant> starts = free.Map(at => Instant.Max(at, due));
         QueuedJob placed = job with {
             State = job.State is JobState.Waiting waiting ? waiting with { Ahead = plan.Ahead } : job.State,
             Starts = starts,
             Finishes = from at in starts from left in job.Left select at + left,
         };
-        return new Plan(plan.Machines.Map((at, index) => index == machine ? placed.Finishes : at).Strict(), plan.Left.Filter(row => row.Job.Id != placed.Id).Strict(),
+        return new Plan(plan.Machines.SetItem(machine, placed.Finishes), plan.Left.Filter(row => row.Job.Id != placed.Id).Strict(),
             plan.Ahead.Add(placed.Id), plan.Placed.Add(placed.Id, placed));
     }
 }

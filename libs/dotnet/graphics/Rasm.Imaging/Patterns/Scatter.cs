@@ -8,6 +8,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Patterns;
@@ -177,10 +178,10 @@ public sealed record Scatter(
     public Option<Coverage> Attractor { get; init; }
     public float Attraction { get; init; }
 
-    [Range(1, 16)]
+    [Range(1, ShadingTypes.shading_scatter_levels)]
     public int Levels { get; init; } = 1;
 
-    [Range(1, 16)]
+    [Range(1, ShadingTypes.shading_scatter_layers)]
     public int Layers { get; init; } = 1;
 
     [Range(1d, 16d)]
@@ -233,7 +234,8 @@ public sealed record Scatter(
 
     internal bool IsValid
         => this is {
-            Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 16, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
+            Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Recession: >= 1f and < float.PositiveInfinity,
+            Levels: >= 1 and <= ShadingTypes.shading_scatter_levels, Layers: >= 1 and <= ShadingTypes.shading_scatter_layers,
             SizeByRank: >= -1f and <= 1f, LightByRank: >= -1f and <= 1f, TintByRank: >= -1f and <= 1f, PhaseByRank: >= -1f and <= 1f, Onset: >= 0f and <= 1f,
         }
             && Spacing > 0f && Sizes.IsValid && Lights.IsValid && float.IsFinite(BrightnessVariation) && float.IsFinite(float.Exp2(Brightness.Value))
@@ -261,9 +263,9 @@ public sealed record Scatter(
         => Density.Value * Strata * area / double.Pow(Spacing, 2d) * Enumerable.Range(0, Layers).Sum(layer => double.Pow(Recession, 2 * layer));
 
     internal Fin<Scatter> Fitted(PixelExtent extent)
-        => ExpectedCount.Map(count => int.Max(0, count) / CountOver(extent.Across(1f))).Traverse(share =>
-            from spacing in ShortSideLength.Validated((float)(Spacing / double.Sqrt(share is < double.PositiveInfinity ? double.MaxNumber(share, 1d) : 1d)))
-            select this with { Density = Density.Map(held => held * (float)double.MinNumber(share, 1d)), Spacing = spacing }).As().Map(fitted => fitted.IfNone(this));
+        => ExpectedCount.Map(count => int.Max(0, count) / CountOver(extent.Across(1f))).Filter(double.IsFinite)
+            .Map(share => ShortSideLength.Validated((float)(Spacing / double.Sqrt(double.Max(share, 1d))))
+                .Map(spacing => this with { Density = Density.Map(held => held * (float)double.Min(share, 1d)), Spacing = spacing })).IfNone(this);
 }
 
 public sealed record Clustering(

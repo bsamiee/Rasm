@@ -8,35 +8,26 @@ namespace Rasm.RhinoCommon.Benchmarks.Documents.Tables;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Contents")]
-public class DocumentStatisticsBenchmarks {
-    private RhinoBenchHost.Scope? _scope;
-    private IO<DocumentStatistics>? _read;
-    private IO<Unit>? _verify;
-
+public class DocumentStatisticsBenchmarks : OperationBenchmark<DocumentStatistics> {
     [Params(256, 1_024, 4_096, 16_384)]
     public int Curves { get; init; }
 
     [Params(0, 32)]
     public int InstancesPerBlock { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        => _ = Open(HeadlessDocument, (document, cancellation) => {
             SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
             int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
             int visible = scene.CurveCount + scene.SurfaceCount + scene.BrepCount + (scene.MeshResolution > 0 ? 1 : 0) + placements;
-            (int count, BoundingBox bounds) = RhinoBenchHost.Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
+            (int count, BoundingBox bounds) = Run(IO.lift(() => scene.Populate(document, cancellation)).OnMainThread, cancellation);
             DigestValidator.Require(nameof(Prepare), count == visible && bounds.IsValid);
-            _read = DocumentStatistics.Read(document);
-            ulong expected = Digest(scene, RhinoBenchHost.Run(_read, cancellation));
-            _verify = _read.Bind(statistics => IO.lift(() => DigestValidator.RequireEqual(nameof(Read), expected, Digest(scene, statistics))));
-        }, Cancellation).Scope;
+            PrepareWork(DocumentStatistics.Read(document), nameof(Read), statistics => Digest(scene, statistics), cancellation);
+        });
 
     [Benchmark]
-    public DocumentStatistics Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
+    public DocumentStatistics Read() => Measure();
 
     private static ulong Digest(SceneSpec scene, DocumentStatistics statistics) {
         int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
@@ -59,7 +50,4 @@ public class DocumentStatisticsBenchmarks {
         ];
         return DigestValidator.HashSpan(summary);
     }
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

@@ -20,7 +20,7 @@ public sealed record ClickHouseTcpWriteReceipt(Seq<string> QueryIds);
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
 public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAddress, IHostedStoreAddress {
     internal Option<ILoggerFactory> Loggers { get; init; }
-    public int InsertBatchSize { get; init; } = 50_000;
+    public int InsertBatchSize { get; init; } = new ClickHouseTcpInsertOptions().MaxRowsPerBlock.GetValueOrDefault();
 
     TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseTcpDiagnostics.ActivitySourceName]);
 
@@ -156,12 +156,12 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
 
     private static ClickHouseTcpInsertOptions ChunkOptions(ClickHouseTcpInsertOptions? options, string queryId, int chunkSize, Option<int> chunkNumber) {
         string? dedup = options?.DeduplicationToken;
-        string? scopedDedup = string.IsNullOrEmpty(dedup)
-            ? dedup
-            : chunkNumber.Match(Some: index => string.Create(CultureInfo.InvariantCulture, $"{dedup}-{index}"), None: () => dedup);
-        return options is null
-            ? new ClickHouseTcpInsertOptions { QueryId = queryId, MaxRowsPerBlock = chunkSize }
-            : options with { QueryId = queryId, MaxRowsPerBlock = chunkSize, DeduplicationToken = scopedDedup };
+        return (options ?? new ClickHouseTcpInsertOptions()) with {
+            QueryId = queryId,
+            MaxRowsPerBlock = chunkSize,
+            DeduplicationToken = chunkNumber.Filter(_ => !string.IsNullOrEmpty(dedup))
+                .Match(Some: index => string.Create(CultureInfo.InvariantCulture, $"{dedup}-{index}"), None: () => dedup),
+        };
     }
 
     private IO<ClickHouseTcpWriteReceipt> Send<TRow>(IAsyncEnumerable<TRow> rows, (string Sql, int ChunkSize) plan,

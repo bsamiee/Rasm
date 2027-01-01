@@ -290,7 +290,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
         select new rhino_content_data_key { plugin = product, key = Key });
 
     public IO<Unit> Register => Keyed.Bind(key => Native.Available
-        ? IO.lift(() => Native.Value<byte>(Key, _ => NativeMethods.rhino_content_data_register(key))).OnMainThread.Map(static _ => unit)
+        ? IO.lift(() => Native.Value<Unit>(Key, _ => NativeMethods.rhino_content_data_register(key))).OnMainThread
         : unitIO);
 
     public IO<Option<T>> Read(RenderContent content)
@@ -299,10 +299,10 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
            from value in IO.lift(() => bytes.Traverse(held => RhinoJson.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
            select value;
 
-    public IO<Unit> Write(RenderContent content, T value) => IO.lift(() => toSeq(JsonSerializer.SerializeToUtf8Bytes(value, Format))).Bind(bytes => Stored(content, Some(bytes)));
+    public IO<Unit> Write(RenderContent content, T value) => IO.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Format)).Bind(bytes => Stored(content, Some(bytes)));
     public IO<Unit> Remove(RenderContent content) => Stored(content, None);
 
-    private IO<Unit> Stored(RenderContent content, Option<Seq<byte>> bytes)
+    private IO<Unit> Stored(RenderContent content, Option<byte[]> bytes)
         => (from key in Keyed
             from owner in IO.lift(() => Optional(content.DocumentOwner))
             from stored in owner.Match(
@@ -312,24 +312,25 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 
     private static string FieldName(rhino_content_data_key key) => $"{key.plugin:N}-{key.key:N}";
 
-    private static unsafe IO<Option<Seq<byte>>> Held(RenderContent content, rhino_content_data_key key)
+    private static unsafe IO<Option<byte[]>> Held(RenderContent content, rhino_content_data_key key)
         => IO.lift(() => Native.Available
-            ? Native.Rows<byte, byte>(key.key, identity, rows => NativeMethods.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
-                .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)
-            : content.Fields.TryGetValue(FieldName(key), out byte[] value) ? Some(toSeq(value)) : Option<Seq<byte>>.None).OnMainThread;
+            ? Native.Read<byte, Option<byte[]>>(key.key, static bytes => Some(bytes.ToArray()),
+                rows => NativeMethods.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content)
+                .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<byte[]>.None : error)
+            : content.Fields.TryGetValue(FieldName(key), out byte[] value) ? Some(value) : Option<byte[]>.None).OnMainThread;
 
-    private static unsafe IO<RenderContent> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
+    private static unsafe IO<RenderContent> Put(RenderContent content, rhino_content_data_key key, Option<byte[]> bytes)
         => Native.Available
-            ? IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
-                Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => NativeMethods.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Count)),
+            ? IO.lift(() => Native.Value<Unit>(key.key, _ => bytes.Match(
+                Some: held => Native.Pinned<byte, rhino_status>(held.AsMemory(), data => NativeMethods.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Length)),
                 None: () => NativeMethods.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(_ => content).OnMainThread
             : Contents.Changed(content, Contents.Context(content), [Step.Write<RenderContent>(target => {
                 string name = FieldName(key);
                 return bytes.Match(
                     Some: held => target.Fields.ContainsField(name)
-                        ? IO.lift(() => target.Fields.Set(name, [.. held]))
+                        ? IO.lift(() => target.Fields.Set(name, held))
                         : (Scopes.Acquired(IO.lift(() => target.BeginCreateDynamicFields(automatic: true)), _ => IO.lift(target.EndCreateDynamicFields))
-                            >> Calls.Accepted(() => target.CreateDynamicField(name, localName: "", englishName: "", held.ToArray(), minValue: null, maxValue: null, sectionId: 0))).Bracket(),
+                            >> Calls.Accepted(() => target.CreateDynamicField(name, localName: "", englishName: "", held, minValue: null, maxValue: null, sectionId: 0))).Bracket(),
                     None: () => IO.lift(() => target.Fields.RemoveField(name)));
             })]).OnMainThread;
 }

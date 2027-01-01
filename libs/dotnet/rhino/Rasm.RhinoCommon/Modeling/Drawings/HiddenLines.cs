@@ -41,9 +41,10 @@ public sealed record DrawingSubject(GeometryBase Geometry) {
                                   : IO.pure(row.Shape))
                               .Map(held => (row.Shape, Held: held, row.Subject)))
                       select (Parts: parts, Shapes: shapes)
-           from held in subjects.Exists(static subject => subject.Geometry is InstanceReferenceGeometry or { IsDocumentControlled: true }) ? read.OnMainThread : read
-           from lowered in held.Shapes.MapM(static row => Lowered(row.Held, row.Subject).Map(pieces => (row.Shape, Pieces: pieces,
-               Content: Content(row.Shape, row.Held), Box: row.Held.GetBoundingBox(accurate: true))))
+           from held in subjects.Exists(static subject => subject.Geometry is InstanceReferenceGeometry)
+               ? read.OnMainThread : Calls.OnGeometry(subjects.Map(static subject => subject.Geometry), read)
+           from lowered in held.Shapes.MapM(static row => Calls.OnGeometry([row.Held], Lowered(row.Held, row.Subject).Map(pieces => (row.Shape, Pieces: pieces,
+               Content: Content(row.Shape, row.Held), Box: row.Held.GetBoundingBox(accurate: true)))))
            let shapes = lowered.ToFrozenDictionary(static row => row.Shape)
            select subjects.Zip(held.Parts).Map(row => new PlacedSubject(row.First,
                row.Second.Bind(part => shapes[part.Shape].Pieces.Map(piece => (piece, part.Xform))).Strict(),
@@ -155,15 +156,17 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
     }
 
     private readonly HiddenLines _drawing;
+    private readonly Tolerances _tolerances;
     private readonly Seq<(object Content, BoundingBox Box)> _placed;
     private readonly Transform _seen;
 
     public Seq<HiddenLine> Lines { get; }
     public Seq<HiddenPoint> Points { get; }
 
-    internal HiddenLineShapes(HiddenLines drawing, Seq<(object Content, BoundingBox Box)> placed, Transform seen, Seq<HiddenLine> lines, Seq<HiddenPoint> points)
+    internal HiddenLineShapes(HiddenLines drawing, Tolerances tolerances, Seq<PlacedSubject> placed, Transform seen, Seq<HiddenLine> lines, Seq<HiddenPoint> points)
         : base(lines.Map(static line => line.Curve).Strict()) {
-        (_drawing, _placed, _seen, Lines, Points) = (drawing, placed, seen, lines, points);
+        (_drawing, _tolerances, _seen, Lines, Points) = (drawing, tolerances, seen, lines, points);
+        _placed = placed.Map(static row => (row.Content, row.Box)).Strict();
         Sources = lines.Map(static line => Seq(line.Subject)).Strict();
     }
 
@@ -182,7 +185,7 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
     internal IO<Func<Fin<HiddenLineShapes>>> Revised(Conditions conditions, Seq<PlacedSubject> placed) {
         double tolerance = conditions.Tolerances.Absolute;
         Seq<Option<int>> held = Matched(_placed.Map(static row => row.Content).Strict(), placed.Map(static row => row.Content).Strict());
-        return IO.lift(() => Changed(placed, held, tolerance)).Bind(changed => changed.Match(
+        return IO.lift(() => _tolerances.Equals(conditions.Tolerances) ? Changed(placed, held, tolerance) : None).Bind(changed => changed.Match(
             Some: local =>
                 from found in local.Region.Areas.IsEmpty ? IO.pure(Seq<Seq<int>>()) : SpatialSearch.Within(local.Standing, local.Region.Areas.Map(static Operand (area) => area))
                 let seen = toSeq(found.Flatten().Distinct().Order()).Strict()
@@ -222,15 +225,12 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
             new BoundingBox(new Point3d(box.Min.X - margin, box.Min.Y - margin, 0d), new Point3d(box.Max.X + margin, box.Max.Y + margin, 0d)));
     }
 
-    private Fin<HiddenLineShapes> Joined(Seq<PlacedSubject> placed, Seq<HiddenLine> lines, Seq<HiddenPoint> points, Option<HiddenLineShapes> drawn, HiddenLineShapes basis)
-        => from old in Released(lines.Map(static line => line.Curve), basis)
-           from taken in drawn.Traverse(made => made.Released(made.Values, basis)).As()
-           select new HiddenLineShapes(_drawing with { View = basis._drawing.View }, placed.Map(static row => (row.Content, row.Box)).Strict(), basis._seen,
-               (lines + drawn.ToSeq().Bind(static made => made.Lines)).Strict(), points);
+    private Fin<HiddenLineShapes> Joined(Seq<PlacedSubject> placed, Seq<HiddenLine> lines, Seq<HiddenPoint> points, Option<HiddenLineShapes> drawn, HiddenLineShapes basis) {
+        Fin<HiddenLineShapes> Combined() => new HiddenLineShapes(basis._drawing, basis._tolerances, placed, basis._seen,
+            (lines + drawn.ToSeq().Bind(static made => made.Lines)).Strict(), points);
 
-    private Fin<Unit> Released(Seq<Curve> kept, HiddenLineShapes basis)
-        => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated))).Map(owned => Calls.Disposed(toSeq(
-            owned.AsEnumerable().Except<IDisposable>([.. kept, basis._drawing.View], ReferenceEqualityComparer.Instance))));
+        return Transferred(nameof(Updated), () => drawn.Match(Some: made => made.Transferred(nameof(Updated), Combined), None: Combined));
+    }
 }
 
 public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubject>, HiddenLineShapes> {
@@ -322,7 +322,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                     && prior.Span.T1 == next.Span.T0 && prior.Line with { Curve = next.Line.Curve } == next.Line)
             from lines in runs.MapM(run => Drawn(conditions.Tolerances, run, toPlane, placement, token)).Scoped(Some(outer))
             from finished in token.Active
-            select new HiddenLineShapes(this with { View = view }, subjects.Map(static row => (row.Content, row.Box)).Strict(), seen, lines, points)).Bracket()).BracketFail();
+            select new HiddenLineShapes(this with { View = view }, conditions.Tolerances, subjects, seen, lines, points)).Bracket()).BracketFail();
 
     private Fin<Seq<Seq<Unit>>> Added(HiddenLineDrawingParameters parameters, Seq<PlacedSubject> subjects, Seq<Plane> global, bool clipped)
         => Calls.Each(subjects, (row, index) => {

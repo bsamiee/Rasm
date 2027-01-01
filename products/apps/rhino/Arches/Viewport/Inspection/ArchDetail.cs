@@ -105,8 +105,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
     private Option<Arch> Sight(WidgetState<ArchState> widget) {
         Seq<Arch> bays = State.Arch.Stood;
-        return widget.Held || ArchParts.Target(widget).IsSome ? bays.Head
-            : widget.PointerIn(Screen.Id).Bind(Near) | bays.Head;
+        return widget.Held || ArchParts.Target(widget).IsSome ? State.Arch.Standard
+            : widget.PointerIn(Screen.Id).Bind(Near) | State.Arch.Standard;
 
         Option<Arch> Near(Point2d cursor) {
             Seq<(Arch Bay, double Distance)> projected = bays.Choose(bay =>
@@ -139,7 +139,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             && Seq<Property<ArchState>>(ArchParameters.KeyProjection, ArchParameters.KeyWidth, ArchParameters.StoneCount, ArchParameters.Joint, ArchParameters.Ring, ArchParameters.Foot)
                 .Exists(widget.Active);
         Option<(int Bay, int Bed)> plotBed = widget.Inspecting && !widget.Held && field.IsNone ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
-            | (State.Thrust ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
+            | (State.Thrust ? ArchParts.HoveredBed(widget).Map(bed => (Bay: State.Arch.Row.Lead, Bed: bed)) : None) : None;
         bool lost = ((widget.Holds(ArchParameters.StoneCount) && widget.Captured.IsSome)
             || field.Exists(static key => key is Key.Path { Segments: [.., Key.Ordinal] })) && ArchParts.HoveredBed(widget).IsNone;
         return (Plan: left || depth || widget.Active(ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
@@ -244,18 +244,18 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 Option<UnitAddress> lit = from at in selected.Filter(_ => bay == subject) from section in bay.Section from stone in section.Stones.At(at) select stone.Address;
                 return ArchStone.Shown(bay).Map(CalloutMark (stone) => lit == Some(stone.Unit.Address)
                         ? Area(stone.Face.Map(Front), GuideDrawing.Active, 0.18d, 1.5d) : Area(stone.Face.Map(Front), GuideDrawing.Ink, 0.07d, 0.9d))
-                    .Add(new CalloutMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
+                    .Add(new CalloutMark.Path(bay.Shape.Profile.Line.Sampled(tolerance: ArchStone.Drawn).Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
             });
             bool row = bays.Count > 1;
             (Point3d from, Point3d to) = (first.Span.Start, row && arch.Row.Rail.IsNone ? bays[^1].Span.End : first.Span.End);
             Point3d springing = first.Facing.Origin;
             Point3d lower = first.Foot(first.Ramp >= 0d);
-            Point3d right = first.Foot(left: false);
+            Point3d right = bays[row ? arch.PierBay : 0].Foot(left: false);
             bool ramping = widget.Active(ArchParameters.Ramp);
             Point3d across = row && arch.Row.Rail.IsNone ? to - first.Up * ((to - from) * first.Up) : to;
             double rise = springing.DistanceTo(first.Top);
             Seq<CalloutMark> measures = row
-                ? [Measured(At(right), At(bays[1].Foot(left: true)), 12d, Readout.Of($"Pier  {Readout.Length(right.DistanceTo(bays[1].Foot(left: true)))}"),
+                ? [Measured(At(right), At(bays[arch.PierBay + 1].Foot(left: true)), 12d, Readout.Of($"Pier  {Readout.Length(arch.Pier)}"),
                     widget.Active(ArchParameters.Pier))]
                 : [
                     .. first.Springing > 0d ? Seq<CalloutMark>(Dashed([At(first.Foot(left: true)), At(right)], stilting || ramping ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],

@@ -27,10 +27,10 @@ internal static class Reliefs {
             .Bind(_ => PixelExtent.Validated(int.Max(source.Width >> halvings, 1), int.Max(source.Height >> halvings, 1)));
 
     internal static Fin<PlannedOperation> Stated(ReliefMap relief, Picture input) {
-        imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
-        imaging_relief asked = Asked(relief.Grid, relief.Source is ReliefSource.Heights heights ? heights.Channel : 0, relief.Source is ReliefSource.Heights && Complete(input)) with {
-            cycles = relief.Source is ReliefSource.Normals normals ? (uint)normals.Cycles : 0u,
-            continuations = Rows(relief.Mesh),
+        imaging_relief settings = new() { domain = Domain(relief.Grid), continuations = Rows(relief.Mesh) };
+        (imaging_relief_role source, imaging_relief asked) = relief.Source switch {
+            ReliefSource.Heights heights => (imaging_relief_role.heights, settings with { channel = (uint)heights.Channel, complete = Complete(input).Flag }),
+            ReliefSource.Normals normals => (imaging_relief_role.normals, settings with { cycles = (uint)normals.Cycles }),
         };
         Option<(Picture Normals, Picture Tangents)> axes = relief.Mesh.Bind(static mesh => mesh.Axes);
         Seq<(imaging_relief_role Role, PlannedSource Source)> framed = [(imaging_relief_role.mesh_normals, axes.Map(static held => held.Normals)), (imaging_relief_role.mesh_tangents, axes.Map(static held => held.Tangents))];
@@ -60,7 +60,7 @@ internal static class Reliefs {
                 ]));
 
         Fin<PlannedOperation> Carried(ReliefMeasure.Carried carried) {
-            uint place = carried.Extreme.IsSome ? 1u : 0u;
+            uint place = carried.Extreme.IsSome.Flag;
             return Measured((imaging_relief_role)((uint)imaging_relief_role.carried + place), asked with {
                 downslope = carried.Way.Parameters(),
                 transport = new imaging_relief_transport {
@@ -74,8 +74,6 @@ internal static class Reliefs {
             ]);
         }
     }
-
-    private static imaging_relief Asked(ReliefGrid grid, int channel, bool complete) => new() { domain = Domain(grid), channel = (uint)channel, complete = complete.Flag };
 
     private static bool Complete(Picture heights)
         => heights switch {
@@ -141,7 +139,7 @@ internal static class Reliefs {
     }
 
     internal static KernelRun Eroded(Picture heights, PixelExtent extent, Erosion erosion, Seq<imaging_erosion_role> written) {
-        imaging_relief leveled = Asked(erosion.Grid, erosion.Channel, Complete(heights));
+        imaging_relief leveled = new() { domain = Domain(erosion.Grid), channel = (uint)erosion.Channel, complete = Complete(heights).Flag };
         imaging_erosion asked = new() { domain = leveled.domain, process = erosion.Process.Parameters(), continuations = Rows(erosion.Mesh) };
         return PlannedOperation.Of(nameof(Planners.imaging_erosion_plan), _ => asked, written, [
             (imaging_erosion_role.levels, PlannedOperation.Of(nameof(Planners.imaging_relief_plan), leveled, imaging_relief_role.levels, [(imaging_relief_role.heights, heights)])

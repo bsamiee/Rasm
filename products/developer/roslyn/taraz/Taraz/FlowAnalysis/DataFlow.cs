@@ -59,8 +59,11 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
             return (writes, entered || graph.Source.Writes[variable].Any(write => ContainingBody(write) != body));
         });
 
+    internal (ImmutableArray<IOperation> Nearest, bool FromEntry) MemberWrites(IOperation use, IOperation creation, ISymbol? member)
+        => Before(use, step => step is ISimpleAssignmentOperation { Target: IMemberReferenceOperation target } write && IsSame(target.Member, member) && Sets(write, creation));
+
     internal bool Sets(ISimpleAssignmentOperation assignment, IOperation creation)
-        => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
+        => assignment.Target is IMemberReferenceOperation { Instance: var instance }
         && (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
             ? FirstAncestor<IObjectCreationOperation>(assignment)?.Syntax == creation.Syntax
             : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == creation.Syntax));
@@ -130,21 +133,26 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
             IConditionalAccessInstanceOperation instance when ConditionalReceiver(instance) is { } receiver => Continue(receiver),
             IFlowCaptureReferenceOperation => Continue([.. Definitions(value).OfType<IFlowCaptureOperation>().Select(capture => graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var argument } => Continue(argument).Concat(Stop()),
-            _ when Variable(value) is { } variable && definitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
+            _ when OriginVariable(value) is { } variable && definitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
                 => Continue([.. writes.Select(write => AssignedValue(write, variable))]).Concat(fromEntry ? Stop() : []),
             _ => Stop(),
         };
     }
 
     private static IOperation AssignedValue(IOperation write, ISymbol variable)
-        => write is IDeconstructionAssignmentOperation { Target: var target, Value: var value } ? AssignedElement(target, value, variable) ?? write : write;
+        => write switch {
+            IDeconstructionAssignmentOperation { Target: var target, Value: var value } => AssignedElement(target, value, variable) ?? write,
+            IForEachLoopOperation { LoopControlVariable: var target } => AssignedElement(target, value: null, variable) ?? write,
+            _ => write,
+        };
 
-    private static IOperation? AssignedElement(IOperation target, IOperation value, ISymbol variable)
-        => (target, SkipConversions(value)) switch {
+    private static IOperation? AssignedElement(IOperation target, IOperation? value, ISymbol variable)
+        => (target, value is null ? null : SkipConversions(value)) switch {
             (IDeclarationExpressionOperation { Expression: var declaration }, _) => AssignedElement(declaration, value, variable),
             (ITupleOperation { Elements: var targets }, ITupleOperation { Elements: var values }) when targets.Length == values.Length
-                => targets.Zip(values, (left, right) => AssignedElement(left, right, variable)).FirstOrDefault(static element => element is not null),
-            _ => IsSame(Variable(target), variable) ? value : null,
+                => targets.Zip(values, (left, right) => AssignedElement(left, right, variable)).LastOrDefault(static element => element is not null),
+            (ITupleOperation { Elements: var targets }, _) => targets.Select(left => AssignedElement(left, value: null, variable)).LastOrDefault(static element => element is not null),
+            _ => IsSame(Variable(target), variable) ? value ?? target : null,
         };
 
     // --- [PATHS]
@@ -286,7 +294,7 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
                         : Identity(member.Instance, stable, seen.Add(origin)) is { IsEmpty: false } path ? path.Add(member.Member) : [],
                 IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: { } type } when stable is not null => [type],
                 IParameterReferenceOperation { Parameter.RefKind: not RefKind.None } or ILocalReferenceOperation { Local.RefKind: not RefKind.None } when stable is not null => [origin.Syntax],
-                _ => Variable(origin) is { } variable ? [variable] : [origin.Syntax],
+                _ => OriginVariable(origin) is { } variable ? [variable] : [origin.Syntax],
             }
             : [];
 
@@ -338,11 +346,11 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
         };
 
     internal static (IOperation Value, bool IsNonzero)? NonzeroTest(IOperation condition, bool outcome) {
-        (IOperation, bool)? Compare(IOperation value, BinaryOperatorKind kind, IOperation bound) {
+        (IOperation, bool)? Compare(IOperation value, BinaryOperatorKind kind, double limit) {
             SpecialType? type = SkipConversions(value).Type?.SpecialType;
             bool unsigned = type is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_Char or SpecialType.System_UIntPtr;
             return !unsigned && type is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_SByte or SpecialType.System_IntPtr)
-                ? null : (kind, ConstantNumber(bound)) switch {
+                ? null : (kind, limit) switch {
                     (BinaryOperatorKind.Equals, 0) => (value, !outcome),
                     (BinaryOperatorKind.NotEquals, 0) => (value, outcome),
                     (BinaryOperatorKind.GreaterThan, 0) or (BinaryOperatorKind.GreaterThanOrEqual, 1) when outcome || unsigned => (value, outcome),
@@ -352,13 +360,9 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
         }
 
         return SkipConversions(condition) switch {
-            IBinaryOperation { OperatorMethod: null, IsLifted: false, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
-                => left.ConstantValue.HasValue ? Compare(right, ReversedComparison(kind), left) : Compare(left, kind, right),
             IIsPatternOperation { Pattern: var pattern } => NonzeroTest(pattern, outcome),
             INegatedPatternOperation { Pattern: var pattern } => NonzeroTest(pattern, !outcome),
-            IConstantPatternOperation pattern when MatchedValue(pattern) is { } value => Compare(value, BinaryOperatorKind.Equals, pattern.Value),
-            IRelationalPatternOperation pattern when MatchedValue(pattern) is { } value => Compare(value, pattern.OperatorKind, pattern.Value),
-            _ => null,
+            var expression => Bound(expression, ConstantNumber) is (var value, var kind, var limit) ? Compare(value, kind, limit) : null,
         };
     }
 }

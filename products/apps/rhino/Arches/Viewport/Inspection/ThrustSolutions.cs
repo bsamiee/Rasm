@@ -23,13 +23,15 @@ internal static class ThrustSolutions {
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
         internal IO<T> Load(TKey key)
-            => Known(key).Map(static held => IO.pure(held)).IfNone(() => IO.liftAsync(env => workers.WaitAsync(env.Token).ToUnit()).Using(
-                _ => IO.liftAsync(env => Task.Run(() => _recent.GetOrAdd(key, held => {
-                    T made = calculate(held, env.Token);
-                    env.Token.ThrowIfCancellationRequested();
-                    return made;
-                }), env.Token)),
-                _ => IO.lift(() => ignore(workers.Release()))));
+            => IO.lift(() => Known(key)).Bind(found => found.Match(
+                Some: static value => IO.pure(value),
+                None: () => IO.liftAsync(env => workers.WaitAsync(env.Token).ToUnit()).Using(
+                    _ => IO.liftAsync(env => Task.Run(() => _recent.GetOrAdd(key, held => {
+                        T made = calculate(held, env.Token);
+                        env.Token.ThrowIfCancellationRequested();
+                        return made;
+                    }), env.Token)),
+                    _ => IO.lift(() => ignore(workers.Release())))));
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
             => Widget.Deferred(key, Load(key), draw, Known(key), waiting, requiredForPresentation: false);
@@ -168,11 +170,11 @@ internal static class ThrustSolutions {
 
     private static Seq<Detent> Sized(ArchState state, Seq<Detent> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
 
-    private static Option<Seq<Section>> Family(ArchState state)
-        => from current in Families(state.Arch, state.Stone)
-           from placed in ReferenceEquals(state.Arch, state.Placed) ? Some(current) : Families(state.Placed, state.Stone)
-           where current == placed
-           select current;
+    private static Option<Seq<Section>> Family(ArchState state) {
+        ArchRing stone = state.Stone;
+        return Families(state.Arch, stone).Filter(current =>
+            ReferenceEquals(state.Arch, state.Placed) || Families(state.Placed, stone).Exists(current.Equals));
+    }
 
     private static Option<Seq<Section>> Families(Arch arch, ArchRing stone)
         => arch.Bays.ToOption().Filter(bays => bays.ForAll(bay => !HasOutOfPlaneGravity(bay) && !UnsupportedWall(bay)

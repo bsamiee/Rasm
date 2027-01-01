@@ -32,7 +32,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
         return new(address, folder, address.Clock);
     }
 
-    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, Policy).RunAsync(env).AsTask(), env.Token));
+    internal IO<T> Use<T>(Func<Store, IO<T>> body) => Address.Use(Now, body, Policy).OffUi;
 
     // --- [CODECS]
 
@@ -46,8 +46,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal Fin<FolderPath> Tiles => Folder.Subfolder([s_tiles]);
 
     public IO<long> Bytes
-        => IO.liftAsync(env => Task.Run(() => Directory.Exists(Folder.To())
-            ? new DirectoryInfo(Folder.To()).EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length) : 0L, env.Token));
+        => IO.lift(() => Directory.Exists(Folder.To())
+            ? new DirectoryInfo(Folder.To()).EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length) : 0L).OffUi;
 
     public Fin<FilePath> Model(Guid submission)
         => from models in Folder.Subfolder([s_models])
@@ -120,8 +120,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     private IO<bool> Moved(Atom<(Seq<(string Name, DateTime Written, long Length)> Files, bool Open)> seen)
         => (from prior in seen.ValueIO
-            from files in IO.liftAsync(env => Task.Run(() => toSeq(new DirectoryInfo(Path.Join(Folder.To(), Name)).EnumerateFiles().OrderBy(static file => file.Name, StringComparer.Ordinal)
-                .Select(static file => (file.Name, Written: file.LastWriteTimeUtc, file.Length))).Strict(), env.Token))
+            from files in IO.lift(() => toSeq(new DirectoryInfo(Path.Join(Folder.To(), Name)).EnumerateFiles().OrderBy(static file => file.Name, StringComparer.Ordinal)
+                .Select(static file => (file.Name, Written: file.LastWriteTimeUtc, file.Length))).Strict()).OffUi
             let moved = files != prior.Files
             from open in moved ? Use(Unfinished).Map(static rows => !rows.IsEmpty) : IO.pure(prior.Open)
             from kept in seen.SwapIO(_ => (files, open))

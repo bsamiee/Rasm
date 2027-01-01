@@ -82,14 +82,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
 
     internal IO<T> Post<T>(Frame frame, RemoteLimits sending, Func<Frame, Fin<T>> decode, bool writes = false) {
         return writes
-            ? IO.liftVAsync(async env => {
-                WriteProgress<T> progress = new();
-                try {
-                    return await Posted(progress.Dispatched, reply => decode(reply).Map(progress.Accepted)).RunAsync(env).ConfigureAwait(false);
-                } catch (Exception thrown) {
-                    throw progress.Failure(thrown, (Endpoint, Frame: frame.GetType())).ToErrorException();
-                }
-            })
+            ? WriteProgress<T>.Run((Endpoint, Frame: frame.GetType()), progress => Posted(progress.Dispatched, reply => decode(reply).Map(progress.Accepted)))
             : Posted(dispatched: null, decode);
 
         IO<T> Posted(Action? dispatched, Func<Frame, Fin<T>> receive)
@@ -200,15 +193,21 @@ internal sealed class WriteProgress<T> {
         return value;
     }
 
-    internal void ProducerFailed(Error error) => ignore(_progress.Swap(state => state with { Producer = state.Producer || Some(error) }));
+    internal Error ProducerFailed(Error error) => _progress.Swap(state => state with { Producer = state.Producer || Some(error) }).Producer.IfNone(error);
 
-    internal Error Failure(Exception thrown, object subject) {
-        (Option<Error> producer, bool dispatched, Option<T> reply) = _progress.Value;
-        Error cause = producer.IfNone(thrown is ErrorException raised ? raised.ToError() : Error.New(thrown));
-        return reply.Match<Error>(
-            Some: confirmed => new StorageFailure(WriteDisposition.Committed, confirmed, cause),
-            None: () => new StorageFailure(dispatched ? WriteDisposition.Unknown : WriteDisposition.NotStarted, subject, cause));
-    }
+    internal static IO<T> Run(object subject, Func<WriteProgress<T>, IO<T>> send)
+        => IO.liftVAsync(async env => {
+            WriteProgress<T> progress = new();
+            try {
+                return await send(progress).RunAsync(env).ConfigureAwait(false);
+            } catch (Exception thrown) {
+                (Option<Error> producer, bool dispatched, Option<T> reply) = progress._progress.Value;
+                Error cause = producer.IfNone(thrown is ErrorException raised ? raised.ToError() : Error.New(thrown));
+                throw reply.Match(
+                    Some: confirmed => new StorageFailure(WriteDisposition.Committed, confirmed, cause),
+                    None: () => new StorageFailure(dispatched ? WriteDisposition.Unknown : WriteDisposition.NotStarted, subject, cause)).ToErrorException();
+            }
+        });
 }
 
 file sealed class UploadContent(Frame.Open frame, RemoteLimits limits, Func<PipeWriter, IO<bool>> write, CancellationToken token) : HttpContent {

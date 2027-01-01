@@ -173,7 +173,8 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
 
         padded.GetRowSpan(1).CopyTo(padded.GetRowSpan(0));
         padded.GetRowSpan(field.Rows).CopyTo(padded.GetRowSpan(field.Rows + 1));
-        for (int row = 0; row < padded.Height; row++) (padded[row, 0], padded[row, field.Columns + 1]) = (padded[row, 1], padded[row, field.Columns]);
+        padded.GetColumn(1).CopyTo(padded.GetColumn(0));
+        padded.GetColumn(field.Columns).CopyTo(padded.GetColumn(field.Columns + 1));
         return heights;
     }
 }
@@ -259,7 +260,7 @@ internal static class Distributions {
     internal static Figure Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
         double reach = 2d * (float)radius;
         float[] placed = Positions(frame, along, values);
-        return Spread(frame, along, placed, [.. SuperEnumerable.Scan(
+        return Spread(frame, along, placed, SuperEnumerable.Scan(
                 Enumerable.Range(0, placed.Length).OrderBy(index => placed[index]),
                 (Near: Seq<(float At, float Offset)>(), Index: 0, Offset: 0f),
                 (held, index) => {
@@ -272,8 +273,7 @@ internal static class Distributions {
                     return (float.IsFinite(at) ? near.Add((at, offset)) : near, index, offset);
                 })
             .Skip(1)
-            .OrderBy(static held => held.Index)
-            .Select(static held => held.Offset)]);
+            .ToArrayByIndex(placed.Length, static held => held.Index, static held => held.Offset));
     }
 
     internal static Figure Jittered(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor width, int seed)

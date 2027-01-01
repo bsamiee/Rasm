@@ -18,13 +18,14 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
     private static readonly Regex s_word = new("\\G\\s*(?<word>(?:\"[^\"]*\"|[^\\s\"])+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        if (sdk.Edits.Scripts.IsEmpty) return [];
+        ImmutableArray<ISymbol> scripts = host.Members("O:Rhino.RhinoApp.RunScript");
+        if (scripts.IsEmpty) return [];
 
+        INamedTypeSymbol? document = host.Type("T:Rhino.RhinoDoc");
         INamedTypeSymbol? viewport = host.Type("T:Rhino.Display.RhinoViewport");
         ImmutableArray<(string Name, ImmutableArray<IMethodSymbol> Members)> replacements = [
-            .. ImmutableArray.Create("Import", "Save", "SaveAs", "Purge", "Undo", "Redo").Select(name => (name, GetMethods(sdk.Document, name))),
-            ("Export", GetMethods(sdk.Document, "ExportSelected", "Export")),
+            .. ImmutableArray.Create("Import", "Save", "SaveAs", "Purge", "Undo", "Redo").Select(name => (name, GetMethods(document, name))),
+            ("Export", GetMethods(document, "ExportSelected", "Export")),
             ("SelNone", GetMethods(host.Type("T:Rhino.DocObjects.Tables.ObjectTable"), "UnselectAll")),
             ("Zoom Extents", GetMethods(viewport, "ZoomExtents")),
             ("Zoom Selected", GetMethods(viewport, "ZoomExtentsSelected")),
@@ -49,7 +50,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
                 .FirstOrDefault(static match => match.Name is not null);
 
         return commands.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(sdk.Edits.Scripts, (operation, _)
+            new AnalyzerAction.MemberReference(scripts, (operation, _)
                 => operation is IInvocationOperation call
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
                         is { Value.ConstantValue.Value: false }

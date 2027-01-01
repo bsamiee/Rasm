@@ -26,6 +26,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Func<Group<TState>, Seq<Row<TState>>>> Bar { get; init; }
     public Func<Snapshot<TState>, ElementStyle> Style { get; init; } = static _ => StyleRole.Panel;
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
+    public int NoticeLimit { get; init; } = 3;
     public Option<Fraction> WhileHeld { get; init; }
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
@@ -69,10 +70,13 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             + Panes.Map(Row<TState> (pane) => pane.Entry([.. pane.Open.ToSeq(), .. pane.Groups], state => pane.Shown(state, view))
                 .Styled(keys: pane.Keys || pane.Open.Bind(static open => open.Keys), arrangement: pane.Arrangement)) + Commands;
 
-    internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
-
-    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
-        => pane.Tools.IsEmpty || Current(Shown(snapshot), chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
+    internal (Seq<Tool<TState>> Tools, Option<Tool<TState>> Current, Seq<Pane<TState>> Panes) Visible(Snapshot<TState> snapshot, SessionView view) {
+        Option<TState> head = snapshot.Targets.Head;
+        Seq<Tool<TState>> tools = Tools.Filter(tool => head.ForAll(tool.Shown)).Strict();
+        Option<Tool<TState>> current = Current(tools, view.Tool);
+        return (tools, current, Panes.Filter(pane => (!view.Hidden || pane.WhileHidden) && head.Exists(state => pane.Shown(state, view))
+            && (pane.Tools.IsEmpty || current.Exists(tool => pane.Tools.Exists(tool.Key.Equals)))).Strict());
+    }
 
     // --- [PLACES]
 

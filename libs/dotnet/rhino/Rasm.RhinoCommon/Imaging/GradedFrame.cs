@@ -91,6 +91,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly LanguageExt.Ref<Option<UnitsNet.Length>> _printWidth;
     private readonly MetalRenderer _renderer;
     private readonly EnvIO _scope;
+    private readonly Option<Scoped<MetalRenderer>> _owned;
     private readonly CancellationToken _closed;
     private readonly Lock _gate = new();
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
@@ -106,11 +107,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public Option<DocumentStamp> Stamp { get; }
     public CameraView Camera { get; }
 
-    private GradedFrame(StackRun run, CameraView camera, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean, EnvIO scope, MetalRenderer renderer, Exposure current) {
+    private GradedFrame(StackRun run, CameraView camera, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean, EnvIO scope, MetalRenderer renderer,
+        Option<Scoped<MetalRenderer>> owned, Exposure current) {
         Camera = camera with { Pixels = current.Source.Light.Window.Size };
         _run = run with { Camera = Some(Camera) };
         _printWidth = Ref(run.PrintWidth);
-        (_scope, _closed, _renderer, Stamp, _current) = (scope, scope.Token, renderer, stamp, current);
+        (_scope, _closed, _renderer, _owned, Stamp, _current) = (scope, scope.Token, renderer, owned, stamp, current);
         _clean = new(() => run.Rendering || run.SourceDenoise.IsNone
             ? Task.FromResult(Option<PixelFrame>.None)
             : clean.Match(Some: Task.FromResult, None: () => _run.Cleaned(Source).RunAsync(_closed).AsTask()), joinableTaskFactory: null);
@@ -183,18 +185,25 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => IO.lift(() => Source).Bind(source => source.Patched(patch, region, feather, _run.Document, Some(Camera)))
             .Bind(blended => Made(Grading, Camera, blended, stamp));
 
-    private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default)
-        => run.Drawing.Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
-               Scopes.Transfer(Exposure.Open(renderer, source, camera.Window.Far), held =>
-                   IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, renderer, held)))));
+    private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default) {
+        return run.Renderer.Match(
+            Some: renderer => Opened(renderer, None),
+            None: () => Scopes.Transfer(MetalRenderer.Default.Map(static renderer => new Scoped<MetalRenderer>(renderer)),
+                owner => use(owner.CreateLifetime).Bind(lease => Opened(lease.Value, Some(owner))).Bracket()));
+
+        IO<GradedFrame> Opened(MetalRenderer renderer, Option<Scoped<MetalRenderer>> owned)
+            => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+                Scopes.Transfer(Exposure.Open(renderer, source, camera.Window.Far), held =>
+                    IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, renderer, owned, held))));
+    }
 
     private IO<T> Stable<T>(Func<Exposure, IO<T>> read)
         => IO.lift(() => {
             lock (_gate) {
                 _closed.ThrowIfCancellationRequested();
-                return (Frame: _current, Hold: _current.Resources.CreateLifetime());
+                return (Frame: _current, Hold: _current.Resources.CreateLifetime(), Renderer: _owned.Map(static owner => owner.CreateLifetime()));
             }
-        }).Using(held => read(held.Frame), static held => IO.lift(held.Hold.Dispose));
+        }).Using(held => read(held.Frame), static held => IO.lift(held.Hold.Dispose).Ensuring(IO.lift(() => held.Renderer.Iter(static lease => lease.Dispose()))));
 
     private IO<Unit> Reread(RenderSession session)
         => Stable(prior =>
@@ -235,13 +244,13 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             FrameKey.Light { Stops: var stops } => new Mask(
                 MaskOperation.Multiply,
                 MaskKey.Luminance(_run.Working, new LevelRange(Metering.Light(stops), None)),
-                Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Resampling.Lanczos)), Inverted: false),
+                Some(new Picture.Frame().Scaled(Extent, extent, Resampling.Lanczos)), Inverted: false),
             FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == PlaneRole.Depth)
                 .ToFin(Fault.Of(RhinoReason.Missing, PlaneRole.Depth)).Map(role => new Mask(
                 MaskOperation.Multiply,
                 MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
-                Some(StackRun.Scaled(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
-                    Extent, extent, Resampling.Nearest)),
+                Some(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)))
+                    .Scaled(Extent, extent, Resampling.Nearest)),
                 Inverted: false)),
             FrameKey.Line { Across: var across } => Halved(across, extent).Map(static half => new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(half), Inverted: false)),
         })
@@ -261,13 +270,13 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                            select ran);
 
     public IO<TextureLease> Part(EffectChain stack, Rectangle area, PixelExtent size, ColorEncoding output)
-        => from view in IO.lift(() => Rendered)
-           from drawn in (Grading with { Stack = stack }).Streams(view with { Window = Some(area) }, graph =>
-               Fin.Succ((Seq((graph.Root.Converted(graph.Context.Encoding, output), output)), unit)))
-           from pixels in drawn.Pictures[0].Cut()
-           from scaled in _renderer.Rendered(StackRun.Scaled(Picture.Of(pixels.Rebased()), pixels.Size, size, Resampling.Lanczos))
-           from lease in IO.lift(_renderer.Textures.Leased(scaled))
-           select lease;
+        => Stable(_ => from view in IO.lift(() => Rendered)
+                       from drawn in (Grading with { Stack = stack, Renderer = Some(_renderer) }).Streams(view with { Window = Some(area) }, graph =>
+                           Fin.Succ((Seq((graph.Root.Converted(graph.Context.Encoding, output), output)), unit)))
+                       from pixels in drawn.Pictures[0].Cut()
+                       from scaled in _renderer.Rendered(Picture.Of(pixels.Rebased()).Scaled(pixels.Size, size, Resampling.Lanczos))
+                       from lease in IO.lift(_renderer.Textures.Leased(scaled))
+                       select lease);
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => Stable(frame => from target in IO.pure(size.Map(Extent.Fitted).IfNone(Extent))
@@ -289,7 +298,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public IO<T> Proxy<T>(int longSide, Func<GradedFrame, IO<T>> read)
         => (from exposure in IO.lift(() => Current)
-            from size in IO.lift(FrameArchive.Fitted(exposure.Source.Light.Size, longSide))
+            from size in IO.lift(exposure.Source.Light.Size.Fitted(longSide))
             from held in use(IO.liftVAsync(caller => OpenProxyAsync(exposure, size, caller.Token)))
             from printed in held.Value.Print(PrintWidth)
             from value in read(held.Value)
@@ -326,7 +335,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<GradedFrame> Downsized(FrameSource source, PixelExtent size)
         => from raw in source.Resized(size)
-           from clean in Cleaned.Bind(found => found.Traverse(frame => FrameSource.Scaled(frame, size, Resampling.Lanczos)).As())
+           from clean in Cleaned.Bind(found => found.Traverse(frame => frame.Size == size ? IO.pure(frame)
+               : _run.Drawing.Bind(renderer => FrameSource.Scaled(renderer, frame, size, Resampling.Lanczos)).Bracket()).As())
            from reduced in Made(Grading, Camera, raw, Stamp, Some(clean))
            select reduced;
 
@@ -351,8 +361,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         Exposure frame, Picture root, PixelExtent source, PixelExtent size, Reading<T> reading, MTLPixelFormat format, Option<Rectangle> crop)
         => crop.Match(
                 Some: area => IO.lift(Cropped(source, area)
-                    .Map(extent => StackRun.Scaled(new Picture.Filtered(root, new ImageFilter.Crop(area)), extent, size, Resampling.Lanczos))),
-                None: () => IO.pure(StackRun.Scaled(root, source, size, Resampling.Lanczos)))
+                    .Map(extent => new Picture.Filtered(root, new ImageFilter.Crop(area)).Scaled(extent, size, Resampling.Lanczos))),
+                None: () => IO.pure(root.Scaled(source, size, Resampling.Lanczos)))
             .Bind(pass => Scopes.Transfer(IO.lift(() => _renderer.Textures.Leased(new TextureShape(size, format,
                 MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))), target =>
                 Encoded(frame, pass, target, reading).Map(value => (Picture: target, Value: value))));
@@ -373,8 +383,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private IO<(Picture Pass, ColorEncoding Encoding)> Pictured(Exposure frame, FramePicture picture, PixelExtent size)
         => picture switch {
             EffectChain stack => Graph(frame, Shown(stack), size).Map(static graph => (graph.Root, graph.Context.Encoding)),
-            GradedFrame prior => IO.lift(() => prior.Source).Map(source => (StackRun.Scaled(Picture.Of(source.Light), prior.Extent, size, Resampling.Lanczos), ColorEncoding.Linear(source.Working))),
-            RenderChannel channel => IO.lift(Plane(frame, channel)).Map(source => (StackRun.Scaled(source.Pass, Extent, size, source.Sampling),
+            GradedFrame prior => IO.lift(() => prior.Source).Map(source => (Picture.Of(source.Light).Scaled(source.Light.Size, size, Resampling.Lanczos), ColorEncoding.Linear(source.Working))),
+            RenderChannel channel => IO.lift(Plane(frame, channel)).Map(source => (source.Pass.Scaled(Extent, size, source.Sampling),
                 channel == RenderChannel.Rgba || channel == RenderGuide.Albedo.Channel ? ColorEncoding.Linear(Working) : ColorEncoding.Srgb)),
         };
 
@@ -417,6 +427,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         _scope.Dispose();
         lock (_gate)
             _current.Dispose();
+        _owned.Iter(static owner => owner.Dispose());
         return unit;
     }
 

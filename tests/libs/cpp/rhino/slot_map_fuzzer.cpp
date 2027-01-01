@@ -25,7 +25,6 @@
 #include <utility>
 
 #include <fuzzer/FuzzedDataProvider.h>
-#include <magic_enum/magic_enum.hpp>
 
 #include "data/outcomes/traversal.hxx"
 #include "rhino/errors.hxx"
@@ -37,7 +36,7 @@ namespace rhino::values {
 
 namespace {
 
-enum class Command : std::uint8_t { accept, decline, remove, take, throwing, nested, refused_outer, throwing_outer, release_peer, emplace, accept_zero };
+enum class Retirement : std::uint8_t { remove, take };
 
 struct Handle {
     std::uint8_t index{};
@@ -70,6 +69,7 @@ struct Resource {
 struct Model {
     static constexpr std::uint8_t pool{7U};
 
+    FuzzedDataProvider& input;
     std::flat_map<Handle, std::weak_ptr<std::byte>>& issued;
     std::optional<Violation>& failed;
     std::flat_map<Handle, const Resource*> live{};
@@ -132,7 +132,7 @@ struct Model {
         return !failed;
     }
 
-    auto retire(Command command, Handle key) -> void {
+    auto retire(Retirement operation, Handle key) -> void {
         const auto failure = key.pool == pool ? Rhino_error::missing : Rhino_error::mismatched;
         const bool held = live.erase(key) != 0UZ;
         available += static_cast<std::size_t>(held && key.generation < std::numeric_limits<std::uint8_t>::max());
@@ -141,8 +141,13 @@ struct Model {
             counts(key);
             hidden(key);
         };
-        const auto result = command == Command::take ? slots.take(key).transform(transfer) : slots.remove(key);
+        const auto result = operation == Retirement::take ? slots.take(key).transform(transfer) : slots.remove(key);
         check(held ? result.has_value() : result == std::unexpected{failure}, key);
+    }
+
+    auto retire(Retirement operation) -> void {
+        const auto key = issued.empty() ? Handle{.generation = 1U, .pool = pool} : issued.keys()[input.ConsumeIntegralInRange(0UZ, issued.size() - 1UZ)];
+        retire(operation, input.PickValueInArray(candidates(key)));
     }
 
     auto publish(Handle key, const Resource& resource) -> void {
@@ -157,7 +162,7 @@ struct Model {
         return std::unexpected{Rhino_error::out_of_memory};
     }
 
-    auto issue(std::expected<void, Rhino_error> decision = {}, bool nested = false) -> void {
+    auto issue(std::expected<void, Rhino_error> decision = {}, void (*nested)(Model&) = [](Model&) static {}) -> void {
         const auto room = available;
         std::optional<Handle> reserved;
         const auto factory = [&](auto&& key) -> std::expected<Resource, Rhino_error> {
@@ -170,13 +175,7 @@ struct Model {
             check(slots.take(key) == std::unexpected{Rhino_error::missing}, key);
             check(slots.remove(key) == std::unexpected{Rhino_error::missing}, key);
             key = {};
-            const auto replace_first = [](Model& model) static {
-                const auto first = model.live.empty() ? std::nullopt : std::optional{model.live.keys().front()};
-                std::ranges::for_each(first, [&](auto held) { model.retire(Command::take, held); });
-                model.issue();
-            };
-            const auto replacement = nested ? +replace_first : +[](Model&) static {};
-            replacement(*this);
+            nested(*this);
             return decision == std::unexpected{Rhino_error::out_of_memory} ? throw std::bad_alloc{} : decision.transform([&resource] { return std::move(resource); });
         };
         const auto result = contain([&] { return slots.add(factory); });
@@ -204,45 +203,39 @@ struct Model {
         const auto pair = live.size() >= 2UZ ? std::optional{std::pair{live.keys().front(), live.keys().back()}} : std::nullopt;
         std::ranges::for_each(pair, [this](const auto& ends) {
             peer = ends.second;
-            retire(Command::remove, ends.first);
+            retire(Retirement::remove, ends.first);
             check(!peer, {});
         });
     }
 
-    auto action(FuzzedDataProvider& input) [[clang::lifetimebound]] -> std::function<void()> {
-        const auto command = input.PickValueInArray(magic_enum::enum_values<Command>());
-        switch (command) {
-        case Command::remove:
-        case Command::take: {
-            const auto key = issued.empty() ? Handle{.generation = 1U, .pool = pool} : issued.keys()[input.ConsumeIntegralInRange(0UZ, issued.size() - 1UZ)];
-            return [this, command, chosen = input.PickValueInArray(candidates(key))] { retire(command, chosen); };
-        }
-        case Command::release_peer:
-            return [this] { release_peer(); };
-        case Command::accept:
-        case Command::nested:
-            return [this, command] { issue({}, command == Command::nested); };
-        case Command::decline:
-        case Command::refused_outer:
-            return [this, command] { issue(std::unexpected{Rhino_error::declined}, command == Command::refused_outer); };
-        case Command::throwing:
-        case Command::throwing_outer:
-            return [this, command] { issue(std::unexpected{Rhino_error::out_of_memory}, command == Command::throwing_outer); };
-        case Command::emplace:
-            return [this] { place(slots.emplace(*this)); };
-        case Command::accept_zero:
-            return [this] {
-                place(slots.add([this] {
-                    check(available != 0UZ, {});
-                    return Resource{*this};
+    auto run() -> std::optional<std::size_t> {
+        static constexpr auto replace_first = [](Model& model) static {
+            const auto first = model.live.empty() ? std::nullopt : std::optional{model.live.keys().front()};
+            std::ranges::for_each(first, [&](auto held) { model.retire(Retirement::take, held); });
+            model.issue();
+        };
+        static constexpr std::unexpected declined{Rhino_error::declined};
+        static constexpr std::unexpected exhausted{Rhino_error::out_of_memory};
+        static constexpr auto actions = std::to_array<void (*)(Model&)>({
+            [](Model& model) static { model.issue(); },
+            [](Model& model) static { model.issue(declined); },
+            [](Model& model) static { model.retire(Retirement::remove); },
+            [](Model& model) static { model.retire(Retirement::take); },
+            [](Model& model) static { model.issue(exhausted); },
+            [](Model& model) static { model.issue({}, replace_first); },
+            [](Model& model) static { model.issue(declined, replace_first); },
+            [](Model& model) static { model.issue(exhausted, replace_first); },
+            [](Model& model) static { model.release_peer(); },
+            [](Model& model) static { model.place(model.slots.emplace(model)); },
+            [](Model& model) static {
+                model.place(model.slots.add([&] {
+                    model.check(model.available != 0UZ, {});
+                    return Resource{model};
                 }));
-            };
-        }
-    }
-
-    auto run(FuzzedDataProvider& input) -> std::optional<std::size_t> {
-        const auto advance = [&] {
-            action(input)();
+            },
+        });
+        const auto advance = [this] {
+            input.PickValueInArray(actions)(*this);
             return !failed && consistent();
         };
         const auto step = data::outcomes::iterate(0UZ, [&](std::size_t index) { return input.remaining_bytes() != 0UZ && advance() ? std::optional{index + 1UZ} : std::nullopt; });
@@ -266,7 +259,7 @@ Resource::~Resource() {
     const auto peer = owner ? std::exchange(state.peer, std::nullopt) : std::nullopt;
     std::ranges::for_each(peer, [&](auto target) {
         state.check(key && state.slots.remove(*key) == std::unexpected{Rhino_error::missing}, target);
-        state.retire(Command::remove, target);
+        state.retire(Retirement::remove, target);
     });
 }
 
@@ -289,7 +282,7 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
     FuzzedDataProvider input{bytes.data(), bytes.size()};
     std::flat_map<Handle, std::weak_ptr<std::byte>> issued;
     std::optional<Violation> failed;
-    const auto refused = Model{.issued = issued, .failed = failed}.run(input);
+    const auto refused = Model{.input = input, .issued = issued, .failed = failed}.run();
     return failed
         .transform([&](const Violation& hit) {
             const auto when = refused ? std::format("step {}", *refused) : std::string{"at teardown"};

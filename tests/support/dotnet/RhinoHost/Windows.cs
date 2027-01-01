@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using NuGet.Frameworks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rhino;
 using Rhino.Runtime.InProcess;
@@ -20,10 +20,7 @@ internal static partial class RhinoPlatform {
             { DirectoryName: { } parent } => parent,
             _ => throw new InvalidOperationException($"Rhino core DLL has no parent folder: {application}."),
         });
-        Func<AssemblyName, string?> path = PlugInAssemblyPath(Resolver.RhinoSystemDirectory);
-        AssemblyLoadContext.Default.Resolving += Resolve;
-
-        Assembly? Resolve(AssemblyLoadContext context, AssemblyName name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
+        ResolveVia(PlugInAssemblyPath(Resolver.RhinoSystemDirectory));
     }
 
     internal static partial string[] Enter(DirectoryInfo home) {
@@ -100,7 +97,7 @@ internal static partial class RhinoPlatform {
     }
 
     internal static Func<AssemblyName, string?> PlugInAssemblyPath(string system) {
-        Lazy<string[]> runtimes = new(() => PlugInRuntimes(system, Environment.Version, Environment.OSVersion.Version));
+        Lazy<string[]> runtimes = new(() => PlugInRuntimes(system));
         return requested => {
             string file = $"{requested.Name}.dll";
             byte[]? token = requested.GetPublicKeyToken();
@@ -114,7 +111,10 @@ internal static partial class RhinoPlatform {
         };
     }
 
-    private static string[] PlugInRuntimes(string system, Version runtime, Version windows) {
+    private static string[] PlugInRuntimes(string system) {
+        NuGetFramework first = FrameworkConstants.CommonFrameworks.Net50;
+        NuGetFramework host = new(first.Framework, Environment.Version,
+            FrameworkConstants.PlatformIdentifiers.Windows, Environment.OSVersion.Version);
         const string PlugIns = "Plug-ins";
         string[] roots = [Path.Join(system, PlugIns), Path.GetFullPath(Path.Join(system, "..", PlugIns))];
         EnumerationOptions search = new() {
@@ -123,28 +123,16 @@ internal static partial class RhinoPlatform {
         };
         return [.. roots.Where(Directory.Exists)
             .SelectMany(root => Directory.EnumerateDirectories(root, "net*.*", search))
-            .Select(folder => (Folder: folder, Runtime: CompatibleRuntime(folder, runtime, windows)))
-            .Where(static candidate => candidate.Runtime is not null)
-            .OrderByDescending(static candidate => candidate.Runtime?.Framework)
-            .ThenByDescending(static candidate => candidate.Runtime?.Windows)
+            .Select(static folder => (Folder: folder, Runtime: NuGetFramework.ParseFolder(Path.GetFileName(folder))))
+            .Where(candidate => candidate.Runtime.Framework.Equals(host.Framework, StringComparison.OrdinalIgnoreCase) &&
+                candidate.Runtime.Version >= first.Version && candidate.Runtime.Version <= host.Version &&
+                (!candidate.Runtime.HasPlatform || candidate.Runtime.Platform.Equals(host.Platform, StringComparison.OrdinalIgnoreCase) &&
+                    candidate.Runtime.PlatformVersion <= host.PlatformVersion))
+            .OrderByDescending(static candidate => candidate.Runtime.Version)
+            .ThenByDescending(static candidate => candidate.Runtime.HasPlatform)
+            .ThenByDescending(static candidate => candidate.Runtime.PlatformVersion)
             .ThenBy(static candidate => candidate.Folder, StringComparer.OrdinalIgnoreCase)
             .Select(static candidate => candidate.Folder)];
-    }
-
-    private static (Version Framework, Version? Windows)? CompatibleRuntime(string folder, Version runtime, Version windows) {
-        string[] framework = Path.GetFileName(folder).Split('-', 2);
-        const string Net = "net";
-        const string Windows = "windows";
-        return framework[0].StartsWith(Net, StringComparison.OrdinalIgnoreCase) &&
-               Version.TryParse(framework[0].AsSpan(Net.Length), out Version? version) && version <= runtime
-            ? framework switch {
-                [_] => (version, null),
-                [_, var platform] when platform.Equals(Windows, StringComparison.OrdinalIgnoreCase) => (version, new Version()),
-                [_, var platform] when platform.StartsWith(Windows, StringComparison.OrdinalIgnoreCase) &&
-                    Version.TryParse(platform.AsSpan(Windows.Length), out Version? minimum) && minimum <= windows => (version, minimum),
-                _ => null,
-            }
-            : null;
     }
 
     private static AssemblyName? ReadAssemblyName(string path) {

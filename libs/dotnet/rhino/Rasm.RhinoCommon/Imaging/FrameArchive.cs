@@ -124,13 +124,13 @@ public sealed class FrameArchive : IRenderedFrame {
            from light in frame.Stream(RenderChannel.Rgba, FrameImaging.Light(frame.Working.IfNone(working)))
            from planes in guides.MapM(role => frame.Stream(role.Channel, new PixelContent.Values()).Map(plane => (Role: role, Plane: plane)))
            from saved in files.IterM(file =>
-               from target in IO.lift(file.LongSide.Match(Some: side => Fitted(extent, side), None: () => extent))
+               from target in IO.lift(file.LongSide.Match(Some: extent.Fitted, None: () => extent))
                from picture in IO.lift(light.Reduced(target))
                from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Resampling.Linear)
                    .Map(plane => new ExrLayer<PixelReader>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
                let fields = toMap(Seq(
                    Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),
-                   Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
+                   Encoded(nameof(RenderSession.DataWindow), Some(extent.Scaled(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), target))),
                    Encoded(nameof(RenderOwnerId), Some(owners)), Encoded(nameof(DocumentStamp), view.Stamp),
                    Encoded(nameof(PreviousCamera), view.PreviousCamera), Encoded(nameof(Time), view.Time)).Somes())
                let layered = new PictureFile.Exr(new ExrLayer<PixelReader>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
@@ -138,14 +138,6 @@ public sealed class FrameArchive : IRenderedFrame {
                from written in FilePublication.Write(file.Layers, stream => layered.Write(new FileMetadata(software, clock.GetUtcNow(), density, fields), stream))
                select unit)
            select saved;
-
-    internal static Fin<PixelExtent> Fitted(PixelExtent extent, int longSide)
-        => PixelExtent.Validated(int.Min(longSide, extent.Width), int.Min(longSide, extent.Height)).Map(extent.Fitted);
-
-    internal static Rectangle Placed(Rectangle window, PixelExtent extent, PixelExtent size)
-        => Rectangle.FromLTRB(
-            (int)((long)window.Left * size.Width / extent.Width), (int)((long)window.Top * size.Height / extent.Height),
-            (int)(((long)window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)window.Bottom * size.Height + extent.Height - 1) / extent.Height));
 
     private static Option<(string, string)> Encoded<T>(string name, Option<T> value) => value.Map(held => (name, JsonSerializer.Serialize(held, RhinoJson.Options)));
 }

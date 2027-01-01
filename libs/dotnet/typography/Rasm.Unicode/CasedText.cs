@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Meziantou.Framework;
 
 namespace Rasm.Unicode;
@@ -12,28 +13,37 @@ public enum TextCase {
 }
 
 public sealed record CasedText {
+    private readonly Seq<int> _toShown;
+    private readonly Seq<int> _toWritten;
     public string Written { get; }
     public string Shown { get; }
-    private Option<(int[] ToShown, int[] ToWritten)> Offsets { get; init; }
 
-    private CasedText(string written, string shown) => (Written, Shown) = (written, shown);
-
-    public static CasedText Of(params Seq<(string Text, TextCase Case, CultureInfo Culture)> runs) {
-        Seq<(string Written, string Shown, TextCase Case, CultureInfo Culture)> rows = runs.Map(static run => (run.Text, Cased(run.Text, run.Case, run.Culture), run.Case, run.Culture)).Strict();
-        Seq<(int Written, int Shown)> spans = rows.Bind(static row => {
-            if (ReferenceEquals(row.Written, row.Shown) || !row.Written.AsSpan().ContainsAnyExceptInRange('\0', '\u007f'))
+    private CasedText(Seq<(string Text, TextCase Case, CultureInfo Culture)> runs) {
+        Seq<(string Written, string Shown, TextCase Case, CultureInfo Culture)> rows =
+            runs.Map(static run => (run.Text, Cased(run.Text, run.Case, run.Culture), run.Case, run.Culture)).Strict();
+        Written = string.Concat(rows.Map(static row => row.Written));
+        Shown = string.Concat(rows.Map(static row => row.Shown));
+        Seq<(int Written, int Shown)> lengths = rows.Bind(static row => {
+            if (ReferenceEquals(row.Written, row.Shown) || Ascii.IsValid(row.Written))
                 return Seq((row.Written.Length, row.Shown.Length));
             Seq<int> edges = TextBoundaries.Graphemes(row.Written);
-            return edges.Zip(edges.Tail, (first, last) => (last - first, Cased(row.Written[first..last], row.Case, row.Culture).Length));
+            Seq<int> shown = TextBoundaries.Graphemes(row.Shown);
+            Seq<int> display = edges.Count == shown.Count ? shown
+                : edges.Zip(edges.Tail, (first, last) => Cased(row.Written[first..last], row.Case, row.Culture).Length)
+                    .Scan(0, (at, size) => int.Min(row.Shown.Length, at + size)).Init.Add(row.Shown.Length);
+            return Sizes(edges).Zip(Sizes(display));
         }).Strict();
-        CasedText cased = new(string.Concat(rows.Map(static row => row.Written)), string.Concat(rows.Map(static row => row.Shown)));
-        return spans.ForAll(static span => span.Written == span.Shown) ? cased : cased with { Offsets = Some(Matched(spans, cased.Written.Length, cased.Shown.Length)) };
+        if (lengths.Exists(static pair => pair.Written != pair.Shown))
+            (_toShown, _toWritten) = (Offsets(lengths), Offsets(lengths.Map(static pair => (pair.Shown, pair.Written))));
     }
 
-    public int ToShown(int written) => Mapped(int.Clamp(written, 0, Written.Length), static offsets => offsets.ToShown);
-    public int ToWritten(int shown) => Mapped(int.Clamp(shown, 0, Shown.Length), static offsets => offsets.ToWritten);
+    public static CasedText Of(params Seq<(string Text, TextCase Case, CultureInfo Culture)> runs) => new(runs);
 
-    private int Mapped(int offset, Func<(int[] ToShown, int[] ToWritten), int[]> side) => Offsets.Map(offsets => side(offsets)[offset]).IfNone(offset);
+    public int ToShown(int written) => Mapped(_toShown, int.Clamp(written, 0, Written.Length));
+    public int ToWritten(int shown) => Mapped(_toWritten, int.Clamp(shown, 0, Shown.Length));
+
+    private static Seq<int> Sizes(Seq<int> edges) => edges.Zip(edges.Tail, static (first, last) => last - first);
+    private static int Mapped(Seq<int> offsets, int at) => offsets.IsEmpty ? at : offsets[at];
 
     private static string Cased(string text, TextCase textCase, CultureInfo culture)
         => textCase switch {
@@ -42,22 +52,9 @@ public sealed record CasedText {
             TextCase.Lower => UnicodeCaseMapping.ToLower(text, culture.Name),
         };
 
-    private static (int[] ToShown, int[] ToWritten) Matched(Seq<(int Written, int Shown)> spans, int written, int shown) {
-        (int[] toShown, int[] toWritten) = (new int[written + 1], new int[shown + 1]);
-        (int writtenAt, int shownAt) = (0, 0);
-        foreach ((int source, int display) in spans) {
-            if (source == display)
-                for (int index = 0; index < source; index++)
-                    (toShown[writtenAt + index], toWritten[shownAt + index]) = (shownAt + index, writtenAt + index);
-            else {
-                toShown.AsSpan(writtenAt, source).Fill(shownAt);
-                toWritten.AsSpan(shownAt, display).Fill(writtenAt);
-            }
-
-            (writtenAt, shownAt) = (writtenAt + source, shownAt + display);
-        }
-
-        (toShown[written], toWritten[shown]) = (shown, written);
-        return (toShown, toWritten);
+    private static Seq<int> Offsets(Seq<(int From, int To)> lengths) {
+        Seq<int> starts = lengths.Scan(0, static (offset, pair) => offset + pair.To);
+        return [.. lengths.Zip(starts, static (pair, start) => pair.From == pair.To ? Enumerable.Range(start, pair.From) : Enumerable.Repeat(start, pair.From))
+            .AsEnumerable().SelectMany(static range => range), starts[^1]];
     }
 }

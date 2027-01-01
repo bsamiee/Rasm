@@ -40,14 +40,14 @@ public sealed class HistoriesTests {
     [Fact]
     public async Task AnInnerFailureCannotResumeHistoryBeforeTheOuterPauseEnds() {
         Error failure = Error.New(nameof(AnInnerFailureCannotResumeHistoryBeforeTheOuterPauseEnds));
-        (Fin<Unit> result, bool resumed) = await RhinoHost.RunAsync((
+        (Fin<Unit> result, bool resumed) = await RhinoHost.RunOnMainThreadAsync(
             from initial in Scopes.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, value: true)
             from paused in Histories.PauseReplay(
                 from inner in Histories.PauseReplay(IO.fail<Unit>(failure)).Try().Run().As()
                 from stillPaused in IO.lift(static () => Assert.False(HistorySettings.UpdateEnabled))
                 from propagated in IO.lift(inner)
                 select propagated).Try().Run().As()
-            select (paused, HistorySettings.UpdateEnabled)).Bracket().OnMainThread);
+            select (paused, HistorySettings.UpdateEnabled));
         Assert.Same(failure, result.RequireFailure());
         Assert.True(resumed);
     }
@@ -59,8 +59,7 @@ public sealed class BrokenHistoryTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task TransformingAHistoryChildCountsOneBreakUntilTheCountIsConsumed() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (int observed, int consumed, int remaining) = await RhinoHost.RunAsync(RhinoHost.Bound(
+        (int observed, int consumed, int remaining) = await RhinoHost.InDocumentAsync(fixtures, static doc =>
             from cleared in Histories.Broken(reset: true)
             from line in use(static () => new LineCurve(Point3d.Origin, new Point3d(4, 0, 0)))
             from curve in IO.lift(() => doc.Objects.AddCurve(line))
@@ -70,12 +69,18 @@ public sealed class BrokenHistoryTests(Fixtures fixtures) {
             let next = RhinoObject.NextRuntimeSerialNumber
             from extruded in Calls.Script(doc, "_-ExtrudeCrv 5")
             let child = Assert.Single(Assert.IsType<RhinoObject[]>(doc.Objects.AllObjectsSince(next - 1)), static row => row.HasHistoryRecord())
+            from prior in SelectionSet.Previous(doc)
+            from changed in SelectionSet.LastChanged(doc)
+            from identified in IO.lift(() => {
+                Assert.Equal(SelectionSet.OfObjects([curve]), prior);
+                Assert.Equal(SelectionSet.OfObjects([child.Id]), changed);
+            })
             from moved in Calls.Accepted(() => doc.Objects.Transform(child.Id, Transform.Translation(0, 0, 1), deleteOriginal: true) != Guid.Empty)
             from kept in Histories.Broken()
             from taken in Histories.Broken(reset: true)
             from left in Histories.Broken()
             from drag in Histories.ReportBroken(doc, drag: true)
-            select (kept, taken, left)));
+            select (kept, taken, left), RhinoProcess.Bound());
         Assert.Equal((1, 1, 0), (observed, consumed, remaining));
     }
 }

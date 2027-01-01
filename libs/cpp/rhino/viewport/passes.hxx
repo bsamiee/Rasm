@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <type_traits>
 #include <vector>
 
+#import <Foundation/NSString.h>
 #import <Metal/Metal.h>
 #include <magic_enum/magic_enum.hpp>
 
@@ -106,13 +108,18 @@ private:
 
 inline constexpr auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
 
+inline auto filterable(id<MTLDevice> _Nonnull device, MTLPixelFormat format) -> bool {
+    constexpr std::array wide{MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float};
+    return device.supports32BitFloatFiltering || !std::ranges::contains(wide, format);
+}
+
 auto metal_clip(const ON_4dPoint& point) -> simd_float4;
 
 auto metal_clip(const ON_Xform& projection) -> packed_float4x4;
 
 auto read_frame(CRhinoDisplayPipeline& pipeline, double tolerance, bool draws, std::optional<rhino_frame_pass&> pass) -> std::expected<rhino_frame, values::Rhino_error>;
 
-auto draw_in_pass(CRhinoDisplayPipeline& pipeline, std::invocable<const Pass&> auto&& draw) -> std::expected<void, values::Rhino_error> {
+auto draw_in_pass(CRhinoDisplayPipeline& pipeline, std::invocable<const Pass&> auto&& draw) {
     rhino_frame_pass pass{};
     return read_frame(pipeline, ON_ZERO_TOLERANCE, true, pass).and_then([&](const rhino_frame& frame) {
         return std::invoke(draw,
@@ -132,5 +139,7 @@ auto draw_in_pass(CRhinoDisplayPipeline& pipeline, std::invocable<const Pass&> a
 auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_error;
 
 auto library_of(id<MTLDevice> _Nonnull device) -> std::expected<id<MTLLibrary>, values::Rhino_error>;
+
+auto function_of(id<MTLLibrary> _Nonnull library, NSString* _Nonnull name, MTLFunctionConstantValues* _Nonnull constants) -> std::expected<id<MTLFunction>, values::Rhino_error>;
 
 }

@@ -84,11 +84,6 @@ struct Subjects {
     std::vector<Styled<std::uint32_t>> geometry;
 };
 
-struct Defined_subjects {
-    std::uint64_t key;
-    std::optional<Subjects> stated;
-};
-
 struct Exposure {
     std::reference_wrapper<const CRhinoViewport> source;
     std::reference_wrapper<const CRhinoDoc> document;
@@ -116,7 +111,7 @@ struct Object_state {
 };
 
 struct Shot_key {
-    std::array<std::uint64_t, 4> revisions;
+    std::array<std::uint64_t, 3> revisions;
     std::array<unsigned int, 5> serials;
     ON_SHA1_Hash projection;
     std::array<double, 13> settings;
@@ -127,7 +122,7 @@ struct Shot_key {
     std::vector<Object_state> objects;
     std::vector<CDisplayPipelineAttributes> modes;
 
-    static auto of(const Exposure& exposure, const Frame& frame, std::uint64_t defined, const events::Document_changes& changes) -> Shot_key;
+    static auto of(const Exposure& exposure, const Frame& frame, const events::Document_changes& changes) -> Shot_key;
 
     auto operator==(const Shot_key&) const -> bool = default;
 };
@@ -172,18 +167,13 @@ struct Calibration {
     double baseline;
 };
 
-struct Scale_caption {
-    Run run;
-    Anchor anchor;
-};
-
 }
 
 struct Capture {
     struct Renderer {
         std::reference_wrapper<const events::Document_changes> changes;
+        std::optional<Subjects> subjects;
         viewport::Offscreen target{};
-        std::optional<Defined_subjects> subjects{};
         std::map<std::uint32_t, Shot> shots{};
 
         auto raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error>;
@@ -192,13 +182,11 @@ struct Capture {
     };
 
     std::unique_ptr<Renderer> renderer{};
-    std::uint64_t defined{};
     double extent{};
     id<MTLBuffer> contour{};
-    rhino_handle image{};
-    id<MTLTexture> bitmap{};
+    Inset_image bitmap{};
 
-    auto outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer>;
+    auto outline(const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -224,7 +212,7 @@ auto Object_state::of(const CRhinoObject& object) -> Object_state {
     };
 }
 
-auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t defined, const events::Document_changes& changes) -> Shot_key {
+auto Shot_key::of(const Exposure& exposure, const Frame& frame, const events::Document_changes& changes) -> Shot_key {
     const auto numbers = [](auto... values) static { return std::array{static_cast<double>(values)...}; };
     const CRhinoDoc& document = exposure.document;
     const CRhinoViewport& source = exposure.source;
@@ -241,8 +229,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
         .revisions =
             {changes.shapes.load(std::memory_order_relaxed),
                 changes.looks.load(std::memory_order_relaxed),
-                std::ranges::fold_left(std::views::indices(std::max(0, styles.SectionStyleCount())), std::uint64_t{}, section_style),
-                defined},
+                std::ranges::fold_left(std::views::indices(std::max(0, styles.SectionStyleCount())), std::uint64_t{}, section_style)},
         .serials = {frame.pipeline, exposure.restricted ? 0U : frame.serial, source.RuntimeSerialNumber(), source.ChangeCounter(), static_cast<unsigned int>(mark)},
         .projection = exposure.camera.ViewProjectionContentHash(),
         .settings = numbers(borrowed(source.DisplayPipeline()).transform(dpi_of).value_or(0.0),
@@ -266,7 +253,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
         .modes = {exposure.display.get()}
     };
     key.objects.append_range(view.m_clipping_planes | std::views::transform(clipping) | std::views::join | std::views::transform(Object_state::of));
-    key.objects.append_range(values::live_rows<&CRhinoLightTable::LightCount>(document.m_light_table) | std::views::transform(Object_state::of));
+    key.objects.append_range(values::live_rows<&CRhinoLightTable::LightCount, &CRhinoLight::LightIndex>(document.m_light_table) | std::views::transform(Object_state::of));
     key.modes.append_range(exposure.modes);
     return key;
 }
@@ -556,11 +543,9 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device)
     -> std::expected<Inset_image, values::Rhino_error> {
-    const std::uint64_t revision = reader.list().defined;
-    const auto& authored = current(subjects, revision, [&](std::uint64_t) { return subjects_of(reader.rows(), inset.data.model); }).stated;
     shots.erase(shots.lower_bound(reader.placement().copies), shots.end());
     const auto capture = [&](const Exposure& exposure) {
-        auto key = Shot_key::of(exposure, *reader.evaluation().frame, revision, changes.get());
+        auto key = Shot_key::of(exposure, *reader.evaluation().frame, changes.get());
         const auto slot = shots.find(candidate.run);
         const auto exposed = [&](const Shot& held) { return Inset_image{.texture = held.texture, .scale = exposure.scale, .alpha = shading_color_alpha_opaque, .bottom_up = held.bottom_up}; };
         const auto draw = [&] {
@@ -569,7 +554,7 @@ auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, c
         };
         return slot != shots.end() && slot->second.texture.device == device && slot->second.key == key ? exposed(slot->second) : draw();
     };
-    return present(authored ? &*authored : nullptr, values::Rhino_error::declined)
+    return present(subjects ? &*subjects : nullptr, values::Rhino_error::declined)
         .and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); })
         .and_then(capture);
 }
@@ -580,30 +565,27 @@ namespace {
 
 auto image_of(Capture& capture, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& pipeline, id<MTLDevice> device)
     -> std::expected<Inset_image, values::Rhino_error> {
-    const auto drawn = [&](rhino_handle drawing) {
+    const auto upload = [&](rhino_handle drawing) {
         const auto bitmap = reader.rows().drawing(drawing).and_then(data::outcomes::alternative<viewport::Bitmap, const viewport::Drawing>);
         return present(bitmap, values::Rhino_error::declined).and_then([&](const viewport::Bitmap& source) {
-            const auto load = [&] {
-                return shared_texture(
-                    device, source.layout.metal, static_cast<NSUInteger>(source.region.width), static_cast<NSUInteger>(source.region.height), static_cast<NSUInteger>(source.row_stride), source.pixels)
-                    .transform([&](id<MTLTexture> texture) {
-                        capture.image = drawing;
-                        capture.bitmap = texture;
-                    });
-            };
-            const bool held = capture.image == drawing && capture.bitmap.device == device;
-            return (held ? all<values::Rhino_error>() : load()).transform([&] { return Inset_image{.texture = capture.bitmap, .bottom_up = source.bottom_up}; });
+            return shared_texture(
+                device, source.layout.metal, static_cast<NSUInteger>(source.region.width), static_cast<NSUInteger>(source.region.height), static_cast<NSUInteger>(source.row_stride), source.pixels)
+                .transform([&](id<MTLTexture> texture) {
+                    capture.bitmap = Inset_image{.texture = texture, .bottom_up = source.bottom_up};
+                    return capture.bitmap;
+                });
         });
     };
+    const auto drawn = [&](rhino_handle drawing) { return capture.bitmap.texture.device == device ? capture.bitmap : upload(drawing); };
     return visit_source(inset,
         Overloaded{
             [&](const rhino_inset_model& model) {
                 const auto open = [&] {
-                    return events::watch_documents().transform([&](const events::Document_changes& changes) { capture.renderer = std::make_unique<Capture::Renderer>(std::cref(changes)); });
+                    return events::watch_documents().transform(
+                        [&](const events::Document_changes& changes) { return std::make_unique<Capture::Renderer>(std::cref(changes), subjects_of(reader.rows(), model)); });
                 };
-                return (capture.renderer ? all<values::Rhino_error>() : open())
-                    .and_then([&] {
-                        auto session = std::move(capture.renderer);
+                return (capture.renderer ? std::move(capture.renderer) : open())
+                    .and_then([&](std::unique_ptr<Capture::Renderer> session) {
                         const boost::scope::scope_exit restore{[&] noexcept { capture.renderer = std::move(session); }};
                         return session->render(reader, inset, candidate, pipeline, device);
                     })
@@ -663,19 +645,6 @@ auto leader_of(const Lens& lens, const Candidate& candidate, const Resolved_styl
     return style.width * style.dpi > 0.0 ? candidate.origin.and_then(from_origin) : std::nullopt;
 }
 
-auto draw_lines(std::span<const ON_Line> lines, const Resolved_style& style, const ON_Color& ink, double width, CRhinoDisplayPipeline& pipeline) -> void {
-    const double spread = style.halo_width * style.dpi;
-    const auto draw = [&](const ON_Color& color, double thickness) {
-        std::ranges::for_each(lines, [&](const ON_Line& line) {
-            const ON_2fPoint from{line.from};
-            const ON_2fPoint to{line.to};
-            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, style.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
-        });
-    };
-    std::ranges::for_each(painted(style.halo, spread > 0.0 ? 1.0 : 0.0), [&](const ON_Color& halo) { draw(halo, width + 2.0 * spread); });
-    draw(ink, width);
-}
-
 auto scale_bar(const Lens& lens, const Calibration& ruler, double dpi) -> std::array<ON_Line, 3> {
     const ON_2dPoint center = lens.at + ON_2dVector{0.0, ruler.baseline};
     const auto mark = [&center](const ON_2dVector& from, const ON_2dVector& to) { return ON_Line{ON_3dPoint{center + from}, ON_3dPoint{center + to}}; };
@@ -683,37 +652,29 @@ auto scale_bar(const Lens& lens, const Calibration& ruler, double dpi) -> std::a
     return {mark(ON_2dVector{dpi - ruler.half, 0.0}, ON_2dVector{ruler.half - dpi, 0.0}), tick(-ruler.half), tick(ruler.half)};
 }
 
-auto caption_of(const Lens& lens, const Reader& reader, const rhino_format& stated, const Calibration& ruler, const Resolved_style& resolved, const View& view) -> std::optional<Scale_caption> {
-    const auto lettered = [&] {
-        const rhino_style& style = resolved.row;
-        const Rows& rows = reader.rows();
-        const ON_wString text = format(rows, stated, ruler.length / scale_of(stated), document_of(view), format_space(view.serial));
-        Run run = measure(std::array{Word{.text = text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, resolved.font_size, resolved.dpi);
-        const ON_BoundingBox plate = plate_of(run, style, resolved.dpi);
-        const double gap = std::max(style.gap * resolved.dpi, 3.0 * resolved.dpi);
-        const auto at = [&](double side) -> std::optional<Anchor> {
-            const double edge = side < 0.0 ? plate.m_min.y : plate.m_max.y;
-            const ON_2dPoint origin = lens.at + ON_2dVector{-plate.Center().x, ruler.baseline + side * gap + edge};
-            auto anchor = anchor_of(run, origin, 0.0, style, resolved.dpi);
-            return lens.holds(anchor.box, (resolved.halo_width + 0.5 * resolved.width) * resolved.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
-        };
-        const double toward = ruler.baseline < 0.0 ? 1.0 : -1.0;
-        return at(toward).or_else([&] { return at(-toward); }).transform([&run](Anchor anchor) { return Scale_caption{.run = std::move(run), .anchor = std::move(anchor)}; });
+auto draw_caption(const Lens& lens, const Rows& rows, const Word& word, const Calibration& ruler, Resolved_style style, ON_Color ink, const Draw_pass& target) -> void {
+    const rhino_style& row = style.row;
+    Run run = measure(std::span{&word, 1UZ}, rows, row, style.font_size, style.dpi);
+    const ON_BoundingBox plate = plate_of(run, row, style.dpi);
+    const double gap = std::max(row.gap, 3.0) * style.dpi;
+    const auto at = [&](double side) -> std::optional<Anchor> {
+        const double edge = side < 0.0 ? plate.m_min.y : plate.m_max.y;
+        const ON_2dPoint origin = lens.at + ON_2dVector{-plate.Center().x, ruler.baseline + side * gap + edge};
+        auto anchor = anchor_of(run, origin, 0.0, row, style.dpi);
+        return lens.holds(anchor.box, (style.halo_width + 0.5 * style.width) * style.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
     };
-    return resolved.font_size > 0.0 ? lettered() : std::nullopt;
+    const double toward = ruler.baseline < 0.0 ? 1.0 : -1.0;
+    std::ranges::for_each(at(toward).or_else([&] { return at(-toward); }), [&](const Anchor& anchor) {
+        style.ink = ink;
+        style.fill = style.halo;
+        style.width = 0.0;
+        label(target, run, anchor, style, false, std::nullopt);
+    });
 }
 
-auto draw_caption(Scale_caption& caption, const Resolved_style& style, const ON_Color& ink, const Draw_pass& target) -> void {
-    Resolved_style plain = style;
-    plain.ink = ink;
-    plain.fill = style.halo;
-    plain.width = 0.0;
-    label(target, caption.run, caption.anchor, plain, false, std::nullopt);
 }
 
-}
-
-auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
+auto Capture::outline(const ON_Curve& curve, double diameter, id<MTLDevice> device) -> id<MTLBuffer> {
     const auto tessellate = [&] {
         const double resolution = std::bit_ceil(static_cast<unsigned int>(std::ceil(diameter)));
         const auto point = [](const ON_3dPoint& at) static {
@@ -737,24 +698,23 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
         const auto vertices = curved                             ? packed(std::views::indices(quadratics.SpanCount()) | std::views::transform(span))
                               : converted && polyline.IsClosed() ? packed(polyline.m_pline | std::views::pairwise_transform(edge))
                                                                  : std::vector<std::uint32_t>{};
-        defined = reader.list().defined;
         extent = exact ? std::numeric_limits<double>::infinity() : resolution;
         contour = vertices.empty() || vertices.size() > 3UZ * inset_most_arcs
                       ? nil
                       : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
         return contour;
     };
-    return contour.device == device && extent >= diameter && defined == reader.list().defined ? contour : tessellate();
+    return contour.device == device && extent >= diameter ? contour : tessellate();
 }
 
 auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style) -> std::expected<void, values::Rhino_error> {
     CRhinoDisplayPipeline& pipeline = target.pipeline;
     const View& view = target.view;
     const Lens lens = lens_of(reader.rows(), inset, candidate);
-    const id<MTLDevice> device = style.opacity > 0.0 && !pipeline.IsCloned() ? pipeline.GetMetalDevice() : nil;
+    const id<MTLDevice> device = !pipeline.IsCloned() ? pipeline.GetMetalDevice() : nil;
     auto& slot = reader.cache(candidate.primitive).capture;
     const auto capture = slot ? slot : (slot = std::shared_ptr<Capture>{new Capture{}, values::Release_on_main_thread<Capture>{}});
-    const id<MTLBuffer> outline = device != nil && lens.clip ? capture->outline(reader, *lens.clip, 2.0 * lens.radius, device) : nil;
+    const id<MTLBuffer> outline = device != nil && lens.clip ? capture->outline(*lens.clip, 2.0 * lens.radius, device) : nil;
     return require(device != nil && (!lens.clip || outline != nil), values::Rhino_error::declined)
         .and_then([&] { return image_of(*capture, reader, inset, candidate, pipeline, device); })
         .and_then([&](const Inset_image& image) {
@@ -787,7 +747,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 return Surface_corner{.clip = {at.x, at.y, 0.0F, 1.0F}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
             };
             const auto paint = [&](Shaders& shaders, const viewport::Pass& pass) {
-                return shaders.bind(pass, shaders.inset()).and_then([&] {
+                return require(pass.encoder.device == device, values::Rhino_error::declined).and_then([&] { return shaders.bind(pass, shaders.inset()); }).and_then([&] {
                     [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
                     outline != nil ? [pass.encoder setFragmentBuffer:outline offset:0U atIndex:1U] : [pass.encoder setFragmentBytes:&uniforms.clip_count length:sizeof(uniforms.clip_count) atIndex:1U];
                     [pass.encoder setFragmentTexture:image.texture atIndex:0U];
@@ -796,10 +756,19 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 });
             };
             return draw_shaded(target, paint).transform([&] {
-                std::ranges::for_each(leader_of(lens, candidate, style), [&](const ON_Line& leader) { draw_lines(std::span{&leader, 1UZ}, style, rim, style.width * style.dpi, pipeline); });
+                const auto halo = halo_of(style);
+                draw_screen_lines(pipeline, leader_of(lens, candidate, style), with_opacity(rim, style.opacity), pixel_length(style, style.width), halo);
                 std::ranges::for_each(ruler, [&](const Calibration& placed) {
-                    draw_lines(scale_bar(lens, placed, style.dpi), style, ink, 2.0 * style.dpi, pipeline);
-                    std::ranges::for_each(caption_of(lens, reader, *stated, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, target); });
+                    draw_screen_lines(pipeline, scale_bar(lens, placed, style.dpi), with_opacity(ink, style.opacity), pixel_length(style, 2.0), halo);
+                    const auto caption_of = [&](const rhino_format& spec) {
+                        return Word{
+                            .text = format(reader.rows(), spec, placed.length / scale_of(spec), document_of(view), format_space(view.serial)),
+                            .font = font_of(style.row, reader.placement().state),
+                            .tabular = true
+                        };
+                    };
+                    const auto caption = style.font_size > 0.0 ? stated.transform(caption_of) : std::nullopt;
+                    std::ranges::for_each(caption, [&](const Word& word) { draw_caption(lens, reader.rows(), word, placed, style, ink, target); });
                 });
             });
         });

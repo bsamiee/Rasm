@@ -136,10 +136,9 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     internal static IO<NativeLighting> Of(MetalMaterials library, MetalRenderer renderer, SceneLighting rig)
         => SceneStream.Kept(None, rig.Pictures, picture => Leased(renderer, picture))
-            .Bind(pictures => IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
-                material_lighting* made = null;
-                return (MetalMaterials.Interface->lighting_create(native, stated, &made, error), (nint)made);
-            }, nameof(SceneLighting), made => new NativeLighting(library, renderer, made, rig, pictures))))).BracketFail();
+            .Bind(pictures => IO.lift(() => Stated(rig, pictures, stated => library.Created<material_lighting, NativeLighting>(
+                (native, made, error) => MetalMaterials.Interface->lighting_create(native, stated, made, error), nameof(SceneLighting),
+                made => new NativeLighting(library, renderer, made, rig, pictures))))).BracketFail();
 
     internal IO<Unit> Edited(SceneLighting rig)
         => rig == _rig ? unitIO

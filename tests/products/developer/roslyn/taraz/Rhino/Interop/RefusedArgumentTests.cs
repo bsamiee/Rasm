@@ -1,19 +1,17 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Interop;
-using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.Interop;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, RhinoCodeFix, CSharpCodeFixTest<RefusedArgumentRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class RefusedArgumentTests : RhinoRuleTest<RefusedArgumentRule> {
 
     // --- [RANGES]
 
     [Fact]
     public Task TheFirstAndLastCurvatureKindsAreBothValid()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.Geometry;
 
             internal static class Curvatures {
@@ -28,7 +26,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task TheSpreadDenominatorExcludesAnOpenIntervalAroundZero()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Grasshopper2.Types.Numeric;
 
             internal static class Angles {
@@ -44,7 +42,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task ASpreadAndASlopeHaveDifferentLowerBounds()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Grasshopper2.Types.Numeric;
 
             internal static class Angles {
@@ -62,7 +60,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task AFormatBindsDecimalLimitsAndThresholdsByName()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Grasshopper2.Types.Numeric;
 
             internal static class Formats {
@@ -79,7 +77,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task AResidualToleranceCanBeZeroButCannotBeNegative()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.Geometry;
 
             internal static class Systems {
@@ -101,7 +99,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task ReportingOneInvalidBlendEndDoesNotImplicateTheOtherEnd()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.Geometry;
 
             internal static class Blends {
@@ -119,7 +117,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task NeitherDocumentNorArchiveBakesCanBeFoundAgainWithAnEmptyKey()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using System;
             using Grasshopper2.Bake;
             using Rhino;
@@ -134,7 +132,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task DocumentClipboardMethodsCannotAccessAnInstanceClipboard()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Grasshopper2.Doc;
 
             internal static class Transfer {
@@ -150,7 +148,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task TheOverloadWithExplicitObserversAlwaysSelectsSerialReduction()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using System;
             using System.Threading;
             using Rhino.Geometry;
@@ -168,7 +166,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task ApplicationCurvatureStylesDoNotUseTheGeometryValues()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.ApplicationSettings;
             using Rhino.Geometry;
 
@@ -182,7 +180,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task ADetailObjectIdCannotAddressItsViewport()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using System;
             using Rhino.DocObjects;
 
@@ -198,7 +196,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task BaseRenderParameterWritesUseTheVariantTypes()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.Render;
 
             internal abstract class Material : RenderMaterial {
@@ -212,7 +210,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task SdkOperationsRequireArgumentsFromTheirOwners()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Grasshopper2.Undo;
             using Grasshopper2.Undo.Actions;
             using Rhino.Runtime.RhinoAccounts;
@@ -240,7 +238,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task ASequenceWithAMissingMeshCannotReplaceSingleAppends()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using System.Collections.Generic;
             using System.Linq;
             using Rhino.Geometry;
@@ -258,7 +256,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task TheOverloadDeterminesWhetherNullIsAnEmptyInput()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using Rhino.Geometry;
 
             internal static class Joins {
@@ -271,7 +269,7 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
 
     [Fact]
     public Task DiscardingTheResultCannotMakeANullModeClearAnOverride()
-        => VerifyAsync("""
+        => VerifySourceAsync("""
             using System;
             using Rhino.Display;
             using Rhino.DocObjects;
@@ -293,12 +291,4 @@ public sealed class RefusedArgumentTests : CodeFixVerifier<RefusedArgumentRule, 
                     => target?.SetDisplayModeOverride(mode) ?? false;
             }
             """);
-
-    private static Task VerifyAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<RefusedArgumentRule, RhinoCodeFix> test = new() {
-            TestCode = source,
-        };
-        test.ExpectedDiagnostics.AddRange(expected);
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
 }

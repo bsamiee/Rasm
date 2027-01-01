@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
@@ -170,7 +171,27 @@ public closed record SubDEdit : GeometryEdit {
 
     // --- [COMPONENTS]
 
-    public sealed record Interpolate(Seq<(uint Vertex, Point3d To)> Points) : SubDEdit;
+    public sealed record Interpolate(Seq<(uint Vertex, Point3d To)> Points) : SubDEdit {
+        internal IO<EditShapes> Applied(SubDStage stage)
+            => stage.Unchanged(
+                from rows in IO.lift(() => Conversions.Unique(Points, static point => point.Vertex))
+                from held in stage.Held(ComponentIndexType.SubdVertex, rows.Map(static row => row.Vertex))
+                from targets in IO.lift(Calls.Each(rows, static (row, index) => Fault.Ensure(row, static point => point.To.IsValid, RhinoReason.Invalid, index)))
+                from settled in stage.Settled
+                from solved in Calls.Accepted(() => Solve(stage.Staged, toMap(targets)))
+                select solved);
+
+        private static bool Solve(SubD staged, Map<uint, Point3d> targets) {
+            using SubDSurfaceInterpolator solver = new();
+            using SimpleArrayUint ids = new(targets.Keys);
+            uint count = UnsafeNativeMethods.ON_SubD_SubDSurfaceInterpolator_CreateFromVertexIdList(solver.NonConstPointer(), staged.NonConstPointer(), ids.ConstPointer());
+            bool solved = count > 0 && count == targets.Count && solver.VertexIdList() is var order && order.Length == count
+                && toSeq(order).Traverse(id => targets.Find(id)).As().Exists(points => solver.Solve([.. points]));
+            GC.KeepAlive(staged);
+            return solved;
+        }
+    }
+
     public sealed record Tag(Seq<uint> At, SubDTag Value) : SubDEdit;
 
     // --- [SYMMETRY]
@@ -266,14 +287,7 @@ public closed record SubDEdit : GeometryEdit {
                 from paired in IO.lift(Fault.Unless(values.Length == links.Count && (!edges.IsEmpty || range.IsSingleton), RhinoReason.OutOfRange, range))
                 from changed in IO.lift(() => stage.Staged.SetEdgeSharpness(links, values, sharpen.PreserveSymmetry))
                 select changed),
-            Interpolate interpolate => stage.Unchanged(
-                from rows in IO.lift(Conversions.Unique(interpolate.Points, static point => point.Vertex))
-                from ids in stage.Held(ComponentIndexType.SubdVertex, rows.Map(static row => row.Vertex))
-                from points in IO.lift(Calls.Each(rows, static (row, index) =>
-                    Fault.Unless(row.To.IsValid, RhinoReason.Invalid, row.To, index).Map(_ => row.To)))
-                from settled in stage.Settled
-                from solved in Calls.Accepted(() => stage.Staged.InterpolateSurfacePoints([.. rows.Map(static row => row.Vertex)], [.. points]))
-                select solved),
+            Interpolate interpolate => interpolate.Applied(stage),
         };
 
     // --- [PREVIEW]

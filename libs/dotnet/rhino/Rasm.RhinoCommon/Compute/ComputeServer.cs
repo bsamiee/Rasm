@@ -33,7 +33,7 @@ internal sealed record Reply(Uri Server, string Path, HttpStatusCode Status, boo
             (Server, Path, Status),
             inner: Conversions.Present(Encoding.UTF8.GetString(Body).Trim()).Map(static detail => Error.New(detail)));
 
-    internal Fin<T> Answer<T>() where T : notnull => Accepted ? Json.Bind(static json => ComputeJson.Read<T>(json)) : Refusal;
+    internal Fin<JsonElement> Answer => Accepted ? Json : Refusal;
 }
 
 file sealed record VersionReply(Version Rhino, Version Compute, [property: JsonPropertyName("git_sha")] string? Commit = null);
@@ -90,8 +90,8 @@ public sealed class ComputeServer(Uri endpoint) {
         Seq<ComputeCall<T>> calls,
         int callsPerRequest = 1,
         Func<int, Fin<T>, IO<Unit>>? answered = null) where T : notnull {
-        Seq<ComputeCall<T>> asked = calls.Strict();
         return from valid in IO.lift(Fault.Unless(callsPerRequest > 0, RhinoReason.OutOfRange, callsPerRequest))
+               let asked = calls.Strict()
                let units = toSeq(asked.Map(static (call, index) => (Index: index, call.Asked))
                    .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RhinoVersion, row.Asked.Needs, row.Asked.Metadata, row.Asked.Joins))
                    .SelectMany(alike => alike.Chunk(alike.Key.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
@@ -104,12 +104,12 @@ public sealed class ComputeServer(Uri endpoint) {
                    static (need, batch) => new Lazy<IO<Unit>>(() => Scopes.Shared(batch.Server.Meets(need), batch.Scope)), (Server: this, Scope: scope)))
                    .Bind(held => held.Value | @catch(RhinoResults.NotCancelled, error =>
                        IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, Lazy<IO<Unit>>>(wanted, held)))) >> IO.fail<Unit>(error))))
-               from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
+               from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row, asked[row.Index])).Uninterrupted))
                select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
 
-        IO<(int Index, Fin<T> Read)> Delivered(int index, Fin<Answer> held) {
-            Fin<T> read = held.Bind(answer => asked[index].Read(answer.Json, answer.Timing));
-            return Optional(answered).Map(deliver => deliver(index, read)).IfNone(unitIO).Map(_ => (index, read));
+        IO<(int Index, Fin<T> Read)> Delivered((int Index, Fin<Answer> Held) row, ComputeCall<T> call) {
+            Fin<T> read = row.Held.Bind(answer => call.Read(answer.Json, answer.Timing));
+            return (answered?.Invoke(row.Index, read) ?? unitIO).Map(_ => (row.Index, read));
         }
     }
 
@@ -133,7 +133,7 @@ public sealed class ComputeServer(Uri endpoint) {
             : from known in Fault.Unless(
                   metadata.Count <= 16 && metadata.Pairs.All(static held => held is { Key.Length: > 0 and <= 40, Value: string { Length: <= 500 } or bool or int or long or double }),
                   RhinoReason.Unsupported, metadata)
-              from json in ComputeJson.Written(metadata.Pairs.ToDictionary(StringComparer.Ordinal), ComputeJson.ServerVersion)
+              from json in ComputeJson.Written(metadata, ComputeJson.ServerVersion)
               from fits in Fault.Unless(json.Length <= LongestHeader, RhinoReason.OutOfRange, (json.Length, LongestHeader))
               select Some(Encoding.UTF8.GetString(json));
     }
@@ -150,14 +150,14 @@ public sealed class ComputeServer(Uri endpoint) {
     }
 
     private IO<Seq<(int Index, Fin<Answer> Held)>> Divided(Seq<Post> posts, Reply reply, Func<ComputeRequirements, IO<Unit>> met)
-        => (reply.Accepted ? reply.Json : reply.Refusal, posts) switch {
+        => (reply.Answer, posts) switch {
             (var answer, [var only]) => IO.pure(Seq((only.Index, answer.Map(json => new Answer(json, reply.Timing)).MapFail(error => only.Asked.Explained(reply).IfNone(error))))),
-            (Fin<JsonElement>.Succ({ ValueKind: JsonValueKind.Array } answers), _) when answers.GetArrayLength() == posts.Count =>
-                IO.pure(posts.Zip(toSeq(answers.EnumerateArray()), static (post, json) => (post.Index, (Fin<Answer>)new Answer(json, None))).Strict()),
-            (Fin<JsonElement>.Fail(var refusal), _) when !reply.Accepted && !refusal.Only(RhinoReason.Invalid, RhinoReason.Failed) => IO.fail<Seq<(int Index, Fin<Answer> Held)>>(refusal),
-            _ => from first in Sent(posts.Take(posts.Count / 2).Strict(), met)
-                 from rest in Sent(posts.Skip(posts.Count / 2).Strict(), met)
-                 select first + rest,
+            (Fin<JsonElement>.Fail(var refusal), _) when !reply.Accepted && refusal.Only(RhinoReason.Invalid, RhinoReason.Failed) =>
+                from first in Sent(posts.Take(posts.Count / 2).Strict(), met)
+                from rest in Sent(posts.Skip(posts.Count / 2).Strict(), met)
+                select first + rest,
+            (var answer, _) => IO.lift(answer.Bind(json => ComputeJson.Slots(json, posts.Count, (reply.Server, reply.Path)))
+                .Map(slots => posts.Zip(toSeq(slots), static (post, json) => (post.Index, Held: Fin.Succ(new Answer(json, None)))).Strict())),
         };
 
     private static byte[] Joined(Seq<Post> posts) {
@@ -179,18 +179,18 @@ public sealed class ComputeServer(Uri endpoint) {
         => Exchanged(HttpMethod.Get, "validate").Bind(static reply => IO.lift(
             reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? false : reply.Accepted ? Fin.Succ(value: true) : reply.Refusal));
 
-    public IO<int> ActiveChildren => Get<int>("activechildren");
-    public IO<NodaTime.Duration> IdleSpan => Get<double>("idlespan").Map(static seconds => NodaTime.Duration.FromSeconds(seconds));
+    public IO<int> ActiveChildren => Read<int>(HttpMethod.Get, "activechildren");
+    public IO<NodaTime.Duration> IdleSpan => Read<double>(HttpMethod.Get, "idlespan").Bind(static seconds => IO.lift(ComputeJson.Decoded(() => NodaTime.Duration.FromSeconds(seconds))));
 
     public IO<(Version Rhino, Version Compute, Option<string> Commit)> Version
-        => Get<VersionReply>("version").Map(static held => (held.Rhino, held.Compute, Conversions.Present(held.Commit)));
+        => Read<VersionReply>(HttpMethod.Get, "version").Map(static held => (held.Rhino, held.Compute, Conversions.Present(held.Commit)));
 
-    public IO<NodaTime.Instant> Time => Get<DateTimeOffset>("servertime").Map(static time => NodaTime.Instant.FromDateTimeOffset(time));
-    public IO<Map<string, string>> RhinoPlugIns => PlugIns("plugins/rhino/installed");
-    public IO<Map<string, string>> GrasshopperPlugIns => PlugIns("plugins/gh/installed");
+    public IO<NodaTime.Instant> Time => Read<DateTimeOffset>(HttpMethod.Get, "servertime").Map(NodaTime.Instant.FromDateTimeOffset);
+    public IO<Map<string, string>> RhinoPlugIns => Read<Map<string, string>>(HttpMethod.Get, "plugins/rhino/installed");
+    public IO<Map<string, string>> GrasshopperPlugIns => Read<Map<string, string>>(HttpMethod.Get, "plugins/gh/installed");
 
     public IO<HashMap<ScriptLanguage, bool>> Scripting
-        => Get<LanguagesReply>("script/languages").Bind(held => IO.lift(held switch {
+        => Read<LanguagesReply>(HttpMethod.Get, "script/languages").Bind(held => IO.lift(held switch {
             { Enabled: false, DisabledReason: var reason } => Fault.Of(RhinoReason.Unsupported, Endpoint, inner: Conversions.Present(reason).Map(static text => Error.New(text))),
             { Runtime: not "ready", RuntimeError: var reason } => Fault.Of(RhinoReason.Unavailable, Endpoint, inner: Conversions.Present(reason).Map(static text => Error.New(text))),
             { Languages: var languages } => Fin.Succ(toHashMap(toSeq(languages ?? [])
@@ -200,7 +200,7 @@ public sealed class ComputeServer(Uri endpoint) {
     public IO<bool> Answers<T>(ComputeCall<T> call) where T : notnull => Exchanged(HttpMethod.Get, call.Asked.Path).Map(static reply => reply.Status is not HttpStatusCode.NotFound);
 
     public IO<Unit> Meets(ComputeRequirements wanted) {
-        return Calls.Each(Seq(
+        return Seq(
                 Checked((wanted.RhinoMinimum || wanted.RhinoMaximum || wanted.ComputeMinimum).IsSome, Version, held => [
                     Fault.Unless(wanted.RhinoMinimum.ForAll(bound => held.Rhino >= bound), RhinoReason.Mismatched, (Endpoint, nameof(wanted.RhinoMinimum), wanted.RhinoMinimum, held.Rhino)),
                     Fault.Unless(wanted.RhinoMaximum.ForAll(bound => held.Rhino <= bound), RhinoReason.Mismatched, (Endpoint, nameof(wanted.RhinoMaximum), wanted.RhinoMaximum, held.Rhino)),
@@ -208,8 +208,8 @@ public sealed class ComputeServer(Uri endpoint) {
                 ]),
                 Checked(!wanted.Languages.IsEmpty, Scripting, held => wanted.Languages.Map(language => Fault.Unless(held.ContainsKey(language), RhinoReason.Unsupported, (Endpoint, language)))),
                 Checked(!wanted.RhinoPlugIns.IsEmpty, RhinoPlugIns, held => Installed(wanted.RhinoPlugIns, held)),
-                Checked(!wanted.GrasshopperPlugIns.IsEmpty, GrasshopperPlugIns, held => Installed(wanted.GrasshopperPlugIns, held))))
-            .Map(static _ => unit);
+                Checked(!wanted.GrasshopperPlugIns.IsEmpty, GrasshopperPlugIns, held => Installed(wanted.GrasshopperPlugIns, held)))
+            .RunEvery();
 
         static IO<Unit> Checked<TFact>(bool asked, IO<TFact> fact, Func<TFact, Seq<Fin<Unit>>> checks)
             => asked ? fact.Bind(held => IO.lift(checks(held).Traverse(identity).As().Map(static _ => unit))) : unitIO;
@@ -224,20 +224,16 @@ public sealed class ComputeServer(Uri endpoint) {
 
     public IO<(Seq<int> Shutdown, Seq<int> Spawned, Option<int> Active)> Children(ChildPoolAction action, Option<int> port = default)
         => IO.lift(Fault.Unless(port.IsNone || action != ChildPoolAction.Fill, RhinoReason.Unsupported, (action, port)))
-            .Bind(_ => Exchanged(HttpMethod.Post, action.Key + port.Map(static held => string.Create(CultureInfo.InvariantCulture, $"?port={held}")).IfNone("")))
-            .Bind(static reply => IO.lift(reply.Answer<PoolReply>()))
+            .Bind(_ => Read<PoolReply>(HttpMethod.Post, action.Key + port.Map(static held => string.Create(CultureInfo.InvariantCulture, $"?port={held}")).IfNone("")))
             .Map(static held => (toSeq(held.Shutdown ?? []), toSeq(held.Spawned ?? []), Optional(held.Active)));
 
-    public IO<long> PurgeCache => Exchanged(HttpMethod.Post, "cache/purge").Bind(static reply => IO.lift(reply.Answer<PurgeReply>())).Map(static held => held.Purged);
+    public IO<long> PurgeCache => Read<PurgeReply>(HttpMethod.Post, "cache/purge").Map(static held => held.Purged);
 
     // --- [TRANSPORT]
 
-    private IO<T> Get<T>(string path) where T : notnull => Exchanged(HttpMethod.Get, path).Bind(static reply => IO.lift(reply.Answer<T>()));
+    private IO<T> Read<T>(HttpMethod method, string path) where T : notnull => Exchanged(method, path).Bind(static reply => IO.lift(reply.Answer.Bind(static json => ComputeJson.Read<T>(json))));
 
-    private IO<Map<string, string>> PlugIns(string path)
-        => Get<Dictionary<string, string>>(path).Map(static installed => toMap(installed.Select(static plugIn => (plugIn.Key, plugIn.Value))));
-
-    internal IO<Reply> Exchanged(HttpMethod method, string path, Option<byte[]> json = default, Option<string> label = default) {
+    private IO<Reply> Exchanged(HttpMethod method, string path, Option<byte[]> json = default, Option<string> label = default) {
         return IO.liftVAsync(env => ExchangeAsync(env.Token)).Bind(static reply => IO.lift(reply));
 
         async ValueTask<Fin<Reply>> ExchangeAsync(CancellationToken token) {

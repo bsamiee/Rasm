@@ -7,29 +7,20 @@ namespace Rasm.RhinoCommon.Benchmarks.Modeling.Analysis;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Analysis")]
-public class TopologyGraphBenchmarks {
+public class TopologyGraphBenchmarks : OperationBenchmark<TopologyGraph> {
     private const double Extent = 100d;
-
-    private RhinoBenchHost.Scope? _scope;
-    private IO<TopologyGraph>? _build;
-    private IO<Unit>? _verify;
 
     [Params(32, 64, 128, 256)]
     public int Divisions { get; init; }
 
-    [BenchmarkCancellation]
-    public CancellationToken Cancellation { get; init; }
-
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(use(() => SceneSpec.CreateGridMesh(Divisions, Divisions, extent: Extent)), (mesh, cancellation) => {
-            _build = TopologyGraph.Of(ModelGrid.Model, [mesh], dual: true);
-            ulong expected = Digest(RhinoBenchHost.Run(_build, cancellation));
-            _verify = _build.Bind(topology => IO.lift(() => DigestValidator.RequireEqual(nameof(Build), expected, Digest(topology))));
-        }, Cancellation).Scope;
+        => _ = Open(use(() => SceneSpec.CreateGridMesh(Divisions, Divisions, extent: Extent)), (mesh, cancellation) => {
+            PrepareWork(TopologyGraph.Of(ModelGrid.Model, [mesh], dual: true), nameof(Build), Digest, cancellation);
+        });
 
     [Benchmark]
-    public TopologyGraph Build() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_build));
+    public TopologyGraph Build() => Measure();
 
     private ulong Digest(TopologyGraph topology) {
         Seq<Seq<int>> components = topology.Components;
@@ -46,7 +37,4 @@ public class TopologyGraphBenchmarks {
         ];
         return DigestValidator.HashSpan(edges);
     }
-
-    [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 }

@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
-file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
+file sealed record EffectEntry([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid Id, string Kind, JsonNode State) {
     public static EffectEntry Plain { get; } = new(Guid.Empty, "", new JsonObject());
 
     public bool On { get; init; } = true;
@@ -174,9 +174,8 @@ internal static class EffectChainJson {
 
     private static StrongBox<UInt128> Hashed(Effect effect) {
         JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;
-        JsonElement entry = JsonSerializer.SerializeToElement(EffectEntry.Of(effect, options), options);
-        return new(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry.EnumerateObject()
-            .Where(static property => !property.NameEquals(nameof(EffectEntry.Id))).ToDictionary(static property => property.Name, static property => property.Value, StringComparer.Ordinal))));
+        EffectEntry entry = EffectEntry.Of(effect, options) with { Id = Guid.Empty };
+        return new(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry, options)));
     }
 
     internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)

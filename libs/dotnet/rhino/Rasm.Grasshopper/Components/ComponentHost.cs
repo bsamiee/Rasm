@@ -11,6 +11,7 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Assistant;
+using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
@@ -37,6 +38,7 @@ internal sealed class ComponentHost {
     private readonly ConditionalWeakTable<Solution, ComponentRun> _runs = [];
     private readonly Atom<Option<PoseFrame>> _pose = Atom(Option<PoseFrame>.None);
     private readonly Lock _display = new();
+    private volatile Lazy<ParameterLayout> _layout;
 
     private readonly Atom<Option<(Document Document, SolutionData Result, DisplayRules Baseline, WidgetPreview Preview)>> _widgetRules =
         Atom(Option<(Document, SolutionData, DisplayRules, WidgetPreview)>.None);
@@ -44,30 +46,31 @@ internal sealed class ComponentHost {
     internal Component Owner { get; }
     internal PortSet Ports { get; }
 
-    internal ComponentHost(Component owner, Type marker, ComponentDefinition definition, PortSet ports, bool created) {
+    internal ComponentHost(Component owner, ComponentDefinition definition, PortSet ports, Nomen? restored = null) {
+        Lazy<ParameterLayout> Snapshot() => new(() => new(owner, ports));
         (Owner, _definition, Ports) = (owner, definition, ports);
+        _layout = Snapshot();
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
         _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, Instances: seat.Widget.Shown(owner, seat, _pose)))
             + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Codec.Item) is IModelParts { Shades: true })
                 ? Seq<(string Id, WidgetInstances Instances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
-        _ = owner.Parameters is null ? unit : Declared(marker, created);
-        _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
-        _ = owner.Parameters is null ? unit : definition.Attach(owner, () =>
-            from cleared in Scopes.Released(_pose.SwapIO(static _ => None).Map(unit))
-            from chosen in Choosing
-            from shown in WidgetsAttached
-            from refining in _kept.Filter(_ => Ports.Refines).Traverse(static kept => kept.Refining).As()
-            select unit);
+        _ = Optional(owner.Parameters).Iter(parameters => {
+            parameters.ParameterMaintenanceRequired += (_, _) => _layout = Snapshot();
+            (owner.Threading, owner.IconMode) = (definition.Threading, definition.IconMode);
+            _ = Optional(restored).Match(Some: label => owner.ModifyNameAndInfo(label.Name, label.Info), None: () => definition.Mixing.Applied(parameters));
+            _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
+            _ = definition.Attach(owner, () =>
+                from cleared in Scopes.Released(_pose.SwapIO(static _ => None).Map(unit))
+                from chosen in Choosing
+                from shown in WidgetsAttached
+                from refining in _kept.Filter(_ => Ports.Refines).Traverse(static kept => kept.Refining).As()
+                select unit);
+        });
     }
 
     internal HashMap<string, WidgetInstances> Widgets => _widgets.Value;
-
-    private Unit Declared(Type marker, bool created) {
-        _ = _definition.Renamed(Owner, marker);
-        (Owner.Threading, Owner.IconMode) = (_definition.Threading, _definition.IconMode);
-        return created ? _definition.Mixing.Applied(Owner, key => Owner.Parameters.FirstOrDefault(parameter => PortCodec.Keyed(parameter) == key)?.InstanceId ?? Guid.Empty) : unit;
-    }
+    internal ParameterLayout Layout => _layout.Value;
 
     // --- [CHOICES]
 
@@ -144,14 +147,16 @@ internal sealed class ComponentHost {
         using EnvIO environment = EnvIO.New(token: solution.Token);
         ComponentRun run = Application.Instance.Invoke(() => Opened(solution, environment));
         _runs.Add(solution, run);
+        bool accepted = false;
         try {
             SolutionData computed = compute(solution, stack);
             _ = _definition.Phases.Accepting.Iter(accept => ignore(run.Step(() => accept(solution, computed))));
             SolutionData published = run.Publish(computed, label);
-            _ = _kept.Filter(_ => run.Ready).Iter(kept => kept.Accepted(run.Kept));
+            accepted = run.Ready && Owner.State.RelevantId == solution.Id;
             return published;
         } finally {
             _ = _runs.Remove(solution);
+            _ = _kept.Iter(kept => kept.Settled(run.Kept, accepted));
         }
     }
 
@@ -162,8 +167,7 @@ internal sealed class ComponentHost {
             : Animations.NativeFrame(solution.Document).Match(
                 Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),
                 None: () => (Option<AnimationFrame>.None, solution.Mode is SolutionMode.Headless ? Option<RhinoDoc>.None : Optional(RhinoDoc.ActiveDoc)));
-        return new(solution, environment, model, Owner, Ports) {
-            Units = model.Map(static doc => (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians)),
+        return new(solution, environment, model, this) {
             Frame = pose,
             Animation = frame || pose.Bind(static sample => Optional(sample.Frame)),
         };
@@ -174,7 +178,7 @@ internal sealed class ComponentHost {
     internal Unit Ran(IDataAccess access)
         => Live(access.Solution).Filter(static run => run.Ready).Iter(run => {
             using EnvIO environment = EnvIO.New(token: access.Solution.Token);
-            _ = Ports.Solve(new Solving(this, run, access, environment));
+            _ = Ports.Solve(new Solving(run, access, environment));
         });
 
     internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
@@ -188,13 +192,13 @@ internal sealed class ComponentHost {
     private IterationInputs SharedInputs(ComponentRun run, IDataAccess[] iterations) {
         IDataAccess first = iterations[0];
         return new([
-            run.Units, run.Document.Map(static model => model.RuntimeSerialNumber), run.Frame, Ports.Timed ? run.Animation : None,
+            run.Units, run.Frame, Ports.Timed ? run.Animation : None,
             .. run.Layout.Inputs.Map<object?>(static input => (input.InstanceId, input.Access,
                 input is IntegerParameter { IsIndex: true } index ? index.Indexing : IndexModifier.None)),
             .. Ports.Inputs.Filter(static port => port.Placement is Placement.Panel or Placement.Pinned)
                 .Map(port => port.Setting(Owner).IfFail(static error => error)),
-            .. (toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree) + Ports.Common.Bind(run.Layout.Inlets))
-                .Map(index => IterationInputs.Held(first, index)),
+            .. toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree)
+                .Concat(Ports.Common.Bind(run.Layout.Inlets).Filter(index => first.AccessIn(index) is not Access.Tree)).Map(index => IterationInputs.Held(first, index)),
             .. Ports.IsWhole && !_definition.KeepsIterations ? toSeq(iterations).Map<object?>(access => IterationInputs.Of(access, Ports.Pins)) : [],
         ]);
     }
@@ -202,8 +206,8 @@ internal sealed class ComponentHost {
     private Unit Whole(ComponentRun run, IDataAccess[] iterations) {
         using EnvIO environment = EnvIO.New(token: iterations[0].Solution.Token);
         Seq<Solving> peers = toSeq(iterations).Filter(static access => access is Iteration { Index: >= 0, HasAllRequiredInputs: true })
-            .Map(access => new Solving(this, run, access, environment)).Strict();
-        return peers.Head.Iter(head => Ports.Solve(new Solving(this, run, head.Access, environment) { Iterations = peers }));
+            .Map(access => new Solving(run, access, environment)).Strict();
+        return peers.Head.Iter(head => Ports.Solve(head.Over(peers)));
     }
 
     // --- [PHASES]
@@ -247,22 +251,21 @@ internal sealed class ComponentHost {
                       || preview.Cache.Exists(cache => ReferenceEquals(Owner, cache.Object) && cache.Solution == state.CurrentId));
 
     internal Unit Cache(SolutionData result, DisplayRules rules, Action<SolutionData, DisplayRules, CancellationToken> update, CancellationToken token)
-        => Optional(result).Filter(_ => !token.IsCancellationRequested).Iter(held => Updated(held, rules, update, token));
-
-    private Unit Updated(SolutionData result, DisplayRules rules, Action<SolutionData, DisplayRules, CancellationToken> update, CancellationToken token) {
-        lock (_display) {
-            return Conversions.Present(!token.IsCancellationRequested && ReferenceEquals(result, Owner.State.Data), result).Iter(held => {
-                Document? document = Owner.Document;
-                DisplayRules? baseline = document?.Display.CurrentRuleSet;
-                Option<(Document Graph, WidgetPreview Preview)> preview = Optional(document).Filter(_ => !Widgets.IsEmpty)
-                    .Map(graph => (Graph: graph, Preview: WidgetPreview.Of(Owner, graph.Display, rules ?? DisplayRules.Empty)));
-                update(held, rules, token);
-                _ = preview.Filter(_ => !token.IsCancellationRequested && ReferenceEquals(document, Owner.Document) && ReferenceEquals(held, Owner.State.Data))
-                    .Iter(shown => ignore(_widgetRules.Swap(_ => Some((shown.Graph, held, baseline ?? DisplayRules.Empty,
-                        shown.Preview with { Cache = Optional(Owner.DisplayCache) })))));
-            });
-        }
-    }
+        => Optional(result).Filter(_ => !token.IsCancellationRequested).Iter(held => {
+            lock (_display) {
+                bool Current() => !token.IsCancellationRequested && ReferenceEquals(held, Owner.State.Data);
+                _ = Conversions.Present(Current(), held).Iter(data => {
+                    Document? document = Owner.Document;
+                    DisplayRules? baseline = document?.Display.CurrentRuleSet;
+                    Option<(Document Graph, WidgetPreview Preview)> preview = Optional(document).Filter(_ => !Widgets.IsEmpty)
+                        .Map(graph => (Graph: graph, Preview: WidgetPreview.Of(Owner, graph.Display, rules ?? DisplayRules.Empty)));
+                    update(data, rules, token);
+                    _ = preview.Filter(_ => Current() && ReferenceEquals(document, Owner.Document))
+                        .Iter(shown => ignore(_widgetRules.Swap(_ => Some((shown.Graph, data, baseline ?? DisplayRules.Empty,
+                            shown.Preview with { Cache = Optional(Owner.DisplayCache) })))));
+                });
+            }
+        });
 
     private IO<Unit> WidgetsAttached
         => Widgets.IsEmpty ? unitIO
@@ -278,12 +281,11 @@ internal sealed class ComponentHost {
                       + HostEvent.Of<ObjectEventArgs>(handler => Owner.Expired += handler, handler => Owner.Expired -= handler)
                   from watching in (owner.Signal() + WidgetPreview.Changed(display) + HostEvent.Of(_widgetRules).Signal() + HostEvent.Of(_pose).Signal()
                           + document.Undo.Changed.Choose(_ => Conversions.Present(_widgetRules.Value.Exists(held =>
-                              held.Preview.Overrides != WidgetPreview.ColoursOf(Owner)), unit))
+                              held.Preview.Overrides != WidgetPreview.ColoursOf(Owner) || held.Preview.Displayed != WidgetPreview.DisplayedBy(Owner)), unit))
                           + HostEvent.Of<ParameterEventArgs>(handler => Owner.Parameters.ParameterDisplayChanged += handler,
                               handler => Owner.Parameters.ParameterDisplayChanged -= handler).Signal()
                           + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Signal()
-                          + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler,
-                              handler => document.Solution.SolutionStopped -= handler).Signal())
+                          + DocumentSolutions.Stopped(document).Signal())
                       .Within(_ => post(unit, unit))
                   from closing in DocumentEvents.Closing.Marks().Within(serial => serialize(
                       Calls.Each(widgets.Map(widget => widget.Closing(serial))).Map(unit).OnMainThread))
@@ -303,7 +305,7 @@ internal sealed class ComponentHost {
            let preview = Preview(document, state)
            from ready in IO.lift(() => _widgetRules.Value.Filter(held => ReferenceEquals(held.Document, document) && ReferenceEquals(held.Result, state.Data)
                && ReferenceEquals(Owner.State, state) && held.Preview.Cache == preview.Cache
-               && (held.Preview.Overrides != preview.Overrides || held.Preview.Guises != preview.Guises)).Match(
+               && (held.Preview.Overrides != preview.Overrides || held.Preview.Displayed != preview.Displayed || held.Preview.Guises != preview.Guises)).Match(
                    Some: held => {
                        Owner.UpdateDisplay(held.Result, preview.Rules, scope.Token);
                        return Preview(document, state);
@@ -327,17 +329,13 @@ internal sealed class ComponentHost {
         };
 
     internal Unit Displayed(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token)
-        => Optional(result).Filter(held => !token.IsCancellationRequested && ReferenceEquals(Owner.State.Data, held))
-            .Iter(held => Drawn(held, bag, populate, token));
-
-    private Unit Drawn(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token) {
-        populate(result, bag, token);
-        return Conversions.Present(!token.IsCancellationRequested && (!result.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) || accepted), result)
-            .Iter(held => {
-                _ = _definition.Display.Iter(display => display(held, bag, token));
-                _ = toSeq(Widgets.Values).Iter(widget => widget.Drawn(held, bag, token));
+        => Optional(result).Filter(held => !token.IsCancellationRequested && ReferenceEquals(Owner.State.Data, held)).Iter(held => {
+            populate(held, bag, token);
+            _ = Conversions.Present(!token.IsCancellationRequested && (!held.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) || accepted), held).Iter(ready => {
+                _ = _definition.Display.Iter(display => display(ready, bag, token));
+                _ = toSeq(Widgets.Values).Iter(widget => widget.Drawn(ready, bag, token));
             });
-    }
+        });
 
     // --- [ANIMATION]
 

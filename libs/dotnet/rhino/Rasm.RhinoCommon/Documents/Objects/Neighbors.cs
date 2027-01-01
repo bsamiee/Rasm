@@ -51,12 +51,10 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
         double gap = Gap.IfNone(tolerances.Absolute);
         BoundingBox near = subject;
         near.Inflate(Reach);
-        BoundingBox touched = subject;
-        touched.Inflate(gap);
         BoundingBox swept = new(new Point3d(other.Min - near.Max), new Point3d(other.Max - near.Min));
         double Upstream(Point3d corner) => -((Vector3d)corner * Rain) / Rain.Length;
-        return (BoundingBox.Intersection(near, other).IsValid ? NeighborRoles.Near : NeighborRoles.None)
-            | (BoundingBox.Intersection(touched, other).IsValid ? NeighborRoles.Touching : NeighborRoles.None)
+        return (near.IsDisjoint(other) ? NeighborRoles.None : NeighborRoles.Near)
+            | (subject.IsDisjoint(other, gap) ? NeighborRoles.None : NeighborRoles.Touching)
             | (Intersection.LineBox(new Line(Point3d.Origin, -Rain), swept, RhinoMath.ZeroTolerance, out _) && other.GetCorners().Max(Upstream) > subject.GetCorners().Min(Upstream) + gap
                 ? NeighborRoles.Upwind : NeighborRoles.None);
     }
@@ -116,7 +114,7 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
                     .Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
                     .Bind(brep => Patches(brep, source.Meshing, face => subd.FaceOf(face))),
                 Extrusion extrusion when divided => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
-                    .Bind(brep => Patches(brep, source.Meshing, face => extrusion.Sides.Find(side => extrusion.GetBrepFormComponentIndex(side) == face.ComponentIndex()))),
+                    .Bind(brep => Patches(brep, source.Meshing, face => extrusion.SideOf(face.ComponentIndex()))),
                 Brep brep => Patches(brep, source.Meshing, static face => Some(face.ComponentIndex())),
                 _ => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static meshes => meshes.Map(static mesh => Whole(mesh, None)).Strict()),
             });
@@ -171,6 +169,8 @@ public static class SurfaceParts {
             .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
             .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
         ];
+
+        public Option<ComponentIndex> SideOf(ComponentIndex face) => extrusion.Sides.Find(side => extrusion.GetBrepFormComponentIndex(side) == face);
     }
 
     extension(SubD subd) {

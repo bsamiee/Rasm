@@ -41,6 +41,7 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/evaluations.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+#include "rhino/widgets/primitives/paints.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
 
 using data::outcomes::borrowed;
@@ -86,9 +87,8 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
         box.Transform(xform);
         return box;
     };
-    const auto field = [&](const Line& line) { return Field{.component = line.field.first, .format = line.format, .box = placed(line.box), .accelerator = line.accelerator}; };
-    auto fields = run.lines | std::views::filter([](const Line& line) static { return line.field.count != 0U; }) | std::views::transform(field);
-    return {.at = at, .angle = angle, .box = placed(plate_of(run, row, dpi)), .fields = std::ranges::to<std::vector>(fields)};
+    const auto field = [&](const Line& line) { return Field::at(line.attributes, [&] { return placed(line.box); }); };
+    return {.at = at, .angle = angle, .box = placed(plate_of(run, row, dpi)), .fields = run.lines | std::views::transform(field) | std::views::join | std::ranges::to<std::vector>()};
 }
 
 // --- [GLYPHS]
@@ -137,7 +137,7 @@ auto raster_box(const ON_4iRect& port, const ON_2dPoint& origin, const ON_Boundi
     return box.IsValid() ? clipped() : std::nullopt;
 }
 
-auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key& key) -> std::shared_ptr<const std::vector<std::uint8_t>> {
+auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key& key) -> std::vector<std::uint8_t> {
     constexpr std::size_t channels = sizeof(Pixel_8888);
     const auto width = scale * static_cast<std::size_t>(key.region.Width());
     const auto height = scale * static_cast<std::size_t>(key.region.Height());
@@ -148,7 +148,7 @@ auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key
         space ? CGBitmapContextCreate(pixels.data(), width, height, std::numeric_limits<std::uint8_t>::digits, width * channels, space.get(), format) : nullptr
     };
     const auto paint = [&](const Placed_glyph& glyph, const Line& line, const std::invocable auto& text) {
-        const ON_Color& color = line.accent ? key.accent : key.ink;
+        const ON_Color& color = line.attributes.accent ? key.accent : key.ink;
         CGContextSaveGState(context.get());
         CGContextSetRGBFillColor(context.get(), color.FractionRed(), color.FractionGreen(), color.FractionBlue(), 1.0);
         CGContextSetAlpha(context.get(), 1.0 - color.FractionAlpha());
@@ -187,7 +187,7 @@ auto rasterized(std::span<const Line> lines, std::size_t scale, const Raster_key
         CGContextFlush(context.get());
         return scale == Glyph_atlas::scale || vImageUnpremultiplyData_RGBA8888(&image, &image, kvImageNoFlags) == kvImageNoError;
     };
-    return context && render() ? std::make_shared<const std::vector<std::uint8_t>>(std::move(pixels)) : nullptr;
+    return context && render() ? std::move(pixels) : std::vector<std::uint8_t>{};
 }
 
 auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color& ink, const ON_Color& accent) -> std::shared_ptr<const Glyph_atlas> {
@@ -217,7 +217,7 @@ auto atlas_of(const Run& run, id<MTLDevice> device, bool curved, const ON_Color&
         const auto width = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Width());
         const auto height = Glyph_atlas::scale * static_cast<std::size_t>(key.region.Height());
         const auto pixels = rasterized(run.lines, Glyph_atlas::scale, key);
-        atlas->texture = pixels ? shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height, width * sizeof(Pixel_8888), std::as_bytes(std::span{*pixels})).value_or(nil) : nil;
+        atlas->texture = pixels.empty() ? nil : shared_texture(device, MTLPixelFormatRGBA8Unorm, width, height, width * sizeof(Pixel_8888), std::as_bytes(std::span{pixels})).value_or(nil);
         return atlas->texture != nil;
     };
     return fits && key.region.Width() > 0 && key.region.Height() > 0 && upload() ? atlas : nullptr;
@@ -290,20 +290,10 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
                                              : ON_BoundingBox::EmptyBoundingBox;
             const ON_BoundingBox extent{ON_3dPoint{ON_2dPoint{std::min(0.0, advance), -descent} + origin}, ON_3dPoint{ON_2dPoint{std::max(0.0, advance), ascent} + origin}};
             auto box = united(extent, ink);
-            box.m_min.y -= word.refused ? 2.0 * dpi : 0.0;
+            box.m_min.y -= word.attributes.refused ? 2.0 * dpi : 0.0;
             held.run.min = ON_2dPoint{std::min(held.run.min.x, box.m_min.x), std::min(held.run.min.y, box.m_min.y)};
             held.run.max = ON_2dPoint{std::max(held.run.max.x, box.m_max.x), std::max(held.run.max.y, box.m_max.y)};
-            held.run.lines.push_back(Line{
-                .shape = shape,
-                .glyphs = on_track && shape ? glyphs_of(shape.get()) : std::vector<Glyph>{},
-                .origin = origin,
-                .box = box,
-                .field = word.field,
-                .format = word.format,
-                .accelerator = word.accelerator,
-                .refused = word.refused,
-                .accent = word.accent
-            });
+            held.run.lines.push_back(Line{.shape = shape, .glyphs = on_track && shape ? glyphs_of(shape.get()) : std::vector<Glyph>{}, .origin = origin, .box = box, .attributes = word.attributes});
             const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
             const double spacing = std::max(held.spacing, ascent + descent + leading);
             held.along = broken ? 0.0 : held.along + advance;
@@ -319,7 +309,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
 auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style) -> void {
     CRhinoDisplayPipeline& pipeline = target.pipeline;
     const ON_2dPoint origin{std::round(anchor.at.x), std::round(anchor.at.y)};
-    const auto written = [&](const ON_Color& ink, CRhinoDisplayEngine& engine) {
+    const auto written = [&](const ON_Color& ink) {
         const ON_Color accent = painted(style.stroke, style.opacity).value_or(ink);
         const bool turned = !anchor.glyphs.empty() || !equal(anchor.angle, 0.0);
         const auto plain_underline = [&](const Line& line) {
@@ -328,21 +318,16 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
             const auto at = [&](double across) { return placed * ON_3dPoint{across, below, 0.0}; };
             return ON_Line{at(line.box.m_min.x), at(line.box.m_max.x)};
         };
-        const auto underline = [&](const ON_Line& line) {
-            const ON_2fPoint from{line.from};
-            const ON_2fPoint to{line.to};
-            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, accent, pixel_length(style, 2.0), RhinoDashStyle::Solid, false);
-        };
         const ON_3dVector offset{ON_2dVector{anchor.at}};
         const auto visible = raster_box(target.view.get().drawn, origin, ON_BoundingBox{anchor.box.m_min - offset, anchor.box.m_max - offset});
         const auto bitmap = [&](const ON_4iRect& region) {
             const auto relative = [&anchor](const Placed_glyph& glyph) { return Placed_glyph{.at = ON_2dPoint{glyph.at - anchor.at}, .angle = glyph.angle}; };
             const Raster_key key{.ink = ink, .accent = accent, .angle = anchor.angle, .region = region, .glyphs = anchor.glyphs | std::views::transform(relative) | std::ranges::to<std::vector>()};
-            Raster& raster = current(run.raster, key, std::bind_front(rasterized, std::span<const Line>{run.lines}, 1UZ));
-            return borrowed(raster.pixels ? &raster : nullptr);
+            Raster& raster = current(run.raster, key, [&run](const Raster_key& held) { return std::make_shared<const std::vector<std::uint8_t>>(rasterized(run.lines, 1UZ, held)); });
+            return borrowed(raster.pixels->empty() ? nullptr : &raster);
         };
-        const auto fallback = visible.and_then([&](const ON_4iRect& region) { return turned && draw_letters(target, run, anchor, ink, accent) ? std::nullopt : bitmap(region); });
-        std::ranges::for_each(fallback, [&](Raster& drawn) {
+        const auto fallback = visible && turned && draw_letters(target, run, anchor, ink, accent) ? std::nullopt : visible;
+        const auto blit = [&](Raster& drawn, CRhinoDisplayEngine& engine) {
             const auto& region = drawn.key.region;
             engine.DrawBitmap(drawn.pixels->data(),
                 region.Width(),
@@ -355,11 +340,13 @@ auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolv
                 0,
                 false,
                 &drawn.cache);
-        });
-        const auto underlines = [&](auto&& lines) { std::ranges::for_each(lines, underline); };
-        anchor.glyphs.empty() ? underlines(run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline)) : underlines(anchor.underlines);
+        };
+        std::ranges::for_each(fallback.and_then(bitmap), [&](Raster& drawn) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(blit, std::ref(drawn))); });
+        const auto underlines = [&](auto&& lines) { draw_screen_lines(pipeline, lines, accent, pixel_length(style, 2.0)); };
+        const auto refused = [](const Line& line) static { return line.attributes.refused; };
+        anchor.glyphs.empty() ? underlines(run.lines | std::views::filter(refused) | std::views::transform(plain_underline)) : underlines(anchor.underlines);
     };
-    std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
+    std::ranges::for_each(painted(style.ink, style.opacity), written);
 }
 
 }

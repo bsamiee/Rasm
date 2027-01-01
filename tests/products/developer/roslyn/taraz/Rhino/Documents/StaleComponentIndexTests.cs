@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
 using Taraz.Rhino.Documents;
 using Xunit;
 
@@ -7,7 +5,7 @@ namespace Taraz.Tests.Rhino.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class StaleComponentIndexTests : CodeFixVerifier<InvalidatedValueRule, RhinoCodeFix, CSharpCodeFixTest<InvalidatedValueRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class StaleComponentIndexTests : RhinoRuleTest<InvalidatedValueRule> {
     [Fact]
     public Task CompactionInvalidatesOnlyEarlierIndicesFromTheEditedBrep()
         => VerifyAnalyzerAsync("""

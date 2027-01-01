@@ -28,7 +28,7 @@ public sealed class CurveDirectionRule() : CompilationStartAnalyzer(Descriptors.
             ? [new AnalyzerAction.Operation([OperationKind.Binary], (operation, analysis) =>
                 operation is IBinaryOperation { OperatorMethod: null, IsLifted: false } comparison
                 && BoundTemplate.NormalizeComparison(comparison) is (BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual, var left, var right)
-                && !IsCapturedAsSyntax(comparison, host) && Matches(left, right, host.Flow(comparison, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                && !IsCapturedAsSyntax(comparison, host) && Matches(left, right, host.Flow(analysis))
                     ? [Diagnostic.Create(Descriptors.CurveDirection, comparison.Syntax.GetLocation(), comparison.Syntax, DisplayName(compare))]
                     : [])]
             : [];

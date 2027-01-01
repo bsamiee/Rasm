@@ -17,7 +17,7 @@
         <ItemGroup>
             <_SelectedPlugInNative Include="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' != 'true'" />
             <_SelectedPlugInNative Include="@(_LoadedNativeAsset->Distinct())" Condition="'$(PackAllNativeRuntimes)' == 'true' and $([System.String]::Copy(';$(NativeRuntimeIdentifiers);').Contains(';%(_LoadedNativeAsset.RuntimeIdentifier);'))" />
-            <PlugInNativeLibrary Include="@(_SelectedPlugInNative)" RelativePath="runtimes/%(_SelectedPlugInNative.RuntimeIdentifier)/native/%(_SelectedPlugInNative.Filename)%(_SelectedPlugInNative.Extension)" />
+            <PlugInNativeLibrary Include="@(_SelectedPlugInNative)" RelativePath="%(_SelectedPlugInNative.PackagePath)%(_SelectedPlugInNative.Filename)%(_SelectedPlugInNative.Extension)" />
             <PlugInExcludedPublishFile Include="@(_RuntimeNativeAsset)" />
             <_MissingPlugInNative Include="@(PlugInNativeLibrary)" Condition="'$(PackAllNativeRuntimes)' == 'true' and !Exists('%(PlugInNativeLibrary.FullPath)')" />
             <_BoundNativeAsset Include="@(PlugInNativeLibrary->HasMetadata('BindingDigest'))" Exclude="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' == 'true' and '$(_IsPublishing)' == 'true'" />

@@ -1,11 +1,9 @@
-using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
@@ -18,13 +16,12 @@ namespace Rasm.Skia.Controls.Collections;
 
 internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.List List) where T : notnull {
     internal View Build(BuildContext context) {
-        CultureInfo culture = context.Format.Culture;
         Interaction.Choose choose = Collection.Chooser(Rows) with {
             Reveal = List.ScrollChosenIntoView,
-            Toggles = List.ExpandSelection || Collection.ToggleOnPress,
             Highlighted = toHashSet(Collection.Hover.ToSeq()),
         };
-        float extent = (List.RowHeight.Definite(context.Theme) || List.Thumbnail.Bind(thumb => thumb.Height.Definite(context.Theme))).IfNone(context.Theme.Control);
+        float extent = List.RowHeight.Based(List.Thumbnail.Bind(thumb => thumb.Height.Definite(context.Theme)).IfNone(context.Theme.Control),
+            List.RowHeight is Sizing.Share ? context.Height : float.PositiveInfinity, context.Theme);
         View content = choose.Drawn(List.RowHeight.Stretches ? Shared : Windowed) with {
             Accessibility = Collection.CollectionSpeech(choose, Collection.Hierarchical ? AccessibilityRole.Tree : AccessibilityRole.List, PhysicalAxis.Vertical),
         };
@@ -34,29 +31,29 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
             BoxSizing = new BoxSizing(Sizing.Fill, List.Height),
             Style = new(StyleRole.Flex) { States = List.Compact ? [StyleState.Compact] : [] },
         };
-        return List.Height is Sizing.Fixed ? scroll : Resized(scroll, Rows.Rows.Count * extent, culture);
+        return List.Height is Sizing.Fixed ? scroll : Resized(scroll, Rows.Rows.Count * extent);
 
         View Shared(Func<View, Key, View> member)
-            => new View.Flex(PhysicalAxis.Vertical, Rows.Sections.Bind(section => Collection.Heading(section, culture).ToSeq().Add(
-                new View.Flex(PhysicalAxis.Vertical, section.Rows.Map(row => Seq(member(Element(row, culture), row.Key)))
+            => new View.Flex(PhysicalAxis.Vertical, Rows.Sections.Bind(section => Collection.Heading(section).ToSeq().Add(
+                new View.Flex(PhysicalAxis.Vertical, section.Rows.Map(row => Seq(member(Element(row), row.Key)))
                     .Intersperse(List.Separators ? Seq(View.Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
                     Gap = Gap.Row,
                     BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Grow(Factor.Clamped(section.Rows.Count))),
-                })) + Collection.Addition(culture).ToSeq()) {
+                })) + Collection.Addition.ToSeq()) {
                 Gap = Gap.Row,
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
             };
 
         View Windowed(Func<View, Key, View> member)
-            => Collection.Windowed(Rows, culture, (row, last) => member(Element(row, culture, separated: List.Separators && !last), row.Key),
+            => Collection.Windowed(Rows, (row, last) => member(Element(row, separated: List.Separators && !last), row.Key),
                 (row, _) => Unfolded(row.Key) ? extent + row.Item.BodyHeight(context) : extent, extent) with {
-                Anchor = List.ScrollChosenIntoView ? Selection.Of(Collection.Chosen).Lead : None,
+                Anchor = choose.Reveal ? choose.Current.Lead : None,
             };
     }
 
     private bool Unfolded(Key key) => List.ExpandSelection ? Collection.Selected.Contains(key) : Collection.Opened(key);
 
-    private View Resized(View list, float full, CultureInfo culture)
+    private View Resized(View list, float full)
         => (from layout in Collection.Layout
             let key = Collection.Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
             let sizes = layout.Sized(key)
@@ -67,7 +64,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
                     .Map(held => list with { Height = new Sizing.Fixed(held) }).IfNone(list),
                 new ResizeHandle(sizes, key, length.IfNone(full), (0f, full)) {
                     Along = PhysicalAxis.Vertical,
-                    Name = Readout.Words.Write(culture, "Item.Resize", ("item", Collection.Items.Name)),
+                    Name = Readout.Words.Write(Collection.Format.Culture, "Item.Resize", ("item", Collection.Items.Name)),
                     Rest = Some(full),
                     Face = new View.Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
                     BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Icons = 1f })),
@@ -75,24 +72,19 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    private View.Flex Element(OutlineRow<CollectionItem<T>> row, CultureInfo culture, bool separated = false) {
-        ItemViews<T> item = new(Collection, Rows, row, culture);
+    private View.Flex Element(OutlineRow<CollectionItem<T>> row, bool separated = false) {
+        ItemViews<T> item = new(Collection, Rows, row);
         bool hierarchical = Collection.Hierarchical;
         bool open = Unfolded(row.Key);
         Option<BoxSizing> thumbnail = List.Thumbnail.Filter(_ => item.Face.Picture.IsSome);
         bool bodied = !item.Face.Body.IsEmpty && (!hierarchical || row.Expanded.IsNone);
         Option<bool> expanded = bodied ? open : row.Expanded;
         View line = new View.Flex(PhysicalAxis.Horizontal, [
-            .. hierarchical || bodied ? (row with { Expanded = expanded }).Indented(
-                key => hierarchical && !Collection.Asked.Terms.IsEmpty && row.Expanded == Some(value: true) ? None
-                    : List.ExpandSelection
-                        ? Collection.Chosen.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
-                            selection => selection.Pressed(Rows.Keys, key, KeyModifiers.Primary, clicked: true))))
-                        : Collection.Toggling(key), item.Face.Name) : [],
+            .. hierarchical || bodied ? (row with { Expanded = expanded }).Indented(key => Collection.Toggling(key, bodied), item.Face.Name) : [],
             item.Faced(thumbnail),
             .. row.Item.Index.Section.Filter(_ => hierarchical).Map<View>(static section => new View.Text(section) { Role = TypeRole.Note }).ToSeq(),
-            .. row.Count(culture).ToSeq(),
-            .. item.Face.Presentation.IsSome || thumbnail.IsSome ? [] : item.Work.ToSeq() + item.Value.ToSeq() + item.Actions().Filter(_ => !List.ExpandSelection).ToSeq(),
+            .. row.Count(Collection.Format.Culture).ToSeq(),
+            .. item.Face.Presentation.IsSome || thumbnail.IsSome ? [] : item.Work.ToSeq() + item.Value.ToSeq() + (List.ExpandSelection ? [] : item.Actions().ToSeq()),
             .. item.Removal.ToSeq(),
         ]) {
             Align = UnitPoint.Leading,
@@ -100,16 +92,16 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         };
         return new(PhysicalAxis.Vertical, [
             line,
-            .. item.Body.Filter(_ => open).ToSeq(),
+            .. open ? item.Body.ToSeq() : [],
             .. separated ? Seq(View.Divider(PhysicalAxis.Vertical)) : [],
         ]) {
             BoxSizing = new BoxSizing(Sizing.Fill, List.RowHeight) { Sticks = row.Expanded.Map(static _ => PhysicalAxis.Vertical) },
-            Style = ElementStyle.None with { States = item.Marks },
+            Style = ElementStyle.None with { States = item.Face.Marks },
             Behavior = Behavior.None with { Menu = item.Menu, Drop = Collection.Receiving(Rows, row.Key) },
             Accessibility = row.Placed(hierarchical, Collection.Selected.Contains(row.Key)) with {
                 Role = hierarchical ? AccessibilityRole.TreeItem : AccessibilityRole.ListItem,
                 Label = item.Face.Name,
-                Help = row.Item.Match.Map(match => match.Said(culture)),
+                Help = item.Help,
                 Expanded = expanded,
             },
         };

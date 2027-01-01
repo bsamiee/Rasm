@@ -90,7 +90,7 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         private ITypeSymbol? NamedEnum(IOperation value, OperationAnalysisContext analysis)
             => EnumOfName(value) is { } direct ? direct
                 : SkipConversions(value) is ILiteralOperation ? null
-                : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                : host.Flow(analysis, value)
                     .ReachingDefinitions(value, definition => SkipConversions(definition) is IInvocationOperation call && IsOneOf(call.TargetMethod, _transforms) && HasNoArguments(call)
                         ? Receiver(call) : null)
                     .Select(EnumOfName).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]

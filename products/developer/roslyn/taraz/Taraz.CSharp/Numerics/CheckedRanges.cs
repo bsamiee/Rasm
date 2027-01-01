@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -12,18 +11,17 @@ public sealed class CheckedRangeFoldRule() : CompilationStartAnalyzer(Descriptor
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         NonnegativeValues values = NonnegativeValues.For(host);
         NumericTypes integers = NumericTypes.For(host);
-        bool CannotWrap(DataFlow flow, IOperation value, CancellationToken cancellation)
-            => (integers.Integer(value.Type) is { Signed: true } && values.IsNonnegative(flow, value, cancellation))
-                || (value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Subtract, LeftOperand: var start, RightOperand: var end }
-                    && integers.IntegerConstant(end) is { } bound && values.IsAtLeast(flow, start, bound));
+        IOperation? Unproven(IOperation operand, IOperation limit, OperationAnalysisContext analysis)
+            => WrappedValue(operand, limit, integers) is { } value && host.Flow(analysis) is var flow
+                && !(integers.Integer(value.Type) is { Signed: true } && values.IsNonnegative(flow, value, analysis.CancellationToken))
+                && !(value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Subtract, LeftOperand: var start, RightOperand: var end }
+                    && integers.IntegerConstant(end) is { } bound && values.IsAtLeast(flow, start, bound)) ? value : null;
 
         return [
             new AnalyzerAction.Operation([OperationKind.Binary], (operation, analysis)
                 => operation is IBinaryOperation { OperatorMethod: null, IsLifted: false, LeftOperand: var left, RightOperand: var right } && Numeric.IsRelational(operation)
                     && !IsCapturedAsSyntax(operation, host)
-                    && new[] { WrappedValue(left, right, integers), WrappedValue(right, left, integers) }.OfType<IOperation>().ToImmutableArray() is { IsEmpty: false } wrapped
-                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && wrapped.FirstOrDefault(value => !CannotWrap(flow, value, analysis.CancellationToken)) is { } unproven
+                    && (Unproven(left, right, analysis) ?? Unproven(right, left, analysis)) is { } unproven
                         ? [Diagnostic.Create(Descriptors.CheckedRangeFold, operation.Syntax.GetLocation(), operation.Syntax, unproven.Syntax)]
                         : []),
         ];

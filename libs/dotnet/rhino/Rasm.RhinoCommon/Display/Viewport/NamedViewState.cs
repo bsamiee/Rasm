@@ -99,15 +99,15 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     }
 
     private static IO<int> Find(RhinoDoc doc, string name, Option<Guid> identity = default)
-        => IO.lift(() => {
-            NamedViewTable table = doc.NamedViews;
-            Option<int> named = Conversions.Present(table.FindByName(name));
-            return identity.Match(
-                Some: id => (named.Filter(index => Matches(table, index, id))
-                    || toSeq(Range(0, table.Count)).Find(index => Matches(table, index, id)))
-                    .ToFin(Fault.Of(RhinoReason.Missing, id)),
-                None: () => named.ToFin(Fault.Of(RhinoReason.Missing, name)));
-        }).OnMainThread;
+        => IO.lift(() => Index(doc.NamedViews, name, identity).ToFin(identity.Match(Some: static id => Fault.Of(RhinoReason.Missing, id),
+            None: () => Fault.Of(RhinoReason.Missing, name)))).OnMainThread;
+
+    private static Option<int> Index(NamedViewTable table, string name, Option<Guid> identity) {
+        Option<int> named = Conversions.Present(table.FindByName(name));
+        return identity.Match(
+            Some: id => named.Filter(index => Matches(table, index, id)) || toSeq(Range(0, table.Count)).Find(index => Matches(table, index, id)),
+            None: () => named);
+    }
 
     private static bool Matches(NamedViewTable table, int index, Guid id) {
         using ViewInfo view = table[index];
@@ -131,9 +131,7 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
                 : None;
         }
 
-        Option<NamedViewState> identity = Conversions.Present(live.NamedViewId).Bind(id => Conversions.Present(table.FindByName(live.Name))
-            .Filter(index => Matches(table, index, id)).Bind(Match)
-            || Range(0, table.Count).Where(index => Matches(table, index, id)).Select(Match).FirstOrDefault());
+        Option<NamedViewState> identity = Conversions.Present(live.NamedViewId).Bind(id => Index(table, live.Name, Some(id))).Bind(Match);
         return identity || (Range(0, table.Count).SelectMany(index => Match(index).ToSeq()).Take(2).ToArray() switch {
             [NamedViewState state] => Some(state),
             _ => None,

@@ -81,11 +81,11 @@ public sealed record TitleField {
 public sealed record TitleBlock {
     public Seq<TitleField> Fields { get; }
     public RevisionScheme Scheme { get; }
-    public HashMap<TitleField, string> Values { get; }
-    public Seq<RevisionEntry> History { get; }
+    public HashMap<TitleField, string> Values { get; private init; }
+    public Seq<RevisionEntry> History { get; private init; }
 
-    private TitleBlock(Seq<TitleField> fields, RevisionScheme scheme, HashMap<TitleField, string> values, Seq<RevisionEntry> history = default)
-        => (Fields, Scheme, Values, History) = (fields, scheme, values, history);
+    private TitleBlock(Seq<TitleField> fields, RevisionScheme scheme, HashMap<TitleField, string> values)
+        => (Fields, Scheme, Values) = (fields, scheme, values);
 
     public Option<RevisionIndex> Revision => Text(TitleField.RevisionIndex).Bind(text => RevisionIndex.Read(Scheme, text).ToOption());
     public Option<LocalDate> IssueDate => Text(TitleField.DateOfIssue).Bind(static text => LocalDatePattern.Iso.Parse(text) is { Success: true } parsed ? Some(parsed.Value) : None);
@@ -105,17 +105,18 @@ public sealed record TitleBlock {
     public Option<string> Text(TitleField field) => Values.Find(field);
 
     public Fin<TitleBlock> With(TitleField field, string text)
-        => Fault.Unless(Fields.Exists(declared => declared.Equals(field)), DraftingReason.Undeclared, field.Name)
-            .Bind(_ => field.Read(Scheme, Some(text)))
-            .Map(value => new TitleBlock(Fields, Scheme, value.Match(Some: held => Values.AddOrUpdate(field, held), None: () => Values.Remove(field)), History));
+        => Declared(field).Bind(_ => field.Read(Scheme, Some(text)))
+            .Map(value => this with { Values = value.Match(Some: held => Values.AddOrUpdate(field, held), None: () => Values.Remove(field)) });
 
     public Fin<TitleBlock> Issue(RevisionEntry revision)
-        => (Seq(TitleField.RevisionIndex, TitleField.DateOfIssue)
-                .Traverse(field => Fault.Unless(Fields.Exists(declared => declared.Equals(field)), DraftingReason.Undeclared, field.Name)).As(),
+        => (Declared(TitleField.RevisionIndex), Declared(TitleField.DateOfIssue),
             Fault.Unless(revision.Index.Scheme == Scheme && Revision.ForAll(held => revision.Index > held), DraftingReason.Order, revision.Index))
-            .Apply((_, _) => new TitleBlock(
-                Fields, Scheme, Values.AddOrUpdate(TitleField.RevisionIndex, revision.Index.ToString()).AddOrUpdate(TitleField.DateOfIssue, LocalDatePattern.Iso.Format(revision.Date)),
-                History.Add(revision))).As();
+            .Apply((_, _, _) => this with {
+                Values = Values.AddOrUpdate(TitleField.RevisionIndex, revision.Index.ToString()).AddOrUpdate(TitleField.DateOfIssue, LocalDatePattern.Iso.Format(revision.Date)),
+                History = History.Add(revision),
+            }).As();
+
+    private Fin<Unit> Declared(TitleField field) => Fault.Unless(Fields.Exists(declared => declared == field), DraftingReason.Undeclared, field.Name);
 
     public Fin<TitleBlock> NextIssue(LocalDate date, string description = "")
         => Revision.Match(Some: static current => current.Next(), None: () => RevisionIndex.Validated(Scheme, 1))
@@ -123,21 +124,13 @@ public sealed record TitleBlock {
 }
 
 public sealed record TitleBlockForm {
-    public static readonly TitleBlockForm Iso7200Compact = Millimeters(27, "Figure 1",
-        ([TitleField.ResponsibleDepartment], (0, 18, 32, 27)), ([TitleField.TechnicalReference], (32, 18, 74, 27)),
-        ([TitleField.DocumentType], (74, 18, 135, 27)), ([TitleField.DocumentStatus], (135, 18, 180, 27)),
-        ([TitleField.LegalOwner], (0, 0, 32, 18)), ([TitleField.Creator], (32, 9, 74, 18)), ([TitleField.ApprovalPerson], (32, 0, 74, 9)),
-        ([TitleField.Title, TitleField.SupplementaryTitle], (74, 0, 129, 18)), ([TitleField.IdentificationNumber], (129, 9, 180, 18)),
-        ([TitleField.RevisionIndex], (129, 0, 136, 9)), ([TitleField.DateOfIssue], (136, 0, 161, 9)),
-        ([TitleField.LanguageCode], (161, 0, 171, 9)), ([TitleField.SegmentNumber], (171, 0, 180, 9)));
+    public static readonly TitleBlockForm Iso7200Compact = Iso("Figure 1",
+        (TitleField.DocumentType, 74, 2, 135, 3), (TitleField.DocumentStatus, 135, 2, 180, 3),
+        (TitleField.LegalOwner, 0, 0, 32, 2), (TitleField.Creator, 32, 1, 74, 2), (TitleField.ApprovalPerson, 32, 0, 74, 1));
 
-    public static readonly TitleBlockForm Iso7200Extended = Millimeters(36, "Figure 2",
-        ([TitleField.ResponsibleDepartment], (0, 27, 32, 36)), ([TitleField.TechnicalReference], (32, 27, 74, 36)),
-        ([TitleField.Creator], (74, 27, 116, 36)), ([TitleField.ApprovalPerson], (116, 27, 158, 36)), ([TitleField.Classification], (158, 27, 180, 36)),
-        ([TitleField.LegalOwner], (0, 0, 74, 27)), ([TitleField.DocumentType], (74, 18, 129, 27)), ([TitleField.DocumentStatus], (129, 18, 180, 27)),
-        ([TitleField.Title, TitleField.SupplementaryTitle], (74, 0, 129, 18)), ([TitleField.IdentificationNumber], (129, 9, 180, 18)),
-        ([TitleField.RevisionIndex], (129, 0, 136, 9)), ([TitleField.DateOfIssue], (136, 0, 161, 9)),
-        ([TitleField.LanguageCode], (161, 0, 171, 9)), ([TitleField.SegmentNumber], (171, 0, 180, 9)));
+    public static readonly TitleBlockForm Iso7200Extended = Iso("Figure 2",
+        (TitleField.Creator, 74, 3, 116, 4), (TitleField.ApprovalPerson, 116, 3, 158, 4), (TitleField.Classification, 158, 3, 180, 4),
+        (TitleField.LegalOwner, 0, 0, 74, 3), (TitleField.DocumentType, 74, 2, 129, 3), (TitleField.DocumentStatus, 129, 2, 180, 3));
 
     public static readonly TitleBlockForm AsmeSmall = Inches(
         "Fig. 5-1", (6.25m, 4.25m, 3.87m, 3.25m, 2.75m, 1.75m, 0.38m), (0.25m, 0.62m, 1.38m, 2m));
@@ -158,7 +151,7 @@ public sealed record TitleBlockForm {
         => (Fault.Unless(SheetBounds.Positive(width) && SheetBounds.Positive(height), DraftingReason.Range, (width, height)),
             cells.Map((cell, index) => Fault.Unless(SheetBounds.Positive(cell.Area.Width) && SheetBounds.Positive(cell.Area.Height)
                 && cell.Area.Left >= UnitsNet.Length.Zero && cell.Area.Bottom >= UnitsNet.Length.Zero && cell.Area.Right <= width && cell.Area.Top <= height,
-                DraftingReason.Range, cell.Area, index)).Traverse(static held => held).As())
+                DraftingReason.Range, cell.Area, index)).Traverse(identity).As())
             .Apply((_, _) => new TitleBlockForm(width, height, cells.Strict())).As();
 
     public TitleBlockForm Extended(params Seq<TitleField> fields) {
@@ -183,10 +176,18 @@ public sealed record TitleBlockForm {
             }));
     }
 
-    private static TitleBlockForm Millimeters(int height, string figure, params Seq<(Seq<TitleField> Fields, (int Left, int Bottom, int Right, int Top) Area)> cells)
-        => new(UnitsNet.Length.FromMillimeters(180), UnitsNet.Length.FromMillimeters(height), cells.Map(static cell => (cell.Fields, new SheetBounds(
-            UnitsNet.Length.FromMillimeters(cell.Area.Left), UnitsNet.Length.FromMillimeters(cell.Area.Bottom),
-            UnitsNet.Length.FromMillimeters(cell.Area.Right), UnitsNet.Length.FromMillimeters(cell.Area.Top)))).Strict()) { Source = Publication.Iso7200.At(figure) };
+    private static TitleBlockForm Iso(string figure, params Seq<(TitleField Field, int Left, int Bottom, int Right, int Top)> cells) {
+        int rows = cells.Max(static cell => cell.Top);
+        UnitsNet.Length pitch = UnitsNet.Length.FromMillimeters(9);
+        SheetBounds Cell(int left, int bottom, int right, int top) => new(UnitsNet.Length.FromMillimeters(left), pitch * bottom, UnitsNet.Length.FromMillimeters(right), pitch * top);
+        return new(UnitsNet.Length.FromMillimeters(180), pitch * rows, [
+            ([TitleField.ResponsibleDepartment], Cell(0, rows - 1, 32, rows)), ([TitleField.TechnicalReference], Cell(32, rows - 1, 74, rows)),
+            .. cells.Map(cell => (Seq(cell.Field), Cell(cell.Left, cell.Bottom, cell.Right, cell.Top))),
+            ([TitleField.Title, TitleField.SupplementaryTitle], Cell(74, 0, 129, 2)), ([TitleField.IdentificationNumber], Cell(129, 1, 180, 2)),
+            ([TitleField.RevisionIndex], Cell(129, 0, 136, 1)), ([TitleField.DateOfIssue], Cell(136, 0, 161, 1)),
+            ([TitleField.LanguageCode], Cell(161, 0, 171, 1)), ([TitleField.SegmentNumber], Cell(171, 0, 180, 1)),
+        ]) { Source = Publication.Iso7200.At(figure) };
+    }
 
     private static TitleBlockForm Inches(
         string figure, (decimal Width, decimal Title, decimal Activity, decimal Weight, decimal Number, decimal Sheet, decimal Revision) fromRight,
