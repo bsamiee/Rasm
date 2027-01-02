@@ -165,7 +165,6 @@ const plugin = Plugin({
                             ? builds([...direct.map(({ target }) => ({ name: target.name, configuration: '' })), ...node.implicit.filter(({ native }) => !native), ...resources, ...natives])
                             : [`^${buildName}`, ...builds(natives)];
                     const hosted = node.testHost !== null;
-                    const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && 'headless' in node.configurations;
                     const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
                     const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (links) => links.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
@@ -285,7 +284,7 @@ const plugin = Plugin({
                                         target: {
                                             executor: context.executor('test'),
                                             weight: context.cores,
-                                            ...configure(({ configuration, platforms }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration), ...(guest && { windows: platforms.length === 0 || platforms.includes('win32') ? 'auto' : 'off' }) })),
+                                            ...configure(({ configuration }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration) })),
                                             dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                             cache: !hosted,
                                             parallelism: !hosted,
