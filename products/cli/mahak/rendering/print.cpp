@@ -5,14 +5,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <initializer_list>
-#include <ios>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -109,18 +108,15 @@ namespace {
 
 // --- [SHEETS]
 
-auto transfer(std::filebuf& stream, const Image& image, auto operation) -> bool {
-    const auto transferred = [&](const auto& level) {
-        const auto size = static_cast<std::streamsize>(level.bytes());
-        return std::invoke(operation, stream, static_cast<char*>(level.first), size) == size;
-    };
+auto transfer(auto stream, const Image& image, auto operation) -> bool {
+    const auto transferred = [&](const auto& level) { return operation(level.first, 1UZ, level.bytes(), stream.get()) == level.bytes(); };
     const bool complete = std::ranges::all_of(borrowed(image.level, image.levels), transferred);
-    return stream.close() != nullptr && complete;
+    return std::fclose(stream.release()) == 0 && complete;
 }
 
 auto load_image(const std::filesystem::path& path, const Image& image) -> bool {
-    std::filebuf stream;
-    return stream.open(path, std::ios::in | std::ios::binary) != nullptr && transfer(stream, image, &std::filebuf::sgetn);
+    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> stream{std::fopen(path.string().c_str(), "rb")};
+    return stream && transfer(std::move(stream), image, std::fread);
 }
 
 auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder, std::random_device::result_type batch) -> std::expected<Prepared_sheet, Failure> {
@@ -155,16 +151,14 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder, std:
         const auto save = [&](const Supplied& table) {
             const auto path = file(table);
             const auto staged = std::filesystem::path{path}.replace_extension(std::format("{}.tmp", batch));
-            std::filebuf stream;
-            return require(stream.open(staged, std::ios::out | std::ios::binary | std::ios::noreplace) != nullptr, [&] {
-                return failure(Cause::failed, std::format("could not create print table {}", staged.string()));
-            }).and_then([&] {
+            std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> stream{std::fopen(staged.string().c_str(), "wbx")};
+            return require(stream != nullptr, [&] { return failure(Cause::failed, std::format("could not create print table {}", staged.string())); }).and_then([&] {
                 std::error_code refused;
                 const auto replaced = [&] {
                     std::filesystem::rename(staged, path, refused);
                     return !refused;
                 };
-                return require(transfer(stream, *table.image, &std::filebuf::sputn) && replaced(), [&] {
+                return require(transfer(std::move(stream), *table.image, std::fwrite) && replaced(), [&] {
                     std::filesystem::remove(staged, refused);
                     return failure(Cause::failed, std::format("could not write print table {}", path.string()));
                 });
