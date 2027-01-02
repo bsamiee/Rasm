@@ -10,12 +10,7 @@
       inherit (inputs.platform.lib.infrastructure.repositories.Rasm) doppler owner;
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux isx86_64;
       inherit (config.devShells.default) versions;
-      assetPaths = [
-        "fonts/perso-arabic/corpus.toml"
-        "fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf"
-        "fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf"
-      ];
-      assetsPresent = lib.concatMapStringsSep " && " (path: ''-e "$target/${path}"'') assetPaths;
+      assetsDir = ''$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets'';
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
       pythonBuild = {
@@ -78,19 +73,12 @@
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
             TZ = "America/Chicago";
           };
-          links.assets = ''$(g=$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && d=$(cd -- "$g/../.." && pwd)/Rasm-Assets && [[ -d $d ]] && printf %s "$d")'';
+          links.assets = assetsDir;
           setup.assets = ''
-            common=$(git -C "$PRJ_ROOT" rev-parse --path-format=absolute --git-common-dir)
-            target=$(cd -- "$common/../.." && pwd)/Rasm-Assets
-            [[ ${assetsPresent} ]] || {
-              [[ -d $target ]] || git clone --filter=blob:none --sparse https://github.com/${owner}/Rasm-Assets "$target"
-              sparse=$(git -C "$target" config --bool --get core.sparseCheckout || true)
-              [[ $sparse != true ]] || git -C "$target" sparse-checkout set --no-cone ${
-                lib.concatMapStringsSep " " (path: "/${path}") assetPaths
-              }
-              [[ ${assetsPresent} ]] || git -C "$target" pull --ff-only
-            }
-            [[ $PRJ_ROOT/assets -ef $target ]] || ${lib.getExe' pkgs.coreutils "ln"} -sfT -- "$target" "$PRJ_ROOT/assets"
+            target="${assetsDir}"
+            [[ -d $target ]] || git clone --filter=blob:none --sparse https://github.com/${owner}/Rasm-Assets "$target"
+            git -C "$target" sparse-checkout set --no-cone /fonts/perso-arabic/corpus.toml /fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf /fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf
+            git -C "$target" pull --ff-only
           '';
         };
 
@@ -356,16 +344,11 @@
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          variables =
-            let
-              account = "c=\${NAVGAN_HOME:+$NAVGAN_HOME/config}; a=\${c:-\${XDG_CONFIG_HOME:-$HOME/.config}/navgan}/account.toml";
-              yq = lib.getExe pkgs.yq-go;
-            in
-            {
-              MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
-              MAHAK_WORKER = "\${MAHAK_WORKER:-$(${account}; [[ -z \${NAVGAN-} && -r $a ]] && type -P navgan >/dev/null && m=$(${yq} -r '.account.machine // \"\"' \"$a\") && [[ -n $m ]] && printf %s 'navgan run -- flakenv exec --dev-shell blender -- sh -c')}";
-              MAHAK_WORKERS = "\${MAHAK_WORKERS:-$(${account}; [[ \${MAHAK_WORKER-} == \"navgan \"* && -r $a ]] && ${yq} -r '.defaults.max_sandboxes // \"\"' \"$a\")}";
-            };
+          variables = {
+            MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
+            MAHAK_WORKER = "\${NAVGAN_MACHINE:+navgan run -- flakenv exec --dev-shell blender -- sh -c}";
+            MAHAK_WORKERS = "\${NAVGAN_MAX_SANDBOXES-}";
+          };
         };
 
         # --- [WEB]
