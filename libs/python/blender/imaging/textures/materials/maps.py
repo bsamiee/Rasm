@@ -19,7 +19,7 @@ from scipy.ndimage import distance_transform_edt
 from typing_extensions import TypeForm
 
 from rasm.rasters.color.lattices import SingleFloat
-from rasm.rasters.files.images import BandFile
+from rasm.rasters.files.images import BandFile, opened_exr
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.frames import slope, unit_vectors
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -439,7 +439,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             even = _level({name: reach for name, reach in first.limits.items() if name in planes and not channels[name].derived})
             layers = tuple(name for name in planes if name not in even) or planes[:1]
             limits = {name: _unreached(channels[name].lanes) for name in layers}
-            described = {_LIMITS: _limits_text(limits), _PROPERTIES: msgspec.json.encode(first.listing.properties).decode()} | ({_IDENTITY: identity} if identity else {})
+            described = {_PROPERTIES: msgspec.json.encode(first.listing.properties).decode()} | ({_IDENTITY: identity} if identity else {})
             stated = {**first.metadata, **metadata, **msgspec.structs.replace(first, values={**first.values, **even}, repeats=repeats).fields(layers), **described}
             return BandFile.open(scope, path, shape, tuple(f"{name}.{lane}" for name in layers for lane in _lanes(channels[name])), stated).map(lambda file: (file, limits))
 
@@ -459,7 +459,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             if held is None:
                 return Error(Fault.of(Reason.ABSENT, path, member="texels"))
             file, limits = held
-            return file.publish(_limits_text({name: _unreached(ends.shape[1]) for name, ends in limits.items()}), _limits_text(limits))
+            return file.publish(exr_fields={_LIMITS: msgspec.json.encode({name: numpy.nan_to_num(ends).tolist() for name, ends in limits.items()}).decode()})
 
         with ExitStack() as scope:
             return (yield from in_bands(shape, Ok(None), partial(written, scope), texels=texels)).bind(published)
@@ -504,11 +504,11 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
             summary = decoded_field(texts, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]], {}).bind(summarized)
             return summary.map(lambda found: cls(file, found, {name: layer for name, layer in layers if name not in found.values}))
 
-        def opened(file: Multilayer, /) -> Outcome[Self]:
-            texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
+        def opened(file: Multilayer, header: Mapping[str, object], /) -> Outcome[Self]:
+            texts = {name: value for name, value in header.items() if name.startswith("material:") and isinstance(value, str)}
             return schema(texts).bind(partial(indexed, file, texts))
 
-        return Multilayer.read(path).bind(opened)
+        return Multilayer.read(path).bind(lambda file: opened_exr(path, lambda source: opened(file, source.header()), header_only=True))
 
     @property
     def source(self) -> str:
@@ -570,15 +570,6 @@ def decoded_field[T](fields: Mapping[str, str], name: str, form: TypeForm[T], ab
 
 def _lanes(channel: Channel, /) -> tuple[str, ...]:
     return tuple(("RGBA" if channel.color else "XYZW")[: channel.lanes])
-
-
-def _limits_text(limits: Mapping[str, Plane], /) -> str:
-    """States the least and most of each lane as JSON whose length follows from the names alone, so a header can take it once the texels are written."""
-
-    def row(lanes: Plane, /) -> str:
-        return ",".join(f"{value: .8e}" for value in numpy.nan_to_num(numpy.asarray(lanes, numpy.float32)).tolist())
-
-    return f"{{{','.join(f'"{name}":[[{row(least)}],[{row(most)}]]' for name, (least, most) in limits.items())}}}"
 
 
 # --- [DERIVED]

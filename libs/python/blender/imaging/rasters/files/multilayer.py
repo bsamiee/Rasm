@@ -19,7 +19,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.files.formats import Codec, Deflate, Format, Storage
-from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, PixelSample, read_block, read_file, read_window, reader, Subimage
+from rasm.rasters.files.images import emitted, encode_subimages, headers, ImageFile, opened, opened_exr, PixelSample, read_block, read_file, read_window, reader, Subimage
 from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write
@@ -307,7 +307,7 @@ class _Rewrite(msgspec.Struct, frozen=True):
 
     def run(self) -> Outcome[pathlib.Path]:
         """Leaves an unchanged file in place and chooses the writer that decodes least."""
-        native = _opened_exr(self.path, lambda source: Ok((tuple(map(_described, source.parts)), all(map(_plain, source.parts)), any(map(_multilevel, source.parts)))), header_only=True)
+        native = opened_exr(self.path, lambda source: Ok((tuple(map(_described, source.parts)), all(map(_plain, source.parts)), any(map(_multilevel, source.parts)))), header_only=True)
         match native:
             case Error((Fault(cause=RuntimeError() as cause), *_)) if str(cause) == "unsupported attribute type: idmanifest":
                 known = opened(self.path, lambda image: Ok((tuple(_stored(spec) for _, spec in headers(image)), True, False)))
@@ -386,7 +386,7 @@ class _Rewrite(msgspec.Struct, frozen=True):
             target.write(str(stage))
             return Ok(None)
 
-        return _opened_exr(self.path, encode, header_only=header_only)
+        return opened_exr(self.path, encode, header_only=header_only)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -418,15 +418,6 @@ def _bands(path: pathlib.Path, image: OpenImageIO.ImageInput, index: int, spec: 
     for top in range(spec.y, bottom, step):
         rows = top, min(top + step, bottom)
         yield top, completed(read_block(path, image, spec, index, 0, (spec.x, spec.x + spec.width), rows, channels, kinds[channels[0]]) for channels in runs)
-
-
-def _opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]], *, header_only: bool = False) -> Outcome[T]:
-    try:
-        source = OpenEXR.File(str(path), separate_channels=True, header_only=header_only)
-    except (OSError, RuntimeError, ValueError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, path, error))
-    with source:
-        return use(source)
 
 
 def _codec_name(codec: OpenEXR.Compression) -> str:
