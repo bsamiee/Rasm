@@ -76,15 +76,17 @@ public sealed class HostCommandsTests(TestHost host) {
             using NSAutoreleasePool scope = new();
             using IMTLCommandBuffer first = TestHost.CommandBuffer();
             using CommandStream stream = new(first, textures, released.SetResult, pipelines, new PacedQueue(), WorkPace.Frame, lent ? CommandPurpose.Lent : CommandPurpose.Own, token);
-            Task<Fin<Unit>> completion = CommandStream.EndAsync(stream);
+            GpuCommands commands = new(stream);
+            Task<Fin<Unit>> completion = commands.EndAsync();
             using TextureLease input = textures.Leased(upload).ThrowIfFail();
             NativeHandle used = input.Texture.Handle;
-            _ = stream.Blit(blit => blit.Copy(input.UsedBy(new GpuCommands(stream)), output)).Run();
+            _ = stream.Blit(blit => blit.Copy(input.UsedBy(commands), output)).Run();
             if (lent) {
                 TemporalFrame frame = history.Begin(1, reset: false, Some(stream.Current)).ThrowIfFail();
                 _ = stream.Output(TestHost.Renderer, None, None, None, outcome => frame.Ended(outcome.IsSucc)).ThrowIfFail();
                 stream.Commit();
             }
+
             input.Dispose();
             stream.Dispose();
 

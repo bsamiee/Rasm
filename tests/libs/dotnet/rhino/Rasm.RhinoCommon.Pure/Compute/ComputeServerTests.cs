@@ -338,13 +338,13 @@ public sealed class ComputeServerTests {
     public async Task AScalarPortRejectsBadCountsAndIntegralBoundsBeforePostingAndSendsOneItemPerBranch() {
         using Server server = new(static _ => Ports);
         GrasshopperDefinition panel = await server.Client.Run(GrasshopperDefinition.Read("panel.gh")).RunTestAsync();
-        GrasshopperTree crowded = GrasshopperTree.OfBranches<int>([(Seq(0), Seq(Some(1), Some(2))), (Seq(1), Seq(Some(3)))]);
+        GrasshopperTree crowded = GrasshopperTree.OfBranches([(Seq(0), Seq(Some(1), Some(2))), (Seq(1), Seq(Some(3)))]);
         foreach (GrasshopperTree tree in Seq(GrasshopperTree.Of<int>(), GrasshopperTree.Of(1, 2), crowded))
             _ = await Expect.FailReasonAsync(server.Client.Run(panel.Solve(s_context, ("width", tree))), RhinoReason.OutOfRange);
         _ = await Expect.FailReasonAsync(server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(11L)))), RhinoReason.Unwritable);
         Assert.Equal(["/io"], server.Received.Map(static request => request.Route));
 
-        GrasshopperTree branches = GrasshopperTree.OfBranches<int>([(Seq(0), Seq(Some(1))), (Seq(1), Seq(Some(2)))]);
+        GrasshopperTree branches = GrasshopperTree.OfBranches([(Seq(0), Seq(Some(1))), (Seq(1), Seq(Some(2)))]);
         _ = await server.Client.Run(panel.Solve(s_context, ("width", branches))).RunTestAsync();
         Assert.Equal(["{0}", "{1}"], server.Received[1].Json.GetProperty("Values")[0].GetProperty("InnerTree").EnumerateObject().Select(static branch => branch.Name), StringComparer.Ordinal);
     }
