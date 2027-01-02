@@ -2,6 +2,24 @@ language: swift
 severity: error
 utils:
     boolean-arm: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
+    single-statement: { kind: statements, not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } } }
+    unit:
+        kind: tuple_expression
+        any:
+            - regex: '^\([\t-\r ]*\)$'
+            - { not: { has: { regex: '^,$' } }, has: { field: value, matches: unit } }
+    work:
+        any:
+            - kind: call_expression, constructor_expression, assignment, try_expression, await_expression, unsafe_expression
+            - { kind: tuple_expression, not: { has: { regex: '^,$' } }, has: { field: value, matches: work } }
+    idle-arm:
+        kind: switch_entry
+        has:
+            matches: single-statement
+            has:
+                any:
+                    - { kind: control_transfer_statement, regex: '^break$' }
+                    - matches: unit
     fed-back:
         all:
             - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
@@ -9,22 +27,20 @@ utils:
     interrupted-call:
         all:
             - has:
-                  kind: statements
+                  matches: single-statement
                   has: { kind: assignment, pattern: '($VALUE, $CODE) = ($CALL, errno)', has: { field: result, has: { kind: call_expression } } }
-                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
             - has: { stopBy: { kind: statements }, kind: equality_expression, pattern: '$CODE == EINTR' }
     lock-read: { kind: call_expression, has: { nthChild: 1, regex: '\.withLock$' } }
     opaque-view:
         kind: opaque_type
         has: { kind: user_type, regex: '^((SwiftUI|Charts)(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent|ChartContent)$' }
-    unknown-arm: { kind: switch_entry, has: { kind: switch_pattern, regex: '^(nil|\.none)$' }, not: { has: { kind: switch_pattern, nthChild: { position: 2, ofRule: { kind: switch_pattern } } } } }
+    nil-arm: { kind: switch_entry, has: { kind: switch_pattern, regex: '^(nil|\.none)$' }, not: { has: { kind: switch_pattern, nthChild: { position: 2, ofRule: { kind: switch_pattern } } } } }
     value-position:
         any:
             - inside: { kind: property_declaration, field: value }
             - inside: { kind: 'assignment, control_transfer_statement', field: result }
             - inside:
-                  kind: statements
-                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                  matches: single-statement
                   inside:
                       any:
                           - kind: computed_property, computed_getter, lambda_literal
@@ -34,12 +50,11 @@ utils:
             - matches: value-position
             - inside: { kind: if_statement, stopBy: { not: { kind: if_statement } }, matches: value-position }
             - inside:
-                  kind: statements
-                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                  matches: single-statement
                   inside: { kind: switch_entry, inside: { kind: switch_statement, matches: value-expression } }
     view-composition:
         all:
-            - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement, simple_identifier, navigation_expression' } }
+            - has: { kind: statements, has: { kind: 'call_expression, constructor_expression, if_statement, switch_statement, simple_identifier, navigation_expression' } }
             - not: { has: { kind: statements, has: { kind: 'assignment, control_transfer_statement, for_statement, while_statement, guard_statement, repeat_while_statement' } } }
             - inside:
                   stopBy: { kind: 'function_declaration, init_declaration, class_declaration, computed_setter' }
@@ -85,6 +100,31 @@ rule:
                   - has: { kind: 'try_expression, infix_expression, equality_expression', has: { kind: await_expression } }
                   - has: { stopBy: { kind: statements }, matches: lock-read }
                   - inside: { stopBy: { matches: swift-function-scope }, kind: function_declaration, has: { kind: modifiers, has: { regex: '^mutating$' } } }
-        - { kind: switch_statement, has: { matches: boolean-arm }, not: { has: { matches: unknown-arm } } }
-        - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
-message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'
+        - kind: switch_statement
+          any:
+              - all:
+                    - has: { matches: boolean-arm }
+                    - not: { has: { matches: nil-arm } }
+                    - not:
+                          all:
+                              - not: { has: { kind: switch_entry, not: { matches: view-composition } } }
+                              - not:
+                                    all:
+                                        - has: { kind: switch_entry, has: { kind: statements, has: { kind: 'simple_identifier, self_expression', pattern: $VIEW } } }
+                                        - has: { kind: switch_entry, has: { kind: statements, has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $VIEW } } } } }
+              - all:
+                    - has: { matches: idle-arm }
+                    - has: { nthChild: { position: 2, ofRule: &entry { kind: switch_entry } } }
+                    - not: { has: { nthChild: { position: 3, ofRule: *entry } } }
+                    - not: { has: { kind: switch_entry, has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^unknown$' } } } } }
+                    - any:
+                          - not: { matches: value-expression }
+                          - inside: { kind: statements, inside: { kind: lambda_literal, not: { has: { kind: lambda_function_type, has: { regex: '^->$' } } } } }
+        - kind: ternary_expression
+          any:
+              - all: [{ has: { field: if_true, matches: work } }, { has: { field: if_false, matches: unit } }]
+              - all: [{ has: { field: if_true, matches: unit } }, { has: { field: if_false, matches: work } }]
+    pattern: $SITE
+labels:
+    SITE: { style: primary }
+message: 'Call the optional member (`value?.close()`), select elements before `forEach`, or let the state handle every input and return effects (`[]` for none). Match distinct payloads once with an exhaustive `switch` or build optional rows'

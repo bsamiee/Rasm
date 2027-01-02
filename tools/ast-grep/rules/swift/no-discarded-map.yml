@@ -5,9 +5,40 @@ utils:
         any:
             - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^(flatMap|map)$' } } } }
             - { kind: 'await_expression, try_expression, unsafe_expression', has: { field: expr, matches: mapped } }
-            - { kind: nil_coalescing_expression, has: { field: value, matches: mapped } }
+            - kind: nil_coalescing_expression
+              has: { field: value, matches: mapped }
+              any:
+                  - has: { field: if_nil, matches: unit }
+                  - inside: { stopBy: { not: { kind: 'tuple_expression, try_expression, await_expression, unsafe_expression' } }, matches: discarded }
+            - { kind: tuple_expression, not: { has: { regex: '^,$' } }, has: { field: value, matches: mapped } }
+    unit:
+        kind: tuple_expression
+        any:
+            - regex: '^\([\t-\r ]*\)$'
+            - { not: { has: { regex: '^,$' } }, has: { field: value, matches: unit } }
+    discarded:
+        any:
+            - { kind: assignment, has: { field: target, regex: '^_$' } }
+            - { kind: property_declaration, has: { field: name, has: { kind: wildcard_pattern } } }
 rule:
     any:
-        - all: [{ kind: assignment }, { has: { field: target, regex: '^_$' } }, { has: { field: result, matches: mapped } }]
-        - all: [{ kind: property_declaration }, { has: { field: name, has: { kind: wildcard_pattern } } }, { has: { field: value, matches: mapped } }]
+        - { kind: assignment, matches: discarded, has: { field: result, matches: mapped } }
+        - { kind: property_declaration, matches: discarded, has: { field: value, matches: mapped } }
+        - kind: call_expression, try_expression, await_expression, unsafe_expression, tuple_expression, nil_coalescing_expression
+          all:
+              - matches: mapped
+              - any:
+                    - inside: { kind: source_file }
+                    - inside:
+                          kind: statements
+                          inside:
+                              any:
+                                  - { kind: function_body, not: { inside: { kind: function_declaration, has: { regex: '^->$' } } } }
+                                  - kind: computed_setter, willset_clause, didset_clause
+                                  - { kind: lambda_literal, inside: { kind: call_suffix, inside: { kind: call_expression, has: { nthChild: 1, regex: '\.forEach$' } } } }
+                    - kind: nil_coalescing_expression
+                      inside: { kind: statements, inside: { kind: 'lambda_literal, switch_entry, do_statement, catch_block' } }
+    pattern: $SITE
+labels:
+    SITE: { style: primary }
 message: 'This closure runs for its effect, as nobody reads the value it builds. Call the member on the optional (`value?.close()`), visit a sequence with `forEach`, or return the work from the operation that decides it'

@@ -1,206 +1,128 @@
 id: no-discarded-map
 snapshots:
-  "func close() async throws { _ = try await session.map { session throws(Refused) in try await session.close() } }":
-    labels:
-    - source: >-
-        _ = try await session.map { session throws(Refused) in try await
-        session.close() }
-      style: primary
-      start: 28
-      end: 110
-    - source: _
-      style: secondary
-      start: 28
-      end: 29
-    - source: map
-      style: secondary
-      start: 50
-      end: 53
-    - source: map
-      style: secondary
-      start: 50
-      end: 53
-    - source: session.map
-      style: secondary
-      start: 42
-      end: 53
-    - source: session.map { session throws(Refused) in try await session.close() }
-      style: secondary
-      start: 42
-      end: 110
-    - source: await session.map { session throws(Refused) in try await session.close() }
-      style: secondary
-      start: 36
-      end: 110
-    - source: try await session.map { session throws(Refused) in try await session.close() }
-      style: secondary
-      start: 32
-      end: 110
-  "func close() { _ = session.map { $0.close() } ?? open() }":
-    labels:
-    - source: _ = session.map { $0.close() } ?? open()
-      style: primary
-      start: 15
-      end: 55
-    - source: _
-      style: secondary
-      start: 15
-      end: 16
-    - source: map
-      style: secondary
-      start: 27
-      end: 30
-    - source: map
-      style: secondary
-      start: 27
-      end: 30
-    - source: session.map
-      style: secondary
-      start: 19
-      end: 30
-    - source: session.map { $0.close() }
-      style: secondary
-      start: 19
-      end: 45
-    - source: session.map { $0.close() } ?? open()
-      style: secondary
-      start: 19
-      end: 55
-  "func close() { _ = session.map { $0.close() } }":
-    labels:
-    - source: _ = session.map { $0.close() }
-      style: primary
-      start: 15
-      end: 45
-    - source: _
-      style: secondary
-      start: 15
-      end: 16
-    - source: map
-      style: secondary
-      start: 27
-      end: 30
-    - source: map
-      style: secondary
-      start: 27
-      end: 30
-    - source: session.map
-      style: secondary
-      start: 19
-      end: 30
-    - source: session.map { $0.close() }
-      style: secondary
-      start: 19
-      end: 45
-  "func close() { _ = state.withLock { $0.take() }.map(release) }":
-    labels:
-    - source: _ = state.withLock { $0.take() }.map(release)
-      style: primary
-      start: 15
-      end: 60
-    - source: _
-      style: secondary
-      start: 15
-      end: 16
-    - source: map
-      style: secondary
-      start: 48
-      end: 51
-    - source: map
-      style: secondary
-      start: 48
-      end: 51
-    - source: state.withLock { $0.take() }.map
-      style: secondary
-      start: 19
-      end: 51
-    - source: state.withLock { $0.take() }.map(release)
-      style: secondary
-      start: 19
-      end: 60
-  "func close() { let _ = session.map { $0.close() } }":
-    labels:
-    - source: let _ = session.map { $0.close() }
-      style: primary
-      start: 15
-      end: 49
-    - source: _
-      style: secondary
-      start: 19
-      end: 20
-    - source: _
-      style: secondary
-      start: 19
-      end: 20
-    - source: map
-      style: secondary
-      start: 31
-      end: 34
-    - source: map
-      style: secondary
-      start: 31
-      end: 34
-    - source: session.map
-      style: secondary
-      start: 23
-      end: 34
-    - source: session.map { $0.close() }
-      style: secondary
-      start: 23
-      end: 49
-  "func enable() { _ = unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) } }":
-    labels:
-    - source: "_ = unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) }"
-      style: primary
-      start: 16
-      end: 80
-    - source: _
-      style: secondary
-      start: 16
-      end: 17
-    - source: map
-      style: secondary
-      start: 32
-      end: 35
-    - source: map
-      style: secondary
-      start: 32
-      end: 35
-    - source: port.map
-      style: secondary
-      start: 27
-      end: 35
-    - source: "port.map { CGEvent.tapEnable(tap: $0, enable: true) }"
-      style: secondary
-      start: 27
-      end: 80
-    - source: "unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) }"
-      style: secondary
-      start: 20
-      end: 80
-  "func scale() { _ = sample.flatMap { throughput.updateValue($0, forKey: name) } }":
-    labels:
-    - source: "_ = sample.flatMap { throughput.updateValue($0, forKey: name) }"
-      style: primary
-      start: 15
-      end: 78
-    - source: _
-      style: secondary
-      start: 15
-      end: 16
-    - source: flatMap
-      style: secondary
-      start: 26
-      end: 33
-    - source: flatMap
-      style: secondary
-      start: 26
-      end: 33
-    - source: sample.flatMap
-      style: secondary
-      start: 19
-      end: 33
-    - source: "sample.flatMap { throughput.updateValue($0, forKey: name) }"
-      style: secondary
-      start: 19
-      end: 78
+    'func close() async throws { _ = try await session.map { session throws(Refused) in try await session.close() } }':
+        labels:
+            - source: '_ = try await session.map { session throws(Refused) in try await session.close() }'
+              style: primary
+              start: 28
+              end: 110
+    'func close() { _ = session.map { $0.close() } ?? open() }':
+        labels:
+            - source: '_ = session.map { $0.close() } ?? open()'
+              style: primary
+              start: 15
+              end: 55
+    'func close() { _ = session.map { $0.close() } }':
+        labels:
+            - source: '_ = session.map { $0.close() }'
+              style: primary
+              start: 15
+              end: 45
+    'func close() { _ = state.withLock { $0.take() }.map(release) }':
+        labels:
+            - source: '_ = state.withLock { $0.take() }.map(release)'
+              style: primary
+              start: 15
+              end: 60
+    'func close() { let _ = session.map { $0.close() } }':
+        labels:
+            - source: 'let _ = session.map { $0.close() }'
+              style: primary
+              start: 15
+              end: 49
+    'func enable() { _ = unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) } }':
+        labels:
+            - source: '_ = unsafe port.map { CGEvent.tapEnable(tap: $0, enable: true) }'
+              style: primary
+              start: 16
+              end: 80
+    'func run() async throws { try await group.map(send) ?? () }':
+        labels:
+            - source: 'try await group.map(send) ?? ()'
+              style: primary
+              start: 26
+              end: 57
+    'func run() { (group.map(release) ?? ()) }':
+        labels:
+            - source: '(group.map(release) ?? ())'
+              style: primary
+              start: 13
+              end: 39
+    'func run() { (value.map(send)) ?? (()) }':
+        labels:
+            - source: '(value.map(send)) ?? (())'
+              style: primary
+              start: 13
+              end: 38
+    'func run() { _ = group.map(send) ?? () }':
+        labels:
+            - source: '_ = group.map(send) ?? ()'
+              style: primary
+              start: 13
+              end: 38
+    'func run() { group.flatMap(perform) ?? () }':
+        labels:
+            - source: 'group.flatMap(perform) ?? ()'
+              style: primary
+              start: 13
+              end: 41
+    'func run() { group.map { session.settle($0) } ?? () }':
+        labels:
+            - source: 'group.map { session.settle($0) } ?? ()'
+              style: primary
+              start: 13
+              end: 51
+    'func run() { group.map { session.settle($0) } }':
+        labels:
+            - source: 'group.map { session.settle($0) }'
+              style: primary
+              start: 13
+              end: 45
+    'func run() { let _ = (group.map(send)) }':
+        labels:
+            - source: 'let _ = (group.map(send))'
+              style: primary
+              start: 13
+              end: 38
+    'func run() { tasks.forEach { $0.owner.map(release) } }':
+        labels:
+            - source: '$0.owner.map(release)'
+              style: primary
+              start: 29
+              end: 50
+    'func scale() { _ = sample.flatMap { throughput.updateValue($0, forKey: name) } }':
+        labels:
+            - source: '_ = sample.flatMap { throughput.updateValue($0, forKey: name) }'
+              style: primary
+              start: 15
+              end: 78
+    'func trim() throws { try (count > limit ? self : nil).map { owner throws(Refused) in try owner.evict() } }':
+        labels:
+            - source: 'try (count > limit ? self : nil).map { owner throws(Refused) in try owner.evict() }'
+              style: primary
+              start: 21
+              end: 104
+    'func trim() { (isFull ? () : nil).map { evict() } }':
+        labels:
+            - source: '(isFull ? () : nil).map { evict() }'
+              style: primary
+              start: 14
+              end: 49
+    'func trim() { _ = (isFull ? self : nil).map { owner in owner.evict() } }':
+        labels:
+            - source: '_ = (isFull ? self : nil).map { owner in owner.evict() }'
+              style: primary
+              start: 14
+              end: 70
+    'group.map(send)':
+        labels:
+            - source: 'group.map(send)'
+              style: primary
+              start: 0
+              end: 15
+    'var item: Item? { didSet { item.map(update) } }':
+        labels:
+            - source: 'item.map(update)'
+              style: primary
+              start: 27
+              end: 43

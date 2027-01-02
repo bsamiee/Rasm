@@ -1,0 +1,116 @@
+id: no-gated-traversal
+snapshots:
+    'func run() async { await Swift.CollectionOfOne<Item?>(item).compacted().async.forEach { await send($0) } }':
+        labels:
+            - source: 'await Swift.CollectionOfOne<Item?>(item).compacted().async.forEach { await send($0) }'
+              style: primary
+              start: 19
+              end: 104
+    'func run() { (isBusy ? [] : [make()]).forEach { send($0) } }':
+        labels:
+            - source: '(isBusy ? [] : [make()]).forEach { send($0) }'
+              style: primary
+              start: 13
+              end: 58
+    'func run() { (isCurrent ? [design] : []).forEach(session.reload) }':
+        labels:
+            - source: '(isCurrent ? [design] : []).forEach(session.reload)'
+              style: primary
+              start: 13
+              end: 64
+    'func run() { CollectionOfOne(design).compacted().forEach { session.reload($0) } }':
+        labels:
+            - source: 'CollectionOfOne(design).compacted().forEach { session.reload($0) }'
+              style: primary
+              start: 13
+              end: 79
+    'func run() { CollectionOfOne(item).forEach(send) }':
+        labels:
+            - source: 'CollectionOfOne(item).forEach(send)'
+              style: primary
+              start: 13
+              end: 48
+    'func run() { Swift.CollectionOfOne(design).filter(isCurrent).forEach(send) }':
+        labels:
+            - source: 'Swift.CollectionOfOne(design).filter(isCurrent).forEach(send)'
+              style: primary
+              start: 13
+              end: 74
+    'func run() { [current.item].filter(accepts).forEach(send) }':
+        labels:
+            - source: '[current.item].filter(accepts).forEach(send)'
+              style: primary
+              start: 13
+              end: 57
+    'func run() { [item,].compactMap(\.self).forEach(send) }':
+        labels:
+            - source: '[item,].compactMap(\.self).forEach(send)'
+              style: primary
+              start: 13
+              end: 53
+    'func run() { [item].compacted().forEach(send) }':
+        labels:
+            - source: '[item].compacted().forEach(send)'
+              style: primary
+              start: 13
+              end: 45
+    'func run() { [item].forEach(send) }':
+        labels:
+            - source: '[item].forEach(send)'
+              style: primary
+              start: 13
+              end: 33
+    'func run() { current()?.perform(isPresented ? [.notify(false)] : []) }':
+        labels:
+            - source: 'current()?.perform(isPresented ? [.notify(false)] : [])'
+              style: primary
+              start: 13
+              end: 68
+    'func run() { let effects = flag ? [.show] : []; perform(effects) }':
+        labels:
+            - source: 'perform(effects)'
+              style: primary
+              start: 48
+              end: 64
+    'func run() { let work = isCurrent ? [design] : []; perform(work) }':
+        labels:
+            - source: 'perform(work)'
+              style: primary
+              start: 51
+              end: 64
+    'func run() { perform(change ? [newValue ? .show : .dismiss] : []) }':
+        labels:
+            - source: 'perform(change ? [newValue ? .show : .dismiss] : [])'
+              style: primary
+              start: 13
+              end: 65
+    'func run() { perform(flag ? [.show] : []) }':
+        labels:
+            - source: 'perform(flag ? [.show] : [])'
+              style: primary
+              start: 13
+              end: 41
+    'func run() { perform(focus + (isReady ? [.refit] : [])) }':
+        labels:
+            - source: 'perform(focus + (isReady ? [.refit] : []))'
+              style: primary
+              start: 13
+              end: 55
+    'func run() { perform(isClosed ? [] : [.dismiss]) }':
+        labels:
+            - source: 'perform(isClosed ? [] : [.dismiss])'
+              style: primary
+              start: 13
+              end: 48
+    'func run() { perform(isReady ? [.prepare, .show] : []) }':
+        labels:
+            - source: 'perform(isReady ? [.prepare, .show] : [])'
+              style: primary
+              start: 13
+              end: 54
+    'func run() { perform(isReady ? overlay.map { [.dismiss($0)] } ?? [] : []) }':
+        labels:
+            - source: 'perform(isReady ? overlay.map { [.dismiss($0)] } ?? [] : [])'
+              style: primary
+              start: 13
+              end: 73

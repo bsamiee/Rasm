@@ -1,12 +1,47 @@
 language: swift
 severity: error
 utils:
-    certain: { any: [{ kind: self_expression }, { kind: tuple_expression, regex: '^\(\s*\)$' }] }
+    returned:
+        kind: statements
+        not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+        inside:
+            any:
+                - kind: computed_property, computed_getter
+                - { kind: function_body, inside: { kind: function_declaration, has: { regex: '^->$' } } }
+                - kind: lambda_literal
+                  not: { inside: { kind: call_suffix, inside: { kind: call_expression, has: { nthChild: 1, regex: '\.forEach$' } } } }
+    effect:
+        any:
+            - inside: { kind: directly_assignable_expression, inside: { kind: assignment, field: target } }
+            - inside: { kind: assignment, field: result, has: { field: target, regex: '^_$' } }
+            - inside: { kind: property_declaration, field: value, has: { field: name, has: { kind: wildcard_pattern } } }
+            - inside: { kind: 'navigation_expression, call_expression, try_expression, await_expression, unsafe_expression', matches: effect }
+            - { kind: 'call_expression, try_expression, await_expression, unsafe_expression', inside: { kind: 'source_file, statements', not: { matches: returned } } }
 rule:
     kind: ternary_expression
-    any:
-        - all: [{ has: { field: if_true, matches: certain } }, { has: { field: if_false, kind: nil_literal } }]
-        - all: [{ has: { field: if_true, kind: nil_literal } }, { has: { field: if_false, matches: certain } }]
-    has: { field: condition, pattern: $CONDITION }
-    inside: { kind: tuple_expression, inside: { kind: navigation_expression, field: target } }
-message: '`$CONDITION` decides whether this member runs, and the `nil` is made to carry it. Give the condition to the operation that owns the state, or return the work from the transition that decides it. Select a value with a ternary'
+    all:
+        - any: [{ has: { field: if_true, kind: nil_literal } }, { has: { field: if_false, kind: nil_literal } }]
+        - any:
+              - all:
+                    - inside: { kind: tuple_expression, not: { has: { regex: '^,$' } } }
+                    - inside:
+                          stopBy: { not: { kind: tuple_expression } }
+                          kind: navigation_expression, call_expression
+                          has: { regex: '^\?$' }
+                          matches: effect
+              - inside:
+                    field: value
+                    kind: property_declaration
+                    all:
+                        - has: { field: name, has: { field: bound_identifier, pattern: $ACTION } }
+                        - precedes:
+                              kind: call_expression
+                              all:
+                                  - has: { nthChild: 1, pattern: $ACTION }
+                                  - has: { regex: '^\?$' }
+                                  - matches: effect
+        - has: { field: condition, pattern: $CONDITION }
+    pattern: $CHOICE
+labels:
+    CHOICE: { style: primary }
+message: '`$CONDITION` creates an optional just to decide whether work runs. Pass the flag to the operation that owns the state, filter a real collection before traversal, or set the optional action at construction'

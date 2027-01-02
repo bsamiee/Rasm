@@ -1,0 +1,69 @@
+language: swift
+severity: error
+utils:
+    empty: { kind: array_literal, not: { has: { field: element, pattern: $_ } } }
+    choice:
+        kind: ternary_expression
+        has: { matches: empty }
+    work:
+        any:
+            - { kind: array_literal, has: { field: element, pattern: $_ } }
+            - { kind: nil_coalescing_expression, has: { field: if_nil, matches: empty } }
+    conditional-work:
+        any:
+            - { matches: choice, has: { matches: work } }
+            - { kind: tuple_expression, not: { has: { regex: '^,$' } }, has: { field: value, matches: conditional-work } }
+            - { kind: additive_expression, all: [{ has: { regex: '^\+$' } }, { has: { matches: conditional-work } }] }
+    argument:
+        kind: call_suffix
+        has:
+            kind: value_arguments
+            not: { has: { nthChild: { position: 2, ofRule: { kind: value_argument } } } }
+            has: { kind: value_argument, not: { has: { kind: value_argument_label } } }
+    singleton:
+        any:
+            - { kind: array_type, not: { has: { field: count, pattern: $_ } } }
+            - kind: array_literal
+              has: { field: element, pattern: $_ }
+              not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+            - { kind: call_expression, has: { nthChild: 1, regex: '^(Swift(\.|::))?CollectionOfOne(\.init)?$' } }
+            - { kind: constructor_expression, has: { field: constructed_type, kind: user_type, regex: '^(Swift(\.|::))?CollectionOfOne<' } }
+            - { matches: choice, has: { matches: singleton } }
+            - { kind: tuple_expression, not: { has: { regex: '^,$' } }, has: { field: value, matches: singleton } }
+            - { kind: await_expression, has: { field: expr, matches: singleton } }
+            - kind: navigation_expression
+              all:
+                  - has: { field: suffix, has: { field: suffix, regex: '^(lazy|async)$' } }
+                  - has: { field: target, matches: singleton }
+            - kind: call_expression
+              has:
+                  nthChild: 1
+                  kind: navigation_expression
+                  all:
+                      - has: { field: suffix, has: { field: suffix, regex: '^(compacted|compactMap|filter|map|reversed)$' } }
+                      - has: { field: target, matches: singleton }
+rule:
+    kind: call_expression
+    any:
+        - has:
+              nthChild: 1
+              kind: navigation_expression
+              all:
+                  - has: { field: suffix, has: { field: suffix, pattern: forEach } }
+                  - has: { field: target, matches: singleton }
+        - all:
+              - has: { nthChild: 1, regex: '(^|\.)perform$' }
+              - has: { matches: argument }
+              - any:
+                    - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, matches: conditional-work } } } }
+                    - all:
+                          - follows:
+                                kind: property_declaration
+                                all:
+                                    - has: { field: value, matches: conditional-work }
+                                    - has: { field: name, has: { field: bound_identifier, pattern: $WORK } }
+                          - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, pattern: $WORK } } } }
+    pattern: $SITE
+labels:
+    SITE: { style: primary }
+message: 'Give the flag to the operation that owns the state and let it return effects (`[]` for none). Call a member on the optional or filter a real collection before `forEach`'
