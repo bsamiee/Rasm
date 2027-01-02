@@ -157,9 +157,11 @@ internal sealed class ViewportArea(RhinoDoc document, OverlayHost host, Func<Rhi
                 DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => [topLeft],
                 DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => [topLeft, bottomLeft],
                 DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color => [topLeft, bottomLeft, topRight, bottomRight],
-                _ => [AppearanceSettings.ViewportBackgroundColor],
+                DisplayPipelineAttributes.FrameBufferFillMode.DefaultColor => [AppearanceSettings.ViewportBackgroundColor],
+                DisplayPipelineAttributes.FrameBufferFillMode.Bitmap or DisplayPipelineAttributes.FrameBufferFillMode.Renderer
+                    or DisplayPipelineAttributes.FrameBufferFillMode.Transparent => [],
             };
-            return fill.Add(mode.ObjectColor);
+            return fill.IsEmpty ? fill : fill.Add(mode.ObjectColor);
         }).IfNone(static () => Seq(AppearanceSettings.ViewportBackgroundColor));
         return LuminanceRange.Covering(colors.Distinct().Map(static color => RhinoTheme.ToUnicolour(color).RelativeLuminance)).IfNone(LuminanceRange.Full);
     }

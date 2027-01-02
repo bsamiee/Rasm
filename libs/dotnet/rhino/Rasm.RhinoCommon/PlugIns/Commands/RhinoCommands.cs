@@ -42,9 +42,11 @@ public static class RhinoCommands {
         .PerTurn().Choose(static rows => toSeq(rows.OrderBy(static row => row.EventSequence)).Strict())
         .Documented(static row => Conversions.Present(row.DocumentSerialNumber));
 
-    public static DocumentEvent<CommandEvent> Began { get; } = CommandEvent.Of(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h);
+    public static DocumentEvent<CommandEvent> Began { get; } = CommandEvent.Of(
+        static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h, static _ => None);
 
-    public static DocumentEvent<CommandEvent> Ended { get; } = CommandEvent.Of(static h => Command.EndCommand += h, static h => Command.EndCommand -= h);
+    public static DocumentEvent<CommandEvent> Ended { get; } = CommandEvent.Of(
+        static h => Command.EndCommand += h, static h => Command.EndCommand -= h, static args => Some(args.CommandResult));
 
     // --- [PROMPT]
 
@@ -100,8 +102,7 @@ public static class RhinoCommands {
             return (from ready in synchronous ? unitIO : Session.Waitable(macro.Command)
                     from observed in CommandObservation.Dispatch.Choose(row => Conversions.Present(row.DocumentSerialNumber == serial, row))
                         .Subscribe(row => Advance(held => held.Read(row, script.Text, macro.Entry)))
-                    from begun in Began.In(open).Subscribe(row => Advance(held => held.Command(row.CommandId, None)))
-                    from ended in Ended.In(open).Subscribe(row => Advance(held => held.Command(row.CommandId, Some(row.CommandResult))))
+                    from commands in (Began.In(open) + Ended.In(open)).Subscribe(row => Advance(held => held.Command(row.CommandId, row.CommandResult)))
                     from closed in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(done.TrySetResult(Fault.Of(RhinoReason.Unavailable, serial))))
                     from submitted in Calls.Script(open, script.Text, echo, display)
                     from answer in synchronous && !done.Task.IsCompleted

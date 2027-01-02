@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output;
+using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
 using Rasm.Editing;
@@ -12,6 +13,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -108,6 +110,31 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     }
 
     // --- [RUNS]
+
+    [Fact]
+    public async Task AQueuedColorTableUsesTheFrozenGradeWhenTheDocumentHasAnother() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        EffectChain bright = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f)))).ThrowIfFail();
+        ViewWork work = new(Guid.CreateVersion7(), Studio.Shot("Roof"), ViewWork.Effects.Encode(bright).ThrowIfFail(),
+            OutputCapture.Default with { Delivers = true, ExportLut = true, ExportStMap = true });
+
+        ViewWork ungraded = work with { Grade = None };
+        ViewFrames kept = ViewFrames.Empty with { Grade = work.Grade };
+        (DeliveryRequest frozen, DeliveryRequest current) = await RhinoHost.RunAsync((
+            from queued in DeliveryRequest.Table(doc, work)
+            from live in DeliveryRequest.Table(doc, ungraded)
+            select (queued, live)).OnMainThread);
+
+        Assert.Equal(work, ungraded.Frozen(kept));
+        Assert.Equal(work, work.Frozen(kept with { Grade = ViewWork.Effects.Encode(EffectChain.Empty).ThrowIfFail() }));
+        Assert.Equal(work.Grade, new ViewRun(work.Run, Seq(ungraded with { Entry = Studio.Shot("Hall") }, work).Map(static view =>
+            new ViewJob(ViewRendering.Program.Job(view.Entry.Label, view.Entry.Frames, view).ThrowIfFail(), view, ViewFrames.Empty)).Strict()).Grade);
+        Assert.Equal(bright.Effects, frozen.Stack.Effects);
+        Assert.Equal(EffectCatalog.Standard.Initial.Effects, current.Stack.Effects);
+        Assert.Empty(frozen.Capture.Targets);
+        Assert.False(frozen.Capture.ExportStMap);
+        Assert.True(frozen.Capture.ExportLut);
+    }
 
     [Fact]
     public async Task RenderingOneViewKeepsItWithoutStartingARunOrWritingToTheDeliveryFolder() {
@@ -213,6 +240,13 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(Assert.Single(toSeq(stopped.Committed.Values)), kept[0]);
         Assert.All(stamps, stamp => Assert.True(Assert.Single(stamp.ToSeq()).Objects.ContainsKey(sphere)));
         Assert.Equal(3, Directory.EnumerateFiles(folder.To(), "*.png", SearchOption.AllDirectories).Count());
+
+        AnimationSeries series = Assert.Single(finished.Entry.Series.ToSeq());
+        FrameSequence prior = await RhinoHost.RunAsync(KeptFrames.Shot(series, [kept[0]]));
+        FrameSequence resumed = await RhinoHost.RunAsync(KeptFrames.Shot(prior, kept.Tail));
+        Assert.Equal((series.Rate, Some(series.Count)), (resumed.Rate, resumed.Frames));
+        Assert.Equal([0, 1, 2], resumed.Archives.Keys.Order());
+        Assert.Equal(prior.Archives[0], resumed.Archives[0]);
 
         async Task<ViewJob> WorkedAsync(IO<Unit> before) {
             Seq<QueuedJob> jobs = await RhinoHost.RunAsync(Studio.DisableAutoSave >> before >> worker.Run >> queue.Read(ViewRendering.Program));

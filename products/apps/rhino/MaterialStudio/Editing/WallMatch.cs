@@ -41,7 +41,7 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
         Vector3 ground = Mean(down, y => rows[y]);
         Vector3 far = rows.OrderByDescending(color => Vector3.DistanceSquared(color, ground)).ElementAt(down / 32);
         Band[] beds = Joints(rows, far, ground);
-        return beds.Length < 2 ? None : Courses();
+        return beds.Length < 2 ? None : Courses().Filter(static wall => wall is { Length: > 0d, Height: > 0d, Upright: > 0d, Bed: > 0d });
 
         Option<WallMatch> Courses() {
             Vector3 mortar = Mean(beds.Length, i => rows[(int)beds[i].Middle]);

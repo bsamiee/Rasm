@@ -32,7 +32,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public Option<UnitsNet.Length> Placed { get; init; }
     public double Across { get; init; }
     public double Up { get; init; }
-    public double Rotation { get; init; }
+    public UnitsNet.Angle Rotation { get; init; } = UnitsNet.Angle.Zero;
     public int MappingChannel { get; init; }
     public double MappedScale { get; init; } = 1d;
     public bool Displacement { get; init; } = true;
@@ -52,10 +52,10 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     public TextureProjection Projected(UnitsNet.Length formed) => MappingChannel switch {
         > 0 => new TextureProjection.Mapped(MappingChannel, TextureWrapType.Repeating) {
-            Repeat = new Vector3d(1d / MappedScale, 1d / MappedScale, 1d), Offset = new Vector3d(Across, Up, 0d), Rotation = new Vector3d(0d, 0d, Rotation),
+            Repeat = new Vector3d(1d / MappedScale, 1d / MappedScale, 1d), Offset = new Vector3d(Across, Up, 0d), Rotation = (UnitsNet.Angle.Zero, UnitsNet.Angle.Zero, Rotation),
         },
         _ => new TextureProjection.Boxed(formed * Scale, formed * Scale) {
-            OffsetMeters = new Vector3d(Across, Up, 0d) * Width.Meters.ToDouble(), Rotation = new Vector3d(0d, 0d, Rotation),
+            OffsetMeters = new Vector3d(Across, Up, 0d) * Width.Meters.ToDouble(), Rotation = (UnitsNet.Angle.Zero, UnitsNet.Angle.Zero, Rotation),
         },
     };
 
@@ -135,7 +135,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     }
 
     public IO<Seq<Mesh>> Repeated(RhinoDoc doc, Seq<ReachedSurface> surfaces)
-        => surfaces.MapM(surface =>
+        => Scopes.Attached(surfaces.MapM(surface =>
             from shape in surface.Placed.Object.Geometry.DuplicateFaces(surface.Faces)
             from corners in MeshRequest.TriangleCorners(shape, MeshType.Render)
             from repeats in Repeats(doc, surface.Placed, corners)
@@ -147,7 +147,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from mapped in Calls.Accepted(() => mesh.TextureCoordinates.AddRange([.. repeats.Map(static at => new Point2f(at.X, at.Y))]))
             from faces in IO.lift(() => mesh.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2))))
             from moved in Calls.Accepted(() => mesh.Transform(surface.Placed.Placement))
-            select mesh).OnMainThread;
+            select mesh)).OnMainThread;
 
     public IO<Seq<Option<Transform>>> Lying(RhinoDoc doc, PlacedObject placed, Seq<Rectangle3d> parts) {
         Seq<int> halves = [0, 1, 3, 2, 3, 1];

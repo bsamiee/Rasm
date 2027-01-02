@@ -2,8 +2,6 @@
 
 #include <optional>
 
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSString.h>
 #include <boost/scope/unique_resource.hpp>
 #include <opennurbs.h>
 #include <pthread.h>
@@ -49,7 +47,5 @@ public:
 
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 };
-
-auto start_viewed_rhino(NSDictionary<NSString*, NSString*>* environment) -> bool;
 
 }

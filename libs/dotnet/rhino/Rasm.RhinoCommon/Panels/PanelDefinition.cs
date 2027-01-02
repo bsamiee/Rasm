@@ -150,9 +150,9 @@ public sealed record PanelDefinition<TState> where TState : notnull {
             select answer).OnMainThread;
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held)
-        => (use(ShownInterface<TState>.Opened(this, doc, held, None))
-                .Bind(_ => Prompt.Of("Press Enter when done", new WidgetRequest<TState>(
-                    new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock }, held)).Ask(doc).Map(static answer => Some(answer)))
+        => (ShownInterface<TState>.Opened(this, doc, held, None)
+                .Using(_ => Prompt.Of("Press Enter when done", new WidgetRequest<TState>(
+                    new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock }, held)).Ask(doc).Map(static answer => Some(answer)), static shown => shown.Close())
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 }

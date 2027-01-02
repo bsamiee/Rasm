@@ -35,6 +35,7 @@
         <PackageReference Include="RectangleBinPack.CSharp" />
         <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="System.IO.Hashing" />
+        <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UUIDNext" />
     </ItemGroup>
@@ -82,6 +83,7 @@
         <_RhinoCommon Scope="Rhino.FileIO" Include="BinaryArchiveReader..ctor;BinaryArchiveWriter.NonConstPointer" />
         <_RhinoCommon Scope="Rhino.Geometry" Include="BrepBoolean;BrepBooleanOutcome;BrepBooleanResult;BrepBooleanResults" />
         <_RhinoCommon Scope="Rhino.Geometry" Include="Brep.ComputeDeviation;BrepDeviation;BrepDeviationMeasure;BrepDeviationOptions;BrepDeviationSample" />
+        <_RhinoCommon Scope="Rhino.Geometry" Include="Brep+FilletSurfaceSettings.AngleTolerance" />
         <_RhinoCommon Scope="Rhino.Geometry" Include="ClippingDrawingTags;MeshingParameters.ConstPointer;SubDSurfaceInterpolator.NonConstPointer" />
         <_SpaceMorph Include="BendSpaceMorph;FlowSpaceMorph;MaelstromSpaceMorph;MeshCageMorph;SplopSpaceMorph;SporphSpaceMorph;StretchSpaceMorph;TaperSpaceMorph;TwistSpaceMorph" />
         <_RhinoCommon Scope="Rhino.Geometry.Morphs" Include="@(_SpaceMorph->'%(Identity).m_space_morph')" />
@@ -98,7 +100,7 @@
         <_RhinoCommon Scope="Rhino.RhinoApp" Include="add_SettingsSaved;remove_SettingsSaved" />
         <_RhinoCommon Scope="Rhino.Runtime" Include="CloudHostUtils.IsStartupDenied;HostUtils._namedCallbacks" />
         <_RhinoCommon Scope="Rhino.Runtime.CommonObject" Include="ConstPointer;NonConstPointer;_GetUserString;_GetUserStrings;_SetUserString" />
-        <_RhinoCommon Scope="UnsafeNativeMethods" Include="CRhinoHistory_SetObjRefs;CRhinoPageViewGroupTable_UpdateSortIndices" />
+        <_RhinoCommon Scope="UnsafeNativeMethods" Include="CRhinoDoc_IsHeadless;CRhinoHistory_SetObjRefs;CRhinoPageViewGroupTable_UpdateSortIndices" />
         <_RhinoCommon Scope="UnsafeNativeMethods" Include="ON_Layer_HasPerViewportSettings;ON_Object_AttachUserData;ON_Object_Delete;ON_Object_FirstUserData" />
         <_RhinoCommon Scope="UnsafeNativeMethods" Include="IRhRdkPostEffectPipeline_ReportProgress;IRhRdkRenderWindow_IChannelEx_GetMinMaxValues;Rdk_RenderWindow_AddChannel" />
         <_RhinoCommon Scope="UnsafeNativeMethods" Include="ON_SubD_SubDSurfaceInterpolator_CreateFromVertexIdList;ON_UserData_RegisterCustomUserData" />

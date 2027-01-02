@@ -696,19 +696,20 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
     };
     const auto publish = [&](const std::shared_ptr<const Shaded_view>& view) {
         const auto drawn = view->viewport_id;
-        const auto notify = [&](const ON_UUID& id, rhino_shading_event_kind news) {
-            callbacks.notify(rhino_shading_event{.viewport = std::bit_cast<rhino_uuid>(id), .generation = view->generation, .kind = news, .reserved = 0U});
+        const auto notify = [&](const ON_UUID& id, std::uint64_t serial, rhino_shading_event_kind news) {
+            callbacks.notify(rhino_shading_event{.viewport = std::bit_cast<rhino_uuid>(id), .generation = serial, .kind = news, .reserved = 0U});
         };
-        const auto closes = [&](const ON_UUID& id) { return id != drawn && !viewport::viewport_in(document, std::bit_cast<rhino_uuid>(id)); };
+        const auto closes = [&](const auto& entry) { return entry.first != drawn && !viewport::viewport_in(document, std::bit_cast<rhino_uuid>(entry.first)); };
+        const auto closed = [](const auto& entry) static {
+            const auto& last = entry.second.published;
+            return std::pair{entry.first, last ? last->generation : 0U};
+        };
         into.published = view;
-        const auto synchronous = [&] {
-            notify(drawn, kind);
-            std::ranges::for_each(awaited, [](Shown_viewport& held) static { held.published.reset(); });
-        };
-        view->output ? synchronous() : notify(drawn, kind);
-        std::ranges::for_each(viewports | std::views::keys | std::views::filter(closes) | std::ranges::to<std::vector>(), [&](const ON_UUID& id) {
-            viewports.erase(id);
-            notify(id, rhino_shading_event_kind_closed);
+        notify(drawn, view->generation, kind);
+        std::ranges::replace(std::ranges::ref_view{awaited} | std::views::transform(&Shown_viewport::published), view, nullptr);
+        std::ranges::for_each(viewports | std::views::filter(closes) | std::views::transform(closed) | std::ranges::to<std::vector>(), [&](const auto& entry) {
+            viewports.erase(entry.first);
+            notify(entry.first, entry.second, rhino_shading_event_kind_closed);
         });
     };
     const auto seen = [&](Shaded_view view) {
@@ -783,18 +784,20 @@ auto Shading::composite(const CRhinoDisplayPipeline& pipeline, const viewport::P
             return all(pass.bind(then.camera.projection, MTLRenderStageVertex, 5U), pass.bind(material.result, MTLRenderStageFragment, 1U)).and_then([&] {
                 [encoder setVertexBuffer:then.scene->instance_rows offset:0U atIndex:4U];
                 [encoder setFragmentTextures:material.textures.data() withRange:NSMakeRange(0U, material.textures.size())];
-                const auto same = [&](const Run& left, const Run& right) { return left.clipped == right.clipped && parts[left.part].row.translucent == parts[right.part].row.translucent; };
+                const auto same = [](const Run& left, const Run& right) static { return left.clipped == right.clipped; };
                 return each(slot_runs | std::views::chunk_by(same), [&](auto group) {
-                    const bool transparent = parts[group.front().part].row.translucent != 0U;
-                    return engine->bind(pass, material.stages[static_cast<std::size_t>(group.front().clipped)], {.shown = viewport::Depth_test::Shown::before, .written = !transparent}).transform([&] {
-                        std::ranges::for_each(group.begin(), transparent == translucent ? group.end() : group.begin(), submit);
-                        std::ranges::for_each(group | std::views::filter([&](const Run& run) { return !translucent && parts[run.part].row.whole != 0U; }), cover);
+                    return engine->bind(pass, material.stages[static_cast<std::size_t>(group.front().clipped)], {.shown = viewport::Depth_test::Shown::before, .written = !translucent}).transform([&] {
+                        std::ranges::for_each(group, submit);
                     });
                 });
             });
         };
         const auto level = boost::scope::make_scope_exit([encoder] noexcept { [encoder setDepthBias:0.0F slopeScale:0.0F clamp:0.0F]; });
-        return each(runs | std::views::chunk_by([&](const Run& left, const Run& right) { return parts[left.part].row.slot == parts[right.part].row.slot; }), batch);
+        const auto passed = [&](const Run& run) { return (parts[run.part].row.translucent != 0U) == translucent; };
+        const auto slot = [&](const Run& left, const Run& right) { return parts[left.part].row.slot == parts[right.part].row.slot; };
+        return each(runs | std::views::filter(passed) | std::views::chunk_by(slot), batch).transform([&] {
+            std::ranges::for_each(runs | std::views::filter([&](const Run& run) { return !translucent && parts[run.part].row.whole != 0U; }), cover);
+        });
     };
     const auto bind = [&](const Lighting& lighting) {
         const Scene& seen = *drawn.now->scene;

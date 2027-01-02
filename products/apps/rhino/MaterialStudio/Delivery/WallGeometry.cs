@@ -34,8 +34,9 @@ internal sealed record WallGeometry(string LayerName, string Mark) {
                from pairs in toSeq(wall).MapM(part => Tagged(doc, layer.Index, part).Map(attributes => new GeometryPair(part.Shape, Some(attributes))))
                from added in ObjectEdits.Add(doc, pairs)
                select added.Count).Bracket())
+           from token in cancelToken
            from removed in unless(prior.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>
-               graph.Removable(prior, []).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
+               graph.Removable(prior, [], token).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
            select added.Sum(identity) + placed.Count;
 
     private IO<ObjectAttributes> Tagged(RhinoDoc doc, int layer, WallPart part)

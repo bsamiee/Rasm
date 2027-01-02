@@ -37,7 +37,7 @@ public sealed class CommandTests(Fixtures fixtures) {
             from completed in RhinoHost.Observed(RhinoCommands.Ended.In(doc).Choose(args => Conversions.Present(args.CommandId == id, args.CommandResult)), draw.Run(doc))
             from drained in MainLoop.Turn
             from recorded in IO.lift(() => {
-                Assert.Equal(Result.Success, completed);
+                Assert.Equal(Some(Result.Success), completed);
                 Assert.Empty(elsewhere.Value);
                 Assert.All(native.Value, static row => Assert.False(row.Inline));
                 Assert.Equal(native.Value.Map(static row => row.Event), observed.Value.Filter(static row => row.Value is CompletedGet)
@@ -101,15 +101,12 @@ public sealed class CommandTests(Fixtures fixtures) {
             Then = last.Map(static point => new Macro(nameof(Point), [point]) { Entry = MacroEntry.Input, Scripted = true }),
         };
         Macro chain = new(nameof(Point), [start]) { Scripted = true, Then = Some(line) };
-        static Option<(Guid, uint, RunMode, Option<Result>)> Entry(CommandEvent args, Option<Result> result)
-            => Some((args.CommandId, args.DocumentRuntimeSerialNumber, args.RunMode, result));
-
         await RhinoHost.InDocumentAsync(fixtures, doc =>
             from pointId in IO.lift(() => Command.LookupCommandId(chain.Command, searchForEnglishName: true))
             from lineId in IO.lift(() => Command.LookupCommandId(line.Command, searchForEnglishName: true))
             let serial = doc.RuntimeSerialNumber
-            from events in Recorded(RhinoCommands.Began.In(doc).Choose(static args => Entry(args, None))
-                + RhinoCommands.Ended.In(doc).Choose(static args => Entry(args, Some(args.CommandResult))))
+            from events in Recorded((RhinoCommands.Began.In(doc) + RhinoCommands.Ended.In(doc))
+                .Choose(static args => Some((args.CommandId, args.DocumentRuntimeSerialNumber, args.RunMode, args.CommandResult))))
             from drawn in chain.Completed(doc)
             let delivered = events.Value
             from geometry in IO.lift(() => {

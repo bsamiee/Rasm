@@ -107,7 +107,7 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     private closed record Lifecycle {
         internal sealed record Opening(bool Cancelled) : Lifecycle;
         internal sealed record Live(HostSession Owner) : Lifecycle;
-        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion) : Lifecycle;
+        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion, bool Draining = false) : Lifecycle;
         internal sealed record Closed : Lifecycle;
     }
 
@@ -124,6 +124,7 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     internal bool IsSkin => Host.Exists(static registered => registered.IsLeft);
     internal (bool Unbound, bool Skin) Priority => (Host.IsNone, IsSkin);
     internal bool IsLive => _state is Lifecycle.Live;
+    internal bool AcceptsCleanup => _state is Lifecycle.Live or Lifecycle.Closing { Draining: false };
     internal bool IsClosingOrOpening => _state is Lifecycle.Opening or Lifecycle.Closing;
     internal HostSession? LiveSession => (_state as Lifecycle.Live)?.Owner;
 
@@ -148,6 +149,8 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
         };
         return Optional((_state as Lifecycle.Closing)?.Completion);
     }
+
+    internal void Drain() => _state = _state is Lifecycle.Closing closing ? closing with { Draining = true } : _state;
 
     internal void MarkClosed() => _state = s_closed;
 
@@ -176,6 +179,7 @@ public static class Session {
     }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
+    private static readonly Lazy<JoinableTaskCollection> s_unbound = new(static () => s_threading.Value.CreateCollection());
     private static readonly Lazy<ReentrantSemaphore> s_commandGate = new(static () => ReentrantSemaphore.Create(1, s_threading.Value, ReentrantSemaphore.ReentrancyMode.Freeform));
     private static readonly Lock s_gate = new();
     private static readonly List<SessionRegistration> s_registrations = [];
@@ -271,7 +275,26 @@ public static class Session {
 
     public static IO<Unit> Close
         => IO.lift(static () => s_ambient.Value)
-            .Bind(static ambient => ambient?.Close ?? Closed(static _ => true)).Uninterrupted;
+            .Bind(static ambient => ambient?.Close ?? Closed(static _ => true).Ensuring(IO.liftAsync(static () => s_unbound.IsValueCreated
+                ? s_unbound.Value.JoinTillEmptyAsync(CancellationToken.None).ToUnit() : Task.FromResult(unit)))).Uninterrupted;
+
+    internal static void Retire(IO<Unit> cleanup, Option<HostSession> requested) {
+        Option<HostSession> owner;
+        lock (s_gate) {
+            owner = (requested || Optional(s_ambient.Value) || LiveLocked(None)).Filter(static session =>
+                session.Registration.AcceptsCleanup || IsExecuting(session.Registration));
+            JoinableTaskFactory factory = owner.Map(static bound => bound.Starting).IfNone(static () => s_threading.Value.CreateFactory(s_unbound.Value));
+            using AsyncFlowControl flow = ExecutionContext.IsFlowSuppressed() ? default : ExecutionContext.SuppressFlow();
+            _ = factory.RunAsync(() => Task.Run(() => factory.RunAsync(ReleaseAsync).JoinAsync(CancellationToken.None), CancellationToken.None));
+        }
+
+        async Task ReleaseAsync() {
+            Fin<Unit> outcome = await RanAsync(Tracking(owner, cleanup), CancellationToken.None).ConfigureAwait(false);
+            _ = outcome.IfFail(error => owner.Match(
+                Some: bound => bound.Logger.Failed(error, nameof(Retire)),
+                None: () => { Trace.TraceError(error.ToString()); return unit; }));
+        }
+    }
 
     internal static IO<Unit> Closed(Func<SessionRegistration, bool> matches) {
         return IO.liftAsync(() => Task.WhenAll(Closing()
@@ -302,7 +325,9 @@ public static class Session {
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => bound.Registration.WaitForEnqueuingAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
-                IO.lift(bound.Scope.DisposeResources).OnMainThread,
+                Scopes.Disposed(bound.Scope),
+                IO.lift(() => { lock (s_gate) bound.Registration.Drain(); }),
+                IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
                 IO.lift(bound.HangNotifications.Dispose),

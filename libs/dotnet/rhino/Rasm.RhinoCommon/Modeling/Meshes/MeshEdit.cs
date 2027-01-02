@@ -92,17 +92,13 @@ public closed record MeshEdit : GeometryEdit {
 
     // --- [SEAMS]
 
-    public sealed record Weld(double Angle = double.Pi) : MeshEdit {
-        public Seq<int> Edges { get; init; }
-        public bool KeepSurfaceParameters { get; init; }
-    }
+    public sealed record Weld(double Angle = double.Pi, bool KeepSurfaceParameters = false) : MeshEdit;
+    public sealed record WeldEdges(IterableNE<int> Edges) : MeshEdit;
+    public sealed record Unweld(double Angle = 0d, bool ModifyNormals = true) : MeshEdit;
 
-    public sealed record Unweld(double Angle = 0d) : MeshEdit {
-        public Seq<ComponentIndex> Parts { get; init; }
-        public bool ModifyNormals { get; init; } = true;
-
+    public sealed record UnweldParts(IterableNE<ComponentIndex> Parts, bool ModifyNormals = true) : MeshEdit {
         internal Fin<Unit> Applied(Mesh mesh)
-            => mesh.Within(Parts).Bind(held => {
+            => mesh.Within(toSeq(Parts)).Bind(held => {
                 int[] at = [.. held.Map(static part => part.Index)];
                 return held.Map(static part => part.ComponentIndexType).Distinct().Strict() switch {
                     [ComponentIndexType.MeshTopologyEdge] => Fault.Unless(mesh.UnweldEdge(at, ModifyNormals), RhinoReason.Declined, this),
@@ -264,13 +260,13 @@ public closed record MeshEdit : GeometryEdit {
 
     internal override unsafe Option<Step<Mesh>> OnMesh(Conditions conditions)
         => this switch {
-            Weld { Edges.IsEmpty: true } weld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Weld(weld.Angle, weld.KeepSurfaceParameters))),
-            Weld weld => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshTopologyEdge, weld.Edges).Bind(held => {
+            Weld weld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Weld(weld.Angle, weld.KeepSurfaceParameters))),
+            WeldEdges weld => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshTopologyEdge, toSeq(weld.Edges)).Bind(held => {
                 fixed (int* first = held.AsSpan())
                     return Edited(this, mesh, rhino_mesh_edit_kind.weld_edges, new() { weld = new() { edges = first, count = (nuint)held.Count } });
             }))),
-            Unweld { Parts.IsEmpty: true } unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
-            Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => unweld.Applied(mesh))),
+            Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
+            UnweldParts unweld => Step.Write<Mesh>(mesh => IO.lift(() => unweld.Applied(mesh))),
             CombineIdentical combine => Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
             Align { Vertices.IsEmpty: true } align => Counted(mesh => mesh.Vertices.Align(align.Distance, align.OnlyNaked, align.Average)),
             Align align => Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) => {
@@ -323,10 +319,7 @@ public closed record MeshEdit : GeometryEdit {
     private static Step<Mesh> Counted(Func<Mesh, long> change) => Step.Count(change, static count => count >= 0);
 
     internal static Unit Outward(Mesh mesh)
-        => Conversions.Present(mesh.SolidOrientation() < 0, mesh)
-            .Iter(static inward => {
-                using (inward.GetUnsafeLock(writable: true)) inward.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true);
-            });
+        => Conversions.Present(Conversions.SignedVolume(mesh) < 0d, mesh).Iter(Conversions.Flip);
 
     private static Fin<Seq<ComponentIndex>> Picked(Mesh mesh, Seq<ComponentIndex> corners, bool edges = false)
         => Calls.Each(corners, (corner, index) => Fault.Ensure(corner,

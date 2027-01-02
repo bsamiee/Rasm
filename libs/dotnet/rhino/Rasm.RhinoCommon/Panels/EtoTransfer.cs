@@ -30,11 +30,8 @@ public static class EtoTransfer {
 
         Unit Colored(Unicolour color) {
             Unicolour standard = color.ConvertToConfiguration(Configuration.Default);
-            if (target is Widget { Platform.IsMac: true }) {
-                Rgb rgb = standard.Rgb;
-                target.SetObject(new Color((float)rgb.R, (float)rgb.G, (float)rgb.B, (float)standard.Alpha.A), DataFormats.Color);
-            }
-
+            Rgb rgb = standard.Rgb;
+            target.SetObject(new Color((float)rgb.R, (float)rgb.G, (float)rgb.B, (float)standard.Alpha.A), DataFormats.Color);
             target.Text = standard.Hex;
             return unit;
         }
@@ -69,6 +66,7 @@ public static class EtoTransfer {
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
             || DataTransfer.Read(Optional(source.GetString(DataTransfer.Format)))
+            || Optional(source.GetObject<Color?>(DataFormats.Color)).Map(static DataTransfer (color) => new Unicolour(ColourSpace.Rgb, color.R, color.G, color.B, color.A))
             || DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath))
             || DataTransfer.Read(Optional(source.Text), () => source.ContainsImage
                 ? Optional(source.Image as Bitmap).Map(static picture => SKData.CreateCopy(picture.ToByteArray(ImageFormat.Png))) : None);

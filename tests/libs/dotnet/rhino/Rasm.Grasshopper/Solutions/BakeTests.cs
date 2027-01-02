@@ -102,7 +102,8 @@ public sealed class BakeTests(Fixtures fixtures) {
             from file in use(static () => new File3dm())
             from box in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, 0, 2, 3, 4)))
             let process = Guid.NewGuid()
-            let part = new ModelPart(box) { Faces = [(box.Faces[0].ComponentIndex(), new PartMaterial("Glaze", new PhysicalMaterial { Roughness = 0.2 }))] }
+            let glaze = new PhysicalMaterial { Roughness = 0.2 }
+            let part = new ModelPart(box) { Faces = [(box.Faces[0].ComponentIndex(), new PartMaterial("Glaze", glaze))] }
             let bake = new Bake("tile", process, Points(0)).Of<Point3d>((_, _) => [part])
             from first in bake.Into(file)
             let id = Assert.Single(first.Objects)
@@ -110,7 +111,10 @@ public sealed class BakeTests(Fixtures fixtures) {
             from palette in use(() => file.AllMaterials.FindFromAttributes(tile.Attributes))
             from changed in IO.lift(() => {
                 int channel = Assert.IsType<Brep>(tile.Geometry).Faces[0].MaterialChannelIndex;
-                Assert.NotEqual(Guid.Empty, palette.MaterialChannelIdFromIndex(channel));
+                Guid material = palette.MaterialChannelIdFromIndex(channel);
+                Assert.NotEqual(Guid.Empty, material);
+                using Material face = Assert.IsType<Material>(file.AllMaterials.FindId(material));
+                Assert.Equal(glaze.Roughness, face.PhysicallyBased.Roughness, precision: 6);
                 palette.ClearMaterialChannels();
             })
             from next in bake.Into(file)

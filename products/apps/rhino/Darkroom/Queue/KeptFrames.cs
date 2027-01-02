@@ -246,15 +246,18 @@ internal static class KeptFrames {
 
     internal static IO<Option<FrameSequence>> Shot(RhinoDoc doc, KeptGeneration kept)
         => ViewList.Find(doc, kept.Entry).Bind(found => found.Bind(static entry => entry.Series).Traverse(series =>
-            Scanned(folder => new FrameSequence(series.Rate, toHashMap(Rows(folder, kept.Entry)
+            Scanned(folder => toSeq(Rows(folder, kept.Entry)
                 .GroupBy(static row => row.Moment)
                 .Select(moment => moment.MaxBy(row => (row.Moment == kept.Moment && row.Generation == kept.Generation, row.Generation)))
-                .Select(static row => (row.Moment.To(), toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
+                .Select(static row => (row.Moment.To(), toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict()))).Strict())
+                .Bind(new FrameSequence(series.Rate).With)).As());
 
     internal static IO<FrameSequence> Shot(AnimationSeries series, Seq<KeptGeneration> frames)
-        => Scanned(folder => new FrameSequence(series.Rate, toHashMap(frames
-            .Map(frame => (Number: frame.Moment.To(), Files: toSeq(KeptSize.Items).Choose(size => Located(folder, frame, size)).Distinct().Strict()))
-            .Filter(static row => !row.Files.IsEmpty))) { Frames = Some(series.Count) });
+        => Shot(new FrameSequence(series.Rate) { Frames = Some(series.Count) }, frames);
+
+    internal static IO<FrameSequence> Shot(FrameSequence sequence, Seq<KeptGeneration> frames)
+        => Scanned(folder => frames.Map(frame => (Number: frame.Moment.To(),
+            Files: toSeq(KeptSize.Items).Choose(size => Located(folder, frame, size)).Distinct().Strict())).Strict()).Bind(sequence.With);
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>

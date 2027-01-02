@@ -183,13 +183,13 @@ public sealed record MaterialOverrides(MaterialSeed Usual) {
 
     public static IO<int> ReleaseAll(RhinoDoc doc, Seq<PlacedObject> pieces) => s_units.Remove(doc, pieces, Some(ObjectModes.Ignored)).Map(static gone => gone.Sum(static held => held.Value.Count));
 
-    public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true)
+    public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true, Option<Guid> viewport = default)
         => from seeds in s_seeds.Carried(doc, instances)
            from states in s_states.Carried(doc, instances)
            from units in s_units.Carried(doc, instances)
            from lots in s_lots.Carried(doc, instances)
            from drawings in s_drawings.Carried(doc, instances)
            from strokes in s_strokes.Carried(doc, instances)
-           from made in Instances.Explode(doc, instances, nested, filter, deleteInstances, piece => seeds(piece) + states(piece) + units(piece) + lots(piece) + drawings(piece) + strokes(piece))
+           from made in Instances.Explode(doc, instances, nested, filter, deleteInstances, piece => seeds(piece) + states(piece) + units(piece) + lots(piece) + drawings(piece) + strokes(piece), viewport)
            select made;
 }

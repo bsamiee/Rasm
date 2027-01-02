@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using MaterialStudio.Editing;
 using MathNet.Numerics.LinearRegression;
 using Rasm.Editing.Fields;
@@ -278,20 +277,21 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class WallArches {
-    private static readonly ConditionalWeakTable<RhinoObject, Lazy<int>> s_ringed = [];
-
     private static double Joint(MaterialFinish finish) => UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d) * finish.Scale;
 
     // --- [LAYOUTS]
 
     internal static LayoutWall Wall(MaterialFinish finish, Seq<LaidFace> faces) {
         double joint = Joint(finish);
-        Seq<(Placed<MasonryOpening> Opening, Seq<LaidLine> Lines)> arches = faces.Bind(static face => face.Openings)
-            .Map(opening => (Opening: opening, Lines: LaidLine.Of(opening.Value, joint).Filter(IsFront).Strict())).Filter(static row => !row.Lines.IsEmpty).Strict();
+        var arches = (from face in faces
+                      from opening in face.Openings
+                      let lines = LaidLine.Of(opening.Value, joint).Filter(IsFront).Strict()
+                      where !lines.IsEmpty
+                      select (opening.Value.Outline, Lines: lines, Origin: Flat((Vector3d)opening.Origin), X: Flat(opening.X), Y: Flat(opening.Y), face.Slack)).Strict();
         return new LayoutWall {
             Outlines = (faces.Map(static face => face.Outline) + arches.Bind(static row => row.Lines.Filter(static line => line.Units.Exists(static unit => unit.Unit.IntradosSides > 0)).Take(1)
-                .Bind(line => line.Region(row.Opening.Value.Outline)).Map(region => region.Placed(Flat((Vector3d)row.Opening.Origin), Flat(row.Opening.X))))).Strict(),
-            Zones = toSeq(arches.Bind(static row => row.Lines.Choose(line => line.Zone.Placed(Flat((Vector3d)row.Opening.Origin), Flat(row.Opening.X), Flat(row.Opening.Y)).ToOption()))
+                .Bind(line => line.Region(row.Outline)).Map(region => region.Placed(row.Origin, row.X, Some(row.Y), row.Slack)))).Strict(),
+            Zones = toSeq(arches.Bind(static row => row.Lines.Choose(line => line.Zone.Placed(row.Origin, row.X, row.Y).ToOption()))
                 .DistinctBy(static zone => zone.Name)).Strict(),
         };
 
@@ -364,5 +364,6 @@ internal static class WallArches {
     };
 
     private static int Count(StudioState state)
-        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall => s_ringed.GetValue(wall.Placed.Object, static held => new(() => held.Placements<MasonryOpening>().Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0))).Value);
+        => state.Laid.Filter(static wall => wall.Placed.Within.IsEmpty).Sum(static wall =>
+            wall.Placed.Object.Placements<MasonryOpening>().Map(static rows => rows.Count(static row => !row.Value.Units.IsEmpty)).IfFail(0));
 }

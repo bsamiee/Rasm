@@ -2,6 +2,7 @@ using System.Globalization;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.Render;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Documents.Tables;
@@ -22,7 +23,7 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
     public static HashSet<Guid> Alive(RhinoDoc doc)
         => toHashSet((Conversions.Rows<ModelComponent>(doc.HatchPatterns) + Conversions.Rows<ModelComponent>(doc.Linetypes) + Conversions.Rows<ModelComponent>(doc.SectionStyles)
                 + Conversions.Rows<ModelComponent>(doc.DimStyles) + Conversions.Rows<ModelComponent>(doc.Layers) + Conversions.Rows<ModelComponent>(doc.Groups)
-                + Conversions.Rows<ModelComponent>(doc.InstanceDefinitions))
+                + Conversions.Rows<ModelComponent>(doc.InstanceDefinitions) + Conversions.Rows<ModelComponent>(doc.Materials))
             .Filter(static row => !row.IsDeleted).Map(static row => row.Id));
 
     public Seq<Guid> Rows(RhinoDoc doc) => Seq(doc.HatchPatterns[Hatch].Id, Assert.IsType<Linetype>(doc.Linetypes[Line]).Id, Assert.IsType<SectionStyle>(doc.SectionStyles[Section]).Id, doc.Layers[Layer].Id);
@@ -35,6 +36,23 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
             GeometryBase[] parts = nested is null ? [point] : [point, nested];
             return made.Add(doc.InstanceDefinitions.Add(string.Create(CultureInfo.InvariantCulture, $"Block {at}"), "", Point3d.Origin, parts, parts.Select(_ => onLayer)));
         });
+}
+
+file sealed record Sill(Guid Box, Guid Unused) {
+    private static readonly ComponentIndex s_face = new(ComponentIndexType.BrepFace, 0);
+
+    public static Sill Of(RhinoDoc doc) {
+        using Material basic = new() { Name = "Stone" };
+        using RenderMaterial stone = Assert.IsType<RenderMaterial>(RenderMaterial.CreateBasicMaterial(basic, doc), exactMatch: false);
+        Assert.True(doc.RenderMaterials.Add(stone));
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 1, 1, 1).ToBrep());
+        Sill sill = new(doc.Objects.AddBrep(box), doc.Materials[doc.Materials.Add()].Id);
+        using ObjRef face = new(doc, sill.Box, s_face);
+        Assert.True(stone.AssignTo([face], RenderMaterial.AssignToSubFaceChoices.Keep, RenderMaterial.AssignToBlockChoices.Never, bInteractive: false));
+        return sill;
+    }
+
+    public Guid Painted(RhinoDoc doc) => Assert.IsType<BrepObject>(doc.Objects.FindId(Box)).GetMaterial(s_face, Utilities.DefaultRenderPlugInId).Id;
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -63,5 +81,52 @@ public sealed class UnusedRowsTests {
         Assert.Equal(0, left);
         Assert.All(kept, held => Assert.Equal(placed, held));
         Assert.Equal(placed ? Levels : 0, blocks);
+    }
+
+    [Fact]
+    public async Task AMaterialPaintedOnOneFaceOutlivesThePurgeOfAnUnusedMaterial() {
+        (Guid unused, Guid painted, Seq<Guid> purged, Guid worn) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from sill in IO.lift(() => Sill.Of(doc))
+            let painted = sill.Painted(doc)
+            from rows in UnusedRows.Read(doc)
+            from purged in rows.Purge(doc)
+            select (sill.Unused, painted, purged.Map(static row => row.Id).Strict(), sill.Painted(doc))));
+
+        Assert.Contains(unused, purged);
+        Assert.DoesNotContain(painted, purged);
+        Assert.Equal(painted, worn);
+    }
+
+    [Theory]
+    [InlineData(ObjectMaterialSource.MaterialFromObject, true)]
+    [InlineData(ObjectMaterialSource.MaterialFromLayer, false)]
+    public async Task PurgeRechecksBothSidesOfANewRendererReference(ObjectMaterialSource source, bool retained) {
+        (Seq<Guid> sides, HashSet<Guid> purged, HashSet<Guid> alive) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from attributes in use(doc.CreateDefaultAttributes)
+            let front = doc.Materials[doc.Materials.Add()]
+            let back = doc.Materials[doc.Materials.Add()]
+            let ids = Seq(front.Id, back.Id)
+            from rows in UnusedRows.Read(doc)
+            from material in use(() => attributes.MaterialRefs.Create(new() {
+                PlugInId = Guid.NewGuid(),
+                MaterialSource = source,
+                FrontFaceMaterialId = front.Id,
+                FrontFaceMaterialIndex = front.Index,
+                BackFaceMaterialId = back.Id,
+                BackFaceMaterialIndex = back.Index,
+            }))
+            from assigned in IO.lift(() => {
+                Assert.All(ids, id => Assert.Contains(rows.Rows, row => row.Identity.Id == id));
+                attributes.MaterialRefs.Add(material.PlugInId, material);
+                Guid point = doc.Objects.AddPoint(Point3d.Origin, attributes);
+                using MaterialRef worn = Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.MaterialRefs[material.PlugInId];
+                Assert.Equal(ids.Order(), Seq(worn.FrontFaceMaterialId, worn.BackFaceMaterialId).Order());
+                return ids;
+            })
+            from removed in rows.Purge(doc)
+            select (assigned, toHashSet(removed.Map(static row => row.Id)), Wall.Alive(doc))));
+
+        Assert.Equal(retained ? sides : [], sides.Filter(alive.Contains));
+        Assert.Equal(retained ? [] : sides, sides.Filter(purged.Contains));
     }
 }

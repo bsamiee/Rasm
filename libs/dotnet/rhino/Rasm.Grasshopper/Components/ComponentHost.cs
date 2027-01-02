@@ -164,13 +164,16 @@ internal sealed class ComponentHost {
         Option<PoseFrame> pose = _pose.Value.Filter(sample => sample.Holds(solution.Document));
         (Option<AnimationFrame> frame, Option<RhinoDoc> model) = DocumentSolutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
             ? (Optional(context.Frame), Optional(context.Model))
-            : Animations.NativeFrame(solution.Document).Match(
-                Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),
-                None: () => (Option<AnimationFrame>.None, solution.Mode is SolutionMode.Headless ? Option<RhinoDoc>.None : Optional(RhinoDoc.ActiveDoc)));
+            : Native(Animations.NativeFrame(solution.Document));
         return new(solution, environment, model, this) {
             Frame = pose,
             Animation = frame || pose.Bind(static sample => Optional(sample.Frame)),
         };
+
+        (Option<AnimationFrame>, Option<RhinoDoc>) Native(Option<NativePlayback> playback)
+            => (playback.Map(static sample => sample.Frame), solution.Mode is SolutionMode.Headless ? None : playback.Match(
+                Some: static sample => sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))),
+                None: static () => ActiveDocuments.InteractiveModel));
     }
 
     private Option<ComponentRun> Live(Solution solution) => _runs.TryGetValue(solution, out ComponentRun? run) ? Some(run) : None;

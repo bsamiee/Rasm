@@ -4,7 +4,6 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 
@@ -12,31 +11,20 @@ namespace MaterialStudio.Library;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class MaterialLooks(HashMap<object, Option<Fin<PictureAppearance>>> measured) {
+internal sealed record MaterialLooks(HashMap<object, Fin<PictureAppearance>> Values) {
     private const int Batch = 16;
 
-    private static readonly Ref<HashMap<object, Option<Fin<PictureAppearance>>>> s_measured = Ref(HashMap<object, Option<Fin<PictureAppearance>>>());
+    internal Option<Fin<PictureAppearance>> Find(MaterialTile tile) => tile.Given.Map(static look => Fin.Succ(look)) || Values.Find(tile.Content);
 
-    internal static IO<MaterialLooks> Read => s_measured.ValueIO.Map(static held => new MaterialLooks(held));
-    internal static HostEvent<Unit> Changed => HostEvent.Of(s_measured).Signal();
+    internal MaterialLooks Among(Seq<MaterialTile> tiles) {
+        HashSet<object> present = toHashSet(tiles.Map(static tile => tile.Content));
+        return new(Values.Filter((key, _) => present.Contains(key)));
+    }
 
-    internal Option<Fin<PictureAppearance>> Find(MaterialTile tile) => measured.Find(tile.Content).Bind(identity);
-
-    internal static IO<Unit> Know(Seq<(object Content, PictureAppearance Look)> looks)
-        => s_measured.Exchange(held => looks.Fold(held, static (rows, row) => rows.AddOrUpdate(row.Content, Some(Fin.Succ(row.Look))))).Map(static _ => unit);
-
-    internal static IO<Unit> Measure(RhinoDoc doc, Seq<MaterialTile> shown) {
-        Seq<MaterialTile> tiles = shown.Filter(static tile => tile.Given.IsNone).Strict();
-        return from prior in s_measured.Exchange(held => tiles.Fold(held, static (rows, tile) => rows.TryAdd(tile.Content, None)))
-               let missing = toSeq(tiles.Filter(tile => !prior.ContainsKey(tile.Content)).DistinctBy(static tile => tile.Content)).Strict()
-               from started in when(!missing.IsEmpty, IO.lift(() => ignore(Session.StartAsync(Measured(missing))))).As()
-               select unit;
-
-        IO<Unit> Measured(Seq<MaterialTile> missing)
-            => toSeq(missing.Chunk(Batch)).IterM(batch => toSeq(batch).MapM(One)
-                    .Bind(rows => s_measured.Exchange(held => rows.Fold(held, static (kept, row) => kept.AddOrUpdate(row.Content, Some(row.Look))))).Map(static _ => unit))
-                .Ensuring(s_measured.Exchange(held => missing.Fold(held, static (rows, tile) =>
-                    rows.Find(tile.Content).Exists(static look => look.IsNone) ? rows.Remove(tile.Content) : rows)).Map(static _ => unit));
+    internal IO<Unit> Measure(RhinoDoc doc, Seq<MaterialTile> tiles, Ref<GalleryContents> contents) {
+        return toSeq(tiles.Filter(tile => Find(tile).IsNone).DistinctBy(static tile => tile.Content).Chunk(Batch))
+            .IterM(batch => toSeq(batch).MapM(One).Bind(rows => contents.Exchange(held => held.Requested == tiles
+                ? held with { Looks = new MaterialLooks(held.Looks.Values.AddOrUpdateRange(rows)) } : held)).Map(unit));
 
         IO<(object Content, Fin<PictureAppearance> Look)> One(MaterialTile tile)
             => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<PictureAppearance>(error))))
@@ -49,7 +37,7 @@ internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
     internal Option<string> Note { get; init; }
 }
 
-internal sealed class TileCatalog {
+internal sealed class TileCatalog : IDisposable {
     private sealed record Ranking(MaterialSearch Asked, MaterialLooks Looks, Option<HashSet<Guid>> Worn, Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Found);
 
     private readonly MaterialCatalog _materials;
@@ -65,6 +53,8 @@ internal sealed class TileCatalog {
                 Design = tile.Design.ToOption().Map(static design => design.To()),
             }).Strict()))
             select new TileCatalog(materials, own)).Bracket();
+
+    public void Dispose() => _materials.Dispose();
 
     // --- [SEARCH]
 

@@ -118,6 +118,22 @@ public sealed class HistoryTests {
             select unit);
 
     [Fact]
+    public Task ClearingABlankExpressionDisablesItAndUndoRestoresBothFields()
+        => RhinoHost.RunOnMainThreadAsync(
+            from graph in RelayGraph.Of(1)
+            let relay = graph[0]
+            from set in graph.Document.Edit(("Set", "Expression"), DocumentEdit.SetExpression(new ObjectQuery(relay), Some("x + 1")))
+            from cleared in graph.Document.Edit(("Clear", "Expression"), DocumentEdit.SetExpression(new ObjectQuery(relay), Some("  ")))
+            from observed in IO.lift(() => {
+                Assert.Null(relay.ExpressionText);
+                Assert.False(relay.ExpressionEnabled);
+                graph.Document.Undo.Undo();
+                Assert.Equal("x + 1", relay.ExpressionText);
+                Assert.True(relay.ExpressionEnabled);
+            })
+            select unit);
+
+    [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ASliderSetByAnEditMovesItsGripToItsOwnStepAndUndoPutsBothBack()
         => RhinoHost.RunOnMainThreadAsync(
@@ -125,12 +141,20 @@ public sealed class HistoryTests {
             let slider = new NumberSliderObject("height", new UiNumber(1, 2m, 0m, 10m))
             let held = fun(() => (slider.InternalNumber.Value, Assert.Single(slider.PersistentData.NonNullItems)))
             from placed in IO.lift(() => Assert.True(document.Objects.Add(slider)))
+            from rejected in document.Edit(("Set", "Height"), DocumentEdit.SetData(slider, Garden.TreeFromList([double.MaxValue]))).Try().Run().As()
+            from unchanged in IO.lift(() => {
+                _ = Expect.FailedReason(rejected, RhinoReason.OutOfRange);
+                Assert.Equal((2m, 2d), held());
+                Assert.Empty(document.Undo.CentralUndoSequence);
+            })
             from moved in document.Edit(("Set", "Height"), DocumentEdit.SetData(slider, Garden.TreeFromList([7.26d])))
             from observed in IO.lift(() => {
                 Assert.Equal((7.3m, 7.3d), held());
                 document.Undo.Undo();
                 Assert.Equal((2m, 2d), held());
             })
+            from exact in document.Edit(("Set", "Height"), DocumentEdit.SetData(slider, Garden.TreeFromList([7.2500000000000001m])))
+            from rounded in IO.lift(() => Assert.Equal((7.3m, 7.3d), held()))
             select unit);
 
     // --- [RECORDS]

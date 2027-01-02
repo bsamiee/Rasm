@@ -1,10 +1,13 @@
 #include <array>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 #include <RhRdkBasicMaterial.h>
 #include <RhRdkPlugIn.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <opennurbs.h>
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
@@ -51,6 +54,35 @@ TEST_CASE("Content registries and edits reject workers before accessing RDK stat
     CHECK(test::worker_then_caller(rhino_content_data_read, content, absent, rows) == std::array{rhino_status_declined, rhino_status_missing});
     CHECK(deliveries == 0U);
     CHECK(rhino_content_serializer_read(test::nul_split_text(3UZ), &registered) == rhino_status_invalid);
+}
+
+TEST_CASE("Custom material data preserves embedded zeros and non-text bytes", "[rhino][render]") {
+    CRhRdkBasicMaterial material;
+    CRhRdkContent* const content = &material;
+    REQUIRE(content->Initialize());
+    const auto cleanup = boost::scope::make_scope_exit([content] { content->Uninitialize(); });
+    const rhino_content_data_key key{.plugin = test::new_uuid(), .key = test::new_uuid()};
+    const std::vector<std::uint8_t> bytes{0xFF, 0x00, 0x80, 0x01, 0x00};
+    std::vector<std::uint8_t> received;
+    REQUIRE(rhino_content_data_write(content, key, bytes.data(), bytes.size()) == rhino_status_done);
+    REQUIRE(rhino_content_data_read(content, key, test::collecting_rows<std::uint8_t>(received)) == rhino_status_done);
+    CHECK(received == bytes);
+}
+
+TEST_CASE("A simulated base material keeps the original face slots and cached document indices", "[rhino][render]") {
+    ON_Material source;
+    ON_Material target;
+    const auto first = ON_CreateId();
+    const auto second = ON_CreateId();
+    source.m_material_channel.Append(ON_UuidIndex{first, 7});
+    source.m_material_channel.Append(ON_UuidIndex{second, 2});
+    target.m_material_channel.Append(ON_UuidIndex{ON_CreateId(), 1});
+    REQUIRE(rhino_material_channels_copy(&source, &target) == rhino_status_done);
+    REQUIRE(target.m_material_channel.Count() == 2);
+    CHECK(target.m_material_channel[0].m_id == first);
+    CHECK(target.m_material_channel[0].m_i == 7);
+    CHECK(target.m_material_channel[1].m_id == second);
+    CHECK(target.m_material_channel[1].m_i == 2);
 }
 
 TEST_CASE("Content selection and texture baking refuse workers before resolving document objects", "[rhino][render]") {

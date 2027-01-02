@@ -41,7 +41,7 @@ public static class Picker {
         => Of(member, Chosen, static picked => picked.Name);
 
     public static Field<TState, Unicolour> NamedColor<TState>(Expression<Func<TState, Unicolour>> member) where TState : notnull
-        => Of(member, static (value, doc) => StockDialog.Color(value.Name, Some(doc), value.Value, alpha: true, palette: NamedColorList.Default,
+        => Of(member, static (value, doc) => StockDialog.Color(Some(doc), value.Value, alpha: true, palette: NamedColorList.Default,
                 preview: value.Value.IsSome ? color => value.Write(EditPhase.Preview, color) : null)
             .Ensuring(outcome => outcome.IsFail ? value.Value.Traverse(original => value.Write(EditPhase.Cancel, original)).As().Map(static _ => unit) : unitIO), static color => color.Hex);
 

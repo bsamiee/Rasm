@@ -21,6 +21,7 @@ using Rasm.Skia.Text;
 using Rasm.Typography;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Riok.Mapperly.Abstractions;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -236,7 +237,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         WidgetStyle letters = new WidgetStyle {
             Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
             Face = textStyle.Family, FontSize = Some<Scalar>(size), Weight = textStyle.Weight.Map(static weight => (Font.FontWeight)(weight / 100)),
-            Slant = textStyle.Italic.Map(static italic => italic ? Font.FontStyle.Italic : Font.FontStyle.Upright),
+            Slant = textStyle.Slant.Map(CalloutFont.Slant),
             Stretch = textStyle.Width.Map(static width => (Font.FontStretch)(int)width), Tracking = textStyle.LetterSpacing.IfNone(0f) + (double)type.Tracking * size,
             Gap = 0d, Inset = Vector2d.Zero,
         }.Combine(CaptionStyle);
@@ -461,4 +462,11 @@ file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, Solv
         return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
             advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Mapper(EnumMappingStrategy = EnumMappingStrategy.ByName, RequiredEnumMappingStrategy = RequiredMappingStrategy.Source)]
+internal static partial class CalloutFont {
+    internal static partial Font.FontStyle Slant(SKFontStyleSlant slant);
 }

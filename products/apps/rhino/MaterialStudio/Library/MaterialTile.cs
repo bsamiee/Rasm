@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia.Controls.Images;
+using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -37,7 +38,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     public bool IsLaid { get; init; }
 
     private Option<Fin<(PhysicalMaterial Surface, uint Hash)>> Physical { get; init; }
-    private Guid Id { get; init; }
+    private Guid Id { get; init; } = ContentKeys.Of(nameof(MaterialTile), hash => hash.Text(Key.Identifier)).Id;
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
@@ -60,14 +61,14 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
            let source = SavedDesigns.Source(preset)
            select new MaterialTile(Item.KeyOf(preset.Id), preset.Name, source, (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
-               Terms = [source], Kept = Some(preset), Id = preset.Id, Physical = physical,
+               Terms = [source], Kept = Some(preset), Id = preset.Id, Physical = physical, Given = preset.Value.ToOption().Bind(static design => design.Look),
                Read = physical.IsSome ? None : Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
            };
 
     private static MaterialTile Of(ListedMaterial material) {
         Key key = KeyOf(material);
         return new(key, material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", key) {
-            Id = Guid.NewGuid(), Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
+            Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
     }
 
@@ -75,7 +76,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     internal static MaterialTile Laid(Key body, string title, string source, object content, Seq<string> layers, Func<Fin<MaterialDesign>> made)
         => new(layers.Fold(body, static (key, layer) => new Key.Named(layer).Under(key)), string.Join(", ", title.Cons(layers)), source, content) {
-            Id = Guid.NewGuid(), Terms = layers, IsLaid = true, Read = Some(new Lazy<Fin<MaterialDesign>>(made)),
+            Terms = layers, IsLaid = true, Read = Some(new Lazy<Fin<MaterialDesign>>(made)),
         };
 
     // --- [READS]

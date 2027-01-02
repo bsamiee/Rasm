@@ -8,7 +8,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Bindings;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Storage.Digests;
 using Rhino;
@@ -58,11 +57,23 @@ public static unsafe class ComponentContent {
 
     // --- [COMPARISON]
 
+    private static (Guid Style, Interval U, Interval V, bool Limited, double Depth, Set<Guid> Views, bool Listed, bool Excluded, Set<Guid> Objects, Set<int> Layers)
+        Clipping(ClippingPlaneSurface plane) {
+        plane.GetClipParticipation(out System.Collections.Generic.IEnumerable<Guid> objects, out System.Collections.Generic.IEnumerable<int> layers, out bool excluded);
+        return (plane.DimensionStyleId, plane.GetExtents(0), plane.GetExtents(1), plane.PlaneDepthEnabled, plane.PlaneDepth, toSet(plane.ViewportIds()),
+            plane.ParticipationListsEnabled, excluded, toSet(objects), toSet(layers));
+    }
+
     internal static bool SameGeometry(GeometryBase left, GeometryBase right)
-        => GeometryBase.GeometryEquals(left, right) && FaceChannels(left) == FaceChannels(right);
+        => GeometryBase.GeometryEquals(left, right) && (left, right) switch {
+            (ClippingPlaneSurface clip, ClippingPlaneSurface other) => Clipping(clip) == Clipping(other),
+            _ => FaceChannels(left) == FaceChannels(right),
+        };
 
     internal static uint GeometryCrc(GeometryBase shape)
-        => FaceChannels(shape).Fold(shape.DataCRC(0u), static (crc, row) => RhinoMath.CRC32(RhinoMath.CRC32(crc, row.Face.Index), row.Channel));
+        => shape is ClippingPlaneSurface clip
+            ? uint.CreateTruncating(ContentKeys.Of(nameof(ClippingPlaneSurface), hash => Appended(hash.Integer(clip.DataCRC(0u)), Clipping(clip))))
+            : FaceChannels(shape).Fold(shape.DataCRC(0u), static (crc, row) => RhinoMath.CRC32(RhinoMath.CRC32(crc, row.Face.Index), row.Channel));
 
     internal static bool Same<T>(T live, T staged) where T : CommonObject
         => ReferenceEquals(live, staged) || (live, staged) switch {
@@ -70,8 +81,6 @@ public static unsafe class ComponentContent {
                 .IfNone(() => string.Equals(Content(left), Content(right), StringComparison.Ordinal)),
             (GeometryBase left, GeometryBase right) => left.GetType() == right.GetType()
                 && SameGeometry(left, right)
-                && ((left, right) is not (ClippingPlaneSurface clip, ClippingPlaneSurface other) || (ClipParticipation.Of(clip) == ClipParticipation.Of(other)
-                    && clip.Depth == other.Depth && toHashSet(clip.ViewportIds()) == toHashSet(other.ViewportIds())))
                 && UserStrings(left.UserStringCount, left.GetUserStrings) == UserStrings(right.UserStringCount, right.GetUserStrings)
                 && UserData(left) == UserData(right),
             _ => false,
@@ -105,6 +114,7 @@ public static unsafe class ComponentContent {
             Color color => hash.Integer(color.ToArgb()),
             Rhino.DocObjects.Font font => Appended(hash, Conversions.Face(font)),
             Point2d at => hash.Number(at.X).Number(at.Y),
+            Interval range => hash.Number(range.T0).Number(range.T1),
             Vector2d along => hash.Number(along.X).Number(along.Y),
             Plane frame => Appended(hash, (frame.OriginX, frame.OriginY, frame.OriginZ, frame.XAxis.X, frame.XAxis.Y, frame.XAxis.Z, frame.YAxis.X, frame.YAxis.Y, frame.YAxis.Z)),
             Transform placement => Appended(hash, placement.ToDoubleArray(rowDominant: true)),

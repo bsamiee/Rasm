@@ -137,10 +137,10 @@ internal static partial class GdiPrinting {
 
         float Up(UnitsNet.Length length) => print.Up(length, PerInch);
 
-        Unit Turned(PointF at, double rotation, Action draw) {
+        Unit Turned(PointF at, UnitsNet.Angle rotation, Action draw) {
             GraphicsState held = ink.Save();
             ink.TranslateTransform(at.X, at.Y);
-            ink.RotateTransform((float)-double.RadiansToDegrees(rotation));
+            ink.RotateTransform(-(float)rotation.Degrees.ToDouble());
             draw();
             ink.Restore(held);
             return unit;

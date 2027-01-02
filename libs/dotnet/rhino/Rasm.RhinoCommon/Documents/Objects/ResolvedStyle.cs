@@ -42,6 +42,8 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
                     ObjectColorSource.ColorFromParent, ObjectColorSource.ColorFromLayer, (ObjectColorSource.ColorFromObject, layer.PerViewportColor(view)));
                 (own.PlotColorSource, own.PlotColor) = Followed((own.PlotColorSource, own.PlotColor), (parent.PlotColorSource, parent.PlotColor),
                     ObjectPlotColorSource.PlotColorFromParent, ObjectPlotColorSource.PlotColorFromLayer, (ObjectPlotColorSource.PlotColorFromObject, layer.PerViewportPlotColor(view)));
+                (own.HatchBoundaryColorSource, own.HatchBoundaryColor) = Boundary(own.HatchBoundaryColorSource, own.HatchBoundaryColor, () => parent.DrawColor(doc, view));
+                (own.HatchBoundaryPlotColorSource, own.HatchBoundaryPlotColor) = Boundary(own.HatchBoundaryPlotColorSource, own.HatchBoundaryPlotColor, () => parent.ComputedPlotColor(doc, view));
                 (own.PlotWeightSource, own.PlotWeight) = Followed((own.PlotWeightSource, own.PlotWeight), (parent.PlotWeightSource, parent.PlotWeight),
                     ObjectPlotWeightSource.PlotWeightFromParent, ObjectPlotWeightSource.PlotWeightFromLayer, (ObjectPlotWeightSource.PlotWeightFromObject, layer.PerViewportPlotWeight(view)));
                 (own.LinetypeSource, own.LinetypeIndex) = Followed((own.LinetypeSource, own.LinetypeIndex), (parent.LinetypeSource, parent.LinetypeIndex),
@@ -52,6 +54,9 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
                     ObjectSectionAttributesSource.FromParent, ObjectSectionAttributesSource.FromLayer, (ObjectSectionAttributesSource.FromObject, layer.SectionStyleIndex));
             })
             select taken).Bracket();
+
+    private static (ItemColorSource, Color) Boundary(ItemColorSource source, Color color, Func<Color> parent)
+        => source is ItemColorSource.ColorFromParent ? (ItemColorSource.ColorCustom, parent()) : (source, color);
 
     private static (TSource Source, T Value) Followed<TSource, T>(
         (TSource Source, T Value) own, (TSource Source, T Value) parent, TSource byParent, TSource byLayer, (TSource Source, T Value) ofLayer) where TSource : struct, Enum
@@ -118,19 +123,18 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
                 BackgroundFillPrintColor = stated.HatchBackgroundFillPrintColor,
                 BoundaryVisible = stated.HatchBoundaryVisible,
                 BoundaryWidthScale = 1d,
-                BoundaryColor = Edged(stated.HatchBoundaryColorSource, stated.HatchBoundaryColor, drawn, layer.PerViewportColor(view), parent => parent.DrawColor(doc, view)),
-                BoundaryPrintColor = Edged(stated.HatchBoundaryPlotColorSource, stated.HatchBoundaryPlotColor, plotted, layer.PerViewportPlotColor(view), parent => parent.ComputedPlotColor(doc, view)),
+                BoundaryColor = Edged(own.HatchBoundaryColorSource, own.HatchBoundaryColor, drawn, layer.PerViewportColor(view)),
+                BoundaryPrintColor = Edged(own.HatchBoundaryPlotColorSource, own.HatchBoundaryPlotColor, plotted, layer.PerViewportPlotColor(view)),
                 BoundaryPlotWeightMillimeters = Weighed(stated.HatchBoundaryPlotWeightMillimeters),
             };
             filled.SetBoundaryLinetype(linetype);
             return filled;
         }
 
-        Color Edged(ItemColorSource source, Color custom, Color ofObject, Color ofLayer, Func<ObjectAttributes, Color> ofParent)
+        static Color Edged(ItemColorSource source, Color custom, Color ofObject, Color ofLayer)
             => source switch {
-                ItemColorSource.ColorFromLayer => ofLayer,
+                ItemColorSource.ColorFromLayer or ItemColorSource.ColorFromParent => ofLayer,
                 ItemColorSource.ColorFromObject => ofObject,
-                ItemColorSource.ColorFromParent => around.Map(ofParent).IfNone(ofLayer),
                 ItemColorSource.ColorCustom => Conversions.Present(custom).IfNone(ofObject),
             };
     }

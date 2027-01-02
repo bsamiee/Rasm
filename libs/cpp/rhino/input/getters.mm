@@ -156,15 +156,17 @@ extern "C" rhino_status rhino_getter_configure(CRhinoGet* getter, const rhino_ge
 extern "C" rhino_status rhino_number_option_add(CRhinoGet* getter, const rhino_number_option* option, int32_t* index) noexcept {
     return values::boundary(borrowed(index),
         values::main_thread_only([](CRhinoGet& held, const rhino_number_option& stated) static {
+            const auto [lower, upper] = stated.range;
+            const auto unset = [](double limit) static { return ON_CompareDouble(limit, ON_UNSET_VALUE) == 0; };
+            const bool ordered = (unset(lower) || ON_IsValid(lower)) && (unset(upper) || (ON_IsValid(upper) && lower <= upper));
             return build_from(
                 [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
-                    const int added =
-                        held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
+                    const int added = held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, lower, upper, static_cast<int>(format));
                     return require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
                 },
                 values::terminated_text(stated.english),
                 values::terminated_text(stated.localized),
-                present(stated.value, values::Rhino_error::invalid),
+                require(ordered, values::Rhino_error::invalid).and_then([&] { return present(stated.value, values::Rhino_error::invalid); }),
                 values::enumerator_of(stated.format));
         }),
         borrowed(getter),
@@ -205,13 +207,15 @@ auto has_input_prompt(unsigned int document, bool busy) -> bool {
     };
 
     ON_wString text;
-    const bool displayed = RhinoApp().GetCommandPrompt(text) && text.IsNotEmpty();
-    [[clang::no_destroy]] static std::optional<Prompt> current;
-    auto& prompt = current && current->owner == document ? *current : current.emplace(document);
-    const bool requested = busy || (displayed && text.EqualOrdinal(prompt.requested, false));
-    prompt.requested = requested ? text : ON_wString::EmptyString;
-    const auto& idle = prompt.idle ? *prompt.idle : requested ? ON_wString::EmptyString : prompt.idle.emplace(text);
-    return displayed && (busy || !requested) && !text.EqualOrdinal(idle, false);
+    const auto observed = [&] {
+        [[clang::no_destroy]] static std::optional<Prompt> current;
+        auto& prompt = current && current->owner == document ? *current : current.emplace(document);
+        const bool requested = busy || text.EqualOrdinal(prompt.requested, false);
+        prompt.requested = requested ? text : ON_wString::EmptyString;
+        const auto& idle = prompt.idle ? *prompt.idle : requested ? ON_wString::EmptyString : prompt.idle.emplace(text);
+        return (busy || !requested) && !text.EqualOrdinal(idle, false);
+    };
+    return RhinoApp().GetCommandPrompt(text) && text.IsNotEmpty() && observed();
 }
 
 auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {

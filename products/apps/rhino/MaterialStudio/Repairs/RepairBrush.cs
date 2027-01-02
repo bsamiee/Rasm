@@ -100,6 +100,7 @@ internal static class RepairBrush {
     private static Fin<StudioState> Laid(StudioState state, BrushStroke drawn) {
         Repairing brush = state.Bench.Repair;
         return from finish in state.RequiredFinish
+               from touched in Fault.Unless(state.Walls.Exists(wall => drawn.On.Exists(placed => placed.Path == wall.Placed.Path)), RhinoReason.Missing, drawn.Stroke.Id)
                from coat in Coated(state)
                from laying in RepairEvent.In(brush.Kind, new RepairPlan(finish.Design, coat.Map(static entry => entry.Name).IfNone(brush.Kind.Title), Year(state)) {
                    Material = coat.Bind(static entry => entry.Finish.Map(held => (entry.Name, held.Design))),
@@ -119,9 +120,13 @@ internal static class RepairBrush {
                                      select Changed(designed, chosen.Row.Stroke.Id, held => Seq(held with { Field = next.Strokes })));
 
     private static Fin<StudioState> Widened(StudioState state, double width)
-        => OnChosen(state, chosen => Changed(state, chosen.Row.Stroke.Id, held => Seq(held with {
-            Stroke = held.Stroke.Widened(Quantities.As(UnitsNet.Length.FromMeters(width), state.Units.Length) / chosen.Width),
-        })));
+        => OnChosen(state, chosen => {
+            double prior = chosen.Width;
+            return Fault.Unless(prior is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, prior).Map(_ =>
+                Changed(state, chosen.Row.Stroke.Id, held => Seq(held with {
+                    Stroke = held.Stroke.Widened(Quantities.As(UnitsNet.Length.FromMeters(width), state.Units.Length) / prior),
+                })));
+        });
 
     private static Fin<StudioState> Moved(StudioState state, FaceHit start, FaceHit end)
         => OnChosen(state, chosen => chosen.Row.Stroke.Transformed(Transform.PlaneToPlane(Upright(start.Frame), Upright(end.Frame))).Map(moved => start.Piece.Path == end.Piece.Path

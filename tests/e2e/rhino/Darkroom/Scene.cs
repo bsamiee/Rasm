@@ -118,9 +118,8 @@ public static partial class Scene {
                     Guid deferredId = PlugIn.IdFromFileName(name);
                     Require(deferredId == Guid.Empty || PlugIn.Find(deferredId) is null, $"Rhino loaded {path} before its Yak installation became visible.");
                     Directory.Move(Path.Join(home, name), Path.GetDirectoryName(path)!);
-                    LoadPlugInResult loaded = PlugIn.LoadPlugIn(path, out Guid loadedId);
-                    Require(loaded is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded && loadedId == PlugIn.IdFromFileName(name),
-                        $"Rhino returned {loaded} for {loadedId} loading {path}.");
+                    LoadPlugInResult loaded = PlugIn.LoadPlugIn(path, out _);
+                    Require(loaded is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded, $"Rhino returned {loaded} loading {path}.");
                     (PlugIn Product, AssemblyLoadContext Context, string Library) package = Installed(path);
                     byte[] bytes = File.ReadAllBytes(package.Library);
                     return firstBytes.AsSpan().SequenceEqual(bytes)

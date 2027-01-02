@@ -592,14 +592,12 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_
                     [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_center_and_normal>) { return oriented(standard); },
                     [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_refined>) {
                         return oriented([&](ON_3dPoint center, ON_3dVector normal) {
-                            return make(center,
-                                normal,
-                                options.tolerance,
-                                options.angle_tolerance_radians,
-                                options.curvature_relative_tolerance,
-                                options.curvature_zero_tolerance,
-                                options.spans,
-                                options.max_refinements);
+                            return build_from(
+                                [&](double relative, double zero) {
+                                    return make(center, normal, options.tolerance, options.angle_tolerance_radians, relative, zero, options.spans, options.max_refinements);
+                                },
+                                values::nonnegative(options.curvature_relative_tolerance),
+                                values::nonnegative(options.curvature_zero_tolerance));
                         });
                     }
                 });

@@ -97,22 +97,26 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            from moments in entry.Moments(doc, job.Camera)
            from opening in retention is null ? IO.pure(Option<CameraView>.None) : Opening(doc, entry, job)
            let attempt = fun((JobFrame moment) => IO.lift((from held in Optional(retention) from camera in moment.Camera || opening select held.Attempt(entry.Id, frozen, camera)).Traverse(static tried => tried).As()))
-           let record = fun((KeptGeneration kept) => retention?.Record(kept) ?? unitIO)
            let found = fun((JobFrame moment) => attempt(moment).Bind(tried => (from held in Optional(retention) from id in tried select KeptFrames.Recover(entry.Id, moment.Position, held.Stamp, id))
                .IfNone(static () => IO.pure(Option<KeptGeneration>.None))))
+           from sequence in atomIO(Option<FrameSequence>.None)
+           let loaded = fun((FrameSequence next) => sequence.SwapIO(_ => Some(next)))
+           let record = fun((KeptGeneration kept, bool matched) => (retention?.Record(kept) ?? unitIO) >> sequence.ValueIO.Bind(known =>
+               known.Filter(_ => matched).Traverse(current => KeptFrames.Shot(current, [kept]).Bind(loaded)).As().Map(unit)))
            let shot = fun((KeptGeneration kept) => entry.Series.Filter(_ => retention is not null).Match(
-               Some: series => moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Map(Some),
+               Some: series => sequence.ValueIO.Bind(known => known.IsSome ? IO.pure(known)
+                   : moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Bind(loaded)),
                None: () => KeptFrames.Shot(doc, kept)))
            let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept), Noted = Optional(retention).Map<Func<Error, IO<Unit>>>(held => error => held.Omit(kept.Moment, error)) }, stack, entry.Print, caption, kept.Moment)) : IO.pure(Seq<StagedFile>()))
            select new JobPlan(job with { Closes = job.Region.IsNone || job.Output is not RegionOutput.Viewport }, placed, (moment, view) =>
                from tried in attempt(moment)
                from kept in KeptFrames.Capture(view, entry.Id, moment.Position, side, stack, Optional(retention).Map(static held => held.Stamp), tried)
-               from recorded in record(kept)
+               from recorded in record(kept, tried.IsSome)
                from made in files(view, kept)
                select made) {
                Frames = moments,
                RecoverFiles = retention is null ? null : moment => found(moment).Bind(held => held.Traverse(kept =>
-                   record(kept) >> KeptFrames.Reading(doc, kept, print => files(print, kept))).As()),
+                   record(kept, true) >> KeptFrames.Reading(doc, kept, print => files(print, kept))).As()),
            };
 
     internal QueuePlan Without(HashSet<int> excluded)

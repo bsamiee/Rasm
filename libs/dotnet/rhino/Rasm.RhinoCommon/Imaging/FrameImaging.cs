@@ -69,7 +69,7 @@ public static class FrameImaging {
     // --- [FRAMES]
 
     extension(IRenderedFrame frame) {
-        public Option<Gamut> Working => frame.Source switch { FrameSource source => source.Working, FrameArchive archive => archive.Working, _ => None };
+        public Option<Gamut> Working => frame.Source switch { FrameSource source => source.Working, IArchivedFrame archive => archive.Working, _ => None };
 
         public IO<PixelFrame> Plane(RenderChannel.Standard channel, PixelContent content, Option<Rectangle> region = default)
             => from size in frame.Size
@@ -164,10 +164,13 @@ public static class FrameImaging {
                 None: () => context with { DisplayReferred = position.Stage is PostEffectType.Late }));
 
         internal Fin<Picture> Left(EffectGraph graph)
-            => (Signal(position.Applied), Signal(position.Pending)).Apply((applied, pending) => applied.Match(
-                Some: signal => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = signal }),
-                None: () => pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
-                    .Fold(graph.Root, static Picture (root, gamma) => new Picture.Transformed(root, gamma.Decode)))).As();
+            => from applied in Signal(position.Applied)
+               from pending in Signal(position.Pending)
+               let encoding = graph.Context.Encoding
+               select applied.Match(
+                   Some: signal => graph.Root.Converted(encoding, encoding with { Transfer = signal }),
+                   None: () => pending.Filter(_ => encoding.Transfer is not Transfer.Linear)
+                       .Fold(graph.Root, Picture (root, gamma) => new Picture.Transformed(root, (encoding with { Transfer = gamma }).Decode)));
     }
 
     private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();

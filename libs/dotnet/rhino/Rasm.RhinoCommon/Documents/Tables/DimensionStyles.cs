@@ -49,8 +49,10 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     public static string Name(SheetSize size, DrawingScale scale) => $"{size.Name} {scale}";
 
-    public static RowSpec<DimensionStyle> Standard(RhinoDoc doc, StyleMetrics metrics)
-        => new(Name(metrics.Size, metrics.Scale), [Step.Write<DimensionStyle>(static style => IO.lift(style.DeleteAllUserStrings)), SetLettering(doc, metrics)]);
+    public static RowSpec<DimensionStyle> Standard(
+        RhinoDoc doc, StyleMetrics metrics, ScaleValue.ScaleStringFormat scaleFormat = ScaleValue.ScaleStringFormat.RatioFormat,
+        LengthValue.StringFormat lengthFormat = LengthValue.StringFormat.CleanProperFraction)
+        => new(Name(metrics.Size, metrics.Scale), [Step.Write<DimensionStyle>(static style => IO.lift(style.DeleteAllUserStrings)), SetLettering(doc, metrics, scaleFormat, lengthFormat)]);
 
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
         => Table.CopyFrom(Scopes.Acquired(Calls.Many(() => doc.DimStyles.BuiltInStyles))
@@ -71,16 +73,18 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                 return unit;
             }))) with { Holds = style => style.IsFieldOverriden(field) == overridden };
 
-    public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
+    public static Step<DimensionStyle> SetLettering(
+        RhinoDoc doc, StyleMetrics metrics, ScaleValue.ScaleStringFormat scaleFormat = ScaleValue.ScaleStringFormat.RatioFormat,
+        LengthValue.StringFormat lengthFormat = LengthValue.StringFormat.CleanProperFraction)
         => Step.Write<DimensionStyle>(staged =>
             (from advance in Advance(staged)
              from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
              let units = (Page: doc.PageUnits, Model: doc.ModelUnits)
              let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, units.Page)), units.Model)
              from representable in IO.lift(Fault.Unless(modelPerPage is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, metrics.Scale))
-             from paper in use(Calls.Of(() => LengthValue.Create(1d, units.Page, LengthValue.StringFormat.CleanProperFraction)))
-             from model in use(Calls.Of(() => LengthValue.Create(modelPerPage, units.Model, LengthValue.StringFormat.CleanProperFraction)))
-             from scale in use(Calls.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
+             from paper in use(Calls.Of(() => LengthValue.Create(1d, units.Page, lengthFormat)))
+             from model in use(Calls.Of(() => LengthValue.Create(modelPerPage, units.Model, lengthFormat)))
+             from scale in use(Calls.Of(() => ScaleValue.Create(paper, model, scaleFormat)))
              from written in IO.lift(() => {
                  double Page(UnitsNet.Length length) => Quantities.As(length, units.Page);
                  double Barbed(Terminator terminator, UnitsNet.Length length) => Page(length) * (terminator == Terminator.RightAngleArrow ? double.Sqrt(2d) : 1d);
@@ -107,7 +111,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     private static DimensionStyle.ArrowType Arrow(Terminator terminator)
         => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, hollowArrow: DimensionStyle.ArrowType.SolidTriangle,
-            openArrow: DimensionStyle.ArrowType.SolidTriangle, rightAngleArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick,
+            openArrow: DimensionStyle.ArrowType.OpenArrow, rightAngleArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick,
             dot: DimensionStyle.ArrowType.Dot, origin: DimensionStyle.ArrowType.Dot, slenderArrow: DimensionStyle.ArrowType.LongTriangle);
 
     private static IO<double> Advance(DimensionStyle staged)

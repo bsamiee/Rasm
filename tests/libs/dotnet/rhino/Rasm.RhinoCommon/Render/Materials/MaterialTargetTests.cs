@@ -14,10 +14,17 @@ namespace Rasm.RhinoCommon.Tests.Render.Materials;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record CornerBuilding(Guid Lintel, Guid Sill, Guid Screen, Guid Window, Guid Masonry, Guid Old) {
+    internal static RenderMaterial Paint(RhinoDoc doc, Color color) {
+        using Material basic = new() { Name = color.Name, DiffuseColor = color };
+        return RenderMaterial.CreateBasicMaterial(basic, doc);
+    }
+
     internal static CornerBuilding Of(RhinoDoc doc) {
-        using RenderMaterial stock = Made("Old stock", Color.Firebrick);
+        using RenderMaterial stock = Paint(doc, Color.Firebrick);
+        using RenderMaterial stone = Paint(doc, Color.Beige);
+        Assert.True(doc.RenderMaterials.Add(stock));
+        Assert.True(doc.RenderMaterials.Add(stone));
         Guid old = stock.Id;
-        using RenderMaterial stone = Made("Stone", Color.Beige);
         int masonry = doc.Layers.Add(new Layer { Name = "Masonry" });
         doc.Layers[masonry].RenderMaterial = doc.RenderMaterials.Find(old);
 
@@ -42,13 +49,6 @@ internal sealed record CornerBuilding(Guid Lintel, Guid Sill, Guid Screen, Guid 
         using Mesh screen = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
         Assert.NotNull(screen);
         return new(lintel, sill, doc.Objects.AddMesh(screen), doc.Objects.AddInstanceObject(window, Transform.Translation(20, 0, 0)), doc.Layers[masonry].Id, old);
-
-        RenderMaterial Made(string name, Color color) {
-            using Material basic = new() { Name = name, DiffuseColor = color };
-            RenderMaterial made = RenderMaterial.CreateBasicMaterial(basic, doc);
-            Assert.True(doc.RenderMaterials.Add(made));
-            return made;
-        }
     }
 }
 
@@ -78,8 +78,7 @@ public sealed class MaterialTargetTests {
             HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> after, HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid> returned) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from corner in IO.lift(() => CornerBuilding.Of(doc))
                 let target = s_reaches[reach](corner)
-                from basic in use(static () => new Material { Name = "New", DiffuseColor = Color.SeaGreen })
-                from made in Calls.Of(() => RenderMaterial.CreateBasicMaterial(basic, doc))
+                from made in Calls.Of(() => CornerBuilding.Paint(doc, Color.SeaGreen))
                 from surfaces in target.Reached(doc)
                 let reached = toHashSet(surfaces.Bind(static row => (row.Faces.IsEmpty ? Faces(row.Placed.Object) : row.Faces).Map(face => (row.Placed.Path, face))))
                 from before in Worn(doc)
@@ -99,19 +98,23 @@ public sealed class MaterialTargetTests {
 
     [Fact]
     public async Task TwoFacesShareOnePaintAndClearingTheSecondLeavesTheFirst() {
-        (int added, int cleared, bool restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        (int added, bool shared, int cleared, bool restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from corner in IO.lift(() => CornerBuilding.Of(doc))
             from paint in Face(corner.Sill, 0).Material(doc)
-            let second = new MaterialTarget.Surfaces(Face(corner.Sill, 2))
+            let face = Face(corner.Sill, 2)
+            let second = new MaterialTarget.Surfaces(face)
             from before in Worn(doc)
             let count = doc.Materials.Count
             from assigned in second.Assign(doc, paint)
             let added = doc.Materials.Count - count
+            from shown in face.Material(doc)
+            let shared = shown.Id == paint.Id
             from cleared in second.Clear(doc)
             from after in Worn(doc)
-            select (added, cleared, before == after)));
+            select (added, shared, cleared, before == after)));
 
         Assert.Equal(0, added);
+        Assert.True(shared);
         Assert.Equal(1, cleared);
         Assert.True(restored);
     }
@@ -125,8 +128,7 @@ public sealed class MaterialTargetTests {
             let rows = IO.lift(() => toSeq(doc.Materials).Filter(static row => !row.IsDeleted).Map(static row => row.Id).Strict())
             from before in rows
             from original in Worn(doc)
-            from basic in use(static () => new Material { Name = "Rejected", DiffuseColor = Color.SeaGreen })
-            from made in Calls.Of(() => RenderMaterial.CreateBasicMaterial(basic, doc))
+            from made in Calls.Of(() => CornerBuilding.Paint(doc, Color.SeaGreen))
             let face = new MaterialTarget.Surfaces(Face(corner.Sill, 2))
             from outcome in Commits.Write(doc, face.Assign(doc, made).Map(unit) >> IO.fail<Unit>(refusal)).Try().Run().As()
             from after in rows
@@ -141,10 +143,9 @@ public sealed class MaterialTargetTests {
     private static IO<HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid>> Worn(RhinoDoc doc)
         => from owners in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
            from pieces in Instances.Placed(owners)
-           from worn in IO.lift(() => toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(static owned => owned.Zip(Shown(owned.First().Owner)))
+           select toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(static owned => owned.Zip(Shown(owned.First().Owner)))
                .SelectMany(static shown => Faces(shown.First.Object).Map(face => (
-                   (shown.First.Path, face), shown.First.Object.GetRenderMaterial(face, Utilities.DefaultRenderPlugInId, shown.Second)?.Id ?? Guid.Empty)))))
-           select worn;
+                   (shown.First.Path, face), shown.First.Object.GetRenderMaterial(face, Utilities.DefaultRenderPlugInId, shown.Second)?.Id ?? Guid.Empty))));
 
     private static ObjectAttributes[] Shown(RhinoObject owner) {
         ObjectAttributes[] shown = [owner.Attributes];

@@ -112,7 +112,7 @@ inline auto terminated_text(const rhino_text& text) -> std::expected<ON_wString,
 }
 
 inline auto optional_text(const rhino_text& text) -> std::expected<std::optional<ON_wString>, Rhino_error> {
-    return data::outcomes::decode_optional(text.units == nullptr ? std::nullopt : std::optional<const rhino_text&>{text}, terminated_text);
+    return data::outcomes::decode_optional(text.units == nullptr && text.count == 0U ? std::nullopt : std::optional<const rhino_text&>{text}, terminated_text);
 }
 
 }

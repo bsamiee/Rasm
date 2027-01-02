@@ -8,6 +8,7 @@ using Rasm.Materials;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Units;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -205,6 +206,13 @@ public static class MaterialSampling {
 
     // --- [SAMPLES]
 
+    internal static (double Emission, double Relief, double Radius) Measured(MaterialMaps maps) {
+        Vector4 radius = Peak(MaterialProperty.SubsurfaceRadius);
+        return (double.Max(Peak(MaterialProperty.Emission).W, 1d), 2d * Peak(MaterialProperty.CoatHeight).X, double.Max(radius.X, double.Max(radius.Y, radius.Z)));
+
+        Vector4 Peak(MaterialProperty property) => maps.Range(property) switch { var range => Vector4.Max(Vector4.Abs(range.Least), Vector4.Abs(range.Most)) };
+    }
+
     internal static Fin<PixelFrame> Evaluated(MaterialMaps maps, TextureType role, (double Emission, double Relief, double Radius) spans, float turns = 0f, bool compact = false) {
         Option<double> span = role switch {
             TextureType.PBR_Displacement => spans.Relief,
@@ -217,10 +225,10 @@ public static class MaterialSampling {
         return (s_byRole.GetValueOrDefault(role), whole) switch {
             (null, _) => Fault.Of(RhinoReason.Unsupported, role),
             (_, 0f) when compact => PixelFrame.Row([new Vector4(new Vector3(rest), 1f)], new PixelContent.Values()),
-            (_, not (> 0f and < float.PositiveInfinity)) => Fault.Of(RhinoReason.OutOfRange, (role, span)),
+            (_, not (>= 0f and < float.PositiveInfinity)) => Fault.Of(RhinoReason.OutOfRange, (role, span)),
             ( { } channel, _) => maps.Evaluate(
                 MaterialTexture.Colored(role) ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb) : new PixelContent.Values(), channel.Input, channel.Sources, (texel, signal) => {
-                    Vector3 value = channel.Read(texel, signal) / whole;
+                    Vector3 value = whole is 0f ? Vector3.Zero : channel.Read(texel, signal) / whole;
                     return new Vector4(role switch {
                         TextureType.PBR_Anisotropic_Rotation => new Vector3(turns + value.X - float.Floor(turns + value.X)),
                         TextureType.PBR_Displacement => Vector3.Clamp(new Vector3(rest) + value, Vector3.Zero, Vector3.One),
@@ -305,11 +313,16 @@ public static class MaterialSampling {
         MaterialMaps maps, Seq<TextureType> roles, float gamma, Func<TextureType, PixelFrame, IO<FilePath>> publish,
         TextureProjection projection, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
         UnitsNet.Luminance whiteLuminance = default, UnitsNet.Length scatteringRadius = default)
-        => roles.Distinct().MapM(role =>
-            from pixels in IO.lift(() => Evaluated(maps, role, (whiteLuminance.CandelasPerSquareMeter.ToDouble(), heightSpan.Meters.ToDouble(), scatteringRadius.Meters.ToDouble()), tangentTurns)
-                .Bind(light => Encoded(light, gamma)))
-            from file in publish(role, pixels)
-            select Sampled(role, file, projection, heightSpan, scatteringRadius));
+        => from measured in IO.lift(() => Measured(maps))
+           let height = heightSpan == UnitsNet.Length.Zero ? UnitsNet.Length.FromMeters(Quantities.Exact(measured.Relief)) : heightSpan
+           let radius = scatteringRadius == UnitsNet.Length.Zero ? UnitsNet.Length.FromMeters(Quantities.Exact(measured.Radius)) : scatteringRadius
+           let emission = whiteLuminance == UnitsNet.Luminance.Zero ? measured.Emission : whiteLuminance.CandelasPerSquareMeter.ToDouble()
+           from textures in roles.Distinct().MapM(role =>
+               from pixels in IO.lift(() => Evaluated(maps, role, (emission, height.Meters.ToDouble(), radius.Meters.ToDouble()), tangentTurns)
+                   .Bind(light => Encoded(light, gamma)))
+               from file in publish(role, pixels)
+               select Sampled(role, file, projection, height, radius))
+           select textures;
 
     // --- [PICTURES]
 

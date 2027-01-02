@@ -2,10 +2,8 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Versioning;
-using System.Threading.Channels;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -48,7 +46,7 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
 
     public override IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in use(MetalMaterials.For(design))
-            from scene in IO.lift(() => Scene(design, asked))
+            let scene = Scene(design, asked)
             let sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling())
             let shown = asked.Shown is { } show ? new Func<SceneFrame, IO<Unit>>(frame => frame.Pixels.Bind(show)) : null
             from drawn in asked.Subject.Match(
@@ -58,16 +56,14 @@ public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
             from picture in frame.Pixels
             select picture).Bracket();
 
-    private static Fin<MaterialScene> Scene(MaterialDesign design, DesignPicture asked) {
+    private static MaterialScene Scene(MaterialDesign design, DesignPicture asked) {
         MaterialScene sample = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin);
         MaterialScene scene = asked.Lighting.Map(setup => sample with {
             Light = SceneLighting.Of(setup.Placed(Matrix4x4.Identity)) with { Unit = Some(UnitsNet.Length.FromMeters(1d)) },
         }).IfNone(sample);
-        return asked.Orthographic
-            ? ViewWindow.Centered((float)asked.Width.Meters.ToDouble(), asked.Extent).Map(window => scene with {
-                Cameras = [new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new LensProjection.Orthographic(asked.Extent, window), None)],
-            })
-            : scene;
+        return asked.Orthographic ? scene with {
+            Cameras = [SceneFraming.Face with { Up = Some(Vector3.UnitY), Share = 1f / (1f + 2f * asked.Margin) }],
+        } : scene;
     }
 }
 
@@ -103,7 +99,6 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private readonly Atom<Option<(Option<uint> Hash, (float Color, float Texture) Gamma)>> _lit = Atom(Option<(Option<uint> Hash, (float Color, float Texture) Gamma)>.None);
     private readonly Ref<Option<Owned<Former>>> _former = Ref(Option<Owned<Former>>.None);
     private readonly Ref<HashMap<Guid, Owned<Look>>> _looks = Ref(HashMap<Guid, Owned<Look>>());
-    private readonly Ref<Option<Owned<ForkIO<Unit>>>> _finer = Ref(Option<Owned<ForkIO<Unit>>>.None);
 
     private MaterialPainter(RhinoDoc document, TimeProvider clock, MetalDesignForming forming, SurfaceShading shading, Atom<Wanted> wanted) {
         (_document, _clock, _response, _shading, _wanted) = (document, clock, forming.Response, shading, wanted);
@@ -116,8 +111,8 @@ internal sealed class MaterialPainter : ISurfacePainter {
                Views = change.kind is rhino_shading_event_kind.closed ? held.Views.Remove(change.viewport) : held.Views.AddOrUpdate(change.viewport, change.generation),
            }).Map(static _ => unit))
            let painter = new MaterialPainter(document, clock, forming, shading, wanted)
-           from asked in HostEvent.Of(wanted).OpenFeed(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest })
-           from working in Scopes.Forked(asked.ReduceIO(unit, (_, next) => painter.Followed(next).Map(static _ => Reduced.Continue(unit))))
+           from owner in IO.env
+           from working in HostEvent.Of(wanted).Within(next => painter.Followed(next).Scoped(owner.Resources), Delivery.Latest)
            select (ISurfacePainter)painter;
 
     // --- [SURFACES]
@@ -145,7 +140,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private IO<Seq<ShadedSurface>> Shaded(Laying laid)
         => IO.lift(() => laid.Projection.Local(_document)).Bind(shift => {
             double width = laid.Width.Meters.ToDouble();
-            Transform placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift;
+            Transform placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, width) * shift;
             return laid.Surfaces.MapM(row => Mapped(laid, row.Placed).Map(mapping => new ShadedSurface(row, mapping, placed, laid.Translucent)));
         });
 
@@ -170,7 +165,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     // --- [WORK]
 
     private IO<Unit> Followed(Wanted wanted)
-        => Scopes.Clear(_finer) >> wanted.Subject.Match(
+        => wanted.Subject.Match(
             Some: subject => Reported(Painted(subject, wanted.Views)),
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
 
@@ -189,7 +184,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
            from first in visible.Filter(view => !_shown.Value.Find(view).Exists(held => held.Subject == subject)).Strict().IterM(view => Present(view,
                _looks.Value.Find(view).Match(Some: static held => IO.pure(held.Value), None: () => Scopes.Replace(_looks, view, Looked(former, view, None)))
                    .Bind(look => Passed(former, subject, look))))
-           from finer in Scopes.Replace(_finer, Scopes.Forked(Reported(Refined(former, subject, visible))))
+           from finer in Refined(former, subject, visible)
            select unit;
 
     private IO<Unit> Refined(Former former, Subject subject, Seq<Guid> views)
@@ -283,7 +278,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     // --- [PASSES]
 
     private IO<Unit> Passed(Former former, Subject subject, Look look)
-        => look.Seen.ToSeq().IterM(sample => Finished(former, subject, look.Snapshot, sample).RepeatUntil(Schedule.Once, identity)
+        => look.Seen.ToSeq().IterM(sample => Finished(former, subject, look.Snapshot, sample).Bracket().RepeatUntil(Schedule.Once, identity)
             .Bind(complete => when(complete, _shown.SwapIO(held => held.AddOrUpdate(look.Snapshot.Viewport,
                 new Shown(look.Snapshot.Generation, subject, sample.Spacing))).Map(unit)).As()));
 

@@ -45,8 +45,8 @@ public sealed record DefinitionGraph {
         (Placements, EmptyLinked, Dangling) = (placements, emptyLinked, dangling.Strict());
     }
 
-    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten)
-        => Nesting.Components.All.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
+    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten, CancellationToken cancellationToken = default)
+        => Nesting.Components(cancellationToken).All.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
             HashSet<Guid> reached = held.Clear.AddRange(component);
             bool removed = component.ForAll(id =>
                 stale.Contains(id)
@@ -219,8 +219,8 @@ public static class Definitions {
 
     // --- [PAIRING]
 
-    internal static IO<GeometryBase> Offset(GeometryBase shape, Vector3d offset)
-        => offset.IsZero ? IO.pure(shape) : use(shape.DuplicateShallow).Bind(copy => Calls.Accepted(() => copy.Translate(offset)).Map(_ => copy));
+    private static IO<GeometryBase> Positioned(GeometryBase shape, Transform placement)
+        => placement.IsIdentity ? IO.pure(shape) : use(shape.DuplicateShallow).Bind(copy => Calls.Accepted(() => copy.Transform(placement)).Map(_ => copy));
 
     internal static (Seq<Option<RhinoObject>> Origins, bool Whole) Paired(InstanceDefinition row, Seq<Option<GeometryBase>> shapes, double tolerance) {
         double slack = Math.Max(tolerance, RhinoMath.ZeroTolerance);
@@ -244,10 +244,16 @@ public static class Definitions {
 
         bool Alike(GeometryBase left, GeometryBase right)
             => (left, right) switch {
-                (InstanceReferenceGeometry held, InstanceReferenceGeometry wanted) => held.ParentIdefId == wanted.ParentIdefId
-                    && held.Xform.ToDoubleArray(rowDominant: true).Zip(wanted.Xform.ToDoubleArray(rowDominant: true)).All(pair => Math.Abs(pair.First - pair.Second) <= slack),
+                (InstanceReferenceGeometry held, InstanceReferenceGeometry wanted) => held.ParentIdefId == wanted.ParentIdefId && Matches(held.Xform, wanted.Xform),
                 _ => ComponentContent.SameGeometry(left, right),
             };
+
+        bool Matches(Transform held, Transform wanted)
+            => held == wanted || (held.IsAffine && wanted.IsAffine
+                && (held * Point3d.Origin).DistanceTo(wanted * Point3d.Origin) <= slack
+                && (held * Vector3d.XAxis).EpsilonEquals(wanted * Vector3d.XAxis, RhinoMath.SqrtEpsilon)
+                && (held * Vector3d.YAxis).EpsilonEquals(wanted * Vector3d.YAxis, RhinoMath.SqrtEpsilon)
+                && (held * Vector3d.ZAxis).EpsilonEquals(wanted * Vector3d.ZAxis, RhinoMath.SqrtEpsilon));
     }
 
     // --- [WRITES]
@@ -269,16 +275,12 @@ public static class Definitions {
             ? Scopes.Retained(held, s_dress.Apply(held, [PlacedRecord.Name.Save<ObjectAttributes>(first)]))
             : IO.pure(held)));
 
-    private static IO<Seq<ObjectAttributes>> Named(RhinoDoc doc, InstanceDefinition row, Vector3d offset, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
-        => from members in IO.lift(() => toHashSet(Conversions.Rows(row.GetObjects()).Map(static member => member.Id)))
-           from known in attributes.Exists(held => members.Contains(held.ObjectId))
-               ? IO.pure(attributes)
-               : (from shapes in geometry.MapM(shape => Offset(shape, offset).Map(Some))
-                  from paired in IO.lift(() => Paired(row, shapes, doc.ModelAbsoluteTolerance))
-                  from marked in attributes.Zip(paired.Origins).MapM(Identified)
-                  select marked)
-           from named in Named(row, known)
-           select named;
+    private static IO<Seq<ObjectAttributes>> Named(RhinoDoc doc, InstanceDefinition row, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
+        => IO.lift(() => toHashSet(Conversions.Rows(row.GetObjects()).Map(static member => member.Id)))
+            .Bind(members => attributes.Exists(held => members.Contains(held.ObjectId))
+                ? IO.pure(attributes)
+                : attributes.Zip(Paired(row, geometry.Map(Some), doc.ModelAbsoluteTolerance).Origins).MapM(Identified))
+            .Bind(known => Named(row, known));
 
     private static IO<ObjectAttributes> Identified((ObjectAttributes First, Option<RhinoObject> Second) pair)
         => pair.Second.Match(
@@ -289,7 +291,7 @@ public static class Definitions {
             None: () => IO.pure(pair.First));
 
     private static IO<Unit> Replaced(RhinoDoc doc, InstanceDefinition row, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
-        => Named(doc, row, Vector3d.Zero, geometry, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));
+        => Named(doc, row, geometry, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));
 
     private static IO<T> Reshaped<T>(RhinoDoc doc, InstanceDefinition row, IO<T> write) {
         int index = row.Index;
@@ -312,13 +314,14 @@ public static class Definitions {
                 None: () => Created(doc, write))
             .Bind(index => At(doc, index, subject));
 
-    internal static IO<InstanceDefinition> Defined(
-        RhinoDoc doc, DefinitionMetadata metadata, Point3d basePoint, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes, Option<InstanceDefinition> replaced)
-        => replaced.Match(Some: row => Named(doc, row, Point3d.Origin - basePoint, geometry, attributes), None: () => IO.pure(attributes))
-            .Bind(named => Defined(doc, replaced, IO.lift(() => Conversions.Present(doc.InstanceDefinitions.Add(
-                    metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                    basePoint, geometry, named, replaced.IsSome))
-                .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name))), metadata.Name));
+    private static IO<InstanceDefinition> Defined(
+        RhinoDoc doc, DefinitionMetadata metadata, Transform placement, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes, Option<InstanceDefinition> replaced)
+        => from shapes in geometry.MapM(shape => Positioned(shape, placement))
+           from named in replaced.Match(Some: row => Named(doc, row, shapes, attributes), None: () => IO.pure(attributes))
+           from added in Defined(doc, replaced, IO.lift(() => Conversions.Present(doc.InstanceDefinitions.Add(
+               metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+               Point3d.Origin, shapes, named, replaced.IsSome)).ToFin(Fault.Of(RhinoReason.Declined, metadata.Name))), metadata.Name)
+           select added;
 
     private static IO<int> Created(RhinoDoc doc, IO<int> insert)
         => EditTransaction.Created(insert, index => Calls.Accepted(() => doc.InstanceDefinitions.Delete(index, deleteReferences: true, quiet: true)));
@@ -326,14 +329,21 @@ public static class Definitions {
     // --- [AUTHORING]
 
     public static IO<Guid> Add(RhinoDoc doc, DefinitionMetadata metadata, Point3d basePoint, Seq<GeometryPair> members, bool overwrite = false)
+        => Add(doc, metadata, Plane.WorldXY with { Origin = basePoint }, members, overwrite);
+
+    public static IO<Guid> Add(RhinoDoc doc, DefinitionMetadata metadata, Plane insertion, Seq<GeometryPair> members, bool overwrite = false)
         => Commits.Write(doc,
             (from valid in IO.lift(() =>
                  (Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name),
-                  Fault.Unless(basePoint.IsValid, RhinoReason.Invalid, basePoint),
+                  Fault.Unless(insertion.IsValid, RhinoReason.Invalid, insertion),
                   Fault.Unless(!members.IsEmpty, RhinoReason.Missing, metadata.Name))
                      .Apply((_, _, _) => unit).As())
              from replaced in overwrite ? Find(doc, metadata.Name) : IO.pure(Option<InstanceDefinition>.None)
-             from added in GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometry, attributes) => Defined(doc, metadata, basePoint, geometry, attributes, replaced))
+             let placement = Transform.PlaneToPlane(insertion, Plane.WorldXY)
+             from added in GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometry, attributes) =>
+                 (placement.IsIdentity ? IO.pure(attributes) : attributes.MapM(style =>
+                     use(style.Duplicate).Bind(copy => Calls.Accepted(() => copy.Transform(placement)).Map(_ => copy))))
+                     .Bind(local => Defined(doc, metadata, placement, geometry, local, replaced)))
              select added.Id).Bracket());
 
     public static IO<Unit> ModifyMetadata(RhinoDoc doc, Guid definition, DefinitionMetadata metadata)
@@ -427,12 +437,14 @@ public static class Definitions {
             from ordered in RowPlan.Ordered(unique, static spec => spec.Metadata.Name, spec => references[spec.Metadata.Name], s_names)
             let available = rows.Map(static row => row.Name).Concat(references.Keys).ToHashSet(s_names)
             from valid in IO.lift(ordered.Traverse(spec => spec switch {
-                PlannedDefinition.Embedded embedded => Calls.Each(embedded.Members, (member, index) => member.Valid(available, index)).Map(static _ => unit),
+                PlannedDefinition.Embedded embedded => Fault.Unless(embedded.Insertion.IsValid, RhinoReason.Invalid, embedded.Insertion)
+                    .Bind(_ => Calls.Each(embedded.Members, (member, index) => member.Valid(available, index))).Map(static _ => unit),
                 PlannedDefinition.FromFile source => Links.Beside(doc, source.Path, source.Relative).Map(static _ => unit),
             }).As())
             from steps in RowPlan.Of(rows.Filter(static row => !row.IsReference), ordered, static row => row.Name, static spec => spec.Metadata.Name, s_names, prune,
                 (row, spec) => Stored(doc, row, spec).Map(stored => stored.Same && DefinitionMetadata.Of(row) == spec.Metadata))
             let pending = steps.Filter(static step => step is not RowPlan<InstanceDefinition, PlannedDefinition>.Remove).Strict()
+            from token in IO.token
             let removed = prune.ToSeq().Bind(mode => {
                 System.Collections.Generic.HashSet<string> placed = references.Values.SelectMany(static nested => nested).ToHashSet(s_names);
                 HashSet<Guid> retained = toHashSet(ordered.OfType<PlannedDefinition.Embedded>().SelectMany(static spec => spec.Members)
@@ -443,7 +455,7 @@ public static class Definitions {
                     .Where(static change => change.Spec is PlannedDefinition.Embedded).Select(static change => change.Row.Id));
                 return stale.IsEmpty
                     ? Seq<RowPlan<InstanceDefinition, PlannedDefinition>.Remove>()
-                    : DefinitionGraph.Of(doc, rows).Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find);
+                    : DefinitionGraph.Of(doc, rows).Removable(toHashSet(stale.Keys), rewritten, token).Choose(stale.Find);
             })
             select (pending + removed.Map<RowPlan<InstanceDefinition, PlannedDefinition>>(static remove => remove)).Strict()).Bracket().OnMainThread;
 
@@ -469,9 +481,10 @@ public static class Definitions {
         Option<InstanceDefinition> linked = live.Filter(static row => row.IsLinkedType);
         return planned switch {
             PlannedDefinition.Embedded embedded =>
-                (from members in embedded.Members.Map((member, index) => member.In(doc, index, embedded.Offset, origins.At(index).Bind(identity))).MapM(identity)
+                (from frame in IO.lift(() => embedded.Frame)
+                 from members in embedded.Members.Map((member, index) => member.In(doc, index, frame, origins.At(index).Bind(identity))).MapM(identity)
                  from freed in linked.Traverse(row => Links.Own(doc, row)).As()
-                 from row in Defined(doc, embedded.Metadata, embedded.BasePoint,
+                 from row in Defined(doc, embedded.Metadata, frame.Local,
                      members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live)
                  select row).Bracket(),
             PlannedDefinition.FromFile source => linked.Filter(row => row.SkipNestedLinkedDefinitions == source.SkipNested).Match(
@@ -492,11 +505,12 @@ public static class Definitions {
     private static IO<(bool Same, Seq<Option<RhinoObject>> Origins)> Stored(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned)
         => planned switch {
             PlannedDefinition.Embedded embedded =>
+                from frame in IO.lift(() => embedded.Frame)
                 from shapes in embedded.Members.MapM(member => member.Shaped(doc)
-                    .Bind(shaped => shaped.Traverse(shape => Offset(shape, embedded.Offset)).As()))
+                    .Bind(shaped => shaped.Traverse(shape => Positioned(shape, frame.Local)).As()))
                 from paired in IO.lift(() => Paired(live, shapes, doc.ModelAbsoluteTolerance))
                 from same in paired.Whole && !live.IsLinkedType
-                    ? embedded.Members.Zip(paired.Origins.Somes()).ForAllM(pair => pair.First.Wears(doc, embedded.Offset, pair.Second))
+                    ? embedded.Members.Zip(paired.Origins.Somes()).ForAllM(pair => pair.First.Wears(doc, frame, pair.Second))
                     : IO.pure(value: false)
                 select (same, paired.Origins),
             PlannedDefinition.FromFile source => IO.lift(() => (source.Loads(live)

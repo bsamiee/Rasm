@@ -137,7 +137,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let command = Command.LookupCommandId(macro.Command, searchForEnglishName: true)
             from drawn in RhinoHost.Observed(RhinoCommands.Ended.In(doc).Choose(args => args.CommandId == command ? Some((args.RunMode, args.CommandResult)) : None), macro.Completed(doc))
             from placed in IO.lift(() => {
-                Assert.Equal((RunMode.Scripted, Result.Success), drawn);
+                Assert.Equal((RunMode.Scripted, Some(Result.Success)), drawn);
                 RhinoObject selected = Assert.Single(doc.Objects);
                 Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
                 Assert.Equal(ArchType.Get(type), State(doc, selected.Id).ThrowIfFail().Shape.Type);
@@ -256,17 +256,20 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     public Task OpeningAndClosingAWallEachUndoItsLinksAndItsGeometryTogether()
         => RhinoHost.InDocumentAsync(fixtures, static doc =>
             from cut in Opened(doc, Springings.Semicircle)
+            let inside = new Point3d(0d, 1d, -1d)
             from closed in WallOpening.Cuts.Close(doc, cut.Wall)
             from restored in UndoRecords.Move(doc, -1)
             from linked in IO.lift(() => {
+                Assert.False(Assert.Single(Filled(doc, cut.Wall, inside)));
                 Assert.Equal(cut.Wall, Assert.Single(State(doc, cut.Arch).ThrowIfFail().Walls));
                 Assert.True(WallOpening.Cuts.Whole(ArchDocument.Live(doc, cut.Wall)).IsSome);
-            })
+            }).OnMainThread
             from undone in UndoRecords.Move(doc, -1)
             from original in IO.lift(() => {
+                Assert.True(Assert.Single(Filled(doc, cut.Wall, inside)));
                 Assert.Empty(State(doc, cut.Arch).ThrowIfFail().Walls);
                 Assert.True(WallOpening.Cuts.Whole(ArchDocument.Live(doc, cut.Wall)).IsNone);
-            })
+            }).OnMainThread
             select original);
 
     [Theory]

@@ -66,7 +66,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
         => RhinoHost.RunAsync((
             from window in use(() => Assert.IsType<RenderWindow>(RenderWindow.Create(s_size)))
             from drawn in draw(window)
-            from saved in IO.lift(() => window.SaveRenderImageAs(path, saveAlpha: true))
+            from saved in RenderFrame.Of(window).Write(path, alpha: true)
             select unit).Bracket().OnMainThread >> FrameFile.Open(path));
 
     private static Memory2D<float> Samples(Vector4[] pixels, Rectangle region)

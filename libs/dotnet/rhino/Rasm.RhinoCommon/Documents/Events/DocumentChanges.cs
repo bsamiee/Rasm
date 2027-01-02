@@ -175,8 +175,10 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
                 .Integer(Optional(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)).Map(static entry => entry.RenderHash).IfNone(0u)))));
         uint sky = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Skylight), hash => hash
             .Flag(skylight.Enabled).Number(skylight.ShadowIntensity)));
+        LengthUnit units = doc.ModelUnits;
         uint rendering = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.RenderSettings), hash => hash
-            .Integer((int)doc.ModelUnitSystem).Integer(linear.Hash).Integer((int)dithering.Method).Flag(dithering.Enabled)
+            .Integer((int)units.ToUnitSystem(out double meters)).Number(meters).Text(units.Name)
+            .Integer(linear.Hash).Integer((int)dithering.Method).Flag(dithering.Enabled)
             .Flag(settings.DepthCue).Flag(settings.FlatShade).Flag(settings.RenderBackfaces).Flag(settings.RenderPoints)
             .Flag(settings.RenderCurves).Flag(settings.RenderIsoparams).Flag(settings.RenderMeshEdges).Flag(settings.RenderAnnotations)
             .Flag(safe.Enabled).Flag(safe.PerspectiveOnly).Flag(safe.LiveFrameOn).Flag(safe.FieldsOn).Flag(safe.ActionFrameOn)
@@ -186,7 +188,7 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
             toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
                 ObjectTypeFilter = ObjectType.ClipPlane, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
             }).Where(static item => item.Visible).OrderBy(static item => item.Id)),
-            (held, item) => held.Id(item.Id).Integer(AttributesCrc(item.Attributes, item.Geometry.DataCRC(0u))))));
+            (held, item) => held.Id(item.Id).Integer(AttributesCrc(item.Attributes, ComponentContent.GeometryCrc(item.Geometry))))));
         uint drafting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Drafting), hash => hash
             .Number(doc.Linetypes.LinetypeScale)
             .Rows(toSeq(doc.Linetypes.Concat<ModelComponent>(doc.DimStyles).Concat(doc.HatchPatterns).Concat(doc.SectionStyles)
@@ -289,6 +291,7 @@ public sealed class DocumentMark {
                 .Choose(static change => Conversions.Present(change.EventType is not InstanceDefinitionTableEventType.Sorted, unit)),
             DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit)),
             DocumentEvents.MappingChanged.In(doc).Signal(),
+            DocumentEvents.UnitsChanged.In(doc).Signal(),
             DocumentEvents.WorksessionChanged.In(doc).Signal(),
             DocumentEvents.LinetypesChanged.In(doc).Signal(),
             DocumentEvents.HatchPatternsChanged.In(doc).Signal(),

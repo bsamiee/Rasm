@@ -78,6 +78,9 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 => new rhino_format { kind = rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Text(suffix) },
             ReadoutFormat.Measured { Notation: Notation.Spatial { Power: var power, Places: var places } }
                 => new rhino_format { kind = rhino_format_kind.length, dimension = power, digits = places.IfNone(-1) },
+            ReadoutFormat.Measured { Notation: Notation.Angle { Unit: var unit, Places: var places } }
+                when unit is not (UnitsNet.Units.AngleUnit.Degree or UnitsNet.Units.AngleUnit.Radian or UnitsNet.Units.AngleUnit.Gradian)
+                => Lowered(new Notation.Physical(UnitsNet.UnitKey.ForUnit(unit)) { Places = places }, language),
             ReadoutFormat.Measured { Notation: Notation.Angle { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.angle,
                 dimension = 1,
@@ -85,7 +88,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 angle = unit switch {
                     UnitsNet.Units.AngleUnit.Radian => DimensionStyle.AngleDisplayFormat.Radians,
                     UnitsNet.Units.AngleUnit.Gradian => DimensionStyle.AngleDisplayFormat.Grads,
-                    _ => _angles,
+                    _ => _angles is DimensionStyle.AngleDisplayFormat.DegMinSec ? _angles : DimensionStyle.AngleDisplayFormat.DecimalDegrees,
                 },
             },
             ReadoutFormat.Measured { Notation: Notation.Time } => Lowered(ReadoutFormat.Clock, language),

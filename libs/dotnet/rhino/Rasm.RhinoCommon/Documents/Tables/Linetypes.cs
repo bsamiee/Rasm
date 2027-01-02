@@ -201,6 +201,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             Step.Set(static (Linetype row) => row.Width, style.Width.Width.Millimeters.ToDouble()),
             Step.Set(static (Linetype row) => row.WidthUnits, UnitSystem.Millimeters),
             Step.Set(static (Linetype row) => row.LineCapStyle, style.Rounded ? LineCapStyle.Round : LineCapStyle.Flat),
+            Step.Set(static (Linetype row) => row.LineJoinStyle, style.Rounded ? LineJoinStyle.Round : LineJoinStyle.Miter),
             SetTaper([]),
             Step.Write<Linetype>(static row => IO.lift(() => {
                 row.RemoveAllShapes();

@@ -91,7 +91,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             Mesh mesh => result => result.UpdateToMesh(mesh, attributes),
             Extrusion extrusion => result => result.UpdateToExtrusion(extrusion, attributes),
             Brep brep => result => result.UpdateToBrep(brep, attributes),
-            ClippingPlaneSurface clip => !clip.PlaneDepthEnabled && !clip.ParticipationListsEnabled && clip.ViewportIds() is [_, ..] views
+            ClippingPlaneSurface clip => clip.DimensionStyleId == Guid.Empty && !clip.PlaneDepthEnabled && !clip.ParticipationListsEnabled && clip.ViewportIds() is [_, ..] views
                 ? result => result.UpdateToClippingPlane(
                     clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.GetExtents(0).Length, clip.GetExtents(1).Length, views, attributes)
                 : null,

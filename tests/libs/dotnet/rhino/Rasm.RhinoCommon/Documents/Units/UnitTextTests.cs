@@ -65,7 +65,10 @@ public sealed class UnitTextTests {
     // --- [ANGLES]
 
     [Fact]
-    public async Task AnAngleCannotDiscardTrailingText() => await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
+    public async Task AnAngleIgnoresSurroundingWhitespaceButCannotDiscardTrailingText() {
+        Assert.Equal(90d, (await RhinoHost.RunAsync(UnitText.ParseAngle("  90° \t"))).Degrees.ToDouble(), RhinoMath.SqrtEpsilon);
+        await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
+    }
 
     // --- [SCALES]
 

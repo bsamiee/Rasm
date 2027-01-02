@@ -80,14 +80,14 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
         => (from document in IO.lift(() => source.Host.Active)
-            from store in use(source.Source.Open(RhinoQuantities.Of(document)))
+            from store in Scopes.Retained(source.Source.Open(RhinoQuantities.Of(document)))
             from shown in Shown(source, document, store)
             select shown).OnMainThread;
 
     private IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
         => (from started in IO.lift(() => Optional(Clock).Map(static clock => (Clock: clock, Stamp: clock.GetTimestamp())))
             from live in atomIO(value: true)
-            from preparation in Scopes.Acquired(IO.env.Map(static parent => new WidgetPreparation(EnvIO.New(token: parent.Token))), static held => held.Close)
+            from preparation in Scopes.Retained(IO.env.Map(static parent => new WidgetPreparation(EnvIO.New(token: parent.Token))), static held => held.Close)
             let source = stated with { Together = store.Together }
             from refresh in atomIO(unitIO)
             from cameras in CameraPresentation.Open(document)

@@ -20,7 +20,6 @@ public sealed class InterfaceControl : Panel {
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _turn = new(1);
     private readonly CancellationTokenSource _closing = new();
-    private IDisposable? _shown;
 
     public Func<Key, AccessibilityProperties, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
     public OverlayHost Host { get; }
@@ -46,8 +45,7 @@ public sealed class InterfaceControl : Panel {
             using EnvIO scope = EnvIO.New(environment.Resources, stopping.Token, stopping, environment.SyncContext);
             await _turn.WaitAsync(stopping.Token).ConfigureAwait(false);
             try {
-                return await Host.Invoke(IO.lift(Closed).Bind(_ => open.Transferring(Show,
-                    static session => IO.lift(session.Dispose)))).RunAsync(scope).ConfigureAwait(false);
+                return await Closed.Bind(_ => open.Transferring(Show).OnMainThread).OnMainThread.RunAsync(scope).ConfigureAwait(false);
             } finally {
                 _turn.Release();
             }
@@ -56,10 +54,10 @@ public sealed class InterfaceControl : Panel {
         Fin<Unit> Opening() => Fault.Unless(!_closing.IsCancellationRequested, SkiaReason.Refused, nameof(InterfaceControl));
 
         IO<InterfaceSession<TState>> Show(InterfaceSession<TState> session)
-            => Host.Invoke(IO.lift(() => Opening().Map(_ => {
-                _shown = session;
+            => IO.lift(() => Opening().Map(_ => {
+                Closed = session.Close();
                 return session;
-            })));
+            })).OnMainThread;
     }
 
     private IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Properties).IfNone(AccessibilityProperties.Empty));
@@ -85,20 +83,19 @@ public sealed class InterfaceControl : Panel {
         }
     }
 
-    private void Closed() => Interlocked.Exchange(ref _shown, value: null)?.Dispose();
+    private IO<Unit> Closed { get => IO.lift(() => Interlocked.Exchange(ref field, unitIO)).Flatten().Uninterrupted; set; } = unitIO;
 
-    private async Task ReleaseAsync() {
-        await _turn.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        Fin<Unit> released = await Host.Invoke(IO.lift(Closed).Ensuring(IO.lift(Host.Dispose)))
-            .Ensuring(IO.lift(() => Calls.Disposed<IDisposable>([_turn, _closing]))).RunSafeAsync().ConfigureAwait(false);
-        _ = HostFaults.Observed(released, nameof(ReleaseAsync), Host.Faulted);
-    }
+    private IO<Unit> Released
+        => IO.liftAsync(() => _turn.WaitAsync(CancellationToken.None).ToUnit())
+            .Bind(_ => Closed.Ensuring(IO.lift(Host.Dispose).OnMainThread).OnMainThread)
+            .Ensuring(IO.lift(() => Calls.Disposed<IDisposable>([_turn, _closing])))
+            .MapFail(error => HostFaults.Recorded(nameof(Released), error, Host.Faulted).Return(error));
 
     protected override void Dispose(bool disposing) {
         if (disposing && _closing.IsCancellationRequested) return;
         if (disposing) _ = HostFaults.Observed(IO.lift(_closing.Cancel)
             .Ensuring(IO.lift(() => { Content = null; }))
-            .Ensuring(IO.lift(() => ignore(ReleaseAsync()))).RunSafe(), nameof(Dispose), Host.Faulted);
+            .Ensuring(IO.lift(() => Scopes.Retire(Released))).RunSafe(), nameof(Dispose), Host.Faulted);
         base.Dispose(disposing);
     }
 }

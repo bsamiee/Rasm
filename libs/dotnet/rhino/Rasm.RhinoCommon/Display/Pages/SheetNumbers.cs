@@ -120,21 +120,21 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
 
     // --- [TITLES]
 
-    public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries)
+    public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries, Option<CultureInfo> culture = default)
         => IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-            .Bind(block => Kept(doc, page, block, toSeq(entries.Keys))).OnMainThread;
+            .Bind(block => Kept(doc, page, block, toSeq(entries.Keys), culture.IfNone(CultureInfo.InvariantCulture))).OnMainThread;
 
     public IO<Unit> Draw(RhinoDoc doc, RhinoPageView page, Sheet sheet, TitleBlock block, MarkStyle style, Option<TitleBlockForm> form = default)
-        => (from written in Kept(doc, page, block, toSeq(block.Values.Keys))
+        => (from written in Kept(doc, page, block, toSeq(block.Values.Keys), style.Culture)
             from fields in IO.lift(toSeq(Sources.AsIterable()).Traverse(entry => entry.Value.Text(Some(sheet)).Map(text => text.Map(held => (entry.Key, held)))).As())
-            from drawn in Layouts.Draw(doc, sheet.TitleBlock(block, form, blanks: true),
+            from drawn in Layouts.Draw(doc, sheet.TitleBlock(block, form, blanks: true, style.Culture),
                 style with { Key = $"{style.Key} {nameof(TitleBlock)}", Fields = toHashMap(fields.Somes()) }, Some(page))
             select unit).OnMainThread;
 
-    private IO<Unit> Kept(RhinoDoc doc, RhinoPageView page, TitleBlock block, Seq<TitleField> fields)
+    private IO<Unit> Kept(RhinoDoc doc, RhinoPageView page, TitleBlock block, Seq<TitleField> fields, CultureInfo culture)
         => IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
             >> Stored(doc, page, fields.Choose(field =>
-                Sources.Find(field).Map(source => (source, block.Text(field).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture))))));
+                Sources.Find(field).Map(source => (source, block.Text(field).Map(value => VisualOrder.Of(value, culture))))));
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
         => from attributes in block.AttributeFields

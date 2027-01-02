@@ -26,7 +26,7 @@ public sealed class QueryTests {
             from copy in DefinitionFiles.Snapshot(graph.Document)
             let local = graph[0]
             let foreign = Assert.IsType<Relay>(copy.Objects.Find(local.InstanceId))
-            let callback = new ObjectQuery(_ => Seq<IDocumentObject>(foreign))
+            let callback = new ObjectQuery((_, _) => Seq<IDocumentObject>(foreign))
             let filtered = new ObjectQuery(foreign).Where(static _ => true)
             let ids = new ObjectQuery(Seq(foreign.InstanceId, Guid.Empty))
             let rename = fun((ObjectQuery target) => graph.Document.Edit(("Rename", nameof(Relay)), DocumentEdit.Rename(target, "changed")).Try().Run().As())
@@ -41,6 +41,7 @@ public sealed class QueryTests {
                 Assert.Equal(Guid.Empty, Expect.FailedReason(stale, RhinoReason.Missing).Subject);
                 _ = Expect.FailedReason(promoted, RhinoReason.Invalid);
                 Assert.Empty(filtered.Find(graph.Document));
+                Assert.Same(local, Assert.Single(ids.Where(static _ => true).Find(graph.Document)));
                 Assert.Empty(graph.Document.Undo.CentralUndoSequence);
                 Assert.Equal(1, selected);
                 Assert.True(local.Selected);
@@ -100,7 +101,7 @@ public sealed class QueryTests {
             from graph in RelayGraph.Of(Seq("bay-10", "bay-1", "end", "bay-3", "bay-4", "bay-2").Map(static name => new Relay { UserName = name }).Strict())
             from prior in IO.lift(() => Assert.All([0, 1], at => graph[at].Selection = ObjectSelection.Selected))
             let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != graph[4])
-            let included = matching | new ObjectQuery(Seq(graph[1].InstanceId, graph[1].InstanceId, graph[2].InstanceId))
+            let included = matching | new ObjectQuery(Seq(graph[1].InstanceId, Guid.Empty, graph[1].InstanceId, graph[2].InstanceId))
             from changed in (included - new ObjectQuery(graph[3])).Select(graph.Document, mode)
             from observed in IO.lift(() => {
                 Assert.Equal(changes, changed);

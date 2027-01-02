@@ -220,11 +220,13 @@ public sealed class DocumentEdit {
         => Each(objects, (member, actions) => Conversions.Cast<IParameter>(member, member.InstanceId)
             .Bind(parameter => Recorded(actions, () => parameter.Modifiers = change(parameter.Modifiers), new ParameterModifierAction(parameter))));
 
-    public static DocumentEdit SetExpression(ObjectQuery objects, Option<string> expression)
-        => Each(objects, (member, actions) => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
+    public static DocumentEdit SetExpression(ObjectQuery objects, Option<string> expression) {
+        Option<string> text = expression.Filter(static value => !string.IsNullOrWhiteSpace(value));
+        return Each(objects, (member, actions) => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
             .Bind(parameter => Recorded(actions,
-                () => (parameter.ExpressionText, parameter.ExpressionEnabled) = (expression.ValueUnsafe(), expression.IsSome),
+                () => (parameter.ExpressionText, parameter.ExpressionEnabled) = (text.ValueUnsafe(), text.IsSome),
                 new ExpressionTextAction(parameter), new ExpressionEnabledAction(parameter))));
+    }
 
     // --- [PARAMETERS]
 
@@ -385,9 +387,10 @@ public sealed class DocumentEdit {
 
     private static Fin<Unit> Slid(NumberSliderObject slider, ITree data, Guid gesture, ActionList actions)
         => from pear in Conversions.Required(data.LeafCount is 1 ? data.Pears[0] : null, subject: slider.InstanceId)
-           from number in pear.Converted<double>(slider.InstanceId)
-           from finite in Fault.Unless(double.IsFinite(number.Item), RhinoReason.Invalid, number.Item)
-           from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(decimal.CreateSaturating(number.Item))),
+           from value in pear.Item is decimal exact ? exact : pear.Converted<double>(slider.InstanceId)
+               .Bind(static number => Try.lift(() => decimal.CreateChecked(number.Item)).Run()
+                   .MapFail(error => Fault.Of(double.IsFinite(number.Item) ? RhinoReason.OutOfRange : RhinoReason.Invalid, number.Item, inner: error)))
+           from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(value)),
                new GestureAction(new NumberSliderObject.SliderNumberUndoAction(slider), gesture))
            select unit;
 

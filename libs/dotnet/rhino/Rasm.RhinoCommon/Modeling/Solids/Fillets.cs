@@ -233,7 +233,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
     private bool Free => (Matching, Beziers) is (RailMatching.None, 0);
 
     public IO<FilletShapes> Run(Conditions conditions, FilletContact contact)
-        => Calls.OnGeometry(contact.Held, IO.lift(() => Validated(contact)).Bind(_ => Constructed(conditions.Tolerances.Absolute, contact)));
+        => Calls.OnGeometry(contact.Held, IO.lift(() => Validated(contact)).Bind(_ => Constructed(conditions.Tolerances, contact)));
 
     private Fin<Unit> Validated(FilletContact contact)
         => from split in Conversions.Known(Split)
@@ -248,13 +248,14 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
            from point in contact is FilletContact.FaceAndCurve curve ? Conversions.Within(curve.Curve.Domain, curve.At).Map(static _ => unit) : unit
            select unit;
 
-    private IO<FilletShapes> Constructed(double tolerance, FilletContact contact)
-        => (contact, Section.Curved, Matching) switch {
+    private IO<FilletShapes> Constructed(Tolerances tolerances, FilletContact contact) {
+        double tolerance = tolerances.Absolute;
+        return (contact, Section.Curved, Matching) switch {
             (not FilletContact.Faces, _, _) when TangentChain => IO.fail<FilletShapes>(Fault.Of(RhinoReason.Unsupported, (contact, TangentChain))),
             (FilletContact.Faces faces, _, _) when TangentChain || Split is FilletSurfaceSplitType.Split =>
                 faces.AllowExtend || (faces.SecondRadius.IsSome && Section != FilletSection.Chamfer)
                     ? IO.fail<FilletShapes>(Fault.Of(RhinoReason.Unsupported, (faces, Section)))
-                    : Configured(faces.Radius, faces.SecondRadius, tolerance, settings =>
+                    : Configured(faces.Radius, faces.SecondRadius, tolerances, settings =>
                         (Brep.CreateFilletSurface(faces.First.Face, faces.First.At, faces.Second.Face, faces.Second.At, settings, out Brep.FilletSurfaceResults? results), results)),
             (FilletContact.Faces faces, _, _) => Engined(() => faces.SecondRadius
                 .Map(second => new FilletEngine(faces, second, tolerance))
@@ -270,15 +271,16 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                 Listed((fillets, _, _) => (curve.Curve.FilletSurfaceToCurve(
                     curve.Face.Face, curve.At, curve.Face.At.X, curve.Face.At.Y, curve.Radius, (int)Matching, RailDegree, arc.Degree, arc.Sliders,
                     Beziers, tolerance, fillets, out double[]? fit), fit)),
-            (FilletContact.FaceAndCurve curve, _, _) => Configured(curve.Radius, None, tolerance, settings =>
+            (FilletContact.FaceAndCurve curve, _, _) => Configured(curve.Radius, None, tolerances, settings =>
                 (Brep.CreateFilletSurfaceCurve(curve.Face.Face, curve.Face.At, curve.Curve, curve.At, settings, out Brep.FilletSurfaceResults? results), results)),
         };
+    }
 
-    private IO<FilletShapes> Configured(double radius, Option<double> second, double tolerance,
+    private IO<FilletShapes> Configured(double radius, Option<double> second, Tolerances tolerances,
         Func<Brep.FilletSurfaceSettings, (bool Accepted, Brep.FilletSurfaceResults? Results)> host)
         => (from free in IO.lift(Fault.Unless(Free && RailDegree is 3, RhinoReason.Unsupported, (Section, RailDegree, Matching, Beziers)))
-            from options in IO.lift(() => Section.Configured(radius, second.IfNone(radius), tolerance, Split is FilletSurfaceSplitType.Trim, Extend))
-            from continued in IO.lift(() => options.ContinueAcrossTangentFaces = TangentChain)
+            from options in IO.lift(() => Section.Configured(radius, second.IfNone(radius), tolerances.Absolute, Split is FilletSurfaceSplitType.Trim, Extend))
+            from continued in IO.lift(() => (options.ContinueAcrossTangentFaces, options.AngleTolerance) = (TangentChain, tolerances.Angle))
             from response in Scopes.Captured(() => host(options), static made =>
                 [.. made.Results?.Fillets ?? [], .. made.Results?.OutBreps0 ?? [], .. made.Results?.OutBreps1 ?? []])
             from accepted in IO.lift(Fault.Unless(response.Accepted, RhinoReason.Declined, (Section, Split)))

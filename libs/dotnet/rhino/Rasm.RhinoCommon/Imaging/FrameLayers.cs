@@ -47,21 +47,20 @@ public sealed record FrameLayers {
            from size in source.Size
            from window in IO.lift(RenderRegion.Within(size, view.Window))
            from read in IO.lift(Requested(held))
-           let camera = view.Camera with { Pixels = size }
+           from camera in IO.lift(view.Camera.Sized(size))
            from normals in IO.lift(Registered(view.Frame.View, camera, read))
            from owners in RenderOwnerId.Of(source.Owners, Some(view.Document), Mattes.Filter(matte => read.Exists(channel => channel.Channel == matte)).Strict())
            from layers in read.MapM(channel => Layered(source, view.Document, channel, window, camera, normals, owners.Filter(row => row.Channel == channel.Channel).Strict()))
            select layers.Flatten();
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame) {
-        static bool Auxiliary(RenderChannel.Standard row) => row.Channel is not (
-            RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe or RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA);
+        Seq<RenderChannel.Standard> auxiliary = RenderChannel.Standards.Filter(static row => row.Channel is not (RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA));
 
-        return from supported in Fault.Unless(Channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && Auxiliary(row))),
+        return from supported in Fault.Unless(Channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && auxiliary.Exists(item => item == row))),
                    RhinoReason.Unsupported, Channels)
                let asked = Channels.Match(
                    Some: static given => given.Choose(static channel => channel is RenderChannel.Standard row ? Some(row) : None),
-                   None: () => RenderChannel.Standards.Filter(row => Auxiliary(row) && frame.Holds(row))
+                   None: () => auxiliary.Filter(row => frame.Holds(row))
                        .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || RenderGuide.Items.Any(role => role.Channel == row)))
                let read = (Position ? asked.Add(RenderGuide.Depth.Channel) : asked).Distinct().Strict()
                let missing = read.Filter(row => !frame.Holds(row))

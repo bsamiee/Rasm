@@ -159,7 +159,7 @@ public static class EffectList {
     public static Seq<Step<RenderSettings>> Staged(params Seq<ListEdit> edits) {
         Seq<RenderChannel> channels = edits.Bind(static edit => edit is ListEdit.Parameter { Declared: var declared } ? declared.Map(static held => held.Needs).IfNone([]) : []);
         Step<RenderSettings> effects = RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped));
-        return channels.IsEmpty ? [effects] : [effects, ChannelRequest.Including(channels)];
+        return channels.IsEmpty ? [effects] : [effects, ChannelRequest.Including(channels, declared: true)];
     }
 
     private static Step<PostEffectCollection> Stepped(ListEdit edit)

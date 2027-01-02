@@ -122,6 +122,10 @@ auto simple_array_of(const Range& range, Decode decode, Place place = {}) -> std
 
 inline auto valid(double value) noexcept -> std::expected<double, Rhino_error> { return ON_IsValid(value) ? std::expected<double, Rhino_error>{value} : std::unexpected{Rhino_error::invalid}; }
 
+inline auto nonnegative(double value) noexcept -> std::expected<double, Rhino_error> {
+    return valid(value).and_then([](double held) static { return held >= 0.0 ? std::expected<double, Rhino_error>{held} : std::unexpected{Rhino_error::out_of_range}; });
+}
+
 inline auto positive(double value) noexcept -> std::expected<double, Rhino_error> {
     return valid(value).and_then([](double held) static { return held > 0.0 ? std::expected<double, Rhino_error>{held} : std::unexpected{Rhino_error::out_of_range}; });
 }

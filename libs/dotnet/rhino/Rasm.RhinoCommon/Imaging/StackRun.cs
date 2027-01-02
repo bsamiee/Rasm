@@ -109,7 +109,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from lights in Document.Traverse(doc => Lit(doc, needs.Lights, view)).As()
            from owners in Owned(needs.Owners)
            from foreground in subject.Traverse(static read => read).As()
-           from shown in IO.lift(foreground.Traverse(mask => window.Filter(_ => mask.Size != source && mask.Size.ShortSide > 1).Match(
+           from shown in IO.lift(foreground.Traverse(mask => window.Filter(_ => mask.Size != source).Match(
                Some: area => Enlarged(Picture.Of(mask), mask.Size, source, area),
                None: () => Windowed(Picture.Of(mask), mask.Size, size, Resampling.Linear, window.Filter(_ => mask.Size == source)))).As())
            let started = new EffectContext(size, Working, Display) {
@@ -130,7 +130,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
            from sighted in Sighting(chain, entered, window.IsSome)
            from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
-           from shot in sequence.Traverse(frames => FrameArchive.Shot(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, sighted, source, needs, window, meters))).As()
+           let shot = sequence.Map(frames => frames.Shot(window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, sighted, source, needs, window, meters)))
            from surveyed in IO.lift(overview.Traverse(whole => Overviewed(whole, sighted with { Shot = shot, Subject = foreground.Map(Picture.Of) }, view, source, needs, meters)).As())
            from supplied in Supplied(chain, sighted with { Shot = shot, Overview = surveyed })
            from noted in toSeq(supplied.Solved.Values).Choose(static made => made.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).IterM(Noted)
@@ -158,13 +158,13 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            });
 
     private Fin<(Picture Input, EffectContext Context)> Saved(
-        FrameArchive frame, Option<PixelExtent> asked, EffectContext context, PixelExtent source, EffectNeeds needs, Option<Rectangle> window, Option<float> meters) {
+        IArchivedFrame frame, Option<PixelExtent> asked, EffectContext context, PixelExtent source, EffectNeeds needs, Option<Rectangle> window, Option<float> meters) {
         Option<Rectangle> part = window.Filter(_ => asked.IsNone);
         Option<Rectangle> near = part.Filter(_ => frame.Extent == source);
         PixelExtent size = asked.IfNone(context.Extent);
         PixelExtent whole = part.IsSome ? source : frame.Extent;
         PixelExtent read = near.IsSome ? size : frame.Extent;
-        Seq<PlaneRole> held = frame.Guides.Map(static guide => guide.Plane).Strict();
+        Seq<PlaneRole> held = frame.Roles;
         Picture light = frame.Deferred(RenderChannel.Rgba, FrameImaging.Light(Working), near);
         return from camera in Windowed(Some(frame.Camera), whole, size, part)
                from previous in Windowed(frame.PreviousCamera, whole, size, part)
@@ -174,7 +174,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    Window = part.Bind(_ => context.Window),
                    Camera = camera,
                    PreviousCamera = previous,
-                   Owners = RenderOwnerId.Unique(frame.Owners).Filter((owner, _) => needs.Owners.Exists(wanted => wanted == owner)),
+                   Owners = RenderOwnerId.Unique(frame.Owners.IfNone([])).Filter((owner, _) => needs.Owners.Exists(wanted => wanted == owner)),
                    Subject = context.Subject.Map(_ => Windowed(new Picture.Filtered(frame.Subject, new ImageFilter.Scale(whole, Resampling.Linear)), whole, size, Resampling.Linear, part)),
                    Guides = Measured(needs.RequestedGuides, held, Plane, read, meters).Map((role, plane) => Placed(plane, Sampled(role))),
                });
@@ -276,7 +276,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             => from valid in IO.lift(RenderRegion.Within(frame.Extent, frame.Region))
                from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
                let held = chain.Guides.Filter(guide => channels.Guides.ContainsKey(guide.Channel.Id)).Strict()
-               from graph in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), ForegroundMask.Read(channels.Read))
+               let subject = IO.lift(frame.Position.Entered(new EffectContext(extent, run.Working, run.Display)))
+                   .Bind(input => ForegroundMask.Read(channels.Read, input.Encoding))
+               from graph in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), subject)
                from submission in graph.Steps.IsEmpty ? IO.pure(Option<Submission>.None) : Submitted(graph, held)
                select submission;
 

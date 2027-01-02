@@ -52,6 +52,21 @@ public sealed class StandingTests {
     }
 
     [Fact]
+    public async Task AFixedPierGivesTheSameMinimumCrownFromEitherSideOfTheFirstSpringerCut() {
+        Arch neighbor = Semicircle with { Ring = new ArchRing(0.75, 2d) };
+        Arcade row = new(2) { Piers = [1d], Own = [None, Some(neighbor)] };
+        ArchState thin = Placed(0.2);
+        ArchState thick = Placed(1d);
+        Assert.True(thin.Arch.Stood[0].Ends.Right.IsNone);
+        Assert.True(thick.Arch.Stood[0].Ends.Right.IsSome);
+        Detent before = await MarkedAsync(thin, "Thinnest that stands");
+        Detent after = await MarkedAsync(thick, "Thinnest that stands");
+        Assert.Equal(before.At, after.At, 10);
+
+        ArchState Placed(double crown) => Springings.InMetres((Semicircle with { Ring = new ArchRing(crown, 2d) }).Rowed(row).ThrowIfFail());
+    }
+
+    [Fact]
     public async Task OnlyEditingEveryArchIncludesTheBaysBesideAMovedPier() {
         Arch arch = Semicircle with { Ring = new ArchRing(1d, 2d) };
         Arch row = arch.Rowed(new Arcade(3)).Bind(static arches => arches.Shifted(0, arches.Length / 4d)).ThrowIfFail();

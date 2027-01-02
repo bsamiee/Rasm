@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
@@ -247,10 +248,10 @@ public sealed class ViewTile {
         Rectangle crop = Crop;
         ReadOnlySpan2D<float> shown = new ReadOnlySpan2D<float>(distances, _part.Drawn.Height, _part.Drawn.Width, 0).Slice(crop.Y, crop.X, crop.Height, crop.Width);
         if (scale is 1f) return shown;
-        float[] depths = GC.AllocateUninitializedArray<float>(int.CreateChecked(shown.Length));
-        shown.CopyTo(depths.AsSpan());
-        foreach (ref float depth in depths.AsSpan()) depth *= scale;
-        return new ReadOnlySpan2D<float>(depths, crop.Height, crop.Width);
+        Span2D<float> depths = new(GC.AllocateUninitializedArray<float>(int.CreateChecked(shown.Length)), crop.Height, crop.Width);
+        for (int row = 0; row < shown.Height; row++)
+            TensorPrimitives.Multiply(shown.GetRowSpan(row), scale, depths.GetRowSpan(row));
+        return depths;
     }
 
     private IO<T> Drawn<T>(rhino_view_capture request, Func<rhino_view_image, Fin<T>> read) => IO.lift(() => Image(Area, _view, request, read, _draft)).OnMainThread;

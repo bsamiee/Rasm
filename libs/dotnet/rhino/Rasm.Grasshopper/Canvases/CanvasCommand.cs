@@ -156,9 +156,9 @@ public sealed record CanvasCommand {
                 SelectionMode.Inverse => ("Toggle", "Toggles in the selection"),
             };
             return Group(new Nomen($"{verb} Related Objects", $"{info} objects related to the selection"),
-                (toSeq(Relationship.Items).Map(static relation => (Name: relation.Noun, Relation: relation, Depth: 1)) + Seq(
-                    (Name: "All Upstream Objects", Relation: Relationship.Inputs, Depth: int.MaxValue),
-                    (Name: "All Downstream Objects", Relation: Relationship.Outputs, Depth: int.MaxValue)))
+                (toSeq(Relationship.Items).Map(static relation => (Name: relation.Noun, Relation: relation, Depth: Some(1))) + Seq(
+                    (Name: "All Upstream Objects", Relation: Relationship.Inputs, Depth: Option<int>.None),
+                    (Name: "All Downstream Objects", Relation: Relationship.Outputs, Depth: Option<int>.None)))
                 .Map(item => Run(new Nomen($"{verb} {item.Name}", $"{info} the {item.Name} of the selected objects"), canvas =>
                     ObjectQuery.Selected().Related(item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit))).Strict()) with {
                 Menu = true,

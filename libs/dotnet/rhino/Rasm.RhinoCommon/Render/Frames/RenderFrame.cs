@@ -2,6 +2,8 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Viewport;
@@ -64,8 +66,24 @@ file sealed class TiledFrame(Size picture, Seq<(PictureTile Tile, IRenderedFrame
     }
 }
 
-public sealed record FrameSequence(double Rate, HashMap<int, Seq<FilePath>> Files) {
+public interface IArchivedFrame : IRenderedFrame {
+    public UInt128 Key { get; }
+    public PixelExtent Extent { get; }
+    public Gamut Working { get; }
+    public CameraView Camera { get; }
+    public Option<CameraView> PreviousCamera { get; }
+    public Seq<PlaneRole> Roles { get; }
+}
+
+public sealed record FrameSequence(double Rate) {
     public Option<int> Frames { get; init; }
+    public HashMap<int, Seq<IArchivedFrame>> Archives { get; private init; }
+
+    public FrameSequence Updated(Seq<(int Number, Seq<IArchivedFrame> Sizes)> moments)
+        => this with {
+            Archives = moments.Fold(Archives, static (held, row) => row.Sizes.IsEmpty
+                ? held.Remove(row.Number) : held.AddOrUpdate(row.Number, toSeq(row.Sizes.OrderBy(static frame => frame.Extent.Width)).Strict())),
+        };
 }
 
 public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
@@ -86,7 +104,7 @@ public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, Camer
 public sealed class RenderFrame : IRenderedFrame {
     private readonly Func<Option<RenderWindow>> _window;
     private readonly Option<(RhinoDoc Document, CameraView Camera)> _owner;
-    private readonly Atom<HashSet<Guid>> _custom = Atom(HashSet<Guid>());
+    private readonly Atom<HashMap<Guid, int>> _custom = Atom(HashMap<Guid, int>());
 
     private RenderFrame(Func<Option<RenderWindow>> window, Option<(RhinoDoc Document, CameraView Camera)> owner) => (_window, _owner) = (window, owner);
 
@@ -112,7 +130,7 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<FrameChannels> Channels
         => Use(window =>
             from requested in Fin.Succ(toSeq(window.GetRequestedRenderChannels()).Strict())
-            let known = (RenderChannel.Standards.Map(static channel => channel.Id) + requested + toSeq(_custom.Value)).Distinct().Strict()
+            let known = (RenderChannel.Standards.Map(static channel => channel.Id) + requested + toSeq(_custom.Value.Keys)).Distinct().Strict()
             from shown in Showing(window, known)
             select new FrameChannels(requested, toHashSet((known + shown.ToSeq()).Filter(window.IsChannelAvailable)), shown));
 
@@ -147,7 +165,7 @@ public sealed class RenderFrame : IRenderedFrame {
             select unit, native: channels.Exists(static channel => channel is RenderChannel.Custom)).OnMainThread;
 
     public IO<Unit> Show(RenderChannel channel)
-        => Use(window => Set(window, channel, new() { id = channel.Id, shows = true }), native: true).OnMainThread;
+        => Use(window => Set(window, channel, new() { id = channel.Id, shows = true }), channel).OnMainThread;
 
     public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel)
         => Use(window => Opened(window, channel, opened => {
@@ -195,31 +213,34 @@ public sealed class RenderFrame : IRenderedFrame {
         Span2D<float> samples = packed ? pixels : buffer.Span.AsSpan2D(region.Height, region.Width * lanes);
         Fin<Unit> read = NativeWindow(window)
             ? channel.CopyTo(window, region, samples)
-            : Copied(Opened(window, channel.Channel, opened => RenderChannel.Stored(opened, region)), samples);
+            : Copied(Opened(window, channel.Channel, opened => RenderChannel.Stored(opened, region)), samples, region.Width);
         for (int row = 0; read.IsSucc && !packed && row < region.Height; row++)
             RenderChannel.Widen(samples.GetRowSpan(row), pixels.GetRowSpan(row), channel.Wireframe);
         return read;
     }
 
-    private static Fin<Unit> Copied(Fin<Memory2D<float>> read, Span2D<float> target)
+    private static Fin<Unit> Copied(Fin<Memory2D<float>> read, Span2D<float> target, int width)
         => read switch {
             Fin<Memory2D<float>>.Succ(var samples) when samples.Width == target.Width && samples.Height == target.Height && samples.Span.TryCopyTo(target) => unit,
+            Fin<Memory2D<float>>.Succ(var samples) when samples.Height == target.Height && samples.Width == 4L * width && target.Width == 3L * width
+                && samples.Span.TryGetSpan(out Span<float> rgba) && target.TryGetSpan(out Span<float> rgb)
+                && rgba.AsSpan2D(0, rgba.Length / 4, 3, 1).TryCopyTo(rgb) => unit,
             Fin<Memory2D<float>>.Succ(var samples) => Fault.Of(RhinoReason.Mismatched, (samples.Width, samples.Height, target.Width, target.Height)),
             _ => read.Map(static _ => unit),
         };
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
-        => Use(window => RenderRegion.Within(window.Size(), region).Bind(area => channel.Read<byte>(window, area)), native: true);
+        => Use(window => RenderRegion.Within(window.Size(), region).Bind(area => channel.Read<byte>(window, area)), channel);
 
     public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels) {
         RenderChannel.Standard standard = new(channel);
         return Use(window => NativeWindow(window) && !standard.Wireframe
             ? standard.Write(window, region, pixels)
-            : Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
+            : Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels, channel)));
     }
 
     public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels)
-        => Use(window => channel.Write(window, region, pixels), native: true);
+        => Use(window => channel.Write(window, region, pixels), channel);
 
     public unsafe IO<Memory2D<byte>> Run(Rectangle region, Guid showing, RenderChannel output, Option<Seq<PostEffectType>> stages = default, bool gamma = true,
         PostEffectExecuteContexts context = PostEffectExecuteContexts.ProductionRendering, PostEffectHistograms histograms = default, bool rendering = false) {
@@ -235,7 +256,7 @@ public sealed class RenderFrame : IRenderedFrame {
             histograms = (rhino_effect_histogram_flags)histograms,
             rendering = rendering,
         };
-        return Use(window => RenderChannel.Block<byte>((region, output), region, output.PixelBytes, pixels => Ran(window, stated, pixels), window), native: true).OnMainThread;
+        return Use(window => RenderChannel.Block<byte>((region, output), region, output.PixelBytes, pixels => Ran(window, stated, pixels), window), output).OnMainThread;
     }
 
     // --- [FILES]
@@ -243,7 +264,9 @@ public sealed class RenderFrame : IRenderedFrame {
     public unsafe IO<Unit> Write(FilePath path, bool alpha = false, Option<Guid> renderer = default) {
         rhino_render_file file = path.Extension == Some(FrameFile.Extension)
             ? new() { frame_buffer = true } : new() { renderer = Conversions.Unset(renderer), saves_alpha = alpha };
-        return Use(window => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => Saved(window, file with { filename = text }, result)), window)
+        return Use(window => !NativeWindow(window)
+            ? Try.lift(() => window.SaveRenderImageAs(path, Conversions.Unset(renderer), alpha)).Run()
+            : Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => Saved(window, file with { filename = text }, result)), window)
             .Bind(Conversions.Known)
             .Bind(written => written switch {
                 rhino_render_file_result.success => Fin.Succ(unit),
@@ -252,7 +275,7 @@ public sealed class RenderFrame : IRenderedFrame {
                     Fault.Of(RhinoReason.Unreadable, (path, written)),
                 rhino_render_file_result.open_write_fail or rhino_render_file_result.write_fail or rhino_render_file_result.write_exception =>
                     Fault.Of(RhinoReason.Unwritable, (path, written)),
-            }), native: true)
+            }))
             .OnMainThread;
     }
 
@@ -260,6 +283,12 @@ public sealed class RenderFrame : IRenderedFrame {
         => NativeMethods.rhino_render_window_save(window.SessionId, &file, result);
 
     // --- [INTEROP]
+
+    private Fin<Unit> Matches(RenderChannel channel)
+        => Fault.Unless(_custom.Value.Find(channel.Id).ForAll(size => size == channel.PixelBytes), RhinoReason.Mismatched, channel);
+
+    private IO<T> Use<T>(Func<RenderWindow, Fin<T>> operate, RenderChannel channel)
+        => Use(window => Matches(channel).Bind(_ => operate(window)), native: true);
 
     private IO<T> Use<T>(Func<RenderWindow, Fin<T>> operate, bool native = false) {
         IO<T> read = IO.lift(() => _window().Filter(static held => held.ConstPointer() != nint.Zero)
@@ -287,8 +316,9 @@ public sealed class RenderFrame : IRenderedFrame {
             RenderChannel.Standard { Channel: var standard } =>
                 Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom { PixelSize: var size } => Fault.Unless(id != Guid.Empty && size > 0, RhinoReason.OutOfRange, channel, index)
-                .Bind(_ => Set(window, channel, new() { id = id, pixel_size = (uint)size }))
-                .Map(_ => ignore(_custom.Swap(known => known.TryAdd(id)))),
+                .Bind(_ => Matches(channel))
+                .Bind(_ => Set(window, channel, new() { id = id, pixel_size = (uint)int.Max(size, sizeof(float)) }))
+                .Map(_ => ignore(_custom.Swap(known => known.TryAdd(id, size)))),
         };
     }
 

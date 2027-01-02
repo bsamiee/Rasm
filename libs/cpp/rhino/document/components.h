@@ -36,7 +36,8 @@ typedef enum rhino_attributes_edit_kind : uint32_t {
     rhino_attributes_edit_kind_decal_cull,
     rhino_attributes_edit_kind_display_mode,
     rhino_attributes_edit_kind_parental_control,
-    rhino_attributes_edit_kind_markup
+    rhino_attributes_edit_kind_markup,
+    rhino_attributes_edit_kind_restore_frames
 } rhino_attributes_edit_kind;
 
 typedef struct rhino_parental_control {
@@ -46,6 +47,12 @@ typedef struct rhino_parental_control {
     uint32_t reserved;
 } rhino_parental_control;
 
+typedef struct rhino_attribute_frames {
+    const ON_3dmObjectAttributes* _Nullable origin;
+    rhino_xform outward;
+    rhino_xform inward;
+} rhino_attribute_frames;
+
 typedef union rhino_attributes_edit_data {
     const ON_Decal* _Nullable decal;
     rhino_xform transform;
@@ -54,6 +61,7 @@ typedef union rhino_attributes_edit_data {
     rhino_display_mode_override display_mode;
     rhino_parental_control parental_control;
     rhino_uuid markup;
+    const rhino_attribute_frames* _Nullable frames;
 } rhino_attributes_edit_data;
 
 typedef struct rhino_attributes_edit {

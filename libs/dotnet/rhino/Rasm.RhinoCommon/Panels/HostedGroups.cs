@@ -68,7 +68,8 @@ public static class HostedGroups {
     private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> declared, TimeProvider clock, StateSource<TState> state,
         Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> commands)
         where TState : notnull
-        => from control in use(() => new InterfaceControl(clock))
+        => Scopes.Retained(
+           from control in use(() => new InterfaceControl(clock))
            from source in scope.Over(state)
            from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
@@ -79,24 +80,22 @@ public static class HostedGroups {
            let groups = declared.IsEmpty ? Group.Derived<TState>() : declared
            let reset = Reset(groups)
            from host in use(ViewportPaneHost.Open(control.Host, scope.Document))
-           from appearance in host.Appearance
-           from store in use(tracked.Open(appearance.Format))
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in commands.MapM(offered => offered(refreshed.Post(unit)))
-           from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
+           from session in new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
                Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change<TState>(commit.Name, commit.Change)).ToSeq(),
            }) {
                Messages = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(LocalText).Assembly),
-           }.Open(host, store, layout, clock))
-           select new Mounted(control) {
+           }.Open(host, tracked, clock, layout)
+           select (Session: session, Mounted: new Mounted(control) {
                Fills = true,
                Reread = refreshed.Post(unit),
                Reset = reset.Traverse(tracked.Write).As().Map(static _ => unit),
                Edited = HostEvent.Of(edited.Source),
                Scripted = doc => CommandRun.Edit(doc, scope.Identity.Name, tracked, static _ => [],
                    Leaves(groups.Map(static Row<TState> (held) => held) + actions.Flatten().Map(static Row<TState> (action) => action)), tracked.Write),
-           };
+           }), static shown => shown.Session.Close()).Map(static shown => shown.Mounted);
 
     private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
         => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())

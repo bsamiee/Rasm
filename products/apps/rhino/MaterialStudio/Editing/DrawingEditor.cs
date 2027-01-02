@@ -120,8 +120,7 @@ internal static class DrawingEditor {
 
     private static IO<Unit> Read(StudioState state, string path, FilePath file, Option<UnitsNet.Length> wide)
         => from drawing in Opened(file)
-           from slack in IO.lift(Slack(state))
-           from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears))
+           from places in IO.lift(Waypoints(state, drawing))
            from laid in Across(places).Filter(static width => width > UnitsNet.Length.Zero).Match(
                Some: own => StudioPanel.Interface.Ask(state.Document,
                    TextureImport.Sized("Size of the drawing", "Width", wide.IfNone(own), "Lines that state a width of their own grow with it."),
@@ -166,13 +165,12 @@ internal static class DrawingEditor {
         => IO.lift(() => FilePath.From(DesignMaterial.FindAsset(state.Document, file.To()))).OnMainThread.Bind(found => Follower(state).Match(
             Some: path => Read(state, path.Place, found, Drawn(state)), None: () => Inlaid(state, found, Inlay(state))));
 
-    private static Fin<UnitsNet.Length> Slack(StudioState state)
-        => state.RequiredFinish.Map(static finish => finish.Formed / finish.Texels / 2);
+    private static Fin<Seq<field_waypoint>> Waypoints(StudioState state, VectorDrawing drawing)
+        => state.RequiredFinish.Bind(finish => drawing.Waypoints(finish.Formed / finish.Texels / 2, state.Bench.Clears, Some((finish.Formed, finish.Formed))));
 
     private static IO<Unit> Led(StudioState state, string path, VectorDrawing drawing, Option<FilePath> file)
-        => from slack in IO.lift(Slack(state))
-           from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears)).OffMainThread
-           from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
+        => from places in IO.lift(Waypoints(state, drawing)).OffMainThread
+           let edit = MaterialEdit.Follow(path, places, state.Bench.Clears, file.Map(static held => held.To()))
            from written in state.Commit("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit)).Map(next =>
                next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next)))
            select written;

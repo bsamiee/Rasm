@@ -22,6 +22,7 @@
 #include "rhino/pixels.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/frames.h"
+#include "rhino_host/library_session.hxx"
 #include "rhino_host/top_view.hxx"
 #include "testing/string_makers.hxx"
 
@@ -276,6 +277,19 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
     CHECK(push(rhino_status_unsupported) == nullptr);
     CHECK(driver.balanced());
     CHECK(driver.contents == contents);
+}
+
+TEST_CASE_METHOD(Frame, "A missing clipping subject restores the projection, lights and buffers", "[rhino][viewport]") {
+    const auto missing = test::new_uuid();
+    change.stands_for_outermost_first = &missing;
+    change.stands_for_count = 1U;
+    const auto contents = pipeline.driver.contents;
+    const auto camera = pipeline.VP().ViewProjectionContentHash();
+    CHECK(push(rhino_status_missing) == nullptr);
+    CHECK(pipeline.driver.balanced());
+    CHECK(pipeline.driver.contents == contents);
+    CHECK(pipeline.driver.light_elevations() == std::vector{prior_elevation});
+    CHECK(pipeline.VP().ViewProjectionContentHash() == camera);
 }
 
 TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the enclosing buffers even after a depth restore failure", "[rhino][viewport]") {

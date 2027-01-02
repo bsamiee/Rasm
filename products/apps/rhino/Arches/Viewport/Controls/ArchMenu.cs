@@ -150,7 +150,7 @@ internal static class ArchMenu {
             return new(new Vector2d(2d * theme.Control, theme.Control), (at, frame) => {
                 double scale = double.Min(frame.X / span, frame.Y / double.Max(high - low, RhinoMath.ZeroTolerance));
                 ScalarPoint On(Complex point) => new(at.X + point.Real * scale, at.Y + (point.Imaginary - (low + high) / 2d) * scale, 0d);
-                return [new Primitive.Path(On(outline[0]), On(outline[^1])), new Primitive.Path(outline.Map(On).Strict())];
+                return [new Primitive.Path(outline.Map(On).Strict()) { Closed = true }];
             }) { Style = new WidgetStyle { Width = Some<Scalar>(1.05d) } };
         }
 
@@ -199,8 +199,8 @@ internal static class ArchMenu {
 
         Seq<Offer> Count(Property<ArchState, int> property, Readout one, Func<Readout, Readout> several) {
             Readout Caption(int at) => at is 1 ? one : several(ThrustSolutions.Numbered(at));
-            int Requested(ArchState held, int value, int direction) => property.Domain(held) is Domain<int>.Measured { Scale.Step: > 0d and var step }
-                ? int.CreateSaturating(value + direction * step) : int.CreateSaturating(value + (double)direction);
+            int Requested(ArchState held, int value, int direction)
+                => int.CreateSaturating(double.Round(value + direction * property.Domain(held).EffectiveScale.Step, MidpointRounding.AwayFromZero));
             return property.Read(current).ToSeq().Bind(count => {
                 Offer Step(int direction, string glyph) => OptionAt(new Key.Named(glyph).Under(property.Key), glyph, Caption(Requested(current, count, direction)), held =>
                     property.Read(held).ToFin(Fault.Of(RhinoReason.Missing, property.Key)).Bind(value => property.Written(held, Requested(held, value, direction))));

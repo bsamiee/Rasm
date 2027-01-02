@@ -132,12 +132,6 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             return file.AllMaterials.AddMaterial(made);
         }).Map(static added => added.Id);
 
-    private static IO<Unit> Changed(EditTransaction staging, Material live, Material made)
-        => staging.Apply(Scopes.Acquired(IO.lift(() => new Material(live))), IO.lift(() => {
-            (made.Id, made.Index) = (live.Id, live.Index);
-            live.CopyFrom(made);
-        }), (prior, _) => IO.lift(() => live.CopyFrom(prior)));
-
     private static IO<GeometryBase> Channeled(File3dm file, BakePiece piece, EditTransaction staging) {
         return piece.Faces.IsEmpty ? IO.pure(piece.Geometry) : piece.Geometry switch {
             Brep brep => Painted(brep.DuplicateBrep, identity),
@@ -147,13 +141,15 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         };
 
         IO<GeometryBase> Painted(Func<Brep> copy, Func<ComponentIndex, ComponentIndex> face)
-            => from worn in IO.lift(() => Conversions.Required(file.AllMaterials.FindFromAttributes(piece.Attributes), subject: nameof(ObjectAttributes.MaterialSource)))
+            => from worn in Scopes.Acquired(Calls.Of(() => file.AllMaterials.FindFromAttributes(piece.Attributes)))
                from bound in IO.lift(Fault.Unless(worn.Index >= 0, RhinoReason.Missing, piece.Attributes.MaterialSource))
                from shape in Scopes.Acquired(Calls.Of(copy))
                let missing = piece.Faces.Exists(row => worn.MaterialChannelIndexFromId(row.Material, bAddIdIfNotPresent: false) <= 0)
                from palette in missing ? Scopes.Acquired(IO.lift(() => new Material(worn))) : IO.pure(worn)
                from painted in IO.lift(() => piece.Faces.Traverse(row => Paint(shape, face(row.Face).Index, palette, row.Material, missing)).As())
-               from saved in when(missing, Changed(staging, worn, palette)).As()
+               let id = worn.Id
+               from saved in when(missing, staging.Apply(Scopes.Acquired(IO.lift(() => new Material(worn))), IO.lift(() => worn.CopyFrom(palette)),
+                   (prior, _) => Scopes.Acquired(Calls.Of(() => file.AllMaterials.FindId(id))).Bind(live => IO.lift(() => live.CopyFrom(prior))).Bracket())).As()
                select (GeometryBase)shape;
 
         static Fin<Unit> Paint(Brep shape, int index, Material palette, Guid material, bool missing)

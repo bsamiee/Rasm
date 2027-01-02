@@ -173,7 +173,9 @@ namespace {
 
 auto scaled_style(const CDisplayPipelineAttributes& style, const CRhinoViewport& source, float scale) -> CDisplayPipelineAttributes {
     CDisplayPipelineAttributes scaled{style};
-    scaled.m_dpi_scale_override = borrowed(source.DisplayPipeline()).transform([scale](const CRhinoDisplayPipeline& shown) { return shown.DpiScale() * scale; }).value_or(style.m_dpi_scale_override);
+    const float dpi =
+        style.m_dpi_scale_override > 0.0F ? style.m_dpi_scale_override : borrowed(source.DisplayPipeline()).transform(&CRhinoDisplayPipeline::DpiScale).value_or(style.m_dpi_scale_override);
+    scaled.m_dpi_scale_override = dpi > 0.0F ? dpi * scale : dpi;
     return scaled;
 }
 
@@ -193,11 +195,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
     auto& bitmap = destination ? *destination : bitmap_;
     const auto size = camera.get().ScreenPortSize();
     const bool starting = host && !pipeline_;
-    const auto render = [&](const ON_ClassId& requested) {
-        auto style = scaled_style(attributes.get(), source, scale);
-        style.m_contextDrawToDC = context;
-        style.m_bDisableConduits = !conduits && !before_frame && !in_frame;
-        style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
+    const auto render = [&](const ON_ClassId& requested, const CDisplayPipelineAttributes& style) {
         CRhinoViewport posed;
         posed.CopyFrom(host ? *host->GetRhinoVP() : source, true, false);
         const auto arrange = [&] {
@@ -270,7 +268,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                         });
                         CRhinoDisplayPipeline::EnableFrameBufferCapture(false);
                         drawing.SetPrintingMode(context == CDisplayPipelineAttributes::ContextsForDrawToDC::kUnset);
-                        return starting ? require(drawing.DrawFrameBuffer(attributes.get(), target_.VP(), true), values::Rhino_error::declined) : observed_frame();
+                        return starting ? require(drawing.DrawFrameBuffer(style, target_.VP(), true), values::Rhino_error::declined) : observed_frame();
                     };
                     return starting || before_frame || in_frame ? record() : paint_frame();
                 });
@@ -285,7 +283,16 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                 return std::ref(bitmap);
             });
     };
-    return require(drawable(size), values::Rhino_error::out_of_range).and_then([&] { return present(attributes.get().Pipeline(), values::Rhino_error::unsupported); }).and_then(render);
+    const auto configured = [&] {
+        auto style = scaled_style(attributes.get(), source, scale);
+        style.m_contextDrawToDC = context;
+        style.m_bDisableConduits = !conduits && !before_frame && !in_frame;
+        style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
+        return style;
+    };
+    return require(drawable(size), values::Rhino_error::out_of_range)
+        .and_then([&] { return present(attributes.get().Pipeline(), values::Rhino_error::unsupported); })
+        .and_then([&](const ON_ClassId& requested) { return starting ? render(requested, attributes.get()) : render(requested, configured()); });
 }
 
 auto Offscreen::detach() noexcept -> void {
@@ -428,7 +435,7 @@ auto View_render::begin(CDisplayPipelineAttributes::ContextsForDrawToDC context)
         return host(document, source).and_then([&] { return require(!closed_.load(std::memory_order_acquire), values::Rhino_error::missing); }).and_then([&] {
             style_ = scaled_style(style_, source, scale_);
             style_.m_contextDrawToDC = context;
-            return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .parent = borrowed(root_.get()), .focus = view_, .context = context, .scale = scale_, .conduits = true});
+            return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .parent = borrowed(root_.get()), .focus = view_, .context = context, .conduits = true});
         });
     };
     return with_viewport(document_, viewport_, draw).and_then([this](const CRhinoDib&) { return values::open_document(document_); }).and_then([this](const CRhinoDoc&) {
@@ -505,13 +512,7 @@ auto View_render::read_drawn(const rhino_rows& receiver) -> std::expected<void, 
         return require(target_.follows(parent_), values::Rhino_error::mismatched).and_then([&] {
             return target_.draw(document,
                 source,
-                {.camera = view_.m_vp,
-                    .attributes = style_,
-                    .parent = borrowed(root_.get()),
-                    .focus = view_,
-                    .scale = scale_,
-                    .conduits = true,
-                    .destination = borrowed(active_ > 1U ? &nested.emplace() : nullptr)});
+                {.camera = view_.m_vp, .attributes = style_, .parent = borrowed(root_.get()), .focus = view_, .conduits = true, .destination = borrowed(active_ > 1U ? &nested.emplace() : nullptr)});
         });
     }).and_then([&](const CRhinoDib& picture) { return values::read_dib_pixels(picture, [&](const rhino_pixels& pixels) { return answer(receiver, pixels, true); }, view_.m_vp.ScreenPortSize()); });
 }
@@ -635,12 +636,13 @@ auto read_render(const Displays& displays, const rhino_rows& receiver, rhino_han
 
 extern "C" rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images) noexcept {
     return values::boundary(
-        [&images](const rhino_view_capture& request) {
-            return require(request.lines_over != nullptr ? request.layer == rhino_view_layer_lines : images.receive != nullptr, values::Rhino_error::invalid).and_then([&] {
-                return with_view(request, std::bind_back(capture_layer, std::cref(request), std::cref(images)));
+        [](const rhino_view_capture& request, const rhino_rows& receiver) static {
+            return require(request.lines_over == nullptr || request.layer == rhino_view_layer_lines, values::Rhino_error::invalid).and_then([&] {
+                return with_view(request, std::bind_back(capture_layer, std::cref(request), std::cref(receiver)));
             });
         },
-        borrowed(capture));
+        borrowed(capture),
+        values::receiver_of(images));
 }
 
 // --- [TILES]

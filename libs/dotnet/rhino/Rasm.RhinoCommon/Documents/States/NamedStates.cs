@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.States;
@@ -50,6 +51,8 @@ public abstract record NamedState {
         => use(static () => new File3dm()).Bind(archive =>
                 (IO.lift(() => {
                     File3dmSettings settings = archive.Settings;
+                    using EarthAnchorPoint anchor = doc.EarthAnchorPoint;
+                    (settings.ModelBasepoint, archive.EarthAnchorPoint) = (doc.ModelBasepoint, anchor);
                     (settings.ModelUnits, settings.ModelAbsoluteTolerance, settings.ModelRelativeTolerance, settings.ModelAngleToleranceRadians) =
                         (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians);
                     (settings.ModelDistanceDisplayMode, settings.ModelDistanceDisplayPrecision) = (doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision);

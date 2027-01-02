@@ -8,6 +8,48 @@ namespace Rasm.RhinoCommon.Tests;
 
 public sealed class StepTests {
     [Fact]
+    public void TransparentRgbIsDistinctFromTheRhinoUnsetColor() {
+        System.Drawing.Color red = System.Drawing.Color.FromArgb(0, System.Drawing.Color.Red);
+        System.Drawing.Color black = System.Drawing.Color.FromArgb(0, System.Drawing.Color.Black);
+        Assert.Equal(Some(red), Conversions.Present(red));
+        Assert.False(Conversions.Same(red, black));
+        Assert.False(Conversions.Same(System.Drawing.Color.Empty, black));
+        Assert.True(Conversions.Same(System.Drawing.Color.Empty, System.Drawing.Color.FromArgb(System.Drawing.Color.Transparent.ToArgb())));
+    }
+
+    [Fact]
+    public void OnlyProperRotationsHaveTurnsIncludingNearHalfTurns() {
+        Transform shear = Transform.Identity with { M01 = 0.5d };
+        _ = Expect.FailedReason(Conversions.Turn(shear), RhinoReason.Invalid);
+        _ = Expect.FailedReason(Conversions.Turn(Transform.Mirror(Plane.WorldXY)), RhinoReason.Invalid);
+        _ = Expect.FailedReason(Conversions.Turn(Transform.Scale(Plane.WorldXY, 1d, 2d, 1d)), RhinoReason.Invalid);
+        Transform rotation = Transform.Rotation(double.DegreesToRadians(179.99d), Vector3d.ZAxis, Point3d.Origin);
+        Assert.True(Conversions.Turn(rotation).ThrowIfFail().IsValid);
+    }
+
+    [Fact]
+    public async Task MirroringPreservesTheCappedExtrusionAndItsOutwardProfile() {
+        using Extrusion? source = Extrusion.CreateCylinderExtrusion(new Cylinder(new Circle(Plane.WorldXY, 2), 5), capBottom: true, capTop: true);
+        Assert.NotNull(source);
+        using Extrusion reflected = await RhinoHost.RunAsync(EditStage.Geometry<Extrusion>().Apply(source, [Step.Transformed<Extrusion>(Transform.Mirror(Plane.WorldYZ))]));
+        using Brep? solid = reflected.ToBrep(splitKinkyFaces: false);
+        Assert.NotNull(solid);
+        Assert.Equal(BrepSolidOrientation.Outward, solid.SolidOrientation);
+    }
+
+    [Fact]
+    public async Task ReflectionUsesTheWindingAfterAFlipEvenWhenTheCachedSolidWasOutward() {
+        using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
+        Assert.NotNull(mesh);
+        Assert.Equal(1, mesh.SolidOrientation());
+        mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true);
+        using Mesh reflected = await RhinoHost.RunAsync(EditStage.Geometry<Mesh>().Apply(mesh, [Step.Transformed<Mesh>(Transform.Mirror(Plane.WorldYZ))]));
+        using VolumeMassProperties? mass = VolumeMassProperties.Compute(reflected);
+        Assert.NotNull(mass);
+        Assert.True(mass.Volume > 0d);
+    }
+
+    [Fact]
     public void MixedComponentRequestsReportEveryBadPositionAgainstItsOwnTable()
         => Gen.Int[1, 5].Select(Gen.Int[1, 5], Gen.Int[1, 5]).Sample(static (x, y, z) => {
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), x, y, z);

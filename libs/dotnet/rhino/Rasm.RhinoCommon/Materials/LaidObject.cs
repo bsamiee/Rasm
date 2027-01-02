@@ -48,7 +48,7 @@ internal sealed record LaidObject {
     private readonly UInt128 _lying;
     private readonly float _reach;
     private readonly Seq<Point3d> _corners;
-    private readonly ImmutableArray<Vector2> _places;
+    private readonly ImmutableArray<Vector3> _places;
     private readonly ImmutableArray<bool> _mirrored;
 
     internal MeasuredObject Measured { get; }
@@ -57,29 +57,30 @@ internal sealed record LaidObject {
     private WallSetting Setting { get; }
     internal UInt128 Sheet { get; }
 
-    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, Seq<Point3d> corners, ImmutableArray<Vector2> places) {
+    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, Seq<Point3d> corners, ImmutableArray<Vector3> places) {
         _corners = corners;
         MeshBody body = SurfaceMeasurement.Body(measured.Mesh, Transform.Identity, meters);
         (Measured, Finish, Overrides, Setting, _reach, _meters, _body, _places) = (measured, finish, overrides, setting, reach, meters, body, places);
         _stated = ContentKeys.Of("Overrides", hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Single(reach));
-        _lying = ContentKeys.Of("MaterialFinish", hash => Seq(finish.Formed.Meters.ToDouble(), finish.Scale, finish.MappedScale, finish.Across, finish.Up, finish.Rotation, meters)
+        _lying = ContentKeys.Of(nameof(MaterialFinish), hash => Seq(finish.Formed.Meters.ToDouble(), finish.Scale, finish.MappedScale, finish.Across, finish.Up, finish.Rotation.Radians.ToDouble(), meters)
             .Fold(hash.Integer(overrides.Digest).Integer(placement).Flag(finish.IsMapped)
                 .Rows(setting.Zones, Hashed).Optional(setting.Stone, static (rows, stone) => Framed(Hashed(rows, stone.Side), stone.Face.Origin, stone.Face.XAxis, stone.Face.YAxis).Number(stone.Width)),
                 static (rows, number) => rows.Number(number)));
         ReadOnlyMemory<Vector2> sheet = body.Coordinates.Corners;
-        _mirrored = [.. Enumerable.Range(0, places.Length / 3).Select(face => Turn(places.AsSpan(), face) * Turn(sheet.Span, face) > 0f)];
+        _mirrored = [.. Enumerable.Range(0, places.Length / 3).Select(face => Mirrored(3 * face))];
         Point3d middle = measured.Mesh.GetBoundingBox(accurate: false).Center;
         Sheet = ContentKeys.Of("Sheet", hash => hash.Number(middle.X).Number(middle.Y).Number(middle.Z).Bytes(MemoryMarshal.AsBytes(body.Positions.Span))
             .Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)));
+
+        bool Mirrored(int first)
+            => Vector3.Cross(places[first + 1] - places[first], places[first + 2] - places[first]).Z
+                * Vector2.Cross(sheet.Span[first + 1] - sheet.Span[first], sheet.Span[first + 2] - sheet.Span[first]) > 0f;
 
         static XxHash128 Hashed(XxHash128 rows, Placed<LayoutZone> zone) => Framed(rows.Integer(zone.Value.Digest), zone.Origin, zone.X, zone.Y);
 
         static XxHash128 Framed(XxHash128 rows, Point3d origin, Vector3d x, Vector3d y)
             => Seq(origin.X, origin.Y, origin.Z, x.X, x.Y, x.Z, y.X, y.Y, y.Z).Fold(rows, static (sum, number) => sum.Number(number));
     }
-
-    private static float Turn(ReadOnlySpan<Vector2> corners, int face)
-        => Vector2.Cross(corners[3 * face + 1] - corners[3 * face], corners[3 * face + 2] - corners[3 * face]);
 
     internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default, Guid material = default)
         => from units in DocumentUnits.Read(doc)
@@ -99,7 +100,7 @@ internal sealed record LaidObject {
                               select (Digest: digest, Shares: shares)).Bracket()
            let repeat = finish.Formed.Meters.ToDouble()
            select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement.Digest, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(), corners,
-               [.. placement.Shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
+               [.. placement.Shares.Map(share => new Vector3((float)(share.X * repeat), (float)((1d - share.Y) * repeat), (float)(share.Z * repeat)))]);
 
     // --- [CHARTS]
 
@@ -298,10 +299,10 @@ internal sealed record LaidObject {
     // --- [STROKES]
 
     internal HashMap<string, Seq<field_waypoint>> Stroked(int[] faces)
-        => Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(faces)).Filter(static points =>
+        => Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(faces, depth: true)).Filter(static points =>
             points.Exists(static point => point.facing == Vector3.Zero || point.facing.Z < -1f / 1024f));
 
-    private Func<Point3d, Vector3> Placing(int[] faces) {
+    private Func<Point3d, Vector3> Placing(int[] faces, bool depth = false) {
         Transform back = Measured.Placement.TryGetInverse(out Transform inverse) ? inverse : Transform.Identity;
         double meters = _meters / Finish.Scale;
         return place => {
@@ -313,8 +314,8 @@ internal sealed record LaidObject {
                     ? height * height : triangle.ClosestPointOnBoundary(at).DistanceToSquared(at);
                 return (Face: row, Along: weights.X, Beside: weights.Y, Above: height, Past: distance);
             }).MinBy(static row => row.Past);
-            Vector2 start = _places[3 * face];
-            return new Vector3(start + (float)along * (_places[3 * face + 1] - start) + (float)beside * (_places[3 * face + 2] - start), (float)(-above * meters));
+            Vector3 point = On(face, new Vector2((float)along, (float)beside));
+            return point with { Z = (depth ? point.Z : 0f) - (float)(above * meters) };
         };
     }
 
@@ -322,7 +323,7 @@ internal sealed record LaidObject {
 
     private Seq<Seq<(VectorPath Outline, Seq<string> Words)>> Drawn(Seq<int[]> charts) {
         const double Flush = 1e-4;
-        Seq<Func<Point3d, Vector3>> places = charts.Map(Placing).Strict();
+        Seq<Func<Point3d, Vector3>> places = charts.Map(faces => Placing(faces)).Strict();
         return Overrides.Drawings.Fold(charts.Map(static _ => Seq<(VectorPath Outline, Seq<string> Words)>()).Strict(), (held, drawing) => {
             Option<Bounds> bounds = new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds;
             Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = bounds.ToSeq().Bind(box => places.Map(place => Under(drawing, box, place))).Strict();
@@ -405,13 +406,13 @@ internal sealed record LaidObject {
         for (int column = 0; column < sites.Length; column++) {
             mesh_site site = sites[column];
             (points[column], numbers[column]) = site.coverage is 0f ? default
-                : (new Vector4(On(_places.AsSpan(), site), 0f, site.coverage), _mirrored[(int)site.triangle] ? charts[column] | Mirrored : charts[column] & ~Mirrored);
+                : (new Vector4(On((int)site.triangle, site.weights), site.coverage), _mirrored[(int)site.triangle] ? charts[column] | Mirrored : charts[column] & ~Mirrored);
         }
     }
 
-    private static Vector2 On(ReadOnlySpan<Vector2> corners, mesh_site site) {
-        ReadOnlySpan<Vector2> face = corners.Slice(3 * (int)site.triangle, 3);
-        return face[0] + site.weights.X * (face[1] - face[0]) + site.weights.Y * (face[2] - face[0]);
+    private Vector3 On(int triangle, Vector2 weights) {
+        ReadOnlySpan<Vector3> face = _places.AsSpan(3 * triangle, 3);
+        return face[0] + weights.X * (face[1] - face[0]) + weights.Y * (face[2] - face[0]);
     }
 }
 

@@ -42,7 +42,7 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
     internal Key Key => Key.Composed(Change.Rows.Map(static row => row.Key));
 
     internal Option<string> Worded(StudioState state)
-        => Change.Rows is [var only] ? only.Values(RhinoQuantities.Of(state.Document)) switch {
+        => Change.Rows is [var only] ? only.Values(RhinoQuantities.Of(state.Units)) switch {
             var (from, to) when from == to => "Set another way",
             var (from, to) => $"{from.IfNone("Not there")}  →  {to.IfNone("Not there")}",
         } : None;

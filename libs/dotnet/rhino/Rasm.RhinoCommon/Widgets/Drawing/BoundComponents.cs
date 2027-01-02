@@ -108,10 +108,11 @@ internal sealed record ComponentSchema<T>(
                 static values => new Point3d(values[0], values[1], values[2])),
             var vector when vector == typeof(Vector3d) => Spatial(3, static value => Seq(value.X, value.Y, value.Z),
                 static values => new Vector3d(values[0], values[1], values[2])),
-            var plane when plane == typeof(Plane) => Components<Plane>(
+            var plane when plane == typeof(Plane) => Components(
                 [s_length, s_length, s_length, .. Enumerable.Repeat(Stated(Scale.Free.Within(-1d, 1d)), 6)],
                 static value => Seq(value.Origin.X, value.Origin.Y, value.Origin.Z, value.XAxis.X, value.XAxis.Y, value.XAxis.Z, value.YAxis.X, value.YAxis.Y, value.YAxis.Z),
-                static values => new Plane(new Point3d(values[0], values[1], values[2]), new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
+                static values => Conversions.Present(Plane.CreateFromFrame(new Point3d(values[0], values[1], values[2]),
+                    new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))).ToFin(Fault.Of(RhinoReason.Invalid, values))),
             var color when color == typeof(Unicolour) => Components<Unicolour>([s_turn, s_unit, s_unit, s_unit],
                 static value => Seq(double.DegreesToRadians(value.Hsb.H), value.Hsb.S, value.Hsb.B, value.Alpha.A),
                 static values => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3])),
@@ -169,7 +170,8 @@ internal sealed record ComponentSchema<T>(
         => new(shape.Count, (_, value) => split(value), (_, _, values) => join(values), _ => shape);
 
     private static ComponentSchema<TValue> Spatial<TValue>(int width, Func<TValue, Seq<double>> split, Func<Seq<double>, TValue> join) where TValue : notnull
-        => Components(toSeq(Enumerable.Repeat(s_length, width)), split, values => join(values));
+        => Components(toSeq(Enumerable.Repeat(s_length, width)), split,
+            values => Fault.Unless(values.ForAll(RhinoMath.IsValidDouble), RhinoReason.Invalid, values).Map(_ => join(values)));
 
     private static ComponentSchema<TValue> Fractions<TValue>(int width, Func<TValue, Seq<double>> split, Func<Seq<double>, TValue> join) where TValue : notnull
         => Components(toSeq(Enumerable.Repeat(s_unit, width)), split,

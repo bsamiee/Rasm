@@ -233,7 +233,7 @@ internal static class Animations {
     internal static AnimationFrame StageNative(Animation running, long index) {
         NativePlayback next = s_native.TryGetValue(running, out NativePlayback? prior)
             ? prior with { Frame = prior.Frame.Timeline.Sample((int)index) }
-            : new(AnimationTimeline.Of(running).Sample((int)index), Optional(RhinoDoc.ActiveDoc).Map(static model => model.RuntimeSerialNumber));
+            : new(AnimationTimeline.Of(running).Sample((int)index), ActiveDocuments.InteractiveModel.Map(static model => model.RuntimeSerialNumber));
         s_native.AddOrUpdate(running, next);
         return next.Frame;
     }

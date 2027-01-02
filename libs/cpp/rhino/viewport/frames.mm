@@ -526,9 +526,7 @@ auto replace_lights(CRhinoDisplayEngine& engine, const std::ranges::sized_range 
     return require(std::cmp_equal(engine.LightCount(), std::ranges::size(lights)), values::Rhino_error::unsupported);
 }
 
-auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::invocable<const Clipping&> auto next) -> void {
-    const auto prior = Clipping::of(pipeline);
-    const Clipping clipping = std::invoke(next, prior);
+auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Clipping& prior, const Clipping& clipping) -> void {
     const auto changed = borrowed(clipping.same_planes(prior) ? nullptr : &clipping);
     std::ranges::for_each(changed, [&](const Clipping& held) {
         frame.remember([&pipeline, prior] { prior.apply(pipeline); });
@@ -536,23 +534,22 @@ auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline,
     });
 }
 
-auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> void {
-    const auto document = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& held) static { return held.RuntimeSerialNumber(); }).value_or(CRhinoDoc::NullRuntimeSerialNumber);
-    const auto resolve = [document](const rhino_uuid& id) { return borrowed(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id))); };
-    std::ranges::for_each(resolve(path.front()), [&](const CRhinoObject& outer) {
-        replace_clipping(frame, pipeline, [&](const Clipping& prior) {
-            const auto descend = [&](const Object_clipping& held, const rhino_uuid& id) {
-                return present(resolve(id), values::Rhino_error::missing).transform([&](const CRhinoObject& member) { return held.within(member); });
-            };
-            auto nested = data::outcomes::fold(path.subspan(1UZ), Object_clipping::of(prior, outer), descend);
-            return nested ? nested->clipping : prior;
-        });
+auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> std::expected<void, values::Rhino_error> {
+    return present(pipeline.GeometrySource(), values::Rhino_error::missing).and_then([&](const CRhinoDoc& document) {
+        const auto resolve = [&](const rhino_uuid& id) { return present(CRhinoObject::FromId(document.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); };
+        const auto descend = [&](const Object_clipping& held, const rhino_uuid& id) { return resolve(id).transform([&](const CRhinoObject& member) { return held.within(member); }); };
+        const auto prior = Clipping::of(pipeline);
+        return resolve(path.front())
+            .and_then([&](const CRhinoObject& outer) { return data::outcomes::fold(path.subspan(1UZ), Object_clipping::of(prior, outer), descend); })
+            .transform([&](const Object_clipping& nested) { replace_clipping(frame, pipeline, prior, nested.clipping); });
     });
 }
 
 auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> void {
-    std::ranges::for_each(side.kept(pipeline),
-        [&](const ON_PlaneEquation& kept) { replace_clipping(frame, pipeline, [&](const Clipping& prior) { return prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()); }); });
+    std::ranges::for_each(side.kept(pipeline), [&](const ON_PlaneEquation& kept) {
+        const auto prior = Clipping::of(pipeline);
+        replace_clipping(frame, pipeline, prior, prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()));
+    });
 }
 
 auto set_clipping(CRhinoDisplayPipeline& pipeline, const CRhinoDisplayEngine& engine, bool enabled) -> std::expected<void, values::Rhino_error> {
@@ -624,7 +621,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
                             return set_clipping(pipeline, engine, enabled);
                         });
                     })
-                    .and_then([&] { return apply_when(!path.empty(), [&] { clip_as(*frame, pipeline, path); }); })
+                    .and_then([&] { return apply_when(!path.empty(), [&] { return clip_as(*frame, pipeline, path); }); })
                     .transform([&] { std::ranges::for_each(side, [&](const Side& stated) { keep_side(*frame, pipeline, stated); }); })
                     .and_then([&] {
                         return apply_when(

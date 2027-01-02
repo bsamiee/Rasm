@@ -10,6 +10,13 @@ namespace Arches.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SettingOutTests {
+    [Fact]
+    public void ElevationsSeparateUnequalSpansAtTheModelTolerance() {
+        Arch row = Springings.Semicircle.Rowed(new Arcade(2)).Bind(static pair => pair.Shifted(0, 0.001)).ThrowIfFail();
+        Assert.Equal(2, Assert.Single(ArchDrawing.Elevations(row, 0.01)).Count);
+        Assert.Equal(row.Stood, ArchDrawing.Elevations(row, 0.0001).Map(static elevation => elevation.Bay));
+    }
+
     [Theory]
     [InlineData(1d, 9.99d, 1)]
     [InlineData(100d, 9.99d, 1)]

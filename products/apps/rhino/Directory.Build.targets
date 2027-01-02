@@ -25,7 +25,7 @@
 
     <Target Name="SelectPlugInLibraries" AfterTargets="ResolveNativeAssets" Condition="'$(PlugInId)' != '' and '@(_LoadedNativeAsset)' != ''">
         <ItemGroup>
-            <YakPlatform Remove="@(YakPlatform)" Condition="'$(PackAllNativeRuntimes)' != 'true' and !$([MSBuild]::IsOSPlatform('%(YakPlatform.Identity)'))" />
+            <YakPlatform Remove="@(YakPlatform)" Condition="'$(PackAllNativeRuntimes)' != 'true' and '%(YakPlatform.Identity)' != 'any' and !$([MSBuild]::IsOSPlatform('%(YakPlatform.Identity)'))" />
             <_SelectedPlugInNative Include="@(_RuntimeNativeAsset)" Condition="'$(PackAllNativeRuntimes)' != 'true'" />
             <_SelectedPlugInNative Include="@(_LoadedNativeAsset->Distinct())" Condition="'$(PackAllNativeRuntimes)' == 'true' and $([System.String]::Copy(';$(NativeRuntimeIdentifiers);').Contains(';%(_LoadedNativeAsset.RuntimeIdentifier);'))" />
             <PlugInNativeLibrary Include="@(_SelectedPlugInNative)" RelativePath="%(_SelectedPlugInNative.PackagePath)%(_SelectedPlugInNative.Filename)%(_SelectedPlugInNative.Extension)" />

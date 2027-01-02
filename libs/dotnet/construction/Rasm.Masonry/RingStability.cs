@@ -8,14 +8,16 @@ namespace Rasm.Masonry;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WallLoad(Seq<(double At, double Height, double Depth)> Stations) {
+    public double DensityRatio { get; init; } = 1d;
+
     public static WallLoad Uniform(double height, double depth = 1d) => new([(0d, height, depth)]);
 
-    internal Fin<Seq<Seq<Load>>> Over(RingSection section, Complex gravity) {
-        Seq<Seq<Complex>> backs = section.Stones.Map(static stone => stone.Outlines(RingSection.Drawn).Extrados).Strict();
+    internal Fin<Seq<Seq<Load>>> Over(Seq<MasonryUnit> stones, Complex gravity) {
+        Seq<Seq<Complex>> backs = stones.Map(static stone => stone.Outlines(RingSection.Drawn).Extrados).Strict();
         Seq<Option<Complex>> joints = backs.Zip(backs.Skip(1), static (left, right) =>
             from end in left.Last from start in right.Head select (end + start) / 2d).Strict();
         return Load.Fill(backs.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None)), static (back, ends) =>
-            (ends.First.ToSeq() + back + ends.Second.ToSeq()).Strict()).Strict(), Stations, 1d, gravity);
+            (ends.First.ToSeq() + back + ends.Second.ToSeq()).Strict()).Strict(), Stations, DensityRatio, gravity);
     }
 }
 
@@ -91,11 +93,9 @@ public sealed class RingStability {
 
     private Seq<StoneThird> MiddleThirds(RingSection section) {
         double third = (double)ThrustBand.MiddleThird;
-        return section.Stones.Zip(section.Spans).Map((stone, index) => {
-            (double from, double to) = stone.Second;
-            Seq<Joint> cuts = stone.First.Beds[0].Cons(ProfileLine.Sampling(from, to, section.Shape.Profile.Bedding).Tail.Init
-                .Map(at => section.Through(index, at))).Add(stone.First.Beds[1]).Strict();
-            double center = (from + to) / 2d;
+        return section.Spans.Map((span, index) => {
+            Seq<Joint> cuts = section.Through(index);
+            double center = (span.From + span.To) / 2d;
             BedPressure left = Beds[index].Pressure;
             BedPressure right = Beds[index + 1].Pressure;
             return new StoneThird(left.CompareTo(right) >= 0 ? left : right, double.Min(center, 2d - center),

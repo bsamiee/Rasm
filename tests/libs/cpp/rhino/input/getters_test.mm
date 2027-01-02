@@ -4,6 +4,7 @@
 
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "rhino/errors.h"
@@ -56,4 +57,23 @@ TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before r
     CHECK(index == 0);
     CHECK(state.flags == rhino_input_state_flags_none);
     CHECK(enter() == std::array{rhino_status_mismatched, rhino_status_invalid, rhino_status_missing});
+}
+
+TEST_CASE_METHOD(test::Headless_document, "Number options accept one-sided ranges and leave invalid ranges unregistered", test::Headless_document::tags) {
+    REQUIRE(ready());
+    const auto [lower, upper, status] = GENERATE(table<double, double, rhino_status>({
+        {ON_UNSET_VALUE, 1.0, rhino_status_done},
+        {-1.0, ON_UNSET_VALUE, rhino_status_done},
+        {1.0, -1.0, rhino_status_invalid},
+        {ON_DBL_QNAN, 1.0, rhino_status_invalid},
+        {-1.0, ON_DBL_QNAN, rhino_status_invalid},
+    }));
+    constexpr auto name = test::nul_split_text(1UZ);
+    double value{};
+    CRhinoGetPoint getter;
+    const rhino_number_option option{.english = name, .localized = name, .value = &value, .range = {.t0 = lower, .t1 = upper}};
+    std::int32_t index = -1;
+    CHECK(rhino_number_option_add(&getter, &option, &index) == status);
+    CHECK(getter.OptionCount() == (status == rhino_status_done ? 1 : 0));
+    CHECK(index == getter.OptionCount());
 }

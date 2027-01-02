@@ -54,7 +54,7 @@ public static class EtoAppearance {
         => new() {
             Family = font.FamilyName,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
-            Italic = font.Italic,
+            Slant = font.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright,
         };
 
     public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);

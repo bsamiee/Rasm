@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Tests.Events;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class HostEventTests {
+public sealed class HostEventTests(Fixtures fixtures) {
     private static IO<bool> Answered(NamedCallback name, string entry)
         => name.Call(static _ => { }, args => Conversions.Present(args.TryGetBool(entry, out bool held), held));
 
@@ -47,6 +47,23 @@ public sealed class HostEventTests {
 
         Assert.Equal((headless ? windowless : inWindow) ? before * 2 : before, during);
         Assert.Equal(before, after);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task WorkerEventsKeepViewedDocumentsAndExcludeHeadlessOnes() {
+        RhinoDoc viewed = await fixtures.TakeAsync(RhinoHost.Document);
+        Atom<uint> raised = Atom(0u);
+        Atom<Seq<uint>> received = Atom(Seq<uint>());
+        DocumentEvent<uint> source = new(nameof(raised), HostEvent.Of(raised).Subscribe, static serial => Some(serial));
+        await RhinoHost.RunAsync(RhinoHost.Headless(hidden =>
+            from listening in source.Subscribe(serial => received.Swap(held => held.Add(serial)))
+            let shown = viewed.RuntimeSerialNumber
+            let omitted = hidden.RuntimeSerialNumber
+            from first in IO.liftAsync(() => Task.Run(() => raised.Swap(_ => omitted), TestContext.Current.CancellationToken))
+            from second in IO.liftAsync(() => Task.Run(() => raised.Swap(_ => shown), TestContext.Current.CancellationToken))
+            select unit));
+        Assert.Equal([viewed.RuntimeSerialNumber], received.Value);
     }
 
     [Fact]

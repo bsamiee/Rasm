@@ -287,7 +287,7 @@ auto code_point_run(
                     const double advance = spacing * (rendered.GlyphBox().m_advance.i + shift);
                     return require(shape.outlined || ON_IsUnicodeSpaceOrControlCodePoint(glyph.code_point) != 0, values::Rhino_error::declined).transform([&] {
                         placed.push_back({.shape = shape, .origin = pen});
-                        pen.x += advance;
+                        pen.x += advance + parameters.tracking;
                     });
                 });
             });
@@ -432,11 +432,13 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
             const auto& design = font.FontUnitFontMetrics();
             const auto& metrics = design.UPM() > 0 ? design : font.FontMetrics();
             const double scale = static_cast<double>(metrics.UPM()) * metrics.GlyphScale(parameters.height) / CTFontGetSize(face.get());
-            const auto attributed = attributed_text(text.get(), face.get(), parameters.kerning, 0.0);
-            const auto typesetter = owned_cf(CTTypesetterCreateWithAttributedString(attributed.get()));
+            const auto typesetter = values::positive(scale).and_then([&](double factor) { return values::valid(parameters.tracking / factor); }).and_then([&](double tracking) {
+                const auto attributed = attributed_text(text.get(), face.get(), parameters.kerning, tracking);
+                return filled(owned_cf(CTTypesetterCreateWithAttributedString(attributed.get())), values::Rhino_error::declined, [](const auto& held) static { return static_cast<bool>(held); });
+            });
             Shaped_glyphs shaped;
             const auto shape = [&](CFRange range, double baseline) {
-                const auto line = owned_cf(CTTypesetterCreateLine(typesetter.get(), range));
+                const auto line = owned_cf(CTTypesetterCreateLine(typesetter->get(), range));
                 return require(static_cast<bool>(line), values::Rhino_error::declined).and_then([&] {
                     const CFArrayRef runs = CTLineGetGlyphRuns(line.get());
                     return each(std::views::indices(CFArrayGetCount(runs)), [&](CFIndex index) {
@@ -454,27 +456,28 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
                 const auto drawn = start == contents ? std::expected<void, values::Rhino_error>{} : shape(CFRangeMake(start, contents - start), baseline);
                 return drawn.transform([&] { return end < CFStringGetLength(text.get()) ? std::optional{std::pair{end, baseline - line_space}} : std::nullopt; });
             };
-            return all(values::positive(scale), require(static_cast<bool>(typesetter), values::Rhino_error::declined))
-                .and_then([&] { return data::outcomes::iterate(std::pair{CFIndex{}, 0.0}, next); })
-                .and_then([&shaped](const auto&) { return glyph_mesh(shaped.placed); });
+            return typesetter.and_then([&](const auto&) { return data::outcomes::iterate(std::pair{CFIndex{}, 0.0}, next); }).and_then([&shaped](const auto&) { return glyph_mesh(shaped.placed); });
         },
         values::elements_of(source.units, source.count).and_then([](std::span<const std::uint16_t> units) static {
             return require(!std::ranges::contains(units, 0U), values::Rhino_error::invalid).and_then([&] { return text_string(std::as_bytes(units), NSUTF16LittleEndianStringEncoding); });
         }),
-        core_font(font, 0.0, false));
+        core_font(font, 0.0, parameters.tabular));
 }
 
 auto text_mesh(const ON_Font& font, rhino_text text, const rhino_text_mesh_parameters& parameters) {
     const auto& metrics = font.FontMetrics();
-    const auto spacing = all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale)).and_then([&] {
-        return values::valid(metrics.LineSpace() * metrics.GlyphScale(parameters.height) * parameters.line_space_scale);
-    });
+    const auto spacing =
+        all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale), values::valid(parameters.tracking)).and_then([&] {
+            return values::valid(metrics.LineSpace() * metrics.GlyphScale(parameters.height) * parameters.line_space_scale);
+        });
     return spacing.and_then([&](double line_space) -> std::expected<values::Geometry_row<rhino_glyph_mesh_metrics, ON_Mesh>, values::Rhino_error> {
         switch (parameters.layout) {
         case rhino_text_layout_shaped:
             return text.count == 0U ? glyph_mesh({}) : shaped_mesh(font, text, parameters, line_space);
         case rhino_text_layout_code_points:
-            return values::terminated_text(text).and_then([&](const ON_wString& source) { return code_point_mesh(font, source, parameters, line_space); });
+            return require(!parameters.tabular, values::Rhino_error::unsupported).and_then([&] { return values::terminated_text(text); }).and_then([&](const ON_wString& source) {
+                return code_point_mesh(font, source, parameters, line_space);
+            });
         }
         return std::unexpected{values::Rhino_error::invalid};
     });
@@ -487,7 +490,7 @@ extern "C" rhino_status rhino_text_mesh_create(const ON_Font* _Nullable font, rh
         mesh,
         [=](const rhino_text_mesh_parameters& layout) {
             const auto serial = layout.managed_font_serial;
-            const auto face = borrowed(serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(serial)).or_else([font] { return borrowed(font); });
+            const auto face = borrowed(serial == 0U ? font : ON_Font::GetManagedFontFromSerialNumber(serial));
             return present(face, serial == 0U ? values::Rhino_error::invalid : values::Rhino_error::missing).and_then([&](const ON_Font& found) { return text_mesh(found, text, layout); });
         },
         borrowed(parameters));
@@ -783,7 +786,9 @@ auto display_of(const ON_Annotation& annotation, std::optional<const ON_DimStyle
             [&](const ON_Leader& leader) {
                 return style ? values::positive(scale).transform([&](double factor) {
                     lined.front() = leader.LeaderHasLanding(&*style) && leader.LandingLine3d(&*style, factor, lines.front());
-                    const auto* const cached = leader.LeaderCurveType(&*style) == ON_DimStyle::leader_curve_type::None ? nullptr : leader.Curve(&*style);
+                    ON_DimStyle worn{*style};
+                    worn.SetLeaderCurveType(leader.LeaderCurveType(&*style));
+                    const auto* const cached = worn.LeaderCurveType() == ON_DimStyle::leader_curve_type::None ? nullptr : leader.Curve(&worn);
                     curve = cached != nullptr ? std::make_unique<ON_NurbsCurve>(*cached) : nullptr;
                 })
                              : require(has_text, values::Rhino_error::declined);

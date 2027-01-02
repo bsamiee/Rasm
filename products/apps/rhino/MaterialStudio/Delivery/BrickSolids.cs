@@ -126,8 +126,8 @@ internal static class BrickSolids {
         Transform onto = laid.Onto * placement;
         Seq<ArcPolygon> regions = openings.Map(opening => {
             Point3d origin = onto * opening.Origin;
-            Vector3d x = onto * opening.X;
-            return opening.Value.Outline.Placed(new Complex(origin.X, origin.Y), new Complex(x.X, x.Y)).Inflated(joint);
+            (Vector3d x, Vector3d y) = (onto * opening.X, onto * opening.Y);
+            return opening.Value.Outline.Placed(new Complex(origin.X, origin.Y), new Complex(x.X, x.Y), Some(new Complex(y.X, y.Y)), laid.Slack).Inflated(joint);
         })
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
         Rhino.Geometry.Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);

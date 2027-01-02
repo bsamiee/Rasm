@@ -20,14 +20,16 @@ internal sealed record SolveWire(
     double AbsoluteTolerance = 0d,
     double AngleTolerance = 0d,
     string? ModelUnits = null,
-    int DataVersion = ComputeJson.ServerVersion,
+    int DataVersion = SolveWire.DefaultVersion,
     ValueFormat DataFormat = ValueFormat.Json,
     bool CacheSolve = false,
     int RecursionLevel = 0,
     TreeWire[]? Values = null,
     [property: JsonPropertyName("values-grasshopper")] ArchiveWire? Archive = null,
     string[]? Warnings = null,
-    string[]? Errors = null);
+    string[]? Errors = null) {
+    internal const int DefaultVersion = 7;
+}
 
 public sealed record DefinitionPort(
     string Name,
@@ -48,7 +50,11 @@ public sealed record DefinitionPort(
             .Bind(bounds => values.Wire(Name, rhinoVersion, item => (bounds.Least || bounds.Most).IsNone
                 ? unit
                 : ComputeJson.Read<double>(item).Bind(number => bounds.Least.ForAll(least => number >= least) && bounds.Most.ForAll(most => number <= most)
-                    ? Fin.Succ(unit) : Fault.Of(RhinoReason.OutOfRange, (Name, Seq(number), bounds)))));
+                    ? Fin.Succ(unit) : Fault.Of(RhinoReason.OutOfRange, (Name, Seq(number), bounds)))))
+            .Bind(tree => TreeAccess || (AtLeast, AtMost) is (-1, -1)
+                ? tree
+                : Fault.Ensure(tree, held => held.InnerTree.Values.Sum(static branch => branch.Length) >= AtLeast
+                    && held.InnerTree.Values.All(branch => branch.Length <= AtMost), RhinoReason.OutOfRange));
 }
 
 public sealed record SolveContext(UnitSystem Units, Tolerances Tolerances) {
@@ -82,7 +88,7 @@ public sealed record GrasshopperDefinition {
     public static ComputeCall<GrasshopperDefinition> Read(string pointer, Option<string> fileName = default) => Read(new SolveWire(Pointer: pointer, FileName: fileName.ValueUnsafe()));
 
     private static ComputeCall<GrasshopperDefinition> Read(SolveWire source)
-        => new(new Request("io", (version, _) => ComputeJson.Written(source, version).Map(static json => (json, 0))),
+        => new(new Request("io", (version, _) => ComputeJson.Written(source with { DataVersion = version }, version).Map(static json => (json, 0))),
             (answer, _) => ComputeJson.Read<Ports>(answer).Map(ports => new GrasshopperDefinition(source, ports)));
 
     // --- [SOLVING]
@@ -90,20 +96,20 @@ public sealed record GrasshopperDefinition {
     public ComputeCall<DefinitionResult> Solve(SolveContext context, params Seq<(string Name, GrasshopperTree Values)> inputs) {
         ILookup<string, DefinitionPort> ports = Inputs.ToLookup(static port => port.Name, StringComparer.Ordinal);
         FrozenSet<string> supplied = inputs.Map(static input => input.Name).ToFrozenSet(StringComparer.Ordinal);
-        return Solve(context, inputs.Fold(0, static (release, input) => int.Max(release, input.Values.Release)), version => (
+        return Solve(context, version => (
                 Conversions.Unique(inputs, static input => input.Name, StringComparer.Ordinal),
                 Calls.Each(Inputs.Filter(static port => port is { AtLeast: > 0, Default.IsNone: true }), (port, _) =>
                     Fault.Unless(supplied.Contains(port.Name), RhinoReason.Missing, port.Name)),
                 Calls.Each(inputs, (input, _) => Optional(ports[input.Name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Unsupported, input.Name))
                     .Bind(port => port.Wire(input.Values, version))))
-            .Apply(static (_, _, trees) => new SolveWire(Values: [.. trees])).As());
+            .Apply(static (_, _, trees) => new SolveWire(Values: [.. trees])).As(), inputs);
     }
 
     public ComputeCall<DefinitionResult> Solve(SolveContext context, ReadOnlyMemory<byte> archive)
-        => Solve(context, 0, _ => Fault.Unless(TakesArchives, RhinoReason.Unsupported, _source.FileName)
+        => Solve(context, _ => Fault.Unless(TakesArchives, RhinoReason.Unsupported, _source.FileName)
             .Map(_ => new SolveWire(DataFormat: ValueFormat.Archive, Archive: archive.IsEmpty ? null : new ArchiveWire(archive))));
 
-    private ComputeCall<DefinitionResult> Solve(SolveContext context, int release, Func<int, Fin<SolveWire>> given)
+    private ComputeCall<DefinitionResult> Solve(SolveContext context, Func<int, Fin<SolveWire>> given, Seq<(string Name, GrasshopperTree Values)> inputs = default)
         => new(
             new Request("grasshopper", (version, whole) => (
                     Fault.Unless(context.Units is not UnitSystem.Unset and not UnitSystem.CustomUnits && Enum.IsDefined(context.Units), RhinoReason.Unsupported, context.Units),
@@ -119,7 +125,7 @@ public sealed record GrasshopperDefinition {
                     CacheSolve = context.CacheSolve,
                     RecursionLevel = context.RecursionLevel,
                 })
-                .As().Bind(wire => ComputeJson.Written(wire, version)).Map(json => (json, release))) {
+                .As().Bind(wire => ComputeJson.Written(wire, version)).Map(json => (json, inputs.Fold(0, (release, input) => int.Max(release, input.Values.Release(version)))))) {
                 Shortens = _source.Algo is not null && !string.IsNullOrEmpty(_ports.CacheKey),
                 Explained = static reply => reply.Json.Bind(json => Solved(json, reply.Timing)).Match(
                     Succ: static _ => None, Fail: static error => error.HasReason(RhinoReason.Raised) ? Some(error) : None),
@@ -130,7 +136,7 @@ public sealed record GrasshopperDefinition {
         => from wire in ComputeJson.Read<SolveWire>(answer)
            from trees in Calls.Each(toSeq(wire.Values ?? []), static (tree, _) => GrasshopperTree.Read(tree).Map(read => (tree.ParamName, read)))
            from unique in Conversions.Unique(trees, static tree => tree.ParamName, StringComparer.Ordinal)
-           let archive = wire is { Values: not { Length: > 0 }, Archive.Data: { Length: > 0 } data } ? Some(data) : Option<ReadOnlyMemory<byte>>.None
+           let archive = wire.Archive?.Data is { Length: > 0 } data ? Some(data) : Option<ReadOnlyMemory<byte>>.None
            let solved = new DefinitionResult(toMap(unique), archive, toSeq(wire.Warnings ?? []), toSeq(wire.Errors ?? []),
                toSeq(Conversions.Unset(timing).Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
                    ? toSeq(metric.Parameters).Find(static held => string.Equals(held.Name, "dur", StringComparison.OrdinalIgnoreCase))

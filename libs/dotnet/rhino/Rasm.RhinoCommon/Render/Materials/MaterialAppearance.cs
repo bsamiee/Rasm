@@ -242,11 +242,23 @@ public sealed record PhysicalMaterial : MaterialAppearance {
         });
     }
 
-    public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
-        => IO.lift(() => Source.Map<ContentSource>(source =>
-                source.Document == doc.RuntimeSerialNumber && doc.RenderMaterials.Find(source.Id) is { } live && live.TypeId == ContentUuids.PhysicallyBasedMaterialType
-                    ? new ContentSource.Copy(live) : source.Content).IfNone(static () => new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType)))
-            .Bind(source => Contents.Create<RenderMaterial>(doc, source, name || Some(Title), material => Write(material, Source))).OnMainThread;
+    public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default) {
+        return Source.Match(
+            Some: saved => IO.lift<ContentSource>(() =>
+                    saved.Document == doc.RuntimeSerialNumber && doc.RenderMaterials.Find(saved.Id) is { } live && live.TypeId == ContentUuids.PhysicallyBasedMaterialType
+                        ? new ContentSource.Copy(live) : saved.Content)
+                .Bind(source => Made(source, saved.Surface, saved.Units)),
+            None: () => {
+                PhysicalMaterial surface = this with { Textures = [], EmissionMultiplier = 1d };
+                return (from made in use(static () => new Material())
+                        from prepared in IO.lift(() => surface.Simulate(made, doc))
+                        from content in Made(new ContentSource.Basic(made), surface, doc.ModelUnits)
+                        select content).Bracket();
+            }).OnMainThread;
+
+        IO<RenderMaterial> Made(ContentSource source, PhysicalMaterial current, LengthUnit units)
+            => Contents.Create<RenderMaterial>(doc, source, name || Some(Title), material => Write(material, current, units));
+    }
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)
         => this with {
@@ -258,25 +270,25 @@ public sealed record PhysicalMaterial : MaterialAppearance {
     public override IO<Unit> Write(RenderMaterial material)
         => IO.lift(() => Source.Filter(source => source.Id == material.Id && source.Document == material.DocumentAssoc?.RuntimeSerialNumber
                 && material.TypeId == ContentUuids.PhysicallyBasedMaterialType))
-            .Bind(source => Write(material, source)).OnMainThread;
+            .Bind(source => source.Match(
+                Some: saved => Write(material, saved.Surface, saved.Units),
+                None: () => ReadSurface(material).Bind(current => Write(material, current, material.ModelUnits)))).OnMainThread;
 
-    private IO<Unit> Write(RenderMaterial material, Option<Snapshot> source)
-        => from current in source.Match(Some: static saved => IO.pure(saved.Surface), None: () => ReadSurface(material))
-           let units = material.ModelUnits
-           let previous = source.Map(static saved => saved.Units).IfNone(units)
-           let parameters = Parameters(units).Zip(current.Parameters(previous)).Filter(static pair => !Equals(pair.First.Value, pair.Second.Value))
-               .Map(static pair => Step.Of<RenderContent>(target => target.SetParameter(pair.First.Name, pair.First.Value)))
-           let before = current.Slots
-           let after = Slots
-           let removed = current.Textures.Filter(held => !after.ContainsKey(held.Role))
-               .Map(static held => Step.Of<RenderContent>(target => target.DeleteChild(Rhino.Render.ChildSlotNames.PhysicallyBased.FromTextureType(held.Role), Contents.Context(target))))
-           let textures = Textures.Choose(next => {
-               Option<MaterialTexture> held = before.Find(next.Role).Map(map => !units.Equals(previous) && map.Amount.Exists(static amount => amount.IsRight)
-                   ? map with { Amount = None } : map);
-               return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
-           })
-           from edited in Contents.Edit(material, (parameters + textures + removed).Strict())
-           select unit;
+    private IO<Unit> Write(RenderMaterial material, PhysicalMaterial current, LengthUnit previous) {
+        LengthUnit units = material.ModelUnits;
+        Seq<Step<RenderContent>> parameters = Parameters(units).Zip(current.Parameters(previous)).Filter(static pair => !Equals(pair.First.Value, pair.Second.Value))
+            .Map(static pair => Step.Of<RenderContent>(target => target.SetParameter(pair.First.Name, pair.First.Value), pair.First.Name));
+        HashMap<TextureType, MaterialTexture> before = current.Slots;
+        HashMap<TextureType, MaterialTexture> after = Slots;
+        Seq<Step<RenderContent>> removed = current.Textures.Filter(held => !after.ContainsKey(held.Role))
+            .Map(static held => Step.Of<RenderContent>(target => target.DeleteChild(Rhino.Render.ChildSlotNames.PhysicallyBased.FromTextureType(held.Role), Contents.Context(target))));
+        Seq<Step<RenderContent>> textures = Textures.Choose(next => {
+            Option<MaterialTexture> held = before.Find(next.Role).Map(map => !units.Equals(previous) && map.Amount.Exists(static amount => amount.IsRight)
+                ? map with { Amount = None } : map);
+            return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
+        });
+        return Contents.Edit(material, (parameters + textures + removed).Strict()).Map(unit);
+    }
 
     private Seq<(string Name, object Value)> Parameters(LengthUnit units) => [
         (PhysicallyBased.BRDF, BRDF switch {

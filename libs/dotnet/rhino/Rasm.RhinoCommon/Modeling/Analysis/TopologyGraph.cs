@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
-    public Seq<Seq<int>> Components => Graph.Components;
+    public IO<Seq<Seq<int>>> Components => cancelToken.Map(Graph.Components);
 
     public IO<Option<(Seq<int> Vertices, Seq<int> Edges, double Length)>> Route(int start, int end, params Seq<int> via)
         => cancelToken.Map(token => {

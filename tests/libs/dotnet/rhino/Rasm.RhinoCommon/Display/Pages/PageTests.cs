@@ -21,6 +21,7 @@ namespace Rasm.RhinoCommon.Tests.Display.Pages;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Collection(typeof(PythonEngine))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
     private static IO<RhinoPageView> Page(RhinoDoc doc, double width, double height, bool active = true, LengthUnit? units = null)
@@ -32,13 +33,13 @@ public sealed class PageTests(Fixtures fixtures) {
     private static PagePrint Halved(PrintPaper paper)
         => PagePrint.Validated(paper, density: 254d, DrawingScale.FromTerms(1, 2).ThrowIfFail(), (UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100))).ThrowIfFail();
 
-    private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, bool down)
-        => Captures.Each(doc, new PageCapture(ViewportTarget.Of(page), print), (bitmap, _) =>
-            IO.lift(() => toSeq(Range(0, down ? bitmap.Height : bitmap.Width)).Fold(Seq<(int Start, int Width)>(), (runs, at) => {
-                Color pixel = down ? bitmap.GetPixel(bitmap.Width / 2, at) : bitmap.GetPixel(at, bitmap.Height / 2);
-                return pixel.A <= 127 || pixel.GetBrightness() >= 0.5f ? runs
-                    : runs is [.., var last] && last.Start + last.Width == at ? runs.Init.Add((last.Start, last.Width + 1)) : runs.Add((at, 1));
-            }).Strict())).Map(static rows => Assert.Single(rows));
+    private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, PhysicalAxis axis)
+        => Captures.Each(doc, new PageCapture(ViewportTarget.Of(page), print) { ForPrinting = true }, (bitmap, _) =>
+            IO.lift(() => toSeq(Enumerable.Range(0, axis.Map(horizontal: bitmap.Width, vertical: bitmap.Height)).Where(at => {
+                (int x, int y) = axis.Map(horizontal: (at, bitmap.Height / 2), vertical: (bitmap.Width / 2, at));
+                return bitmap.GetPixel(x, y) is { A: > 127 } pixel && pixel.GetBrightness() < 0.5f;
+            }).Index().GroupBy(static dot => dot.Item - dot.Index, static dot => dot.Item, static (_, run) => (Start: run.First(), Width: run.Count()))).Strict()))
+            .Map(static rows => Assert.Single(rows));
 
     // --- [LAYOUTS]
 
@@ -176,7 +177,7 @@ public sealed class PageTests(Fixtures fixtures) {
                 Space = ActiveSpace.PageSpace, ViewportId = page.MainViewport.Id, ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.Black,
                 PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight = 1d,
             }) != Guid.Empty))
-            from runs in Inked(doc, page, print, down: false)
+            from runs in Inked(doc, page, print, PhysicalAxis.Horizontal)
             select runs);
 
         Assert.Equal(2, inked.Count);
@@ -207,10 +208,11 @@ public sealed class PageTests(Fixtures fixtures) {
             from page in Page(doc, 200d, 100d)
             from detail in Details.Add(page, "Plan", new BoundingBox(10, 10, 0, 190, 90, 0), DefinedViewportProjection.Top, new DetailState(Scale: DrawingScale.Full),
                 Some<CameraFit>(new CameraFit.Extents(new BoundingBox(-50d, -30d, 0d, 50d, 30d, 20d))))
+            from cutting in use(static () => new ObjectAttributes { Space = ActiveSpace.ModelSpace })
             from cut in ClippingPlanes.Add(doc, new Plane(new Point3d(-60d, 40d, 10d), Vector3d.XAxis, -Vector3d.YAxis),
-                [ClippingPlanes.SetExtents(new Interval(0d, 120d), new Interval(0d, 80d)), ClippingPlanes.Viewports([Detail(doc, detail).DetailGeometry.Viewport.Id])])
+                [ClippingPlanes.SetExtents(new Interval(0d, 120d), new Interval(0d, 80d)), ClippingPlanes.Viewports([Detail(doc, detail).DetailGeometry.Viewport.Id])], cutting)
             from found in print.Preflight(page)
-            from runs in Inked(doc, page, print, down: true)
+            from runs in Inked(doc, page, print, PhysicalAxis.Vertical)
             select (runs, found, Assert.IsType<BrepObject>(doc.Objects.FindId(id)).Attributes.SectionStyleIndex == index));
 
         Assert.True(preflight.IsTrue, preflight.ToString());

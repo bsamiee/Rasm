@@ -189,18 +189,20 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
             Some: local =>
                 from found in local.Region.Areas.IsEmpty ? IO.pure(Seq<Seq<int>>()) : SpatialSearch.Within(local.Standing, local.Region.Areas.Map(static Operand (area) => area))
                 let seen = toSeq(found.Flatten().Distinct().Order()).Strict()
+                let complete = seen.Count == placed.Count
                 let near = seen.ToFrozenSet()
-                let now = held.Map(static (old, index) => (Old: old, New: index)).Choose(static row => row.Old.Map(old => (Old: old, row.New)))
+                let now = (complete ? [] : held).Map(static (old, index) => (Old: old, New: index)).Choose(static row => row.Old.Map(old => (Old: old, row.New)))
                     .ToFrozenDictionary(static row => row.Old, static row => row.New)
                 from old in IO.lift(() => Lines.Filter(line => now.ContainsKey(line.Subject)).Map(line => line with { Subject = now[line.Subject] })
                     .Map(line => (Line: line, Crossed: near.Contains(line.Subject) && local.Region.Reaches(line.Curve.GetBoundingBox(local.Region.ToDrawing)))).Strict())
                 from drawn in seen.Exists(index => !placed[index].Pieces.IsEmpty)
                     ? Scopes.Acquired((_drawing with { FitDepth = false }).Drawn(conditions, seen.Map(index => placed[index]).Strict(),
-                        Some((_seen, fun((Seq<(HiddenLine Line, Interval Span)> rows) => local.Region.Merged(old, rows.Map(row => (row.Line with { Subject = seen[row.Line.Subject] }, row.Span)).Strict(), tolerance))))))
+                        Some((_seen, fun((Seq<(HiddenLine Line, Interval Span)> rows) => complete ? rows
+                            : local.Region.Merged(old, rows.Map(row => (row.Line with { Subject = seen[row.Line.Subject] }, row.Span)).Strict(), tolerance))))))
                         .Map(static made => Some(made))
                     : IO.pure(Option<HiddenLineShapes>.None)
                 let points = (Points.Filter(point => now.ContainsKey(point.Subject) && !local.Region.Holds(local.Region.ToDrawing * point.Location)).Map(point => point with { Subject = now[point.Subject] })
-                    + drawn.ToSeq().Bind(static made => made.Points).Filter(point => local.Region.Holds(local.Region.ToDrawing * point.Location)).Map(point => point with { Subject = seen[point.Subject] })).Strict()
+                    + drawn.ToSeq().Bind(static made => made.Points).Filter(point => complete || local.Region.Holds(local.Region.ToDrawing * point.Location)).Map(point => point with { Subject = seen[point.Subject] })).Strict()
                 select new Func<Fin<HiddenLineShapes>>(() => Joined(placed, old.Filter(static row => !row.Crossed).Map(static row => row.Line).Strict(), points, drawn, basis: this)),
             None: () => Scopes.Acquired(_drawing.Drawn(conditions, placed)).Map(whole => new Func<Fin<HiddenLineShapes>>(() => Joined(placed, [], whole.Points, Some(whole), basis: whole)))));
     }

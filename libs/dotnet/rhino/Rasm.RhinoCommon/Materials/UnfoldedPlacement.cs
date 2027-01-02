@@ -98,31 +98,34 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
         => from followed in Commits.Follow(doc, label, DocumentEvents.ObjectAdded.In(doc).Choose(static change => Optional(change.TheObject)
                    .Filter(static made => !made.IsInstanceDefinitionGeometry && made.HasTextureMapping()).Map(static made => made.Id)),
                ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit))
-           from changed in (DocumentEvents.ObjectMappingChanged.In(doc).Signal() + DocumentEvents.ObjectAdded.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal()
-               + DocumentEvents.UndoRedone.In(doc).Signal()).Within(_ => Held(doc).ValueIO.Bind(held => Checked(doc, held.Found)), Delivery.Latest)
-           from opened in Scopes.Forked(unless(doc.IsHeadless, IO.lift(() => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, ReferenceObjects = false }))
-               .Filter(static found => found.HasTextureMapping()).Map(static found => found.Id).Strict()).OnMainThread.Bind(laid => Checked(doc, laid))).As())
+           from changed in (DocumentEvents.ObjectChanges(doc).Signal() + DocumentEvents.ObjectMappingChanged.In(doc).Signal()
+               + DocumentEvents.ObjectReplacing.In(doc).Signal() + DocumentEvents.UndoRedone.In(doc).Signal()
+               + new HostEvent<Unit>(nameof(Follow), deliver => unless(doc.IsHeadless, IO.lift(() => deliver(unit))).As()))
+               .Within(_ => Checked(doc), Delivery.Latest)
            select unit;
 
-    public static StateReading<Seq<Guid>> Stale(RhinoDoc doc) => new(Held(doc).ValueIO.Map(static held => held.Now), HostEvent.Of(Held(doc)).Signal().Feed);
+    public static StateReading<Seq<Guid>> Stale(RhinoDoc doc) => new(Held(doc).ValueIO, HostEvent.Of(Held(doc)).Signal().Feed);
 
-    private static Ref<(Seq<Guid> Found, Seq<Guid> Now)> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(UnfoldedPlacement), static _ => Ref((Found: Seq<Guid>(), Now: Seq<Guid>())));
+    private static Ref<Seq<Guid>> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(UnfoldedPlacement), static _ => Ref(Seq<Guid>()));
 
-    private static IO<Unit> Checked(RhinoDoc doc, Seq<Guid> laid) {
-        return unless(laid.IsEmpty, from now in laid.FilterM(ChangedObject)
-                                    from kept in Held(doc).Exchange(held => (Found: held.Found.IsEmpty ? now : held.Found, Now: now))
-                                    select unit).As();
+    private static IO<Unit> Checked(RhinoDoc doc) {
+        return (from units in DocumentUnits.Read(doc)
+                from meshing in Meshing(doc).OnMainThread
+                from laid in IO.lift(() => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, ReferenceObjects = false }))
+                    .Filter(static found => found.HasTextureMapping()).Map(static found => found.Id).Strict()).OnMainThread
+                from now in laid.FilterM(id => ChangedObject(id, units.Tolerances, meshing))
+                from prior in Held(doc).ValueIO
+                from kept in unless(prior == now, Held(doc).Exchange(_ => now).Map(unit)).As()
+                select unit).Bracket().OffMainThread;
 
-        IO<bool> ChangedObject(Guid id)
+        IO<bool> ChangedObject(Guid id, Tolerances tolerances, MeshingParameters meshing)
             => (from read in (from found in Calls.Maybe(() => doc.Objects.FindId(id))
-                              from units in DocumentUnits.Read(doc)
-                              from meshing in Meshing(doc)
-                              from wall in found.Traverse(owner => from held in Laid(owner)
-                                                                   from shape in Scopes.Acquired(Calls.Of(owner.Geometry.Duplicate))
-                                                                   select (Shape: shape, Held: held)).As()
-                              select (Units: units, Meshing: meshing, Wall: wall)).OnMainThread
-                from changed in read.Wall.Traverse(wall => wall.Held.MapM(row => Changed(read.Units.Tolerances, read.Meshing, wall.Shape, row))).As()
-                select changed.IfNone([]).Exists(static wall => wall.IsSome)).Bracket().OffMainThread;
+                              from held in found.Traverse(Laid).As()
+                              let rows = held.IfNone([])
+                              from shape in found.Filter(_ => !rows.IsEmpty).Traverse(owner => Scopes.Acquired(Calls.Of(owner.Geometry.Duplicate))).As()
+                              select (Shape: shape, Held: rows)).OnMainThread
+                from changed in read.Shape.Traverse(shape => read.Held.MapM(row => Changed(tolerances, meshing, shape, row))).As()
+                select changed.IfNone([]).Exists(static wall => wall.IsSome)).Bracket();
     }
 
     private static IO<Seq<TexturePlacement>> Laid(RhinoObject owner)

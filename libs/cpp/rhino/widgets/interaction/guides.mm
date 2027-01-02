@@ -299,7 +299,7 @@ auto point_aids(const Guide& guide, CRhinoGetPoint& getter) -> void {
 }
 
 auto permits(const Guide& guide, CRhinoGetPoint& getter) -> void {
-    const auto permit = [&guide](rhino_drag_flags bit) -> BOOL32 { return guide.sets(bit) ? TRUE : FALSE; };
+    const auto permit = [&guide](std::same_as<rhino_drag_flags> auto... bits) -> BOOL32 { return (guide.sets(bits) || ...) ? TRUE : FALSE; };
     std::ranges::for_each(guide.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     getter.AddSnapPoints(static_cast<int>(guide.snap_points.size()), guide.snap_points.data());
     std::ranges::for_each(guide.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
@@ -308,11 +308,11 @@ auto permits(const Guide& guide, CRhinoGetPoint& getter) -> void {
     auto tracking = std::ranges::ref_view{guide.base} | std::views::filter([&guide](const ON_3dPoint&) { return guide.sets(rhino_drag_flags_tracking_line); });
     std::ranges::for_each(tracking, [&getter](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
     getter.PermitFromOption(permit(rhino_drag_flags_from));
+    getter.PermitConstraintOptions(permit(rhino_drag_flags_constraints));
     getter.PermitTabMode(guide.sets(rhino_drag_flags_tab));
-    const auto curve_marks = permit(rhino_drag_flags_curve_marks);
-    getter.EnableCurveSnapTangentBar(curve_marks);
-    getter.EnableCurveSnapPerpBar(curve_marks);
-    getter.EnableCurveSnapArrow(curve_marks);
+    getter.EnableCurveSnapTangentBar(permit(rhino_drag_flags_tangent_bar, rhino_drag_flags_tangent_bar_ends), permit(rhino_drag_flags_tangent_bar_ends));
+    getter.EnableCurveSnapPerpBar(permit(rhino_drag_flags_perpendicular_bar, rhino_drag_flags_perpendicular_bar_ends), permit(rhino_drag_flags_perpendicular_bar_ends));
+    getter.EnableCurveSnapArrow(permit(rhino_drag_flags_arrow, rhino_drag_flags_reversed_arrow), permit(rhino_drag_flags_reversed_arrow));
 }
 
 auto add_previews(const Guide& guide, CRhinoXformObjectList& previews) -> void {

@@ -18,7 +18,7 @@ public sealed class FrameArrangementTests {
         BoundingBox frame = new(3, 2, 0, 13, 8, 0);
 
         Assert.Equal(Seq((first, new Vector3d(37, 65, 0)), (last, new Vector3d(-23, 25, 0))),
-            grid.Offsets(new BoundingBox(-20, 10, 0, 100, 90, 0), HashMap((first, frame), (last, frame))));
+            grid.Offsets(new BoundingBox(-20, 10, 0, 100, 90, 0), HashMap((first, frame), (last, frame))).ThrowIfFail());
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public sealed class FrameArrangementTests {
                 Seq<Guid> ids = toSeq(Enumerable.Range(1, sizes.Length).Reverse().Select(static index => new Guid(index, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)));
                 HashMap<Guid, BoundingBox> frames = toHashMap(ids.Zip(sizes, static (id, size) => (id, new BoundingBox(-7, 4, 0, size.Width - 7, size.Height + 4, 0))));
                 FrameArrangement arrangement = new FrameArrangement.Distribute(ids, vertical ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal);
-                Seq<(Guid Id, Vector3d Offset)> placed = arrangement.Offsets(field, frames);
+                Seq<(Guid Id, Vector3d Offset)> placed = arrangement.Offsets(field, frames).ThrowIfFail();
                 Assert.Equal(ids, placed.Map(static row => row.Id));
                 Vector3d along = vertical ? Vector3d.YAxis : Vector3d.XAxis;
                 Vector3d across = vertical ? Vector3d.XAxis : Vector3d.YAxis;

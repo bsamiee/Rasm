@@ -1,6 +1,8 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -53,6 +55,7 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
     }
 
     private static readonly Ref<HashMap<uint, (RenderSettings Original, RenderSettings Desired)>> s_replay = Ref(HashMap<uint, (RenderSettings, RenderSettings)>());
+    private static readonly ConditionalWeakTable<RenderSettings, DocumentSource.Keyed> s_documents = [];
 
     public static PresetLocation.Document Stored { get; } = new(
         static doc => Dictionary(doc),
@@ -102,8 +105,19 @@ public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3d
         => Read(source, settings => use(() => part(settings)).Bind(held => IO.lift(() => read(held))).Bracket());
 
     public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Read(doc, Copied);
-    private static IO<RenderSettings> Copied(RenderSettings settings) => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(copy));
-    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettings, IO<T>> body) => use(() => doc.RenderSettings).Bind(body).Bracket();
+    internal static Option<DocumentSource.Keyed> Document(RenderSettings settings) => s_documents.TryGetValue(settings, out DocumentSource.Keyed? key) ? Some(key) : None;
+
+    private static IO<RenderSettings> Copied(RenderSettings settings)
+        => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(_ => {
+            Document(settings).Iter(key => s_documents.Add(copy, key));
+            return copy;
+        }));
+
+    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettings, IO<T>> body)
+        => use(() => doc.RenderSettings).Bind(settings => {
+            s_documents.AddOrUpdate(settings, new DocumentSource.Keyed(doc.RuntimeSerialNumber));
+            return body(settings);
+        }).Bracket();
 
     // --- [EDITS]
 

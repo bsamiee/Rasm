@@ -57,7 +57,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     private Fin<Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>> Bounced(
         double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<GeometryBase> shootable, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)> paths) {
         Ray3d[] live = meshes.IsEmpty ? [] : [.. paths.Choose(static path => path.Ray)];
-        return meshes.TraverseM(mesh => Parameters(mesh.Mesh, live, mesh.Index)).As().Bind(parameters => Calls.Each(
+        return meshes.TraverseM(Cast).As().Bind(parameters => Calls.Each(
             paths.Zip(paths.Scan(0, static (at, path) => path.Ray.IsSome ? at + 1 : at)), (row, _) => row.First.Ray.Match(
                 Some: ray => Struck(ray, parameters, row.Second, row.First.Hits).Map(hit => (
                     Ray: hit.Bind(found => found.Normal.Map(normal => Transform.Mirror(found.Point, normal) * ray.Direction)
@@ -66,19 +66,29 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
                     Hits: row.First.Hits + hit.ToSeq())),
                 None: () => row.First)));
 
-        Fin<Option<RayHit>> Struck(Ray3d ray, Seq<double[]> parameters, int at, Seq<RayHit> hits) {
-            Option<(double Parameter, int Row)> nearest = parameters.Map((values, index) => (Parameter: values[at], Row: index))
+        Fin<(double[] Values, Option<int[]> Faces)> Cast((int Index, Mesh Mesh) target)
+            => live is [var one]
+                ? (new[] { Intersection.MeshRay(target.Mesh, one, out int[] faces) }, Some(faces))
+                : Parameters(target.Mesh, live, target.Index).Map(static values => (values, Option<int[]>.None));
+
+        Fin<Option<RayHit>> Struck(Ray3d ray, Seq<(double[] Values, Option<int[]> Faces)> parameters, int at, Seq<RayHit> hits) {
+            Option<(double Parameter, int Row)> nearest = parameters.Map((batch, index) => (Parameter: batch.Values[at], Row: index))
                 .Filter(static candidate => candidate.Parameter >= 0d).Min<Seq, (double, int)>();
             Option<RayShootEvent> shot = (shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, 1, HonorTrims))).Head
                 .Filter(found => nearest.ForAll(mesh => ray.Position.DistanceTo(found.Point) < mesh.Parameter * ray.Direction.Length));
-            Option<Fin<RayHit>> hit = shot.Map(found => SurfaceHit(found, surfaces, hits, ray.Position)) || nearest.Map(candidate => MeshHit(meshes[candidate.Row], ray, hits));
+            Option<Fin<RayHit>> hit = shot.Map(found => SurfaceHit(found, surfaces, hits, ray.Position)) || nearest.Map(candidate => {
+                (int Index, Mesh Mesh) target = meshes[candidate.Row];
+                (double parameter, int[] faces) = parameters[candidate.Row].Faces.Match(
+                    Some: known => (candidate.Parameter, known),
+                    None: () => (Intersection.MeshRay(target.Mesh, ray, out int[] indices), indices));
+                return MeshHit(target, ray, hits, parameter, faces);
+            });
             return hit.Traverse(identity).As();
         }
     }
 
-    private Fin<RayHit> MeshHit((int Index, Mesh Mesh) target, Ray3d ray, Seq<RayHit> hits) {
+    private Fin<RayHit> MeshHit((int Index, Mesh Mesh) target, Ray3d ray, Seq<RayHit> hits, double parameter, int[] faces) {
         Mesh mesh = target.Mesh;
-        double parameter = Intersection.MeshRay(mesh, ray, out int[] faces);
         static Option<Vector3d> Normal(Mesh source, int a, int b, int c)
             => Conversions.Present(new Plane(source.Vertices.Point3dAt(a), source.Vertices.Point3dAt(b), source.Vertices.Point3dAt(c)).ZAxis).Filter(static normal => !normal.IsZero);
 

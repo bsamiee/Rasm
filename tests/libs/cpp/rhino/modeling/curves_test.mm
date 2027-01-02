@@ -135,11 +135,13 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
     }));
 }
 
-TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a level count past its limits, or an uncountable refinement without publishing", "[modeling][curve]") {
+TEST_CASE("A surface solve refuses an unordered parameter, invalid tolerance or uncountable refinement without publishing", "[modeling][curve]") {
     const auto [middle, levels, accuracy, reason] = GENERATE(table<double, int, double, rhino_status>(
         {{1.0, 2, 0.0, rhino_status_invalid},
             {3.5, 2, 0.0, rhino_status_invalid},
             {2.0, 2, ON_UNSET_VALUE, rhino_status_invalid},
+            {2.0, 2, ON_DBL_QNAN, rhino_status_invalid},
+            {2.0, 2, -1.0, rhino_status_out_of_range},
             {2.0, 0, 0.0, rhino_status_out_of_range},
             {2.0, std::numeric_limits<int>::digits, 0.0, rhino_status_out_of_range},
             {2.0, std::numeric_limits<int>::digits - 1, 0.0, rhino_status_out_of_range}}));

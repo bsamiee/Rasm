@@ -15,7 +15,9 @@ namespace Arches.Viewport.Inspection;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ThrustSolutions {
-    private sealed record Section(ArchShape Shape, ArchRing Ring, Option<WallLoad> Wall, Complex Gravity, bool UnsupportedWall);
+    private sealed record Section(ArchShape Shape, ArchRing Ring, RingEnds Ends, Option<WallLoad> Wall, Complex Gravity, bool UnsupportedWall) {
+        public Option<BayPiers> Piers { get; init; }
+    }
 
     private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate) where TKey : notnull where T : notnull {
         private readonly ICache<TKey, T> _recent = new ConcurrentLruBuilder<TKey, T>().WithCapacity(64).Build();
@@ -65,8 +67,8 @@ internal static class ThrustSolutions {
 
     private static Section Input(Arch arch, ArchRing ring) {
         Complex gravity = Gravity(arch);
-        return new(arch.Shape, ring, arch.Wall.Filter(_ => Complex.Abs(gravity) > ArchProfile.Tolerance).Map(wall => wall.Load(arch, gravity)),
-            gravity, UnsupportedWall(arch));
+        return new(arch.Shape, ring, arch.Ends.Scaled(1d / arch.Length),
+            arch.Wall.Filter(_ => Complex.Abs(gravity) > ArchProfile.Tolerance).Map(wall => wall.Load(arch, gravity)), gravity, UnsupportedWall(arch));
     }
 
     // --- [SOLUTIONS]
@@ -92,7 +94,7 @@ internal static class ThrustSolutions {
 
     private static Fin<RingStability> Assess(Section key, CancellationToken token)
         => Fault.Unless(!key.UnsupportedWall, MasonryReason.WallGravityOutsideSection, (object?)null)
-            .Bind(_ => RingSection.Of(key.Shape, key.Ring)).Bind(section => section.Assess(key.Wall, key.Gravity, token));
+            .Bind(_ => RingSection.Of(key.Shape, key.Ring, ends: key.Ends)).Bind(section => section.Assess(key.Wall, key.Gravity, token: token));
 
     // --- [WORDS]
 
@@ -172,22 +174,29 @@ internal static class ThrustSolutions {
         => Family(state).Map(static section => s_thinnest.Draw(section, static _ => Widget.Empty)).IfNone(Widget.Empty);
 
     private static Option<Seq<(Section Key, double Span)>> Family(ArchState state) {
-        return Sections(state.Arch).Filter(current => ReferenceEquals(state.Arch, state.Placed) || Sections(state.Placed).Exists(current.Equals));
+        Option<Seq<(Section Key, double Span)>> placed = Sections(state.Placed);
+        return ReferenceEquals(state.Arch, state.Placed) ? placed
+            : placed.Filter(held => Sections(state.Arch).Exists(current => Unclipped(current) == Unclipped(held)));
 
         Option<Seq<(Section Key, double Span)>> Sections(Arch arch)
-            => Some(state.EditableBays(arch)).Filter(static bays => !bays.IsEmpty && bays.ForAll(static bay => !HasOutOfPlaneGravity(bay.Arch)
-                && !UnsupportedWall(bay.Arch) && Complex.Abs(Gravity(bay.Arch)) > ArchProfile.Tolerance))
-                .Map(static bays => toSeq(bays.GroupBy(Normalized).Select(static group => (group.Key, group.Max(static bay => bay.Span)))).Strict());
+            => Some(state.EditableBays(arch)).Filter(static bays => !bays.IsEmpty && bays.ForAll(static bay => !HasOutOfPlaneGravity(bay.Bay.Arch)
+                && !UnsupportedWall(bay.Bay.Arch) && Complex.Abs(Gravity(bay.Bay.Arch)) > ArchProfile.Tolerance))
+                .Map(static bays => toSeq(bays.GroupBy(Normalized).Select(static group => (group.Key, group.Max(static bay => bay.Bay.Span)))).Strict());
 
-        static Section Normalized(ArchState bay) {
+        static Section Normalized((ArchState Bay, Option<BayPiers> Piers) input) {
+            (ArchState bay, Option<BayPiers> piers) = input;
             double scale = 1d / bay.Span;
-            return Input(bay.Arch, bay.Stone.Facing().Scaled(scale, scale, scale) with { Crown = 1d });
+            return Input(bay.Arch, bay.Stone.Facing().Scaled(scale, scale, scale) with { Crown = 1d }) with { Piers = piers };
         }
+
+        static Seq<(Section Key, double Span)> Unclipped(Seq<(Section Key, double Span)> bays)
+            => bays.Map(static bay => (bay.Key with { Ends = new RingEnds(), Piers = None }, bay.Span)).Distinct().Strict();
     }
 
     private static Seq<Detent> Thinnest(Seq<(Section Key, double Span)> bays, CancellationToken token) {
         Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => {
-            (Option<double> standing, Option<double> central) = RingSection.LeastCrowns(bay.Key.Shape, bay.Key.Ring, s_crowns, bay.Key.Wall, bay.Key.Gravity, token);
+            (Option<double> standing, Option<double> central) = RingSection.LeastCrowns(bay.Key.Shape, bay.Key.Ring, s_crowns, bay.Key.Wall, bay.Key.Gravity,
+                ends: crown => bay.Key.Piers.Map(piers => piers.At(Size(crown)).Scaled(1d / bay.Span)).IfNone(bay.Key.Ends), token: token);
             return (standing.Map(Size), central.Map(Size));
 
             double Size(double crown) => crown * bay.Span;
@@ -196,6 +205,6 @@ internal static class ThrustSolutions {
             + Shared(static bay => bay.Central).Map(static crown => new Detent(crown, "Middle third")).ToSeq()).Strict();
 
         Option<double> Shared(Func<(Option<double> Standing, Option<double> Central), Option<double>> read)
-            => limits.Traverse(bay => read(bay)).As().Bind(static values => values.Head.Map(first => values.Tail.Fold(first, double.Max)));
+            => limits.Traverse(bay => read(bay)).As().Map(static values => values.Reduce(double.Max));
     }
 }

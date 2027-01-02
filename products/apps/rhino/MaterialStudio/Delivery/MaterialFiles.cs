@@ -34,39 +34,46 @@ internal static class MaterialFiles {
     private static FileExtension LibraryExtension { get; } = FileExtension.Named("rmtl").ThrowIfFail();
     private static FileExtension WeavingExtension { get; } = FileExtension.Named("wif").ThrowIfFail();
 
-    private static readonly Seq<MaterialFormat> s_surfaces = MaterialFormat.Listed.Filter(static format => format is not (MaterialExr or TextureSet)).Strict();
+    private static readonly Seq<MaterialFormat> s_surfaces = MaterialFormat.Listed.Filter(static format => format is not TextureSet).Strict();
 
     // --- [OPENING]
 
-    internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
-        (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
-            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || Matches(file, WeavingExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
-        return (materials.Strict(), Weave(state)) switch {
-            ([var only], { IsSome: true } woven) when Matches(only, WeavingExtension) => woven.Traverse(place => Rewoven(state, place, only)).As().Map(unit),
-            (var opened, _) => Added(state.Document, opened),
-        } >> TextureImport.Choose(state, textures);
-    }
+    internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths)
+        => from files in paths.MapM(file => Surfaces(file).Map(read => (File: file, Read: read))).OffMainThread
+           let split = files.Partition(static row => row.Read.IsSome || Matches(row.File, DesignExtension) || Matches(row.File, LibraryExtension) || Matches(row.File, WeavingExtension))
+           from added in (split.First.Strict(), Weave(state)) switch {
+               ([var only], { IsSome: true } woven) when Matches(only.File, WeavingExtension) => woven.Traverse(place => Rewoven(state, place, only.File)).As().Map(unit),
+               (var opened, _) => Added(state.Document, opened),
+           }
+           from chosen in TextureImport.Choose(state, split.Second.Map(static row => row.File))
+           select chosen;
+
+    private static IO<Option<Seq<MaterialImport>>> Surfaces(FilePath file)
+        => s_surfaces.Find(format => format.Holds(file.To())).Match(
+            Some: format => format is MaterialExr
+                ? MaterialExr.Archive(file.To()).Map(static archive => archive.Map(static material => Seq(material)))
+                : format.Read(file.To()).Map(static materials => Some(materials)),
+            None: static () => IO.pure(Option<Seq<MaterialImport>>.None));
 
     private static bool Matches(FilePath file, FileExtension extension)
         => file.Extension.Exists(held => string.Equals(held.Name, extension.Name, StringComparison.OrdinalIgnoreCase));
 
-    private static IO<Seq<(string Name, IO<RenderContent> Content, Option<MaterialAppearance> Appearance)>> Opened(RhinoDoc doc, FilePath file) {
+    private static IO<Seq<(string Name, IO<RenderContent> Content, Option<MaterialAppearance> Appearance)>> Opened(RhinoDoc doc, FilePath file, Option<Seq<MaterialImport>> surfaces) {
         string stem = Path.GetFileNameWithoutExtension(file.To());
-        return (Matches(file, LibraryExtension), s_surfaces.Find(format => format.Holds(file.To()))) switch {
-            (true, _) => IO.pure(Seq((stem, Contents.Create(doc, new ContentSource.Library(file)), Option<MaterialAppearance>.None))),
-            (_, { IsSome: true } format) => format.Traverse(held => held.Read(file.To()).OffMainThread).As().Bind(read =>
-                read.IfNone([]).MapM(material => from surface in MaterialSampling.Import(material.Maps, Some(doc))
-                                                 from told in unless(material.Unread.IsEmpty, Notice.Tell(LocalText.Write("{name}: {parts} could not be read", ("name", material.Name), ("parts", string.Join(", ", material.Unread))))).As()
-                                                 select Stated(material.Name, surface))),
-            _ => MaterialFinish.Open(file).Map(finish => Seq(Stated(stem, finish))),
-        };
+        return surfaces.Match(
+            Some: read => read.MapM(material => from surface in MaterialSampling.Import(material.Maps, Some(doc))
+                                                from told in unless(material.Unread.IsEmpty, Notice.Tell(LocalText.Write("{name}: {parts} could not be read", ("name", material.Name), ("parts", string.Join(", ", material.Unread))))).As()
+                                                select Stated(material.Name, surface)),
+            None: () => Matches(file, LibraryExtension)
+                ? IO.pure(Seq((stem, Contents.Create(doc, new ContentSource.Library(file)), Option<MaterialAppearance>.None)))
+                : MaterialFinish.Open(file).Map(finish => Seq(Stated(stem, finish))));
 
         (string, IO<RenderContent>, Option<MaterialAppearance>) Stated(string name, MaterialAppearance appearance)
             => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
     }
 
-    private static IO<Unit> Added(RhinoDoc doc, Seq<FilePath> files)
-        => files.MapM(file => Opened(doc, file)).Bind(opened => opened.Flatten().Strict() switch {
+    private static IO<Unit> Added(RhinoDoc doc, Seq<(FilePath File, Option<Seq<MaterialImport>> Read)> files)
+        => files.MapM(row => Opened(doc, row.File, row.Read)).Bind(opened => opened.Flatten().Strict() switch {
             [] => unitIO,
             [{ Appearance.IsSome: true } only] => only.Appearance.Traverse(appearance => StudioState.Draft(doc, appearance, Some(only.Name))).As().Map(unit),
             var rows => (from materials in rows.MapM(static row => Contents.Pending(row.Content))

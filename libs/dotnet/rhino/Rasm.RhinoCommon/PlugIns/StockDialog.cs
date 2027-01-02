@@ -100,16 +100,18 @@ public static class StockDialog {
 
     // --- [VALUES]
 
-    public static IO<Unicolour> Color(
-        string title, Option<RhinoDoc> owner = default, Option<Unicolour> initial = default, bool alpha = false, bool buttonColors = false,
+    public static IO<Unicolour> Color(string title, Option<Unicolour> initial = default, bool buttonColors = false, Option<Rhino.UI.NamedColorList> palette = default)
+        => Asked(Answered(() => {
+            System.Drawing.Color held = initial.Map(RhinoTheme.ToColor).IfNone(System.Drawing.Color.White);
+            return Conversions.Present(ShowColorDialog(ref held, buttonColors, Local(title), palette.ValueUnsafe()), held);
+        })).Map(static color => RhinoTheme.ToUnicolour(color));
+
+    public static IO<Unicolour> Color(Option<RhinoDoc> owner = default, Option<Unicolour> initial = default, bool alpha = false,
         Option<Rhino.UI.NamedColorList> palette = default, Func<Unicolour, IO<Unit>>? preview = null)
         => Asked(Answered(() => {
             Color4f held = initial.Map(RhinoTheme.ToColor4f).IfNone(Color4f.White);
-            System.Drawing.Color plain = RhinoTheme.ToColor(RhinoTheme.ToUnicolour(held));
-            return alpha || preview is not null
-                ? Conversions.Present(ShowColorDialog(Parent(owner), ref held, alpha, palette.ValueUnsafe(),
-                    Optional(preview).Map(write => new OnColorChangedEvent(shown => ignore(Session.Run(write(RhinoTheme.ToUnicolour(shown)))))).ValueUnsafe()), held)
-                : Conversions.Present(ShowColorDialog(ref plain, buttonColors, Local(title), palette.ValueUnsafe()), new Color4f(plain));
+            return Conversions.Present(ShowColorDialog(Parent(owner), ref held, alpha, palette.ValueUnsafe(),
+                Optional(preview).Map(write => new OnColorChangedEvent(shown => ignore(Session.Run(write(RhinoTheme.ToUnicolour(shown)))))).ValueUnsafe()), held);
         })).Map(static color => RhinoTheme.ToUnicolour(color));
 
     public static IO<(double Min, double Max)> Range(string title, RhinoDoc doc, Option<(double Min, double Max)> initial = default, bool minimum = true, bool maximum = true)
@@ -147,7 +149,9 @@ public static class StockDialog {
                 Notation notation = scale.Notation;
                 double start = notation.Shown(initial.Bind(Domain.Number).IfNone(() => double.Clamp(0d, scale.Low, scale.High)), length);
                 string caption = notation.Symbol(length).Fold(Said(message), static (said, label) => $"{said} ({label})");
-                return ShowNumberBox(Local(title), caption, ref start, notation.Shown(scale.Low, length), notation.Shown(scale.High, length))
+                double low = double.IsNegativeInfinity(scale.Low) ? double.MinValue : notation.Shown(scale.Low, length);
+                double high = double.IsPositiveInfinity(scale.High) ? double.MaxValue : notation.Shown(scale.High, length);
+                return ShowNumberBox(Local(title), caption, ref start, low, high)
                     ? Some(notation.Based(start, length))
                     : None;
             })
@@ -256,17 +260,17 @@ public static class StockDialog {
         => Asked(layers.MapM(layer => Layers.Table.Find(doc, layer).Map(static found => found.Index))
             .Bind(indices => Answered(() => Conversions.Present(ShowLayerMaterialDialog(doc, indices), unit))));
 
-    public static IO<LinetypeRef> Linetype(
-        string title, RhinoDoc doc, Option<LinetypeRef> initial = default, Option<string> message = default, bool offersByLayer = true)
+    public static IO<LinetypeRef> Linetype(string title, RhinoDoc doc, Option<LinetypeRef> initial = default, Option<string> message = default)
         => Asked(initial.Match(Some: linetype => linetype.Resolve(doc), None: () => IO.lift(() => doc.Linetypes.CurrentLinetypeIndex))
-            .Bind(start => message.IsSome
-                ? Answered(() => Conversions.Present(ShowLineTypes(
-                    Local(title), Said(message), doc, Conversions.Unset(Optional(doc.Linetypes.FindIndex(start)).Map(static row => row.Id)))))
-                    .Map(static LinetypeRef (id) => new ComponentRef<Linetype>(id))
-                : Answered(() => {
-                    int index = start;
-                    return ShowSelectLinetypeDialog(ref index, offersByLayer) ? LinetypeRef.FromHost(index) : None;
-                })));
+            .Bind(start => Answered(() => Conversions.Present(ShowLineTypes(
+                Local(title), Said(message), doc, Conversions.Unset(Optional(doc.Linetypes.FindIndex(start)).Map(static row => row.Id))))))
+            .Map(static LinetypeRef (id) => new ComponentRef<Linetype>(id)));
+
+    public static IO<LinetypeRef> Linetype(int initial, bool offersByLayer = true)
+        => Asked(Answered(() => {
+            int index = initial;
+            return ShowSelectLinetypeDialog(ref index, offersByLayer) ? LinetypeRef.FromHost(index) : None;
+        }));
 
     public static IO<PlotWeight> PrintWidth(string title, Option<RhinoDoc> owner = default, Option<PlotWeight> initial = default, Option<string> message = default)
         => Asked(Modal(owner, () => new PrintWidthDialog(Local(title), Said(message), initial.IfNone(PlotWeight.Default).ToHost()),

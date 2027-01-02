@@ -184,6 +184,8 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedByte
 
     internal ViewSet Alone => new([Entry], Output) { Document = Document, Date = Date, Grades = toHashMap(Grade.Map(held => (Entry.Id, held)).ToSeq()) };
 
+    internal ViewWork Frozen(Option<ViewFrames> kept) => Grade.IsSome ? this : this with { Grade = kept.Bind(static frames => frames.Grade) };
+
     internal static string Name(FileOutput file, Option<FilePath> document)
         => file.Convention.IfNone(OutputConvention.Default).Join(file.Stem.Of(document).ToSeq() + file.Scope);
 
