@@ -10,7 +10,7 @@ import { Xcconfig } from '@rasm/nx-swift/xcconfig';
 import { createAccountToken } from '@rasm/web-hosting/deploy/create-account-token.node';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/create-r2-credentials.node';
-import { Cause, Duration, Effect, Option, Record } from 'effect';
+import { Cause, Duration, Effect, Option, Record, Struct } from 'effect';
 import { HostedApp } from '#/hosted-app';
 import type { Inventory } from '#/inventory';
 import { createRepositories } from '#/repositories';
@@ -90,15 +90,13 @@ const createCloudResources = Effect.fnUntraced(function* (inventory: Inventory, 
     // --- [SANDBOXES]
 
     const boat = (resource: string, args: local.CommandArgs) => new local.Command(`boat-${resource}`, { ...args, environment: { BOAT_API_KEY: secretValue('BOAT_API_KEY') } }).stdout;
-    const cache = secretValue('NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN');
-    const shared = { DOCKER_AUTH_CONFIG: secretValue('DOCKER_AUTH_CONFIG'), SCCACHE_WEBDAV_PASSWORD: cache };
     const ensure = (environment: string) => `set -eu
 list=$(boat env list --json </dev/null)
 id=$(printf '%s' "$list" | jq -r '.environments[] | select(.name == "${environment}") | .id')
 [ -n "$id" ] || boat env new ${environment} --safe-for-third-parties true </dev/null >/dev/null`;
     const builder = 'bp-builder';
-    const workers = { [project]: { ...shared, NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: cache, RHINO_TOKEN: secretValue('RHINO_TOKEN') }, zirbana: shared };
-    const sandboxes = Record.map(workers, (variables, environment) => {
+    const sandboxSecrets = Record.map(configs.sandbox.secrets, Struct.get('computed'));
+    const sandboxes = Record.map({ [project]: Struct.omit(sandboxSecrets, ['AGENT_INSTRUCTIONS']), zirbana: Struct.pick(sandboxSecrets, ['DOCKER_AUTH_CONFIG', 'SCCACHE_WEBDAV_PASSWORD']) }, (variables, environment) => {
         const sync = `${ensure(environment)}
 [ -n "$id" ] || id=$(boat env info ${environment} --json </dev/null | jq -er .environment.id)
 curl -fsS -X PUT -H "Authorization: Bearer $BOAT_API_KEY" --json @- "\${BOAT_API_URL:-https://boat.dev/api/v1}/environments/$id" >/dev/null
@@ -127,6 +125,7 @@ boat env upgrade ${environment} >/dev/null`;
     // --- [OUTPUTS]
 
     const publish = (bucket: R2Bucket, domain: string, minTls?: string) => new R2CustomDomain(domain, { accountId, bucketName: bucket.name, domain, enabled: true, minTls, zoneId }).domain;
+    const readToken = (config: keyof typeof configs, tokenName: string, suffix = tokenName) => new doppler.ServiceToken(`${project}-${config}-${suffix}`, { project: dopplerProject, config: configs[config].config, name: tokenName, access: 'read' }).key;
     const items = {
         PREVIEW_CA: { category: 'secure_note', noteValue: rootCertificate.certPem },
         NIX_CACHE_R2_ACCESS_KEY: { category: 'login', username: nixCache.accessKeyId, password: nixCache.secretAccessKey, url: nixCache.endpoint.origin },
@@ -148,6 +147,7 @@ boat env upgrade ${environment} >/dev/null`;
             environments: sandboxes,
             telemetry: boat('telemetry', { create: `boat telemetry set ${inventory.otlpUrl}`, delete: 'boat telemetry unset' }),
             runners: boat(`ci-${owner}`, { create: `boat ci public ${owner} on --users ${owner}`, delete: `boat ci public ${owner} off` }),
+            token: readToken('sandbox', 'cloud'),
         },
         release: {
             secrets: Record.collect(
@@ -156,11 +156,7 @@ boat env upgrade ${environment} >/dev/null`;
             ),
             feed: publish(updates.bucket, feedHostname),
         },
-        deploy: new github.ActionsEnvironmentSecret(
-            `${name}-deploy-DOPPLER_TOKEN`,
-            { repository: repository.name, environment: environments.deploy.environment, secretName: 'DOPPLER_TOKEN', value: new doppler.ServiceToken(`${project}-deploy-github`, { project: dopplerProject, config: configs.deploy.config, name: 'github-actions', access: 'read' }).key },
-            { provider },
-        ).secretName,
+        deploy: new github.ActionsEnvironmentSecret(`${name}-deploy-DOPPLER_TOKEN`, { repository: repository.name, environment: environments.deploy.environment, secretName: 'DOPPLER_TOKEN', value: readToken('deploy', 'github-actions', 'github') }, { provider }).secretName,
     };
 });
 
