@@ -79,8 +79,16 @@ pub(in crate::commands) fn start(pool: &Pool<'_>) -> Result<(), AppError> {
 
 fn due(pool: &Pool<'_>, state: &ProjectState, now: u64) -> Result<Option<Recipe>, AppError> {
     let worktree = &pool.workspace.worktree;
-    let candidate =
-        pool.project.remote.as_ref().filter(|_| pool.project.config.uses_base() && !state.has_no_start(now)).map(|remote| worktree.default_branch_tip(remote, DEFAULT_BRANCHES)).transpose()?.flatten();
+    let config = &pool.project.config;
+    let compatible = config.sandbox.environment.is_none() || config.base.environment.is_some();
+    let candidate = pool
+        .project
+        .remote
+        .as_ref()
+        .filter(|_| compatible && config.uses_base() && !state.has_no_start(now))
+        .map(|remote| worktree.default_branch_tip(remote, DEFAULT_BRANCHES))
+        .transpose()?
+        .flatten();
     candidate.map_or(Ok(None), |head| (head == pool.workspace.head()? && worktree.tracked_matches(head)?).then(|| due_at_head(pool, head)).transpose().map(Option::flatten))
 }
 
@@ -88,7 +96,7 @@ fn due_at_head(pool: &Pool<'_>, head: ObjectId) -> Result<Option<Recipe>, AppErr
     let worktree = &pool.workspace.worktree;
     let name = pool.project.base.as_str();
     let wanted = Recipe { digest: pool.project.base_digest(worktree, head)?, head };
-    let saved = pool.saved_base()?;
+    let saved = pool.provider.saved_snapshot(name)?;
     let ProjectState { base: built, refresh, .. } = pool.store.load()?;
     let current_base = saved.as_ref().map(|saved| BaseRecord::of(built.clone(), &pool.provider, saved)).transpose()?.flatten();
     (current_base != built).then(|| pool.store.update(|project| project.base.clone_from(&current_base))).transpose()?;
