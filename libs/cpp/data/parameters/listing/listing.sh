@@ -68,11 +68,11 @@ printf '%s\0' "${own[@]}" "${folder%/*}" "${lenders[@]}" | resolved | tee "${wor
 cd -- "${OLDPWD}"
 { find "${roots[@]}" -maxdepth 0 -print0 2>/dev/null || [[ $? == 1 ]]; } | resolved |
     awk -v base="${include}" '$0 != base && !seen[$0]++; END {print base}' | tee "${work}/roots" | mapfile -t roots
-case ${OSTYPE}:${LISTING_SWIFTPM-} in
-    darwin*:1)
-        read -r arch _ <<<"${ARCHS-}"
+case ${OSTYPE} in
+    darwin*)
         printf -v options '\n%q' "${flags[@]}" ''
-        [[ ${options} =~ $'\n'--?target(=|$'\n') ]] || {
+        [[ ${LISTING_SWIFTPM-} != 1 || ${options} =~ $'\n'--?target(=|$'\n') ]] || {
+            read -r arch _ <<<"${ARCHS-}"
             [[ -z ${arch} || ${options} == *$'\n-arch\n'* ]] || flags+=(-arch "${arch}")
             [[ -z ${MACOSX_DEPLOYMENT_TARGET-} || ${options} == *$'\n-mmacos'*'-version-min='* ]] || flags+=("-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}")
         }

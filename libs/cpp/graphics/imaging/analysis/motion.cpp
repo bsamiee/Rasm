@@ -28,6 +28,7 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -65,8 +66,6 @@ struct Moving {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto accepted(const imaging_flow& flow) -> std::expected<void, scheduling_refusal> { return within_limits(flow, flow.steps, flow.reach, flow.halvings); }
 
 // --- [LEVELS]
 
@@ -125,7 +124,7 @@ auto found(Plan& plan, const imaging_flow& flow, const std::array<Resource, 2>& 
 }
 
 auto planned(const imaging_flow& flow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(flow).transform([&] {
+    return every(scheduling::sized(request), within_limits(flow)).transform([&] {
         Plan plan{request, imaging_flow_role_forward};
         const auto any = plan.picture();
         const auto [forward, backward] = found(plan, flow, {plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)}, request);
@@ -153,40 +152,58 @@ auto moving(Plan& plan, const imaging_frame_between& between, const std::array<R
 }
 
 auto planned(const imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(between.flow).and_then([&] { return within_limits(between, between.moment, between.interval); }).transform([&] {
-        Plan plan{request, imaging_flow_role_picture};
-        const auto any = plan.picture();
-        const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
-        const auto [first, second] = moving(plan, between, pictures, request);
-        const auto reach = between.flow.reach * static_cast<float>(std::min(request.width, request.height));
-        const auto tiled = [&](float seconds) { return imaging_motion_tiled(packed_float2{std::min(seconds, 0.0F), std::max(seconds, 0.0F)}, reach, request.width, request.height); };
-        const std::array tiles{tiled(between.moment * between.interval), tiled((between.moment - 1.0F) * between.interval)};
-        auto record = between;
-        record.forward = first.field;
-        record.backward = second.field;
-        plan.output({.function = "imaging_frame_between"},
-            as_role(imaging_flow_role_picture, any),
-            {.resources =
-                    {pictures[0], pictures[1], first.motion, second.motion, motion_choices(plan, first.field, tiles[0], first.motion), motion_choices(plan, second.field, tiles[1], second.motion)},
-                .records = {Record{record}, Record{tiles}}});
-        return plan;
-    });
+    const bool forward = scheduling::includes(request.held, imaging_flow_role_forward);
+    const bool backward = scheduling::includes(request.held, imaging_flow_role_backward);
+    return every(scheduling::sized(request),
+        forward || backward ? within_limits(between.flow, between.flow.reach) : within_limits(between.flow),
+        motion_span(between.forward, forward, "forward.span"),
+        motion_span(between.backward, backward, "backward.span"),
+        within_limits(between, between.moment, between.interval))
+        .transform([&] {
+            Plan plan{request, imaging_flow_role_picture};
+            const auto any = plan.picture();
+            const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
+            const auto [first, second] = moving(plan, between, pictures, request);
+            const auto reach = between.flow.reach * static_cast<float>(std::min(request.width, request.height));
+            const auto tiled = [&](float seconds) { return imaging_motion_tiled(packed_float2{std::min(seconds, 0.0F), std::max(seconds, 0.0F)}, reach, request.width, request.height); };
+            const std::array tiles{tiled(between.moment * between.interval), tiled((between.moment - 1.0F) * between.interval)};
+            auto record = between;
+            record.forward = first.field;
+            record.backward = second.field;
+            plan.output({.function = "imaging_frame_between"},
+                as_role(imaging_flow_role_picture, any),
+                {.resources =
+                        {pictures[0], pictures[1], first.motion, second.motion, motion_choices(plan, first.field, tiles[0], first.motion), motion_choices(plan, second.field, tiles[1], second.motion)},
+                    .records = {Record{record}, Record{tiles}}});
+            return plan;
+        });
 }
 
 // --- [LAYERS]
 
 auto planned(const imaging_motion_stack& stack, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(stack, stack.count).transform([&] {
-        Plan plan{request, imaging_motion_role_joined};
-        const auto motion = any_size(plan.picture());
-        plan.output({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},
-            as_role(imaging_motion_role_joined, plan.picture(scheduling_format_rgba32_float)),
-            {.resources = std::views::indices(stack.count) | std::views::transform([&](std::uint32_t layer) {
-                 return plan.required(imaging_motion_role_layer + layer, motion);
-             }) | std::ranges::to<std::vector>(),
-                .records = {Record{borrowed(stack.layers, stack.count)}, Record{stack.count}, Record{stack.seconds}}});
-        return plan;
-    });
+    const auto layers = borrowed(stack.layers, stack.count);
+    return every(scheduling::sized(request), scheduling::within("count", layers.size(), 1U, imaging_motion_layer_limit), scheduling::finite("seconds", stack.seconds))
+        .and_then([&] {
+            return scheduling::each_row(layers, [&](const imaging_motion_layer& layer, std::uint32_t row) {
+                return every(motion_span(layer.field, true, "layers.field.span", row),
+                    scheduling::finite("layers.corner", layer.corner),
+                    scheduling::within("layers.extent.x", layer.extent.x, scheduling::least_normal, scheduling::greatest_finite, row),
+                    scheduling::within("layers.extent.y", layer.extent.y, scheduling::least_normal, scheduling::greatest_finite, row),
+                    scheduling::finite("layers.share", layer.share * stack.seconds));
+            });
+        })
+        .transform([&] {
+            Plan plan{request, imaging_motion_role_joined};
+            const auto motion = any_size(plan.picture());
+            plan.output({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},
+                as_role(imaging_motion_role_joined, plan.picture(scheduling_format_rgba32_float)),
+                {.resources = std::views::indices(stack.count) | std::views::transform([&](std::uint32_t layer) {
+                     return plan.required(imaging_motion_role_layer + layer, motion);
+                 }) | std::ranges::to<std::vector>(),
+                    .records = {Record{layers}, Record{stack.count}, Record{stack.seconds}}});
+            return plan;
+        });
 }
 
 }

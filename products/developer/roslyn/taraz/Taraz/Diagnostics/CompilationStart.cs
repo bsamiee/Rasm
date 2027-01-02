@@ -11,6 +11,12 @@ namespace Taraz;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal enum RhinoPlugInRole {
+    Entry,
+    Body,
+    Grasshopper,
+}
+
 internal enum MemberRole {
     NewResource,
     OwnedOutput,
@@ -29,6 +35,7 @@ internal enum MemberRole {
     ReceiverEdit,
     ScopedLifetime,
     ProcessLifetime,
+    Precondition,
     ImageEncoder,
     ImageDecoder,
     PngFormat,
@@ -56,6 +63,11 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
     internal Compilation Compilation { get; } = compilation;
     internal AnalyzerOptions Options { get; } = options;
+    internal RhinoPlugInRole? PlugInRole { get; } = options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue($"build_property.{nameof(RhinoPlugInRole)}", out string? role)
+        && Enum.TryParse(role, ignoreCase: true, out RhinoPlugInRole parsed)
+        && string.Equals(role, Enum.GetName(typeof(RhinoPlugInRole), parsed), StringComparison.OrdinalIgnoreCase) ? parsed : null;
+    internal Guid? PlugInId { get; } = options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.PlugInId", out string? declared)
+        ? Guid.TryParse(declared, out Guid id) ? id : Guid.Empty : null;
 
     internal static CompilationStart For(Compilation compilation, AnalyzerOptions options) => FactsOf(compilation, options).Host.Value;
 
@@ -128,7 +140,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
         => MatchesTable(file, table)
         && (!file.EndsWith(".Rhino.txt", StringComparison.OrdinalIgnoreCase) || Compilation.ReferencedAssemblyNames.Any(static reference => reference.Name is "RhinoCommon" or "Grasshopper2" or "Eto"))
         && (!string.Equals(file, "BannedSymbols.Library.txt", StringComparison.OrdinalIgnoreCase)
-            || (Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary && Compilation.GetTypeByMetadataName("RhinoEntry.Entry") is null && !Metadata(Compilation.Assembly, "Body").Any()));
+            || (Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary && PlugInRole is null));
 
     private IEnumerable<ImmutableArray<string>> MetadataRoleRows()
         => from assembly in Compilation.SourceModule.ReferencedAssemblySymbols.Prepend(Compilation.Assembly)

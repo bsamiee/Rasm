@@ -352,7 +352,7 @@ auto solve_curve(const ON_Surface& surface, std::span<const rhino_surface_node> 
         .and_then([&] {
             return options.tolerances == nullptr ? values::simple_array_of(std::views::repeat(0.0, options.levels))
                                                  : values::elements_of(options.tolerances, static_cast<std::size_t>(options.levels)).and_then([](std::span<const double> rows) static {
-                                                       return values::simple_array_of(rows, values::valid);
+                                                       return values::simple_array_of(rows, values::nonnegative);
                                                    });
         })
         .and_then(solve)

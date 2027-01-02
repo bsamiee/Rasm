@@ -14,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
+using Wacton.Unicolour;
 using static BitMiracle.LibTiff.Classic.Compression;
 
 namespace Rasm.Imaging.Files;
@@ -46,7 +47,7 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
                 alpha.Map(static held => held.Convention).IfNone(AlphaConvention.Opaque));
     }
 
-    internal IEnumerable<PixelDamage> Read(Tiff tiff, Rectangle region, Memory2D<Vector4> canvas, Action<ReadOnlySpan<byte>, Span<float>> decode, CancellationToken token) {
+    internal IEnumerable<PixelDamage> Read(Tiff tiff, Rectangle region, Memory2D<Vector4> canvas, Action<ReadOnlySpan<byte>, Span<float>> decode, Vector3 gain, CancellationToken token) {
         using MemoryOwner<byte> bytes = MemoryOwner<byte>.Allocate(Bytes);
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(Cell.Width * Interleaved));
         canvas.Span.Fill(Vector4.UnitW);
@@ -56,6 +57,12 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
                 from left in Enumerable.Sequence(region.Left / Cell.Width * Cell.Width, region.Right - 1, Cell.Width)
                 select Block(lanes, top, left)).SelectMany(static found => found.AsEnumerable()))
             yield return damage;
+
+        if (gain != Vector3.One) {
+            Vector4 balance = new(gain, 1f);
+            for (int y = 0; y < canvas.Height; y++)
+                foreach (ref Vector4 pixel in canvas.Span.GetRowSpan(y)) pixel *= balance;
+        }
 
         Option<PixelDamage> Block(IGrouping<short, (int Sample, int Component)> lanes, int top, int left) {
             token.ThrowIfCancellationRequested();
@@ -96,7 +103,9 @@ file sealed class BorrowedTiffStream(bool layered) : TiffStream {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TiffFiles {
-    private const short CalibrationD65 = 21;
+    private static readonly Seq<(short Code, WhitePoint White)> s_calibrations = Seq<(short Code, Illuminant Light)>(
+        (21, Illuminant.D65), (17, Illuminant.A), (19, Illuminant.C), (20, Illuminant.D55), (22, Illuminant.D75), (23, Illuminant.D50))
+        .Map(static lamp => (lamp.Code, lamp.Light.GetWhitePoint(Observer.Degree2))).Strict();
 
     private static readonly TiffTag s_zone = (TiffTag)(ushort)ExifTag.OffsetTime;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
@@ -105,6 +114,7 @@ internal static class TiffFiles {
         new(s_zone, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.OffsetTime)),
         new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FNumber)),
         new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FocalLength)),
+        new(TiffTag.EXIF_FOCALLENGTHIN35MMFILM, 1, 1, TiffType.SHORT, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FocalLengthIn35mmFilm)),
     ];
 
     private static readonly TiffFieldInfo s_unread = new(Documents.SourceField.Tag, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED,
@@ -133,13 +143,14 @@ internal static class TiffFiles {
         tiff.MergeFieldInfo(fields, fields.Length);
     }
 
-    internal static IO<OpenedImage> Image(ImageBytes bytes, string path, int page)
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string path, int page, bool applyOrientation)
         => from stream in use(bytes.Open)
            from tiff in Opened(stream, path, "r", layered: false)
            from placed in IO.lift(() => Fault.Unless(page is >= 0 and <= short.MaxValue && Placed(tiff, (short)page), ImagingReason.NoSamples, (path, page)))
            from recorded in IO.lift(() => page is 0 && Recorded(tiff))
-           let finished = IO.lift(() => Finished(tiff, bytes, path, (short)page))
-           from image in recorded ? PictureFile.Camera(bytes, path, RasterFiles.Developed(bytes, path) | @catch(PictureFile.Unread, _ => finished)) : finished
+           let finished = IO.lift(() => Finished(tiff, bytes, path, (short)page, applyOrientation))
+           from image in recorded ? PictureFile.Camera(bytes, path,
+               RasterFiles.Developed(bytes, path, orient: applyOrientation) | @catch(PictureFile.Unread, _ => finished), orient: applyOrientation) : finished
            select image;
 
     private static bool Recorded(Tiff tiff)
@@ -147,47 +158,60 @@ internal static class TiffFiles {
             || (tiff.GetField(TiffTag.MAKE) is not null && (BitMiracle.LibTiff.Classic.Compression)tiff.Field(TiffTag.COMPRESSION) is OJPEG)
             || (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is (Photometric)TiffPhotometricInterpretation.ColorFilterArray;
 
-    private static OpenedImage Finished(Tiff tiff, ImageBytes bytes, string path, short page) {
+    private static OpenedImage Finished(Tiff tiff, ImageBytes bytes, string path, short page, bool applyOrientation) {
+        int orientation = applyOrientation ? tiff.Field(TiffTag.ORIENTATION) : (int)Orientation.TOPLEFT;
         FileMetadata metadata = Described(tiff, page);
         Seq<string> inks = (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is Photometric.SEPARATED
             ? Text(tiff, TiffTag.INKNAMES).ToSeq().Bind(static names => toSeq(names.Split('\0', StringSplitOptions.RemoveEmptyEntries))) : [];
-        OpenedImage image = OpenedImage.Of(metadata, Streamed, page is 0 ? Some(Documents.Layers(bytes, path)) : None);
+        OpenedImage image = OpenedImage.Of(metadata, Streamed, Some(Documents.Layers(bytes, path, page)));
         return image with {
             Layers = image.Layers.Map(layers => inks + layers),
             Pixels = reading => inks.Map(static (ink, index) => (Ink: ink, Index: index)).Find(row => Some(row.Ink) == reading.Layer).Match(
-                Some: row => IO.lift(() => Read(() => Pixels(tiff, path, reading, Some(row.Index)))),
+                Some: row => IO.lift(() => Read(() => Pixels(tiff, path, reading, orientation, Some(row.Index)))),
                 None: () => image.Pixels(reading)),
             Pages = IO.lift(() => (int)Read(tiff.NumberOfDirectories)),
         };
 
         IO<PixelReader> Streamed(ImageReading reading)
-            => IO.lift(() => Read(() => Pixels(tiff, path, reading)))
+            => IO.lift(() => Read(() => Pixels(tiff, path, reading, orientation)))
                 | @catch(static error => error.HasReason(ImagingReason.Unsupported) || error.HasReason(ImagingReason.Refused),
                     _ => RasterFiles.Image(bytes, path, Some(Read(() => AlphaSample(tiff, tiff.Field(TiffTag.SAMPLESPERPIXEL))).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque),
-                        new Egami.Formats.Tiff.TiffReaderOptions { Page = page }).Bind(converted => converted.Pixels(reading)));
+                        new Egami.Formats.Tiff.TiffReaderOptions { Page = page }, orient: applyOrientation).Bind(converted => converted.Pixels(reading)));
 
         T Read<T>(Func<T> read) {
             lock (tiff) return read();
         }
     }
 
-    private static bool Placed(Tiff tiff, short page)
+    internal static bool Placed(Tiff tiff, short page)
         => tiff.SetDirectory(page) && (Whole(tiff)
             || toSeq(tiff.GetField(TiffTag.SUBIFD) is [_, { Value: long[] offsets }] ? offsets : []).Exists(offset => tiff.SetSubDirectory(offset) && Whole(tiff)) || tiff.SetDirectory(page));
 
     private static bool Whole(Tiff tiff) => (tiff.Field(TiffTag.SUBFILETYPE) & (int)FileType.REDUCEDIMAGE) is 0;
 
     private static FileMetadata Described(Tiff tiff, short page) {
-        Option<double> density = Optional(tiff.GetField(TiffTag.XRESOLUTION)).Bind(resolution => FileMetadata.DotsPerInch(resolution[0].ToDouble(), tiff.Field(TiffTag.RESOLUTIONUNIT)));
+        (Option<double> density, Option<double> vertical) = (Resolution(TiffTag.XRESOLUTION), Resolution(TiffTag.YRESOLUTION));
+        Option<float> exposure = Value(TiffTag.BASELINEEXPOSURE).Map(static value => value.ToFloat());
         (Option<string> software, Seq<(string Key, string Value)> fields) = (Text(tiff, TiffTag.SOFTWARE), Text(tiff, TiffTag.IMAGEDESCRIPTION).ToSeq().Bind(FileMetadata.Fielded).Strict());
         (Option<string> Stamp, Option<TimeSpan> Offset) dated = (Text(tiff, TiffTag.DATETIME), Text(tiff, s_zone).Bind(FileMetadata.Zoned));
         Option<long> exif = tiff.GetField(TiffTag.EXIFIFD) is [var directory] ? Some(directory.ToLong()) : None;
         Option<long> opened = exif.Filter(tiff.ReadEXIFDirectory);
-        Option<ushort> focal = opened.Bind(_ => Optional(tiff.GetField(TiffTag.EXIF_FOCALLENGTHIN35MMFILM))).Map(static field => field[0].ToUShort());
+        Option<FieldValue> focal = opened.Bind(_ => Value(TiffTag.EXIF_FOCALLENGTHIN35MMFILM));
+        Option<FieldValue> lens = opened.Bind(_ => Value(TiffTag.EXIF_FOCALLENGTH));
+        Option<FieldValue> aperture = opened.Bind(_ => Value(TiffTag.EXIF_FNUMBER));
         Seq<(Option<string> Stamp, Option<TimeSpan> Offset)> original = opened.ToSeq()
             .Map(_ => (Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)(ushort)ExifTag.OffsetTimeOriginal).Bind(FileMetadata.Zoned))).Strict();
         exif.Iter(_ => ignore(Placed(tiff, page)));
-        return FileMetadata.Of(software, original.Add(dated), density, fields) with { FocalLengthIn35mmFilm = focal };
+        return FileMetadata.Of(software, original.Add(dated), density, fields) with {
+            VerticalDensity = vertical,
+            BaselineExposure = exposure,
+            FocalLengthIn35mmFilm = (focal || Value(TiffTag.EXIF_FOCALLENGTHIN35MMFILM)).Map(static value => value.ToUShort()),
+            LensFocalLength = (lens || Value(TiffTag.EXIF_FOCALLENGTH)).Map(static value => UnitsNet.Length.FromMillimeters(value.ToDouble())),
+            Aperture = (aperture || Value(TiffTag.EXIF_FNUMBER)).Map(static value => value.ToFloat()),
+        };
+
+        Option<FieldValue> Value(TiffTag tag) => tiff.GetField(tag) is [var held] ? Some(held) : None;
+        Option<double> Resolution(TiffTag tag) => Value(tag).Bind(value => FileMetadata.DotsPerInch(value.ToDouble(), tiff.Field(TiffTag.RESOLUTIONUNIT)));
     }
 
     private static Option<string> Text(Tiff tiff, TiffTag tag)
@@ -203,16 +227,16 @@ internal static class TiffFiles {
                 .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
             : None;
 
-    private static Fin<PixelReader> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
+    private static Fin<PixelReader> Pixels(Tiff tiff, string path, ImageReading reading, int orientation, Option<int> plate = default)
         => from layout in TiffLayout.Of(tiff, path, reading.Values && plate.IsNone, plate)
            let format = (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT)
            let bits = tiff.Field(TiffTag.BITSPERSAMPLE)
            from decode in Optional(Decoder(format, bits)).ToFin(Fault.Of(ImagingReason.Unsupported, (path, format, bits)))
-           let content = reading.Values || plate.IsSome ? Some<PixelContent>(new PixelContent.Values())
-               : EncodingOf(tiff).Map<PixelContent>(held => new PixelContent.Colors(layout.Alpha, Some(held)))
-           from held in content.ToFin(Fault.Of(ImagingReason.Unsupported, path))
-           select PixelReader.Decoded(layout.Extent, held, path, reading.Partial, (region, canvas, token) => layout.Read(tiff, region, canvas, decode, token))
-               .Turned(tiff.Field(TiffTag.ORIENTATION));
+           let profile = reading.Values || plate.IsSome ? Some<(PixelContent Content, Vector3 Gain)>((new PixelContent.Values(), Vector3.One))
+               : Profile(tiff).Map<(PixelContent Content, Vector3 Gain)>(held => (new PixelContent.Colors(layout.Alpha, Some(held.Encoding)), held.Gain))
+           from held in profile.ToFin(Fault.Of(ImagingReason.Unsupported, path))
+           select PixelReader.Decoded(layout.Extent, held.Content, path, reading.Partial, (region, canvas, token) => layout.Read(tiff, region, canvas, decode, held.Gain, token))
+               .Turned(orientation);
 
     private static Action<ReadOnlySpan<byte>, Span<float>>? Decoder(SampleFormat format, int bits)
         => (format, bits) switch {
@@ -225,19 +249,34 @@ internal static class TiffFiles {
             _ => null,
         };
 
-    internal static Option<ColorEncoding> EncodingOf(Tiff tiff)
+    internal static Option<ColorEncoding> EncodingOf(Tiff tiff) => Profile(tiff).Map(static profile => profile.Encoding);
+
+    private static Option<(ColorEncoding Encoding, Vector3 Gain)> Profile(Tiff tiff)
         => (tiff.GetField(TiffTag.ICCPROFILE), (Photometric)tiff.Field(TiffTag.PHOTOMETRIC)) switch {
-            ([_, var bytes], _) => ColorEncoding.Of(new IccProfile(bytes.GetBytes())),
-            (_, (Photometric)TiffPhotometricInterpretation.LinearRaw)
-                => (tiff.GetField(TiffTag.COLORMATRIX1), tiff.GetField(TiffTag.ASSHOTNEUTRAL), tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1)) switch {
-                    ([_, var stated], [_, var neutral], [var illuminant]) when illuminant.ToShort() == CalibrationD65
-                        && stated.ToFloatArray() is { Length: 9 } rows && neutral.ToFloatArray() is { Length: 3 } balance
-                        => ColorTransform.Affine.Inverted(Gamut.Homogeneous(rows, 3)).Bind(camera => Gamut.Of(camera, Vector3.Transform(new Vector3(balance), camera))).ToOption()
-                            .Map(ColorEncoding.Linear),
-                    _ => None,
-                },
-            _ => Some((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is SampleFormat.IEEEFP ? ColorEncoding.LinearSrgb : ColorEncoding.Srgb),
+            ([_, var bytes], _) => ColorEncoding.Of(new IccProfile(bytes.GetBytes())).Map(static encoding => (encoding, Vector3.One)),
+            (_, (Photometric)TiffPhotometricInterpretation.LinearRaw) => Calibrated(tiff),
+            _ => Some(((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is SampleFormat.IEEEFP ? ColorEncoding.LinearSrgb : ColorEncoding.Srgb, Vector3.One)),
         };
+
+    private static Option<(ColorEncoding Encoding, Vector3 Gain)> Calibrated(Tiff tiff) {
+        if (tiff.GetField(TiffTag.COLORMATRIX2) is not null || Values(TiffTag.COLORMATRIX1) is not { Length: 9 } rows) return None;
+        Matrix4x4 correction = Values(TiffTag.CAMERACALIBRATION1) is { Length: 9 } camera ? Gamut.Homogeneous(camera, 3) : Matrix4x4.Identity;
+        Vector3 analog = Values(TiffTag.ANALOGBALANCE) is { Length: 3 } gains ? new Vector3(gains) : Vector3.One;
+        Matrix4x4 fromXyz = Gamut.Homogeneous(rows, 3) * correction * Matrix4x4.CreateScale(analog);
+        Option<Vector3> neutral = Values(TiffTag.ASSHOTNEUTRAL) switch {
+            [var r, var g, var b] => Some(new Vector3(r, g, b)),
+            _ when Values(TiffTag.ASSHOTWHITEXY) is [var x, var y] => Some(Vector3.Transform(Gamut.Vector(new WhitePoint(x, y)), fromXyz)),
+            _ when tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1) is [var light] => s_calibrations.Find(lamp => lamp.Code == light.ToShort())
+                .Map(lamp => Vector3.Transform(Gamut.Vector(lamp.White), fromXyz)),
+            _ => None,
+        };
+        return from toXyz in ColorTransform.Affine.Inverted(fromXyz).ToOption()
+               from white in neutral.Filter(static value => Vector3.GreaterThanAll(value, Vector3.Zero))
+               from gamut in Gamut.Of(toXyz, Vector3.Transform(white, toXyz)).ToOption()
+               select (ColorEncoding.Linear(gamut), Vector3.One / white);
+
+        float[]? Values(TiffTag tag) => tiff.GetField(tag)?[^1].ToFloatArray();
+    }
 
     private static void Converted<T>(ReadOnlySpan<byte> bytes, Span<float> samples) where T : unmanaged, INumberBase<T>
         => TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes)[..samples.Length], samples);
@@ -249,10 +288,12 @@ internal static class TiffFiles {
 
     // --- [WRITING]
 
-    internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream)
-        => file.Depth == OutputDepth.Bit
-            ? Strips(stream, Seq(file.Pixels), file.Depth, 1, metadata, [(TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK])])
-            : IO.lift(RgbFields(file.Pixels.Content.Encoding, metadata)).Bind(fields => Strips(stream, Seq(file.Pixels), file.Depth, file.Alpha ? 4 : 3, metadata, fields));
+    internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream) {
+        bool gray = file.Grayscale || file.Depth == OutputDepth.Bit;
+        int channels = (gray ? 1 : 3) + (file.Alpha && file.Depth != OutputDepth.Bit ? 1 : 0);
+        return IO.lift(gray ? Fin.Succ<Seq<(TiffTag, object[])>>([(TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK])]) : RgbFields(file.Pixels.Content.Encoding, metadata))
+            .Bind(fields => Strips(stream, Seq(file.Pixels), file.Depth, channels, metadata, fields, file.TiffCompression));
+    }
 
     internal static IO<Unit> Written(PictureFile.Separations file, FileMetadata metadata, Stream stream) {
         string names = Latin1(string.Concat(file.Plates.Map(static plate => $"{plate.Ink}\0")));
@@ -269,28 +310,33 @@ internal static class TiffFiles {
                select written;
     }
 
-    internal static IO<Unit> Written(PictureFile.Dng file, FileMetadata metadata, Stream stream)
-        => IO.lift((
-                Fault.Unless(
-                    file.Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue)
-                        && file.FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue)
-                        && file.Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
-                    ImagingReason.Range, (file.Exposure, file.FocalLength, file.Aperture)),
-                file.Pixels.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut)
-                    .ToFin(Fault.Of(ImagingReason.Unsupported, file.Pixels.Content)))
-                .Apply(static (_, gamut) => gamut).As())
-            .Bind(gamut => Strips(stream, Seq(file.Pixels), ImageFormat.Dng.Depths[0], 3, metadata, [
-                (TiffTag.SUBFILETYPE, [0]),
+    internal static IO<Unit> Written(PictureFile.Dng file, FileMetadata metadata, Stream stream) {
+        FileMetadata optics = metadata with {
+            BaselineExposure = file.Exposure | metadata.BaselineExposure,
+            LensFocalLength = file.FocalLength | metadata.LensFocalLength,
+            Aperture = file.Aperture | metadata.Aperture,
+        };
+        return from stated in IO.lift(Fault.Unless(
+                   optics.BaselineExposure.ForAll(static stops => float.Abs(stops) < int.MaxValue)
+                       && optics.LensFocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue)
+                       && optics.Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
+                   ImagingReason.Range, (optics.BaselineExposure, optics.LensFocalLength, optics.Aperture)))
+               from gamut in IO.lift(file.Pixels.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut)
+                   .ToFin(Fault.Of(ImagingReason.Unsupported, file.Pixels.Content)))
+               let lamp = s_calibrations.Find(light => light.White == gamut.Configuration.Rgb.WhitePoint).IfNone(s_calibrations[0])
+               let basis = new Configuration(gamut.Configuration.Rgb, new XyzConfiguration(lamp.White))
+               let matrix = Gamut.Columns(basis, ColourSpace.Xyz, basis, ColourSpace.RgbLinear)
+               from written in Strips(stream, Seq(file.Pixels), ImageFormat.Dng.Depths[0], 3, optics, [
+                   (TiffTag.SUBFILETYPE, [0]),
                 (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
                 (TiffTag.UNIQUECAMERAMODEL, [file.CameraModel]),
                 .. Seq(TiffTag.DNGVERSION, TiffTag.DNGBACKWARDVERSION).Map(static tag => (tag, new object[] { new byte[] { 1, 4, 0, 0 } })),
-                (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => gamut.FromXyz[at % 3, at / 3]).ToArray()]),
-                (TiffTag.CALIBRATIONILLUMINANT1, [CalibrationD65]),
+                (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => matrix[at % 3, at / 3]).ToArray()]),
+                (TiffTag.CALIBRATIONILLUMINANT1, [lamp.Code]),
                 (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
-                .. Stated(TiffTag.BASELINEEXPOSURE, file.Exposure),
-                .. Stated(TiffTag.EXIF_FOCALLENGTH, file.FocalLength.Map(static focal => (float)focal.Millimeters)),
-                .. Stated(TiffTag.EXIF_FNUMBER, file.Aperture),
-            ], NONE));
+            ], NONE)
+               select written;
+    }
 
     private static Seq<(TiffTag Tag, object[] Values)> Stated<T>(TiffTag tag, Option<T> value) where T : notnull => value.Map(held => (tag, new object[] { held })).ToSeq();
 
@@ -303,11 +349,14 @@ internal static class TiffFiles {
 
     internal static IO<Unit> Strips(
         Stream stream, Seq<PixelReader> pixels, OutputDepth depth, int channels, FileMetadata metadata,
-        Seq<(TiffTag Tag, object[] Values)> fields, BitMiracle.LibTiff.Classic.Compression compression = ADOBE_DEFLATE, long beside = 0L) {
+        Seq<(TiffTag Tag, object[] Values)> fields, Option<BitMiracle.LibTiff.Classic.Compression> compression = default, long beside = 0L) {
         PixelExtent extent = pixels[0].Extent;
         bool plates = pixels.Count > 1;
         int lanes = plates ? 1 : channels;
-        BitMiracle.LibTiff.Classic.Compression stated = depth == OutputDepth.Bit ? CCITTFAX4 : compression;
+        BitMiracle.LibTiff.Classic.Compression stated = compression.IfNone(depth == OutputDepth.Bit ? CCITTFAX4 : ADOBE_DEFLATE);
+        bool deflate = stated is ADOBE_DEFLATE && depth != OutputDepth.Bit;
+        AlphaConvention alpha = pixels[0].Content is PixelContent.Colors { Alpha: var held } && held == AlphaConvention.Associated ? held : AlphaConvention.Straight;
+        ExtraSample extra = alpha == AlphaConvention.Associated ? ExtraSample.ASSOCALPHA : ExtraSample.UNASSALPHA;
         Seq<(TiffTag Tag, object[] Values)> directory = [
             (TiffTag.IMAGEWIDTH, [extent.Width]),
             (TiffTag.IMAGELENGTH, [extent.Height]),
@@ -316,15 +365,19 @@ internal static class TiffFiles {
             (TiffTag.SAMPLEFORMAT, [depth.Levels.IsSome ? SampleFormat.UINT : SampleFormat.IEEEFP]),
             (TiffTag.PLANARCONFIG, [plates ? PlanarConfig.SEPARATE : PlanarConfig.CONTIG]),
             (TiffTag.ORIENTATION, [Orientation.TOPLEFT]),
-            .. channels is 4 && !plates ? Seq((TiffTag.EXTRASAMPLES, new object[] { 1, new[] { (short)ExtraSample.UNASSALPHA } })) : [],
+            .. lanes is 2 or 4 ? Seq((TiffTag.EXTRASAMPLES, new object[] { 1, new[] { (short)extra } })) : [],
             .. Stated(TiffTag.SOFTWARE, metadata.Software),
             .. Stated(TiffTag.DATETIME, metadata.Stamp),
             .. Stated(s_zone, metadata.Zone),
             .. Stated(TiffTag.XRESOLUTION, metadata.Density.Map(static density => (float)density)),
-            .. Stated(TiffTag.YRESOLUTION, metadata.Density.Map(static density => (float)density)),
-            .. Stated(TiffTag.RESOLUTIONUNIT, metadata.Density.Map(static _ => ResUnit.INCH)),
+            .. Stated(TiffTag.YRESOLUTION, metadata.VerticalDensity.Map(static density => (float)density)),
+            .. Stated(TiffTag.RESOLUTIONUNIT, metadata.VerticalDensity.Map(static _ => ResUnit.INCH)),
+            .. Stated(TiffTag.EXIF_FOCALLENGTHIN35MMFILM, metadata.FocalLengthIn35mmFilm),
+            .. Stated(TiffTag.EXIF_FOCALLENGTH, metadata.LensFocalLength.Map(static focal => (float)focal.Millimeters)),
+            .. Stated(TiffTag.EXIF_FNUMBER, metadata.Aperture),
+            .. Stated(TiffTag.BASELINEEXPOSURE, metadata.BaselineExposure),
             (TiffTag.COMPRESSION, [stated]),
-            .. stated is ADOBE_DEFLATE ? Seq((TiffTag.PREDICTOR, new object[] { depth.Predictor })) : [],
+            .. deflate ? Seq((TiffTag.PREDICTOR, new object[] { depth.Predictor })) : [],
             .. fields,
         ];
         long line = ((long)extent.Width * lanes * depth.Bits + 7) / 8;
@@ -340,37 +393,24 @@ internal static class TiffFiles {
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
                 from written in PixelReader.Strips(pixels, rows,
                     (_, strip, frame, destination) => {
-                        using Stream coded = stated is ADOBE_DEFLATE ? new ZLibStream(destination.AsStream(), CompressionLevel.Optimal) : destination.AsStream();
+                        using Stream coded = deflate ? new ZLibStream(destination.AsStream(), CompressionLevel.Optimal) : destination.AsStream();
                         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(extent.Width * lanes));
                         using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate((int)line);
-                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate(stated is ADOBE_DEFLATE ? (int)line : 0);
+                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate(deflate ? (int)line : 0);
                         Range(strip * rows, int.Min(rows, extent.Height - strip * rows)).Iter(y => {
-                            Sampled(frame, y, lanes, samples.Span);
+                            frame.Samples(y, samples.Span, alpha);
                             depth.Encode(samples.Span, encoded.Span);
-                            coded.Write((stated is ADOBE_DEFLATE ? depth.Predicted(encoded.Memory, lanes, scratch.Memory) : encoded.Memory).Span);
+                            coded.Write((deflate ? depth.Predicted(encoded.Memory, lanes, scratch.Memory) : encoded.Memory).Span);
                         });
                     },
                     (plane, strip, coded, _) => {
                         ArraySegment<byte> bytes = coded.DangerousGetArray();
                         int index = plane * strips + strip;
-                        return ValueTask.FromResult(Fault.Unless((stated is CCITTFAX4
-                            ? tiff.WriteEncodedStrip(index, bytes.Array, bytes.Offset, bytes.Count)
-                            : tiff.WriteRawStrip(index, bytes.Array, bytes.Offset, bytes.Count)) >= 0, ImagingReason.Refused, nameof(Tiff), index));
+                        return ValueTask.FromResult(Fault.Unless((deflate || stated is NONE
+                            ? tiff.WriteRawStrip(index, bytes.Array, bytes.Offset, bytes.Count)
+                            : tiff.WriteEncodedStrip(index, bytes.Array, bytes.Offset, bytes.Count)) >= 0, ImagingReason.Refused, nameof(Tiff), index));
                     })
                 from flushed in IO.lift(() => Fault.Unless(tiff.Flush(), ImagingReason.Refused, extent))
                 select flushed).Bracket();
-    }
-
-    private static void Sampled(PixelFrame frame, int y, int lanes, Span<float> samples) {
-        if (lanes >= 3) {
-            frame.Samples(y, samples);
-            return;
-        }
-
-        using MemoryOwner<float> colors = MemoryOwner<float>.Allocate(3 * samples.Length);
-        frame.Samples(y, colors.Span);
-        ReadOnlySpan<Vector3> pixels = MemoryMarshal.Cast<float, Vector3>(colors.Span);
-        Vector3 weights = frame.Content is PixelContent.Colors colored ? colored.Stated.IfNone(ColorEncoding.Srgb).Gamut.Luminance : Vector3.UnitX;
-        for (int x = 0; x < samples.Length; x++) samples[x] = Vector3.Dot(pixels[x], weights);
     }
 }

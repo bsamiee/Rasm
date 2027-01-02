@@ -11,6 +11,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class LightProperties {
+    private static readonly Limit s_positive = new(0d) { Excluded = true };
     private static readonly Seq<(Light.Attenuation Kind, Vector3d Vector)> s_falloffs = [
         (Light.Attenuation.Constant, Light.ConstantAttenuationVector),
         (Light.Attenuation.Linear, Light.LinearAttenuationVector),
@@ -33,13 +34,13 @@ public static class LightProperties {
             spec => spec.Shape is LightShape.SpotLight spot ? Some(read(spec, spot)) : None,
             (spec, value) => spec.Shape is LightShape.SpotLight spot ? write(spec, spot, value) : spec);
 
-    private static Property<LightState, double> Spanning(string name, double least, Func<LightShape, Option<double>> read, Func<LightShape, double, LightShape> write)
+    private static Property<LightState, double> Spanning(string name, Limit least, Func<LightShape, Option<double>> read, Func<LightShape, double, Fin<LightShape>> write)
         => Of(name, new Domain<double>.Measured(Scale.Length.Above(least)),
             light => read(light.Spec.Shape).Map(span => span * Meters(light)),
-            (light, meters) => light.Shaped(write(light.Spec.Shape, meters / Meters(light))));
+            (light, meters) => write(light.Spec.Shape, meters / Meters(light)).Map(light.Shaped));
 
     private static double Meters(LightState light) => LengthUnit.Scale(light.Unit, in LengthUnit.Meters);
-    private static Vector3d Sized(Vector3d side, double length) => side * (length / side.Length);
+    private static Fin<Vector3d> Sized(Vector3d side, double length) => side.Unitize() ? side * length : Fault.Of(RhinoReason.Invalid, side);
 
     private static T Lit<T>(LightShape.SpotLight spot, Func<Light, T> read) {
         using Light light = new() { LightStyle = spot.Style, SpotAngleRadians = spot.Angle.Radians.ToDouble(), HotSpot = spot.HotSpot };
@@ -99,7 +100,7 @@ public static class LightProperties {
 
     public static Property<LightState, Point3d> Target { get; } = Of("Target", new Domain<Point3d>.Any(),
         static light => light.Spec.Shape.Aim.Map(static aim => aim.Origin + aim.Direction),
-        static (light, at) => light.Spec.Shape.AimedAt(at, RhinoMath.ZeroTolerance).Map(light.Shaped));
+        static (light, at) => light.Spec.Shape.AimedAt(at, light.Tolerance).Map(light.Shaped));
 
     // --- [SHAPE]
 
@@ -115,15 +116,19 @@ public static class LightProperties {
             LightShape.DirectionalLight or LightShape.LinearLight or LightShape.RectangularLight or LightShape.AmbientLight => shape,
         });
 
-    public static Property<LightState, double> Length { get; } = Spanning("Length", double.Epsilon,
+    public static Property<LightState, double> Length { get; } = Spanning(nameof(Length), s_positive,
         static shape => shape.Sides.Map(static sides => sides.Length.Length),
-        static (shape, length) => shape.Sides.Map(sides => shape.Resized(Sized(sides.Length, length), sides.Width)).IfNone(shape));
+        static (shape, length) => shape.Sides.Match(
+            Some: sides => Sized(sides.Length, length).Map(side => shape.Resized(side, sides.Width)),
+            None: () => shape));
 
-    public static Property<LightState, double> Width { get; } = Spanning("Width", double.Epsilon,
+    public static Property<LightState, double> Width { get; } = Spanning(nameof(Width), s_positive,
         static shape => shape.Sides.Map(static sides => sides.Width.Length),
-        static (shape, width) => shape.Sides.Map(sides => shape.Resized(sides.Length, Sized(sides.Width, width))).IfNone(shape));
+        static (shape, width) => shape.Sides.Match(
+            Some: sides => Sized(sides.Width, width).Map(side => shape.Resized(sides.Length, side)),
+            None: () => shape));
 
-    public static Property<LightState, double> BeamAngle { get; } = Focused("Beam angle", Scale.Angle.Within(double.Epsilon, double.Pi),
+    public static Property<LightState, double> BeamAngle { get; } = Focused("Beam angle", Scale.Angle.Within(s_positive, double.Pi),
         static (_, spot) => 2d * spot.Angle.Radians.ToDouble(),
         static (spec, spot, angle) => spec with { Shape = spot with { Angle = Angle.FromRadians(Quantities.Exact(angle / 2d)) } });
 

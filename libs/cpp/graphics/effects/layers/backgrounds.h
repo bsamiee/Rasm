@@ -230,7 +230,8 @@ struct Grained_site {
         const auto drawn = [&] {
             const float4 spread = draws(0);
             const float3 noise = metal::sqrt(1.0F - grain.color) * spread.w + metal::sqrt(grain.color) * spread.xyz;
-            return float4(srgb_decoded(metal::max(srgb_encoded(color.rgb) + grain.strength * noise, 0.0F)), color.a);
+            const float3 stored = display_encoded(color.rgb, site.encoding) + grain.strength * noise;
+            return float4(display_decoded(metal::max(stored, 0.0F), site.encoding), color.a);
         };
         return {site.color.a * premultiply(grain.strength > 0.0F ? drawn() : color), float3(0.0F)};
     }

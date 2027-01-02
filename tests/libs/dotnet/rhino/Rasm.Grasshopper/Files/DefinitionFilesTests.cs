@@ -159,7 +159,6 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
             from child in Document.Open(IO.lift(Document.NewInactiveDocument), new Opening { Bag = Some(bag), Parent = Some(parent) })
-            from released in Scopes.Released(child.Close)
             let decisions = Atom(Seq<bool>())
             from handlers in IO.lift(() => {
                 Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(static rows => rows.Add(true))));
@@ -175,6 +174,7 @@ public sealed class DefinitionFilesTests(Fixtures fixtures) {
             from observed in IO.lift(() => {
                 Assert.Same(parent, bag.Current);
                 Assert.Equal(accept, Assert.Single(decisions.Value));
+                Assert.Equal(DocumentState.Closed, child.State);
             })
             select unit);
 

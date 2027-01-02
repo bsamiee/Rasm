@@ -368,11 +368,11 @@ public closed record ScalarField {
 
     public static Fin<Capsule> Sphere(Vector3D<double> center, double radius) => Capsule.Validated(center, center, radius);
 
-    public static Fin<Combined> Along(ParametricCurve path, double radius, double chordTolerance)
-        => from samples in path.Sample(chordTolerance)
+    public static Fin<Combined> Along(ParametricCurve path, double radius, double chordTolerance, double blend = 0d, double angularTolerance = double.Pi / 12d, int maxDepth = 16)
+        => from samples in path.Sample(chordTolerance, angularTolerance, maxDepth)
            from links in samples.Zip(samples.Tail).Filter(static link => (link.Second.Position - link.First.Position).IsNonZero)
                .Traverse(link => Capsule.Validated(link.First.Position, link.Second.Position, radius).Map<ScalarField>(static capsule => capsule)).As()
-           from tube in Combined.Validated(links, Combination.Union)
+           from tube in Combined.Validated(links, Combination.Union, blend)
            select tube;
 
     // --- [SAMPLING]

@@ -3,9 +3,16 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
+        <Description>Rhino extrusion, document, viewport and Grasshopper solution examples</Description>
+        <TargetFramework />
         <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
         <OutputType>Exe</OutputType>
+        <TestHost>rhino</TestHost>
+        <NxPlatforms>macOS;Windows</NxPlatforms>
+        <RootNamespace>Tests</RootNamespace>
+        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
+        <RhinoSdkMajor>$([System.Version]::Parse('$(RhinoSdkBuild)').Major)</RhinoSdkMajor>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -43,22 +50,19 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="Grasshopper2" ExcludeAssets="runtime" />
+        <PackageReference Include="Grasshopper2" ExcludeAssets="runtime;build;buildTransitive" />
         <PackageReference Include="Microsoft.Testing.Extensions.CrashDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="Rhino.Inside" />
-        <PackageReference Include="RhinoCommon" ExcludeAssets="runtime" />
+        <PackageReference Include="RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime;build;buildTransitive" />
         <PackageReference Include="xunit.v3.mtp-v2" />
     </ItemGroup>
 
     <ItemGroup Label="Packages" Condition="'$(TargetFramework)' != '' and '$(_RhinoPlatform)' == ''">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
-    </ItemGroup>
-
-    <ItemGroup Label="Projects">
-        <ProjectReference Include="../Library/Library.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host">
@@ -147,6 +151,9 @@
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" />
         </ItemGroup>
         <PropertyGroup Condition="'$(_RhinoPlatform)' == 'windows'">
+            <_RhinoRuntimesDirectory Condition="'$(_RhinoResources)' != ''">$([MSBuild]::NormalizeDirectory('$(_RhinoResources)', '..', 'runtimes'))</_RhinoRuntimesDirectory>
+            <_RhinoRuntimes Condition="Exists('$(_RhinoRuntimesDirectory)')">$([System.IO.Directory]::GetDirectories('$(_RhinoRuntimesDirectory)', 'win-*'))</_RhinoRuntimes>
+            <_RhinoArchitecture Condition="'$(_RhinoRuntimes)' != '' and !$(_RhinoRuntimes.Contains(';'))">$([System.IO.Path]::GetFileName('$(_RhinoRuntimes)').Split('-')[1])</_RhinoArchitecture>
             <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(_RhinoArchitecture)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>
             <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
             <RunCommand Condition="'$(_DotNetInstall)' == ''" />

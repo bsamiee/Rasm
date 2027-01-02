@@ -206,9 +206,14 @@ internal static class OperationFacts {
     internal static bool IsPassedOn(IOperation operation, Func<IOperation, bool> subject)
         => operation is IAnonymousFunctionOperation function ? function.Body.Descendants().Any(subject) : !IsUsedLocally(operation) && subject(operation);
 
+    internal static bool IsRelativePath(string path)
+        => path is not (['/' or '\\', ..] or [(>= 'A' and <= 'Z') or (>= 'a' and <= 'z'), ':', '/' or '\\', ..]);
+
+    internal static bool IsQuoted(IOperation operation, CompilationStart host)
+        => host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null;
+
     internal static bool IsCapturedAsSyntax(IOperation operation, CompilationStart host)
-        => (host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null)
-        || IsCallerArgumentExpression(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
+        => IsQuoted(operation, host) || IsCallerArgumentExpression(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
 
     private static bool IsUsedLocally(IOperation value)
         => ExplicitParent(value) switch {

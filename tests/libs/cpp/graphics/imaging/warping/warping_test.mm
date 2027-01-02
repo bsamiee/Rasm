@@ -106,6 +106,23 @@ auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, 
 
 // --- [RESAMPLING]
 
+TEST_CASE("A warp refuses fields outside their own map or behind an incomplete sampling header", "[warp]") {
+    constexpr scheduling_request request{.width = 1U, .height = 1U, .wanted = std::uint64_t{1} << imaging_warp_role_places};
+    const auto planned = [&](std::uint32_t map_fields, std::uint32_t sampling_fields) {
+        auto move = shifted(1.0F);
+        move.map.fields = map_fields;
+        const auto moment = chained(move);
+        imaging_warp warp{.sampling = clamped, .moments = moment.data(), .bytes = moment.size()};
+        warp.sampling.region = {.right = 1, .bottom = 1};
+        warp.sampling.fields = sampling_fields;
+        return imaging_warp_plan(&warp, &request, nullptr, 0UZ, nullptr);
+    };
+    REQUIRE(planned(0U, 0U) > 0UZ);
+    CHECK(planned(sizeof(Instruction<imaging_warp_homography>), 0U) == 0UZ);
+    CHECK(planned(0U, sizeof(imaging_warp_sampling) - sizeof(parameter_step)) == 0UZ);
+    CHECK(planned(0U, sizeof(imaging_warp_sampling) + sizeof(parameter_step) + sizeof(Instruction<imaging_warp_homography>)) == 0UZ);
+}
+
 TEST_CASE("A picture one map pushes past its edge comes back whole, unless that map ends at its edge", "[native][gpu][warp]") {
     const auto edge = GENERATE(imaging_warp_edge_open, imaging_warp_edge_black);
     CAPTURE(edge);

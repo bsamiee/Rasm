@@ -4,6 +4,7 @@ using CoreGraphics;
 using Eto.Drawing;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -204,11 +205,14 @@ public static class Viewports {
             select Conversions.Present(moved, row.Id))).Map(static moved => moved.Somes().Strict());
 
     private static (uint Camera, Option<Guid> Mode, string Name, bool Grid, bool Axes, bool Z, bool World,
-        string Wallpaper, bool Gray, bool Hidden, bool Locked, ViewSectionBehavior Section) Stamp(RhinoViewport viewport) {
+        string Wallpaper, bool Gray, bool Hidden, bool Locked, ViewSectionBehavior Section, FocalBlur Blur, System.Drawing.Size Rendering,
+        HashSet<Guid> Clips, Guid NamedView, Guid DisplayMode, ViewType Type, bool Maximized, double Left, double Right, double Top, double Bottom) Stamp(RhinoViewport viewport) {
         using ViewInfo view = new(viewport);
         using DisplayModeDescription? mode = viewport.DisplayMode;
+        view.GetWindowPosition(out double left, out double right, out double top, out double bottom);
         return (viewport.ChangeCounter, Optional(mode).Map(static held => held.Id), view.Name, view.ShowConstructionGrid, view.ShowConstructionAxes,
-            view.ShowConstructionZAxis, view.ShowWorldAxes, view.WallpaperFilename, view.ShowWallpaperInGrayScale, view.WallpaperHidden, view.LockedProjection, view.SectionBehavior);
+            view.ShowConstructionZAxis, view.ShowWorldAxes, view.WallpaperFilename, view.ShowWallpaperInGrayScale, view.WallpaperHidden, view.LockedProjection, view.SectionBehavior,
+            FocalBlur.Of(view), view.RenderingSize, toHashSet(view.ClippingPlanesIds), view.NamedViewId, view.DisplayModeId, view.ViewType, view.Maximized, left, right, top, bottom);
     }
 
     public static IO<DocumentHold> Held<T>(
@@ -325,7 +329,7 @@ public static class Viewports {
 
     // --- [VISIBILITY]
 
-    public static IO<Seq<RhinoObject>> InFrustum(RhinoDoc doc, ViewportTarget target, ObjectType types = ObjectType.AnyObject)
+    public static IO<Seq<RhinoObject>> InFrustum(RhinoDoc doc, ViewportTarget target, ObjectType types = ObjectType.AnyObject, bool accurate = false)
         => With(doc, target, row => IO.lift(() => {
             RhinoViewport viewport = row.Viewport;
             ObjectEnumeratorSettings settings = new() {
@@ -333,7 +337,7 @@ public static class Viewports {
                 ViewportFilter = viewport, LockedObjects = true, ReferenceObjects = true, ObjectTypeFilter = types,
             };
             return Conversions.Rows(doc.Objects.GetObjectList(settings))
-                .Filter(found => found.Geometry.GetBoundingBox(accurate: false) is { IsValid: true } box && viewport.IsVisible(box)).Strict();
+                .Filter(found => found.Geometry.GetBoundingBox(accurate) is { IsValid: true } box && viewport.IsVisible(box)).Strict();
         }).OnMainThread);
 
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)

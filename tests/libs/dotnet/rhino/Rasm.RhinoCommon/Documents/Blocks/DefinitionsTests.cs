@@ -43,6 +43,33 @@ public sealed class DefinitionsTests {
     // --- [MEMBERS]
 
     [Fact]
+    public async Task PaintingAndClearingOneMemberFaceChangesTheDefinitionKey() {
+        using Brep panel = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 1, 1, 1).ToBrep());
+        using Material palette = new();
+        using ObjectAttributes style = new() { MaterialSource = ObjectMaterialSource.MaterialFromObject };
+        (int painted, int cleared, UInt128 before, UInt128 after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            int channel = palette.MaterialChannelIndexFromId(doc.Materials[doc.Materials.Add()].Id, bAddIdIfNotPresent: true);
+            style.MaterialIndex = doc.Materials.Add(palette);
+            InstanceDefinition Block(Guid id) => Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
+            int Channel(Guid id) => Assert.IsType<Brep>(Assert.Single(Block(id).GetObjects()).Geometry).Faces[0].MaterialChannelIndex;
+            IO<Unit> Edit(Guid id, Action<BrepFace> change) => Definitions.EditMembers(doc, id, static _ => [], Some<Func<RhinoObject, Seq<Step<GeometryBase>>>>(_ =>
+                [Step.Write<GeometryBase>(shape => IO.lift(() => change(Assert.IsType<Brep>(shape).Faces[0])))]));
+
+            return from id in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(panel, Some(style))])
+                   from applied in Edit(id, face => face.MaterialChannelIndex = channel)
+                   let painted = Channel(id)
+                   from before in Block(id).Key(doc)
+                   from removed in Edit(id, static face => face.ClearMaterialChannelIndex())
+                   from after in Block(id).Key(doc)
+                   select (painted, Channel(id), before, after);
+        }));
+
+        Assert.True(painted > 0);
+        Assert.Equal(0, cleared);
+        Assert.NotEqual(before, after);
+    }
+
+    [Fact]
     public async Task MembersAreKnownByTheirFirstIdThroughNewGeometryAMoveAnEditAndADefinitionOfTheirOwn() {
         Vector3d datum = new(1, 1, 1);
         using Point first = new(Point3d.Origin);

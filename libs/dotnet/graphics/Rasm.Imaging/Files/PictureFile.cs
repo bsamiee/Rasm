@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.IO.Hashing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Egami.Formats.Extended.Raw;
 using Microsoft.Win32.SafeHandles;
 using PDFtoImage;
 using Rasm.Imaging.Color;
@@ -12,6 +13,8 @@ using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using SixLabors.ImageSharp.Formats.Tiff;
+using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -20,11 +23,19 @@ namespace Rasm.Imaging.Files;
 
 public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Data = default) {
     public int Page { get; init; }
+    public bool ApplyOrientation { get; init; } = true;
+    public Option<PlaneRole> Auxiliary { get; init; }
+    public Option<RawReaderOptions> Development { get; init; }
+    public Option<RenderOptions> Pdf { get; init; }
 
     public ImageLocation(string name, ReadOnlyMemory<byte> data) : this(name, Some(data)) { }
 
     internal UInt128 Digest(ImageReading reading)
         => new XxHash128().Text(Name).Integer(Page).Flag(reading.Values).Flag(reading.Partial)
+            .Flag(ApplyOrientation).Optional(Auxiliary, static (digest, plane) => digest.Text(plane.ToString()))
+            .Optional(Pdf, static (digest, sheet) => digest.Bytes(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sheet)))
+            .Optional(Development, static (digest, raw) => digest.Bytes(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(raw with { ConvertColorTo = null }))
+                .Optional(Optional(raw.ConvertColorTo), static (hash, profile) => hash.Bytes(profile.ToIcc())))
             .Optional(reading.Layer, static (digest, layer) => digest.Text(layer))
             .Optional(Data, static (digest, data) => digest.Bytes(data.Span))
             .Optional(Data.IsSome ? None : FileStamp.At(Name), static (digest, stamp) => stamp.AppendDigest(digest))
@@ -64,12 +75,12 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
         };
     }
 
-    public IO<PictureFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
-        => Pixels(reading ?? new()).Bind(pixels => IO.lift(PictureFile.Of(pixels, path, depth))).Bind(file => file is PictureFile.GainMap map
+    public IO<PictureFile> Converted(string path, OutputDepth depth, ImageReading? reading = null, bool gainMap = false)
+        => Pixels(reading ?? new()).Bind(pixels => IO.lift(PictureFile.Of(pixels, path, depth, gainMap))).Bind(file => file is PictureFile.GainMap map
             ? Standard.Traverse(static held => held).As().Map<PictureFile>(standard => map with { Standard = standard })
             : IO.pure(file));
 
-    public IO<Unit> Save(string path, OutputDepth depth) => Converted(path, depth).Bind(file => file.Save(path, Metadata));
+    public IO<Unit> Save(string path, OutputDepth depth, bool gainMap = false) => Converted(path, depth, gainMap: gainMap).Bind(file => file.Save(path, Metadata));
 }
 
 internal readonly union ImageBytes(SafeFileHandle, ReadOnlyMemory<byte>) {
@@ -133,13 +144,17 @@ public closed record PictureFile {
         public new ImageFormat Format { get; init; } = Format;
         public int Quality { get; init; } = ImageFormat.Quality;
         public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
+        public Option<ColorEncoding> Target { get; init; }
         public bool RunLength { get; init; } = true;
+        public bool Grayscale { get; init; }
+        public Option<BitMiracle.LibTiff.Classic.Compression> TiffCompression { get; init; }
 
         public bool Alpha { get => _alpha.IfNone(() => Pixels.Facts.HasFlag(ImageFacts.Alpha)); init => _alpha = value; }
     }
 
     public sealed record GainMap(PixelReader Pixels, ImageFormat Container) : PictureFile {
         public Option<PixelReader> Standard { get; init; }
+        public Option<ColorEncoding> Target { get; init; }
         public int Quality { get; init; } = ImageFormat.Quality;
     }
 
@@ -201,9 +216,10 @@ public closed record PictureFile {
         return planes.Fold(metadata.Facts & ~held, (lost, plane) => lost | (plane.Pixels.Facts & ~(held & ~plane.Dropped)));
     }
 
-    public static Fin<PictureFile> Of(PixelReader pixels, string path, OutputDepth depth)
+    public static Fin<PictureFile> Of(PixelReader pixels, string path, OutputDepth depth, bool gainMap = false)
         => from format in ImageFormat.Of(path).ToFin(Fault.Of(ImagingReason.UnknownFormat, path))
            from offered in Fault.Unless(format.Depths.Exists(held => held == depth), ImagingReason.Unsupported, depth)
+           from supported in Fault.Unless(!gainMap || (format.Lossy && depth == OutputDepth.UInt8), ImagingReason.Unsupported, (format, depth))
            from file in format switch {
                _ when format == ImageFormat.Exr => Fin.Succ<PictureFile>(new Exr([new(None, pixels, pixels switch {
                    { Integers: true } => ExrChannels.V,
@@ -211,8 +227,7 @@ public closed record PictureFile {
                    _ => ExrChannels.Rgba,
                })], depth, ExrCompression.Zip, Multipart: false)),
                _ when format == ImageFormat.Dng => Fault.Of(ImagingReason.Missing, nameof(Dng.CameraModel)),
-               _ when format.Lossy && depth == OutputDepth.UInt8 && pixels.Content.Encoding.Exists(static encoding => encoding.Transfer is Transfer.Linear)
-                   => new GainMap(pixels, format),
+               _ when gainMap => new GainMap(pixels, format),
                _ => new Raster(pixels, format, depth),
            }
            select file;
@@ -240,17 +255,21 @@ public closed record PictureFile {
 
     private static IO<OpenedImage> Image(ImageLocation file)
         => Entered(file, (bytes, family) => (family, file.Page) switch {
-            (ImageFamily.Pdf, var page) => IO.lift(() => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
+            (ImageFamily.Pdf, var page) => IO.lift(Fin<OpenedImage> () => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
                 || OperatingSystem.IsAndroidVersionAtLeast(31) || OperatingSystem.IsIOSVersionAtLeast(17, 4) || OperatingSystem.IsMacCatalystVersionAtLeast(17, 4)
-                    ? Sheet(bytes, page)
-                    : Fin.Fail<(ReadOnlyMemory<byte> Pixels, int Pages)>(Fault.Of(ImagingReason.Unsupported, family)))
-                .Bind(sheet => RasterFiles.Image(sheet.Pixels, file.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
-            (ImageFamily.Tiff, var page) => TiffFiles.Image(bytes, file.Name, page),
-            (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, file)),
-            (ImageFamily.Exr, _) => ExrSource.Opened(bytes, file.Name, partial: false).Map(static source => source.Image),
+                    ? Sheet(bytes, page, file.Pdf.IfNone(new RenderOptions()))
+                    : Fault.Of(ImagingReason.Unsupported, family)),
+            (ImageFamily.Tiff or ImageFamily.Raster, 0) when file.Development.IsSome => RasterFiles.Developed(bytes, file.Name, file.Development, file.ApplyOrientation),
+            (_, var page) when file.Auxiliary.IsSome => HasImageIO && file.Auxiliary.Exists(static role => role == PlaneRole.Depth || role == PlaneRole.GainMap)
+                ? AppleFiles.Image(bytes, file.Name, page, file.ApplyOrientation, file.Auxiliary)
+                : IO.fail<OpenedImage>(Fault.Of(ImagingReason.Unsupported, file.Auxiliary)),
+            (ImageFamily.Tiff, var page) => TiffFiles.Image(bytes, file.Name, page, file.ApplyOrientation),
+            (ImageFamily.Exr, var page) => ExrSource.Opened(bytes, file.Name, partial: false).Bind(source => source.Image(page)),
+            (ImageFamily.Radiance, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, file)),
             (ImageFamily.Radiance, _) => RadianceFiles.Image(bytes, file.Name),
-            (ImageFamily.Raster, _) => RasterFiles.Image(bytes, file.Name)
-                | @catch(Unidentified, _ => Camera(bytes, file.Name, RasterFiles.Developed(bytes, file.Name))),
+            (_, var page) => RasterFiles.Image(bytes, file.Name, page: page, orient: file.ApplyOrientation)
+                | @catch(Unidentified, _ => HasImageIO ? AppleFiles.Image(bytes, file.Name, page, file.ApplyOrientation)
+                    : RasterFiles.Developed(bytes, file.Name, orient: file.ApplyOrientation, page: page)),
         });
 
     [SupportedOSPlatform("linux")]
@@ -260,16 +279,29 @@ public closed record PictureFile {
     [SupportedOSPlatform("android31.0")]
     [SupportedOSPlatform("ios17.4")]
     [SupportedOSPlatform("maccatalyst17.4")]
-    private static (ReadOnlyMemory<byte> Pixels, int Pages) Sheet(ImageBytes bytes, int page) {
+    private static Fin<OpenedImage> Sheet(ImageBytes bytes, int page, RenderOptions options) {
         using Stream document = bytes.Open();
-        using MemoryStream picture = new();
         int pages = Conversion.GetPageCount(document, leaveOpen: true);
+        if (page < 0 || page >= pages) return Fault.Of(ImagingReason.NoSamples, page);
         document.Position = 0;
-        Conversion.SavePng(picture, document, page, leaveOpen: true);
-        return (picture.GetBuffer().AsMemory(0, (int)picture.Length), pages);
+        using SKBitmap picture = Conversion.ToImage(document, page, leaveOpen: true, options: options);
+        PixelContent content = new PixelContent.Colors(picture.AlphaType switch {
+            SKAlphaType.Opaque => AlphaConvention.Opaque,
+            SKAlphaType.Premul => AlphaConvention.Associated,
+            _ => AlphaConvention.Straight,
+        }, ColorEncoding.Srgb);
+        return from extent in PixelExtent.Validated(picture.Width, picture.Height)
+               from frame in picture.ColorType switch {
+                   SKColorType.Bgra8888 => Fin.Succ(PixelFrame.From<Bgra32>(picture.GetPixels(), picture.RowBytes, default, extent, extent, content)),
+                   SKColorType.Rgba8888 => PixelFrame.From<Rgba32>(picture.GetPixels(), picture.RowBytes, default, extent, extent, content),
+                   SKColorType.Gray8 => PixelFrame.From<L8>(picture.GetPixels(), picture.RowBytes, default, extent, extent, content),
+                   _ => Fault.Of(ImagingReason.Unsupported, picture.ColorType),
+               }
+               select OpenedImage.Of(FileMetadata.Empty with { Density = options.Dpi },
+                   reading => IO.pure<PixelReader>(reading.Values ? frame.As(new PixelContent.Values()) : frame)) with { Pages = IO.pure(pages) };
     }
 
-    internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, IO<OpenedImage> elsewhere) => HasImageIO ? AppleFiles.Image(bytes, name) : elsewhere;
+    internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, IO<OpenedImage> elsewhere, bool orient = true) => HasImageIO ? AppleFiles.Image(bytes, name, orient: orient) : elsewhere;
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
         return (from input in use(() => new FileStream(source.To(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))
@@ -319,6 +351,7 @@ public closed record PictureFile {
         return IO.lift(Fault.Unless(format.Depths.Exists(offered => offered == depth), ImagingReason.Unsupported, depth)
                 .Bind(_ => Fault.Unless(Coded.ForAll(static quality => quality >= ImageFormat.Qualities.Low && quality <= ImageFormat.Qualities.High), ImagingReason.Range, Coded)))
             .Bind(_ => this switch {
+                Raster { Target: { IsSome: true } target } raster => (raster with { Pixels = target.Fold(raster.Pixels, static (pixels, encoding) => pixels.Converted(encoding)), Target = None }).Write(metadata, stream),
                 Exr exr => ExrOutput.Write(exr, metadata, stream),
                 Raster raster when format == ImageFormat.Tiff => TiffFiles.Written(raster, metadata, stream),
                 Raster raster when format == ImageFormat.Radiance => RadianceFiles.Written(raster, metadata, stream),

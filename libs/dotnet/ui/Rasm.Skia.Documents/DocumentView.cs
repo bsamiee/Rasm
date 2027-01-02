@@ -28,13 +28,13 @@ namespace Rasm.Skia.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentView(string Source) : TextView(Source, TextDirection.Auto) {
-    private sealed record Content(Func<int, View> Written, Func<Option<int>, View> Marker) {
+    private sealed record Content(Func<int, View> Written, Func<Option<int>, View> Marker, bool Mirrors) {
         internal Seq<View> Drawn(Seq<Func<Content, View>> blocks) => blocks.Map(block => block(this)).Strict();
     }
 
     private sealed class Page {
         internal sealed record Leaf(int Row, Seq<(string Text, Option<StyleRole> Role, Option<string> Address)> Runs, bool Code, bool Captions,
-            Option<string> Language, Option<int> Level, Seq<string> Notes, Option<(Uri Address, Option<string> Label, Option<string> Title)> Picture) {
+            Option<StyleRole> Direction, Option<string> Language, Option<int> Level, Seq<string> Notes, Option<(Uri Address, Option<string> Label, Option<string> Title)> Picture) {
             internal string Content { get; } = string.Concat(Runs.Map(static run => run.Text));
         }
 
@@ -44,6 +44,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
         private static readonly StyleRole s_underlined = new();
         private static readonly StyleRole s_raised = new();
         private static readonly StyleRole s_lowered = new();
+        private static readonly HashMap<TextDirection, StyleRole> s_directions = toHashMap(Enum.GetValues<TextDirection>().Select(static direction => (direction, new StyleRole())));
 
         private static readonly HashMap<string, StyleRole> s_roles = [
             (TagNames.B, StyleRole.Strong), (TagNames.Strong, StyleRole.Strong), (TagNames.Dt, StyleRole.Strong), (TagNames.Summary, StyleRole.Strong), (TagNames.Legend, StyleRole.Strong),
@@ -65,7 +66,8 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
 
         internal static StyleSheet Faces { get; } = new(toHashMap(Seq((Role: s_struck, Style: new TextStyle { StrikeThrough = true }),
             (Role: s_underlined, Style: new TextStyle { Underline = UnderlineStyle.Solid }), (Role: s_raised, Style: new TextStyle { Variant = FontVariant.Superscript }),
-            (Role: s_lowered, Style: new TextStyle { Variant = FontVariant.Subscript })).Map(static row => (row.Role, ViewStyle.Empty with { TextStyle = row.Style }))));
+            (Role: s_lowered, Style: new TextStyle { Variant = FontVariant.Subscript })).Map(static row => (row.Role, ViewStyle.Empty with { TextStyle = row.Style }))
+            + toSeq(s_directions.AsIterable()).Map(static row => (Role: row.Value, ViewStyle.Empty with { TextStyle = new TextStyle { Direction = row.Key } }))));
 
         private readonly ILookup<int, int> _byRow;
         private readonly FrozenDictionary<string, int> _named;
@@ -172,8 +174,13 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
 
                 static Option<Sizing> Width(IElement element)
                     => (Styled(element, AttributeNames.Width) || Stated(element, AttributeNames.Width))
-                        .Bind<Sizing>(static width => width is [.. var share, '%'] && float.TryParse(share, CultureInfo.InvariantCulture, out float percent)
-                            ? new Sizing.Share(Fraction.Clamped(percent / 100f)) : None);
+                        .Bind<Sizing>(static width => width switch {
+                            [.. var share, '%'] when float.TryParse(share, CultureInfo.InvariantCulture, out float percent) && float.IsFinite(percent) && percent >= 0f
+                                => new Sizing.Share(Fraction.Clamped(percent / 100f)),
+                            _ when float.TryParse(width.EndsWith("px", StringComparison.OrdinalIgnoreCase) ? width.AsSpan(..^2) : width.AsSpan(),
+                                NumberStyles.Float, CultureInfo.InvariantCulture, out float pixels) && float.IsFinite(pixels) && pixels >= 0f => new Sizing.Fixed(new StyleLength(pixels)),
+                            _ => None,
+                        });
             }
 
             static Func<Content, View> GridOf(Tracks tracks, Seq<Seq<Func<Content, View>>> cells, Option<Func<Content, View>> caption) => content => {
@@ -187,21 +194,32 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
                 bool heads = cell is IHtmlTableHeaderCellElement;
                 Seq<Func<Content, View>> children = Children(cell);
                 TrackSpan span = new(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan));
-                Fraction alignment = (Styled(cell, "text-align") || Stated(cell, AttributeNames.Align)).Map(static side => side switch {
-                    "center" => Fraction.Half,
-                    "right" or "end" => Fraction.MaxValue,
-                    _ => Fraction.MinValue,
-                }).IfNone(Fraction.MinValue);
+                Option<string> side = Styled(cell, "text-align") || Stated(cell, AttributeNames.Align);
+                Option<bool> reversed = toSeq(cell.GetAncestors().OfType<IElement>().Prepend(cell)).Choose(Direction).Head.Map(direction => direction switch {
+                    TextDirection.LeftToRight => false,
+                    TextDirection.RightToLeft => true,
+                    TextDirection.Auto => Meziantou.Framework.UnicodeBidi.GetParagraphLevel(cell.TextContent) is 1,
+                });
+                bool center = side.Exists(static value => value.Isi("center"));
+                bool end = side.Exists(static value => value.Isi("end"));
+                Option<bool> right = side.Exists(static value => value.Isi("right")) ? Some(value: true)
+                    : side.Exists(static value => value.Isi("left")) ? Some(value: false) : reversed.Map(rtl => rtl != end);
                 return content => new Flex(PhysicalAxis.Vertical, content.Drawn(children)) {
                     Style = heads ? StyleRole.Header : StyleRole.Cell,
                     BoxSizing = BoxSizing.Content with { Span = span },
-                    Align = new UnitPoint(alignment, Fraction.MinValue),
+                    Align = center ? UnitPoint.Top : right.Map(value => value != content.Mirrors).IfNone(end) ? UnitPoint.TopTrailing : UnitPoint.Start,
                     Accessibility = new() { Role = AccessibilityRole.GridCell, Grid = new AccessibilityGrid { IsHeader = heads } },
                 };
             }
         }
 
         private static Option<string> Stated(IElement element, string attribute) => Optional(element.GetAttribute(attribute)?.Trim()).Filter(static text => text.Length > 0);
+        private static Option<TextDirection> Direction(IElement element) => (element as IHtmlElement)?.Direction?.Trim() switch {
+            { } value when value.Isi("ltr") => TextDirection.LeftToRight,
+            { } value when value.Isi("rtl") => TextDirection.RightToLeft,
+            { } value when value.Isi("auto") => TextDirection.Auto,
+            _ => None,
+        };
         private static bool IsCheckBox(IHtmlInputElement box) => box.Type.Isi(InputTypeNames.Checkbox);
 
         private static int LevelOf(IHtmlHeadingElement heading) => heading.LocalName[^1] - '0';
@@ -249,6 +267,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
                 : Collapsed(Runs(nodes, above.Rev().Fold((Option<StyleRole>.None, Option<string>.None), Inherited))),
                 Code: code,
                 Captions: above.Exists(static element => element is IHtmlTableCaptionElement || element.LocalName.Is(TagNames.Figcaption)),
+                Direction: above.Choose(Direction).Head.Bind(s_directions.Find),
                 Language: (within + above).Bind(static element => toSeq(element.ClassList)).Find(static name => name.StartsWith(LanguagePrefix, StringComparison.Ordinal))
                     .Map(static name => name[LanguagePrefix.Length..]),
                 Level: above.Choose(static element => element is IHtmlHeadingElement heading ? Some(LevelOf(heading)) : None).Head,
@@ -280,7 +299,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
         private static (Option<StyleRole> Role, Option<string> Address) Inherited((Option<StyleRole> Role, Option<string> Address) parent, IElement element) {
             Option<string> address = element is IHtmlAnchorElement ? Stated(element, AttributeNames.Href) : None;
             Option<StyleRole> role = address.Map(static _ => StyleRole.Link) || s_roles.Find(element.LocalName);
-            return (role.Map(inner => parent.Role.Map(inner.Over).IfNone(inner)) || parent.Role, address || parent.Address);
+            return ((role.ToSeq() + Direction(element).Bind(s_directions.Find).ToSeq()).Fold(parent.Role, static (held, inner) => held.Map(inner.Over).IfNone(inner)), address || parent.Address);
         }
 
         private static string Unquoted(string math) => math.Trim() is ['\\', '(' or '[', .. var held, '\\', ')' or ']'] ? held.Trim() : math.Trim();
@@ -297,7 +316,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
 
     private static readonly MarkdownPipeline s_markdown = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
     private static readonly StyleRole s_prose = new();
-    private static readonly ConditionalWeakTable<DocumentView, Page> s_pages = [];
+    private static readonly ConditionalWeakTable<DocumentView, Lazy<Page>> s_pages = [];
 
     private static readonly HashMap<string, StyleRole> s_surfaces = [(TagNames.Pre, StyleRole.Section), (TagNames.Figure, StyleRole.Section), (TagNames.Aside, StyleRole.Section),
         (TagNames.Details, StyleRole.Section), (TagNames.Footer, StyleRole.Quiet)];
@@ -316,7 +335,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
     public Option<Func<Uri, IO<Unit>>> Followed { get; init; }
     public Option<Func<Key, IO<Unit>>> Navigated { get; init; }
 
-    private Page Parsed => s_pages.GetValue(this, static view => new Page(view.Source, view.Pipeline));
+    private Page Parsed => s_pages.GetValue(this, static view => new(() => new Page(view.Source, view.Pipeline))).Value;
     internal override SourceText Parts => Parsed.Text;
 
     public override View Build(BuildContext context) {
@@ -324,7 +343,7 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
         Reader reader = new(context, Key.IfNone(static () => new Key.Named(nameof(DocumentView))), this);
         Option<Bound<TextSelection>> selection = reader.Selecting(Selection, page.Text.Content);
         ILookup<int, LineMark> marked = context.Remembered(Marks, LineMark.ByLine).Lines;
-        Content content = new(Written, number => Marker(number, reader.Culture));
+        Content content = new(Written, number => Marker(number, reader.Culture), context.RightToLeft);
         Option<int> seen = Anchor.Bind(page.PartOf) || page.Text.Caret(selection);
         Folding folding = reader.Folded(Foldable ? page.Folds : [], row => page.Keys[row], Closed, seen.Map(page.RowOf),
             row => page.PartIn(row).Bind(part => page.Text.Reached(selection, part)));
@@ -372,10 +391,11 @@ public sealed record DocumentView(string Source) : TextView(Source, TextDirectio
             HashMap<string, Interaction> links = toHashMap(leaf.Runs.Choose(static run => run.Address).Distinct().Choose(address => Linked(address).Map(run => (address, run))));
             Seq<Span> runs = leaf.Code ? Tokens(leaf.Language, leaf.Content) : leaf.Runs.Map(run => new Span(run.Text) { Role = run.Role, Interaction = run.Address.Bind(links.Find) }).Strict();
             (Seq<Span> spans, HashSet<StyleState> states, Option<string> help) = reader.Written(leaf.Content, runs, toSeq(marked[part]) + MarksAt(part), leaf.Notes);
+            Option<StyleRole> role = leaf.Code ? Some(StyleRole.Code) : leaf.Captions ? Some(StyleRole.Caption) : None;
             View text = page.Text.Selectable(new Text(spans) {
                 Key = LineKey(part),
                 Role = leaf.Level.Map(static level => level > 1 ? TypeRole.Heading : TypeRole.Title) || (leaf.Code ? Some(TypeRole.Code) : leaf.Captions ? Some(TypeRole.Note) : None),
-                Style = new(leaf.Code ? Some(StyleRole.Code) : leaf.Captions ? Some(StyleRole.Caption) : None),
+                Style = new(leaf.Direction.Map(direction => role.Map(direction.Over).IfNone(direction)) || role),
                 Behavior = Behavior.None with { Help = help.Map<View>(static note => new Text(note)) },
                 Accessibility = new() { Role = leaf.Level.Map(static _ => AccessibilityRole.Heading), Level = leaf.Level, Help = help },
             }, part, selection).Stretched(PhysicalAxis.Horizontal);

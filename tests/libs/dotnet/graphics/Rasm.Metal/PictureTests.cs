@@ -93,16 +93,20 @@ public sealed class PictureTests {
             => PixelSamples.Create(28, 10, p => new Vector4(new Vector3(light((p.X + 2.5f) / 128f + 0.75f * (p.Y + 3.5f) / 16f)), 1f));
     }
 
-    [Fact]
-    public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts(bool perMap) {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
         Picture input = extent.Sampled(static p => p.X is 16 ? Vector4.One : Vector4.UnitW);
-        Picture share = extent.Sampled(static p => new Vector4(new Vector3(p.Y / 2f), 1f));
-        WarpMap.Homography shift = new(Matrix3x2.CreateTranslation(8f, 0f)) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
-        Picture moved = input.Through(new Warp(shift) { Sampler = new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp) });
+        Picture mask = extent.Sampled(static p => new Vector4(new Vector3(p.Y / 2f), 1f));
+        VaryingNumber share = new(0.5f, -1f, Some(mask));
+        WarpMap.Homography shift = new(Matrix3x2.CreateTranslation(8f, 0f));
+        Warp motion = perMap ? new(shift with { Share = share }) : new(shift) { Share = share };
+        Picture moved = input.Through(motion with { Sampler = new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp) });
         PixelFrame image = TestHost.Renderer.Rendered(moved, extent).Run();
 
-        Vector4[] expected = PixelSamples.Create(32, 3, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);
+        Vector4[] expected = PixelSamples.Create(extent.Width, extent.Height, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);
         Vector4[] actual = [.. image.View.Span];
         Assert.Equal(expected, actual);
     }

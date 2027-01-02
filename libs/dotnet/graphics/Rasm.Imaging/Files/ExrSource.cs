@@ -49,21 +49,25 @@ public sealed class ExrSource {
     public Seq<string> Layers => Planes.Bind(static plane => plane.PartName.ToSeq() + plane.Layer.ToSeq()).Distinct().Strict();
     public FileMetadata Metadata => ExrHeader.Metadata(Parts[0]);
 
-    internal OpenedImage Image => new(Metadata, IO.pure(Layers), reading => IO.lift(Named(reading.Layer).Bind(view => Streamed(view, 0, reading.Partial))
-        .Map(stream => reading.Values ? stream.As(new PixelContent.Values()) : stream)));
+    internal IO<OpenedImage> Image(int page)
+        => IO.lift(Parts.At(page).ToFin(Fault.Of(ImagingReason.NoSamples, page)).Map(header =>
+            new OpenedImage(ExrHeader.Metadata(header), IO.pure(Layers), reading => IO.lift(Named(reading.Layer, page)
+                .Bind(view => Streamed(view, 0, reading.Partial))
+                .Map(stream => reading.Values ? stream.As(new PixelContent.Values { Whole = stream.Integers }) : stream))) { Pages = IO.pure(Parts.Count) }));
 
     internal static IO<ExrSource> Opened(ImageBytes bytes, string name, bool partial)
         => from held in IO.lift(() => ExrBytes.Opened(bytes))
            from idle in use(static () => new ConcurrentBag<ExrReader>(), static readers => IO.lift(() => toSeq(readers).Iter(static reader => reader.Dispose())))
-           from reader in held.Reader()
-           from pooled in IO.lift(() => idle.Add(reader))
+           from reader in use(held.Reader())
            select new ExrSource(held, name, partial, reader, idle);
 
     // --- [READING]
 
+    private IO<ExrReader> Worker => use(IO.lift(() => _idle.TryTake(out ExrReader? held) ? IO.pure(held) : _bytes.Reader()).Flatten(), _idle.Add);
+
     public IO<Part> ReadPart(int part)
-        => IO.liftVAsync(environment => _reader.ReadPartAsync(part, environment.Token))
-            .Bind(static result => IO.lift(ExrBytes.Succeeded(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status)))));
+        => Worker.Bind(reader => IO.liftVAsync(environment => reader.ReadPartAsync(part, environment.Token)))
+            .Bind(static result => IO.lift(ExrBytes.Succeeded(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))))).Bracket();
 
     public IO<PixelFrame> Read(Option<string> name = default, Option<Rectangle> region = default)
         => IO.lift(Named(name).Bind(view => Streamed(view, 0, _partial))).Bind(stream => stream.Cut(region));
@@ -109,8 +113,8 @@ public sealed class ExrSource {
         => plane.Deep ? Fault.Of(ImagingReason.Unsupported, plane.Name)
             : layout.ToFin(Fault.Of(ImagingReason.NoSamples, plane)).Map(held => (plane.Part, held));
 
-    private Fin<(int Part, ExrLayout Layout)> Named(Option<string> name)
-        => toSeq(_groups.Where(group => name.ForAll(layer => group.Plane.Name == Some(layer) || group.Plane.PartName == Some(layer)))
+    private Fin<(int Part, ExrLayout Layout)> Named(Option<string> name, int page = 0)
+        => toSeq(_groups.Where(group => (page is 0 || group.Plane.Part == page) && name.ForAll(layer => group.Plane.Name == Some(layer) || group.Plane.PartName == Some(layer)))
                 .OrderBy(static group => group.Plane.Deep)
                 .ThenBy(group => name.Exists(layer => group.Plane.Layer != Some(layer)))
                 .ThenByDescending(static group => group.Layout.IsSome))
@@ -127,7 +131,7 @@ public sealed class ExrSource {
            select held;
 
     private static Seq<(ExrPlane Plane, Seq<Channel> Channels, Option<ExrLayout> Layout)> Groups(Header header, BlockInfo last)
-        => toSeq(header.Channels.GroupBy(static channel => Prefix(channel.Name)).OrderBy(static group => group.Key.IsSome)).Map(group => {
+        => toSeq(header.Channels.GroupBy(static channel => ExrPlane.Prefix(channel.Name)).OrderBy(static group => group.Key.IsSome)).Map(group => {
             Seq<Channel> channels = toSeq(group).Strict();
             Option<ExrLayout> layout = ExrLayout.Of(channels);
             ExrPlane plane = new(last.PartIndex, Optional(header.Name).Filter(static name => name.Length > 0), group.Key,
@@ -139,8 +143,6 @@ public sealed class ExrSource {
             };
             return (plane, channels, layout);
         });
-
-    private static Option<string> Prefix(string name) => name.LastIndexOf('.') is > 0 and var dot ? Some(name[..dot]) : None;
 
     // --- [GEOMETRY]
 
@@ -204,7 +206,7 @@ public sealed class ExrSource {
         Func<Option<Channel>, bool> selected = pixels.Contains;
 
         return Kernels.Banded(blocks,
-                from reader in use(IO.lift(() => _idle.TryTake(out ExrReader? held) ? IO.pure(held) : _bytes.Reader()).Flatten(), _idle.Add)
+                from reader in Worker
                 from bytes in use(() => MemoryOwner<byte>.Allocate(longest))
                 select (Reader: reader, Bytes: bytes),
                 (held, block) => _bytes.Decode(held.Reader, header, block, selected, held.Bytes.Memory).Match(

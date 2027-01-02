@@ -100,7 +100,10 @@ public readonly union WriteFormat(
             ModelFormat model => ([ModelFormat.Extension], Stated(model.Apply)),
             PlugInFormat plugIn => ([plugIn.Extension], Stated(options => Filled(options, plugIn.Options))),
             FilePdf pdf => (FileTypeRow.Named(".pdf"), (doc, path, file) => IO.lift(() => pdf.Write(path)).Map(_ => DocumentSave.Succeeded(doc, path, file))),
-            FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => Scopes.Changed(() => options.ActualFilePathOnMac, held => options.ActualFilePathOnMac = held, path.To()).Bind(beside => Direct(options.WriteOptions, doc, path, file, () => FileObj.Write(path, doc, options))).Bracket()),
+            FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => Scopes.Changed(
+                () => (options.ActualFilePathOnMac, options.WriteOptions.SuppressAllInput),
+                held => (options.ActualFilePathOnMac, options.WriteOptions.SuppressAllInput) = held,
+                (path.To(), !file.Dialogs)).Bind(_ => Direct(options.WriteOptions, doc, path, file, () => FileObj.Write(path, doc, options))).Bracket()),
             FilePlyWriteOptions options => (FileTypeRow.Named(".ply"), (doc, path, file) => Direct(options.WriteOptions, doc, path, file, () => FilePly.Write(path, doc, options))),
             FileSlcWriteOptions options => Direct(".slc", (path, doc) => FileSlc.Write(path, doc, options)),
             File3dsWriteOptions options => Typed(options.ToDictionary, ".3ds"),

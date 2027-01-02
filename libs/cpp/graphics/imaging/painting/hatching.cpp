@@ -32,14 +32,20 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto carried(const imaging_hatching_work& work, std::span<const imaging_hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_hatching_work& work, std::span<const imaging_hatch_layer> layers, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& course = work.hatching.course;
-    return every(within("layer_count", work.layer_count, 0.0, work.layers == nullptr ? 0U : std::uint32_t{imaging_hatch_most_layers}),
-        within_limits(work, course.smoothing, course.faint),
-        motion_span(course.motion, moves, "hatching.course.motion.span"))
+    return every(scheduling::sized(request),
+        scheduling::counted("layer_count", work.layer_count, work.layers != nullptr, imaging_hatch_most_layers),
+        within("relief", work.hatching.relief, imaging_hatch_relief_none, imaging_hatch_relief_normal),
+        within_limits(work, course, work.hatching.toning, work.hatching.bend),
+        motion_span(course.motion, scheduling::includes(request.held, std::uint32_t{imaging_hatching_role_guides} + imaging_guide_motion), "hatching.course.motion.span"))
         .and_then([&] {
             return each_row(layers, [](const imaging_hatch_layer& layer, std::uint32_t row) static {
-                return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch, layer.patch, layer.turning, layer.wander);
+                const auto checked = [&](const auto&... fields) { return entry_within_limits<&imaging_hatching_work::layers>(layer, row, fields...); };
+                return every(within("layers.tool", layer.tool, imaging_hatch_tool_pen, imaging_hatch_tool_knife, row),
+                    checked(layer.marks, layer.spacing, layer.pitch, layer.stagger, layer.angle, layer.crowding, layer.phase, layer.counted, layer.tremor, layer.patch, layer.turning, layer.wander),
+                    layer.tremor > 0.0F ? checked(layer.tremor_length) : std::expected<void, scheduling_refusal>{},
+                    layer.wander > 0.0F ? checked(layer.wander_length) : std::expected<void, scheduling_refusal>{});
             });
         });
 }
@@ -65,14 +71,15 @@ auto ruled(const imaging_hatching& hatching, const imaging_hatch_layer& layer) -
 auto planned(const imaging_hatching_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto layers = data::outcomes::borrowed(work.layers, work.layer_count);
     Plan plan{request, imaging_hatching_role_drawing};
-    return carried(work, layers, plan.holds(std::uint32_t{imaging_hatching_role_guides} + imaging_guide_motion)).transform([&] {
+    return carried(work, layers, request).transform([&] {
         const auto picture = plan.required(imaging_hatching_role_picture, plan.picture());
         const bool follows = work.hatching.course.following > 0.0F;
         const auto shared = layers.empty() ? Rows_lead{} : led(plan, ruled(work.hatching, layers.front()), imaging_hatching_role_guides, picture, request.width, request.height);
-        const auto ground = [&](std::uint32_t index, std::uint32_t place) { return plan.supplied(imaging_hatching_role_grounds + (2U * index) + place); };
+        const auto map = scheduling::plane(scheduling_format_any, 0U, 0U);
+        const auto ground = [&](std::uint32_t index, std::uint32_t place) { return plan.supplied(imaging_hatching_role_grounds + (2U * index) + place, map); };
         std::vector<Resource> bound(3U + (3U * imaging_hatch_most_layers), Resource::none);
         bound[0] = picture;
-        bound[1] = plan.supplied(imaging_hatching_role_relief);
+        bound[1] = plan.supplied(imaging_hatching_role_relief, map);
         bound[2U + (2U * imaging_hatch_most_layers)] = shared.outlines;
         std::ranges::for_each(std::views::indices(work.layer_count), [&](std::uint32_t index) {
             const auto own = ruled(work.hatching, layers[index]);

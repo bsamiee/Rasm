@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections;
 using System.Globalization;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
@@ -12,6 +14,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.PixelFormats;
@@ -236,6 +239,20 @@ public sealed partial class LutFormat {
     internal bool WritesShapedLattice { get; }
 
     // --- [FILES]
+
+    private static readonly ConditionalWeakTable<ColorTransform, Lazy<UInt128>> s_digests = [];
+
+    internal static UInt128 Digest(ColorTransform table)
+        => s_digests.GetOrAdd(table, static transform => new(() => new XxHash128().Rows(transform.Steps, static (hash, step) => step switch {
+            ColorTransform.Cube cube => hash.Text(nameof(ColorTransform.Cube)).Integer((int)cube.Interpolation).Flag(cube.Extended).Single(cube.KeptTone).Single(cube.KeptColor)
+                .Vector(cube.Lattice.DomainMinimum).Vector(cube.Lattice.DomainMaximum).Bytes(MemoryMarshal.AsBytes(cube.Lattice.Data)),
+            ColorTransform.ChannelCurve curve => hash.Text(nameof(ColorTransform.ChannelCurve)).Flag(curve.HueAdjust).Flag(curve.Table.HalfDomain)
+                .Vector(curve.Table.DomainMinimum).Vector(curve.Table.DomainMaximum).Bytes(MemoryMarshal.AsBytes(curve.Table.Data))
+                .Rows(curve.Inversion.IfNone([]), static (row, range) => row.Flag(range.Rising).Integer(range.Start).Integer(range.End)),
+            ColorTransform.Affine affine => hash.Text(nameof(ColorTransform.Affine)).Matrix(affine.Matrix),
+            _ => ProcessLists.Written(step, "", ProcessLists.Dialect.Ctf).Match(
+                Some: node => hash.Text(node.ToString(SaveOptions.DisableFormatting)), None: () => hash.Integer(step.GetHashCode())),
+        }).GetCurrentHashAsUInt128())).Value;
 
     public static IO<ColorTransform> Read(string path)
         => (from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))

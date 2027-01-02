@@ -62,11 +62,21 @@ internal sealed class ColorChannels {
         (double low, double high) = Layout.Channels[axes.X].Scale.Limits;
         (double bottom, double top) = Layout.Channels[axes.Y].Scale.Limits;
         double middle = double.Lerp(bottom, top, 0.5d);
-        double pure = Space is ColourSpace.Hwb ? bottom : top;
         Unicolour Color(double x, double y, double opacity = 1d) => Make(With(With(point, axes.X, x), axes.Y, y), opacity);
         return Space switch {
-            ColourSpace.Hsb or ColourSpace.Okhsv or ColourSpace.Hwb => [
-                ColorPicker.Spread(Color(low, pure), Color(high, pure), Space),
+            ColourSpace.Hwb => [Paint.Effect.Validated("""
+                uniform float2 size;
+                uniform half4 hue;
+                uniform colorFilter decode;
+                half4 main(float2 point) {
+                    float2 wb = clamp(point / size, 0.0, 1.0);
+                    float sum = wb.x + wb.y;
+                    float3 rgb = float3(hue.rgb) * max(0.0, 1.0 - sum) + wb.x / max(1.0, sum);
+                    return half4(fromLinearSrgb(decode.eval(half4(rgb, 1.0)).rgb), 1.0);
+                }
+                """, colors: [("hue", new ColorValue.Fixed(Color(low, bottom)))], nativeChildren: [("decode", SkiaColors.ToLinear)]).ThrowIfFail()],
+            ColourSpace.Hsb or ColourSpace.Okhsv => [
+                ColorPicker.Spread(Color(low, top), Color(high, top), Space),
                 ColorPicker.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
             ],
             ColourSpace.Oklab or ColourSpace.Lab => [

@@ -13,6 +13,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -344,8 +345,7 @@ struct Crystal_lattice {
     const imaging_film_frame frame = film.unexposed != 0U ? with<&imaging_film_frame::stage>(grain.frame, imaging_film_stage_kind_print) : grain.frame;
     const float4 ceiling = film.ceiling;
     const float pixel = frame.pixel;
-    const float3 held = frame.density(unpremultiply(color).rgb);
-    const float4 image = metal::min(float4(held, 0.0F), ceiling);
+    const float4 image = metal::min(float4(frame.density(unpremultiply(color).rgb), 0.0F), ceiling);
     const Dye_clouds clouds = Dye_clouds::of(film.developed);
     const auto optical = [&](const int speed) { return clouds.attenuation(film.mass(speed), pixel); };
     const auto simulated_grain = [&] {
@@ -360,13 +360,17 @@ struct Crystal_lattice {
             return passed * passed * film.mass(speed) * film.share(speed) * ceiling * shares[speed] * (1.0F - shares[speed] + size_variance);
         };
         return metal::sqrt((variance(0, clear) + variance(1, grain.amount[1] * optical(1)) + variance(2, grain.amount[2] * optical(2)) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz
-               * scan.read(uint2(metal::max(corner, 0.0F))).rgb;
+               * texel(scan, int2(metal::floor(corner)), shading_texture_wrap_periodic, shading_texture_wrap_periodic).rgb;
     };
     const float3 change = metal::is_null_texture(scan) ? simulated_grain() : scanned_grain();
     const bool3 used = ceiling.xyz > 0.0F;
     const float3 shared = metal::dot(change, safe_normalize(float3(used)));
     const float3 own = metal::select(float3(change.x), change, used);
-    return frame.shown(color, held, held + metal::mix(shared, own, chroma));
+    const float slope = frame.stage == imaging_film_stage_kind_camera ? imaging_film_frame::contrast : -1.0F;
+    const float3 log_gain = M_LN10_F * slope * metal::mix(shared, own, chroma);
+    const float3 gain = metal::precise::tanh(log_gain);
+    const float3 light = metal::max(color.rgb, color.a * metal::exp10(-imaging_film_frame::darkest));
+    return float4(color.rgb + metal::select(color.rgb, light, gain > 0.0F) * gain, color.a);
 }
 
 #endif

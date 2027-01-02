@@ -23,7 +23,7 @@ public class MaterialPiecesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, MaterialLibrary.Default.Run()).ThrowIfFail();
+        _design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded).ThrowIfFail();
         Verify();
     }
 

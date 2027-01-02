@@ -335,11 +335,7 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row, st
             ? within("views.spread", view.spread, graphics::scheduling::least_normal, graphics::scheduling::greatest_finite)
             : std::expected<void, scheduling_refusal>{},
         within("views.strokes", view.strokes, includes(wanted, vector_picture_role_stroke) ? 1U : 0U, 1U))
-        .and_then([&] { return data::outcomes::each(std::views::indices(static_cast<std::uint32_t>(across * down)), make); })
-        .transform_error([row](scheduling_refusal refusal) {
-            refusal.row = refusal.row == 0U ? row : refusal.row;
-            return refusal;
-        });
+        .and_then([&] { return data::outcomes::each(std::views::indices(static_cast<std::uint32_t>(across * down)), make); });
 }
 
 // --- [ROOM]

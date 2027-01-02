@@ -4,7 +4,7 @@ namespace Rasm.Storage.Digests;
 
 public sealed class DigestStream(
     Stream inner,
-    DigestKind kind,
+    Option<DigestKind> kind,
     Option<long> limit = default,
     Option<ContentDigest> expected = default,
     bool leaveOpen = false,
@@ -16,17 +16,18 @@ public sealed class DigestStream(
         Writing,
     }
 
-    private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
+    private readonly (DigestKind Kind, (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) State)? _hash =
+        (kind || expected.Map(static digest => digest.Kind)).Map(static algorithm => (algorithm, algorithm.Start())).ToNullable();
 
     private Transfer _transfer;
-    private Fin<ContentDigest>? _result;
+    private Fin<Option<ContentDigest>>? _result;
     private long _count;
     private int _disposed;
 
     public ContentDigest Digest => _result switch {
-        Fin<ContentDigest>.Succ(var digest) => digest,
-        Fin<ContentDigest>.Fail(var cause) => throw new InvalidOperationException("Digest verification failed", cause.ToException()),
-        _ when Volatile.Read(ref _disposed) is 0 => Current,
+        Fin<Option<ContentDigest>>.Succ(var digest) => Hashed(digest).ThrowIfFail(),
+        Fin<Option<ContentDigest>>.Fail(var cause) => throw new InvalidOperationException("Digest verification failed", cause.ToException()),
+        _ when Volatile.Read(ref _disposed) is 0 => Hashed(Current).ThrowIfFail(),
         _ => throw new ObjectDisposedException(nameof(DigestStream)),
     };
 
@@ -35,11 +36,13 @@ public sealed class DigestStream(
     public override bool CanWrite => Volatile.Read(ref _disposed) is 0 && _result is null && _transfer is Transfer.Idle or Transfer.Writing && inner.CanWrite;
     public override long Length => throw new NotSupportedException();
     public override long Position { get => _count; set => throw new NotSupportedException(); }
-    private ContentDigest Current => ContentDigest.Hashed(kind, _hash.Current());
+    private Option<ContentDigest> Current => _hash is { } hash ? Some(ContentDigest.Hashed(hash.Kind, hash.State.Current())) : None;
+
+    private static Fin<ContentDigest> Hashed(Option<ContentDigest> digest) => digest.ToFin(Fault.Of(StorageReason.Unsupported, typeof(DigestStream)));
 
     private void Opened() {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
-        _ = _result is Fin<ContentDigest>.Fail(var cause) ? cause.Throw<Unit>() : unit;
+        _ = _result is Fin<Option<ContentDigest>>.Fail(var cause) ? cause.Throw<Unit>() : unit;
     }
 
     private void Cancelled(CancellationToken token) {
@@ -50,7 +53,7 @@ public sealed class DigestStream(
     }
 
     private void Add(ReadOnlySpan<byte> data) {
-        _hash.Append(data);
+        _hash?.State.Append(data);
         _count += data.Length;
     }
 
@@ -86,7 +89,9 @@ public sealed class DigestStream(
 
     internal IO<ContentDigest> Drain() => IO.liftAsync(env => CopyToAsync(Null, env.Token).ToUnit()).Bind(_ => IO.lift(Complete));
 
-    public Fin<ContentDigest> Complete()
+    public Fin<ContentDigest> Complete() => Completed().Bind(Hashed);
+
+    private Fin<Option<ContentDigest>> Completed()
         => _result ?? (Volatile.Read(ref _disposed) is not 0
             ? Incomplete()
             : _result = from cap in Fault.Unless(!limit.Exists(held => held < 0 || _count > held), StorageReason.Invalid, (Limit: limit, Passed: _count))
@@ -94,7 +99,7 @@ public sealed class DigestStream(
                         from end in guard<Error>(_transfer is Transfer.Ended or Transfer.Writing || (_transfer is Transfer.Idle && !inner.CanRead && inner.CanWrite)
                             || limit.Exists(held => held == _count), Incomplete)
                         let actual = Current
-                        from matched in Fault.Unless(expected.ForAll(digest => digest == actual), StorageReason.Corrupt, (Expected: expected, Actual: actual))
+                        from matched in Fault.Unless(expected.ForAll(digest => actual == Some(digest)), StorageReason.Corrupt, (Expected: expected, Actual: actual))
                         select actual);
 
     private Fault<StorageReason> Incomplete()
@@ -144,7 +149,7 @@ public sealed class DigestStream(
 
     private int Ended(int count) {
         _transfer = Transfer.Ended;
-        _ = Complete().ThrowIfFail();
+        _ = Completed().ThrowIfFail();
         return count;
     }
 
@@ -220,5 +225,5 @@ public sealed class DigestStream(
         base.Dispose(disposing);
     }
 
-    private IDisposable? Release() => Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
+    private IDisposable? Release() => Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash?.State.Release ?? Thinktecture.Empty.Disposable() : null;
 }

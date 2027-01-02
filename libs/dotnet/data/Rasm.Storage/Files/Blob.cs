@@ -41,7 +41,10 @@ public sealed record BlobRead(long Offset = 0L, Option<long> Length = default, b
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlobTarget {
-    public sealed record Named(string Key) : BlobTarget;
+    public sealed record Named(string Key) : BlobTarget {
+        public DigestKind Digest { get; init; } = DigestKind.Xxh128;
+    }
+
     public sealed record ContentAddressed(string Prefix, DigestKind Digest) : BlobTarget;
 }
 
@@ -107,6 +110,9 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
     public static IO<Seq<FileReceipt>> Standing(Store store, Seq<FileReceipt> receipts)
         => receipts.Distinct().FilterM(receipt => store.Run(receipt.Confirm()))
             .Map(static rows => toSeq(rows.DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
+
+    internal bool SameNumber(Option<(ulong VolumeId, ulong FileId)> identity)
+        => FileId.Exists(held => identity.Exists(other => other.FileId == held.FileId));
 
     internal IO<bool> VerifyBytes(Stream content)
         => ContentDigest.Compute(Digest.Kind, content, ByteCount).Map(actual => actual == Digest)

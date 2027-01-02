@@ -77,10 +77,8 @@ public readonly union ObjectMaterial(ObjectMaterialSource, ComponentRef<Material
         }).OnMainThread;
 
     public static IO<HashMap<ComponentIndex, Guid>> Assignments(RhinoObject owner, ComponentIndex part)
-        => IO.lift(() => toHashMap((part.IsSet switch {
-            true => Seq(part),
-            false => part.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)),
-        }).Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id))))).OnMainThread;
+        => IO.lift(() => toHashMap((part.IsUnset() ? part.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)) : Seq(part))
+            .Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id))))).OnMainThread;
 
     internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
         return this switch {

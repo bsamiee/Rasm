@@ -116,7 +116,7 @@ typedef struct SUBJECT(light) material_surface {
     const material_environment* _Nullable environment MEANING("Surroundings of the program, null for what the bake measures by itself");
     uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size the maps cover before they repeat. 0 for the size of the shape, then the width the program shows itself at");
-    packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface the bake starts");
+    packed_float3 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Point in the material under the first corner of the bake");
     uint32_t texels MEANING("Texels of that bake along its longer side, 0 for 1,024");
     uint32_t identity PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives this material, which the identity plane shows");
     const float* _Nullable depth MEANING("Scale of the relief and its shadows, null for 1 as baked, 0 for a flat face");
@@ -288,7 +288,7 @@ material_scene_edit(material_scene* scene,
 
 [[gnu::nothrow]] MEANING("Least and most corner in meters") material_bounds material_scene_bounds_read(const material_scene* scene);
 
-[[gnu::nothrow]] MEANING("Usual shot that frames the scene from a direction") material_shot material_scene_shot_read(
+[[gnu::nothrow]] MEANING("Usual shot that frames the scene from a direction. An invalid aspect leaves the view empty") material_shot material_scene_shot_read(
     const material_scene* scene, material_view view, float aspect MEANING("Width of the picture over its height"));
 
 [[gnu::nothrow]]

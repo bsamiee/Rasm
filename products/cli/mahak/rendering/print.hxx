@@ -24,6 +24,7 @@ struct Picture {
 struct Sheet {
     imaging_print_proof proof{};
     std::initializer_list<Picture> pictures;
+    std::size_t primary{};
     std::initializer_list<imaging_warp_stroke> strokes;
     packed_float2 size{};
     packed_float2 place{};

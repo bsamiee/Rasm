@@ -27,7 +27,7 @@ public readonly union MaterialFormation(MaterialDesign, MaterialProgram);
 [SupportedOSPlatform("macos27.0")]
 public closed record SceneMaterial {
     public sealed record Formed(MaterialFormation Formation) : SceneMaterial {
-        public Vector2 CornerMeters { get; init; }
+        public Vector3 CornerMeters { get; init; }
         public Option<uint> Texels { get; init; }
         public MaterialInstance Instance { get; init; } = new();
         public MaterialSurroundings Surroundings { get; init; } = new();
@@ -203,7 +203,7 @@ public sealed record SceneFraming(Vector3 Toward) {
 
     internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
 
-    private static SceneFraming Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
+    private static SceneFraming Of(material_view view) => new(view.toward) { Up = Some(view.up).Filter(static up => up != Vector3.Zero), Distance = view.distance, Share = view.share };
 }
 
 [SupportedOSPlatform("macos27.0")]
@@ -287,7 +287,7 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
         UnitsNet.Length height = width * extent.Height / extent.Width;
         uint texels = (uint)float.Ceiling(whole * int.Max(extent.Width, extent.Height));
         return new(new SceneShape(new SceneForm.Plane(), new SceneMaterial.Formed(material) {
-            Extent = Some((width * whole, height * whole)), CornerMeters = -margin * new Vector2((float)width.Meters, (float)height.Meters), Texels = Some(texels),
+            Extent = Some((width * whole, height * whole)), CornerMeters = -margin * new Vector3((float)width.Meters, (float)height.Meters, 0f), Texels = Some(texels),
         })) {
             Light = SceneLighting.Photographic with { Unit = Some(UnitsNet.UnitMath.Max(width, height)) },
             Cameras = [SceneFraming.Face with { Share = 1f / whole }],

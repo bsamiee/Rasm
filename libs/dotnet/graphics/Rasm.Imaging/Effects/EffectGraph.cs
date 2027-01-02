@@ -90,9 +90,9 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     private Func<int, UInt128> Named(Effect reader) {
         Lazy<UInt128> settled = new(() => Applied
-            .Fold(Start.Settled(new XxHash128()).Optional(Start.Shot, static (digest, shot) => digest.Integer(BitConverter.DoubleToUInt64Bits(shot.Rate))), static (digest, effect) => digest.Integer(EffectChainJson.Digest(effect)))
-            .Integer(reader.Named).GetCurrentHashAsUInt128());
-        return frame => new XxHash128().Integer(settled.Value).Integer(frame).Integer(Start.Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero)).GetCurrentHashAsUInt128();
+            .Fold(Start.Settled(new XxHash128()).Number(Start.Rate), (digest, effect) => digest.Integer(Start.Catalog.Json.Digest(effect)))
+            .Integer(Start.Catalog.Json.Named(reader)).GetCurrentHashAsUInt128());
+        return frame => Start.Timed(new XxHash128().Integer(settled.Value), frame).GetCurrentHashAsUInt128();
     }
 
     private Fin<(Picture Input, EffectContext Context)> At(int frame, Option<PixelExtent> size)
@@ -119,6 +119,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     private Fin<(Picture Input, EffectContext Context)> Replayed(Picture input, EffectContext context) {
         EffectContext start = context with {
+            Catalog = Start.Catalog,
             Solved = Start.Solved,
             Images = Start.Images,
             Luts = Start.Luts,

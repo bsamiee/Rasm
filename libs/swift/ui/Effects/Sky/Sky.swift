@@ -91,11 +91,11 @@ internal import simd
     public var exposure: Float = 1.27e-5
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
+    public init(over place: effect_sky_place, at night: Night? = Night(), stations: [shading_haze] = [], in scene: EffectScene = EffectScene()) {
         var turned = night ?? Night()
         let sky = withUnsafePointer(to: place) { place in
             withUnsafeMutablePointer(to: &turned.form) { form in
-                let stated = unsafe effect_sky_scene_read(place, night.map { _ in unsafe form })
+                let stated = stations.withUnsafeBufferPointer { rows in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }, rows.baseAddress, rows.count) }
                 let bodies = unsafe RecordLayout.read(stated.bodies, count: Int(stated.count), as: effect_sky_body.self).map { body in Body(body) }
                 return unsafe (air: stated.air, bodies: bodies, samples: Int(stated.samples), exposure: stated.exposure)
             }

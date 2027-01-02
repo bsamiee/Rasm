@@ -26,7 +26,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
         public Option<TextureEnvironmentMappingMode> Environment { get; init; }
     }
 
-    public Vector3d Rotation { get; init; }
+    public (UnitsNet.Angle U, UnitsNet.Angle V, UnitsNet.Angle W) Rotation { get; init; } = (UnitsNet.Angle.Zero, UnitsNet.Angle.Zero, UnitsNet.Angle.Zero);
 
     private (TextureProjectionMode Mode, Vector3d Repeat, Vector3d Offset) Placement => this switch {
         Mapped map => (TextureProjectionMode.MappingChannel, map.Repeat, map.Offset),
@@ -52,7 +52,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
                 .Iter(value => Set(texture.GetInternalEnvironmentMappingMode(), value, texture.SetEnvironmentMappingMode));
             Set(texture.GetRepeat(), repeat, texture.SetRepeat);
             Set(texture.GetOffset(), offset, texture.SetOffset);
-            Set(texture.GetRotation(), Rotation, texture.SetRotation);
+            Set(texture.GetRotation(), new Vector3d(Rotation.U.Degrees.ToDouble(), Rotation.V.Degrees.ToDouble(), Rotation.W.Degrees.ToDouble()), texture.SetRotation);
             return unit;
 
             void Set<T>(T current, T value, Action<T, RenderContent.ChangeContexts> write)
@@ -93,31 +93,32 @@ public closed record TextureProjection(TextureWrapType Wrap) {
                 Environment = mode switch { TextureProjectionMode.EnvironmentMap => Some(texture.GetInternalEnvironmentMappingMode()), _ => None },
             },
         };
-        return projection with { Rotation = texture.GetRotation() };
+        Vector3d degrees = texture.GetRotation();
+        return projection with { Rotation = (FromDegrees(degrees.X), FromDegrees(degrees.Y), FromDegrees(degrees.Z)) };
 
         static UnitsNet.Length Meters(double value) => UnitsNet.Length.FromMeters(Quantities.Exact(value));
+        static UnitsNet.Angle FromDegrees(double value) => UnitsNet.Angle.FromDegrees(Quantities.Exact(value));
     }
 
+    private (TextureProjectionMode Mode, Vector3d Repeat, Vector3d Offset) Scaled(double metersPerUnit) => Placement switch {
+        (var mode, var repeat, var offset) when mode is TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox => (mode, repeat * metersPerUnit, offset / metersPerUnit),
+        var placement => placement,
+    };
+
     public Transform Local(RhinoDoc doc) {
-        using SimulatedTexture placement = new(doc);
-        Place(placement, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));
-        return placement.LocalMappingTransform;
+        (_, Vector3d repeat, Vector3d offset) = Scaled(LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));
+        return Transform.TextureMapping(offset, repeat, new Vector3d(Rotation.U.Radians.ToDouble(), Rotation.V.Radians.ToDouble(), Rotation.W.Radians.ToDouble()));
     }
 
     public void Place(SimulatedTexture texture, double metersPerUnit) {
-        (TextureProjectionMode mode, Vector3d repeat, _) = Placement;
+        (TextureProjectionMode mode, Vector3d repeat, Vector3d offset) = Scaled(metersPerUnit);
         int channel = this switch { Mapped map => map.Channel, Boxed or Projected => texture.MappingChannel };
         SimulatedTexture.EnvironmentMappingModes environment = Optional(this as Projected).Bind(static view => view.Environment)
             .Map(static mode => mode.ToSimulatedEnvironmentMappingMode()).IfNone(SimulatedTexture.EnvironmentMappingModes.Automatic);
         texture.SetMappingChannelAndProjectionMode(mode.ToSimulatedTextureProjectionMode(), channel, environment);
         texture.Repeating = Wrap is TextureWrapType.Repeating;
-        Vector3d scale = mode switch {
-            TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox => repeat * metersPerUnit,
-            _ => repeat,
-        };
-        Vector3d offset = Normalized.Offset;
-        texture.Repeat = new Vector2d(scale.X, scale.Y);
+        texture.Repeat = new Vector2d(repeat.X, repeat.Y);
         texture.Offset = new Vector2d(offset.X, offset.Y);
-        texture.Rotation = Rotation.Z;
+        texture.Rotation = Rotation.W.Degrees.ToDouble();
     }
 }

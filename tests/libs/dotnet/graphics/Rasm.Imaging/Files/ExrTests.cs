@@ -167,7 +167,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame identifiers = PixelFrame.Integers(new ReadOnlyMemory2D<uint>([.. Enumerable.Range(0, 32).Select(static at => 16_777_217u + (uint)at)], 4, 8), extent).ThrowIfFail();
         string path = await fixtures.SavedAsync("levels.exr", new PictureFile.Exr(
             [new("beauty", beauty, ExrChannels.Rgba), new("object", identifiers, ExrChannels.V)], OutputDepth.Float32, ExrCompression.Zip, Multipart: true) {
-            Tiles = Some(new ExrTiles(Edge: 2, Levels: true)),
+            Tiles = Some(new ExrTiles(2, levels: true)),
         });
 
         ImageReport half = await probe.ReadImageAsync(path, level: 1);

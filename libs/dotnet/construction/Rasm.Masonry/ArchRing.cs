@@ -76,11 +76,6 @@ public sealed record ArchRing(
     [Display(Name = "Wall courses")]
     public double CourseHeight { get; init; }
 
-    internal Seq<ArchOrder> Merged
-        => Orders.Map(static order => order with { Headers = 1, Thickness = order.Headers * order.Thickness })
-            .Fold(Seq<ArchOrder>(), static (held, order) => held.Last.Filter(last => last.Bears && order.Bears).Match(
-                Some: last => held.Init.Add(last with { Thickness = last.Thickness + order.Thickness }), None: () => held.Add(order)));
-
     // --- [KEYSTONE]
 
     public bool Keystone { get; init => (field, Count) = (value, value ? Count | 1 : Count); }

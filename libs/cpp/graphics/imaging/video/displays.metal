@@ -176,26 +176,32 @@ constant bool scanned [[function_constant(imaging_display_constant_scanned)]];
     const uint2 at = grid_position();
     const imaging_display_wall wall = machine.screen.wall;
     const float2 size = machine.screen.face.size;
-    const graphics::imaging::Raster raster{&machine, float2(scanned ? sampled_or(supply, float2(0.5F), float4(0.0F)).y : 0.0F)};
+    const uint2 count = imaging_display_pictures(wall);
+    const auto picture_of = [&](const graphics::imaging::Wall_face shown) { return wall.repeated != 0U ? uint2(0U) : shown.index; };
+    const auto raster_for = [&](const graphics::imaging::Wall_face shown) {
+        const uint2 index = picture_of(shown);
+        const auto load = [&] { return supply.read(uint2(index.x, index.y * supply.get_height() / count.y)).y; };
+        return graphics::imaging::Raster{&machine, float2(scanned && !metal::is_null_texture(supply) ? load() : 0.0F)};
+    };
     const graphics::imaging::Mask mask{&machine.screen, graphics::imaging::Pictured_tile{tile}};
     const auto worn = [&](const uint2 index, const float2 share) {
         const float2 place = (float2(index) + share) / float2(imaging_display_faces(wall));
         return metal::is_null_texture(dose) ? float3(1.0F) : graphics::imaging::unworn(machine.screen.life, dose.sample(unit_linear, place, metal::level(0.0F)).rgb);
     };
     const auto glow = [&](const float2 point, const graphics::imaging::Wall_face shown) {
+        const auto raster = raster_for(shown);
         const float2 lit = scanned ? point / raster.swept() * size : point;
         return (scanned ? raster.gathered() : 1.0F) * halo.sample(zero_linear, shown.place(lit + 0.5F * size), metal::level(0.0F)).rgb;
     };
     const auto beamed = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
-        const float2 count = float2(imaging_display_pictures(wall));
-        const float2 index = wall.repeated != 0U ? float2(0.0F) : float2(shown.index);
+        const float2 index = float2(picture_of(shown));
         const auto half_of = [&](const metal::texture2d<float> plane, const graphics::imaging::Footprint place, const float half_index) {
             constexpr uint taps = 16U;
-            const float inset = 0.5F * count.x / float(plane.get_width());
+            const float inset = 0.5F * float(count.x) / float(plane.get_width());
             const Steps<taps> steps(metal::max(metal::ceil(0.5F * place.extent.x / (2.0F * inset)), 1.0F));
             return fold(steps, float3(0.0F), [&](const uint tap, const float3 held) {
                 const float across = metal::clamp(place.center.x + ((float(tap) + 0.5F) / float(steps.count) - 0.5F) * place.extent.x, inset, 1.0F - inset);
-                const float2 uv((index.x + across) / count.x, 0.5F * ((index.y + place.center.y) / count.y + half_index));
+                const float2 uv((index.x + across) / float(count.x), 0.5F * ((index.y + place.center.y) / float(count.y) + half_index));
                 return held + plane.sample(unit_linear, uv, metal::level(0.0F)).rgb / float(steps.count);
             });
         };
@@ -204,7 +210,7 @@ constant bool scanned [[function_constant(imaging_display_constant_scanned)]];
         const auto older = [&](const graphics::imaging::Footprint place, const graphics::imaging::Beam current) {
             return metal::is_null_texture(prior) ? current.energy : aged(place) * half_of(prior, place, 0.0F);
         };
-        return raster.light(view, sight, landed, older, glow(sight.point, shown), mask);
+        return raster_for(shown).light(view, sight, landed, older, glow(sight.point, shown), mask);
     };
     const auto held = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
         const float2 texels = float2(texture_extent(picture));

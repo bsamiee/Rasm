@@ -227,7 +227,12 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
             Family = Face.IfNone(family),
             Weight = Weight.Map(FaceWeight),
             Width = Stretch.Filter(static stretch => stretch is not Font.FontStretch.Unset).Map(static stretch => (SKFontStyleWidth)(int)stretch),
-            Italic = Slant.Filter(static slant => slant is not Font.FontStyle.Unset).Map(static slant => slant is not Font.FontStyle.Upright),
+            Slant = Slant.Bind(static slant => slant switch {
+                Font.FontStyle.Oblique => Some(SKFontStyleSlant.Oblique),
+                Font.FontStyle.Italic => Some(SKFontStyleSlant.Italic),
+                Font.FontStyle.Upright => Some(SKFontStyleSlant.Upright),
+                Font.FontStyle.Unset => Option<SKFontStyleSlant>.None,
+            }),
             LetterSpacing = Tracking.Map(static spacing => (float)spacing),
             Case = Uppercase.Map(static upper => upper ? TextCase.Upper : TextCase.Written),
         };

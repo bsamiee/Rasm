@@ -387,17 +387,18 @@ internal sealed class ChartDrawing {
             Face = plane => new Item<PlotPlane>(_chart.Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, _format))),
         }).ToSeq();
         Seq<(UnitPoint At, View View)> legend = (
-            from at in _chart.Legend
+            from placement in _chart.Legend
             let listed = _layers.Filter(layer => Listed(layer.Series)).Strict()
             let entries = listed.Count > 1 || _chart.Shown.IsSome ? listed : Seq<Layer>()
             where !entries.IsEmpty || _chart.Color.IsSome
-            select (At: at, View: (View)new Legend(entries.Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
+            let panel = new Legend(entries.Map(layer => new LegendEntry(layer.Series.Key, layer.Series.Name) {
                 Figure = (layer.Series.Legend || layer.Marks.Traced).IfNone(static () => new Figure.Region()),
                 Role = layer.Series.Role, Color = layer.Series.Color, Value = layer.Series.Value.Filter(_ => _color.IsNone),
             })) {
-                Along = _chart.LegendAxis, Color = _chart.Color,
+                Along = placement.Swatches, RampAxis = placement.Ramp, Color = _chart.Color,
                 Shown = _chart.Shown.IfNone(() => Bound.ReadOnly(new Key.Named(nameof(Chart.Shown)), _title, _visible)) with { Value = _visible },
-            })).ToSeq();
+            }
+            select (placement.At, View: panel.Color.IsSome ? panel.Stretched(placement.Ramp) : panel)).ToSeq();
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (At: at, View: navigation.Zooms)).ToSeq()
             + _chart.Controls
             + (choices + (_shown.Choose(static layer => layer.Placed.Value.Match(
@@ -411,12 +412,12 @@ internal sealed class ChartDrawing {
         return toSeq((legend + held).GroupBy(static panel => panel.At, static panel => panel.View)).Map(anchored => {
             Seq<View> listed = legend.Filter(panel => panel.At == anchored.Key).Map(static panel => panel.View);
             Seq<View> hud = toSeq(anchored.Skip(listed.Count)).Strict();
-            View Stacked(Sizing height) => new View.Flex(PhysicalAxis.Vertical, listed.Map(view => view with { Height = height })
+            View Stacked(Seq<View> labels) => new View.Flex(PhysicalAxis.Vertical, labels
                 + (hud.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, hud) { Style = StyleRole.Hud }))) {
                 Align = anchored.Key,
             }.Grown();
-            return listed.IsEmpty || hud.IsEmpty ? Stacked(Sizing.Content)
-                : new View.Fitted(Stacked(Sizing.Content), Stacked(Sizing.Fill)) { Along = PhysicalAxis.Vertical }.Grown();
+            return listed.IsEmpty || hud.IsEmpty ? Stacked(listed)
+                : new View.Fitted(Stacked(listed), Stacked(listed.Map(static view => view.Stretched(PhysicalAxis.Vertical)))) { Along = PhysicalAxis.Vertical }.Grown();
         }).Strict();
     }
 

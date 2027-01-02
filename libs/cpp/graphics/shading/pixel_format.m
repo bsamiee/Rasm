@@ -3,6 +3,8 @@
 #include <stdckdint.h>
 #include <stdint.h>
 
+#include "kernel.h"
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 #define TEXEL(Format, Component, Scalar, Count, Sampled, ...) \
@@ -131,6 +133,8 @@ imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitO
 #undef BLOCK
 #undef TEXEL
 
+size_t imaging_texture_samples(id<MTLTexture> _Nonnull texture) { return texture.sampleCount; }
+
 // --- [FOOTPRINT]
 
 size_t imaging_pixel_transfer_row_blocks(imaging_pixel_block block, size_t width) { return width != 0U && block.width != 0U ? 1U + (width - 1U) / block.width : 0U; }
@@ -156,12 +160,22 @@ imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block bloc
 // --- [LIMITS]
 
 size_t imaging_pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
-    const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
-    return type == MTLTextureType3D                      ? 2048U
-           : type == MTLTextureTypeTextureBuffer         ? 1U << (apple2 ? 26U : 28U)
-           : [device supportsFamily:MTLGPUFamilyApple10] ? imaging_pixel_maximum_texture_side
-           : apple2                                      ? 8192U
-                                                         : 16384U;
+    switch (type) {
+    case MTLTextureType1D:
+    case MTLTextureType1DArray:
+    case MTLTextureType2D:
+    case MTLTextureType2DArray:
+    case MTLTextureType2DMultisample:
+    case MTLTextureType2DMultisampleArray:
+    case MTLTextureTypeCube:
+    case MTLTextureTypeCubeArray:
+        return [device supportsFamily:MTLGPUFamilyApple10] ? shading_grid_longest_side : shading_grid_common_side;
+    case MTLTextureType3D:
+        return 2048U;
+    case MTLTextureTypeTextureBuffer:
+        return 1U << 28U;
+    }
+    return 0U;
 }
 
 size_t imaging_pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, imaging_pixel_block block) {

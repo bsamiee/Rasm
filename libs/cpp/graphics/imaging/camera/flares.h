@@ -59,7 +59,8 @@ typedef struct imaging_anchor {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_constant : uint32_t {
     imaging_flare_constant_cylindrical MEANING("1 for glass with a cylinder, which bends light by another measure along the width than along the height"),
-    imaging_flare_constant_reflections MEANING("True when the lens contributes reflected light")
+    imaging_flare_constant_reflections MEANING("True when the lens contributes reflected light"),
+    imaging_flare_constant_shapes MEANING("One bit for each imaging_flare_shape among the elements")
 } imaging_flare_constant;
 
 typedef struct imaging_flare_part {
@@ -427,8 +428,9 @@ static inline auto flare_opening(const thread Flare_view& view, const thread ima
     return {near ? lit() : float3(0.0F), metal::saturate(metal::length(inside))};
 }
 
-template <typename Glass, typename Colors>
-[[gnu::always_inline]] static inline auto flare_drawn(const thread Flare_view& view, const thread imaging_flare_element& element, const uint field, const Glass glass, const Colors colors) -> float3 {
+template <typename Glass, typename Colors, typename... Includes>
+[[gnu::always_inline]] static inline auto flare_drawn(
+    const thread Flare_view& view, const thread imaging_flare_element& element, const uint field, const Glass glass, const Colors colors, const Includes... includes) -> float3 {
     const float share = view.answered(element.answer);
     const float3 gain = float3(element.light) * metal::mix(float3(1.0F), float3(element.answer.light), share);
     const float turn = element.turn + share * element.answer.turn;
@@ -437,18 +439,13 @@ template <typename Glass, typename Colors>
     const float variation = copies.count > 1U ? element.variation : 0.0F;
     const uint across = uint(metal::ceil(metal::sqrt(float(copies.count)))) | 1U;
     const auto shaded = [&](const Flare_copy copy) {
-        switch (element.shape) {
-        case imaging_flare_shape_glow:
-            return flare_glow(view, copy);
-        case imaging_flare_shape_star:
-            return flare_star(view, element, copy, turn, field);
-        case imaging_flare_shape_streak:
-            return flare_streak(view, element, copy, turn);
-        case imaging_flare_shape_ring:
-            return flare_ring(view, copy);
-        case imaging_flare_shape_opening:
-            return flare_opening(view, element, copy, glass);
-        }
+        const auto uses = [&](const imaging_flare_shape shape) __attribute__((always_inline)) { return (... && includes(shape)) && element.shape == shape; };
+        return uses(imaging_flare_shape_glow)      ? flare_glow(view, copy)
+               : uses(imaging_flare_shape_star)    ? flare_star(view, element, copy, turn, field)
+               : uses(imaging_flare_shape_streak)  ? flare_streak(view, element, copy, turn)
+               : uses(imaging_flare_shape_ring)    ? flare_ring(view, copy)
+               : uses(imaging_flare_shape_opening) ? flare_opening(view, element, copy, glass)
+                                                   : Flare_shade{};
     };
     const bool grid = element.pitch > 0.0F;
     const auto drawn = [&] {
@@ -471,13 +468,13 @@ template <typename Glass, typename Colors>
     return metal::any(gain > 0.0F) && grown * element.size > 0.0F ? gain * drawn() : float3(0.0F);
 }
 
-template <typename Glass, typename Elements>
-[[gnu::always_inline]] static inline auto flare_elements(const thread Flare_view& view, const uint count, const Glass glass, const Elements elements) -> float3 {
+template <typename Glass, typename Elements, typename... Includes>
+[[gnu::always_inline]] static inline auto flare_elements(const thread Flare_view& view, const uint count, const Glass glass, const Elements elements, const Includes... includes) -> float3 {
     return fold(Steps<uint(imaging_flare_element_limit)>(count), float3(0.0F), [&](const uint index, const float3 held) {
         const imaging_flare_element element = elements[index];
         const Flare_colors<decltype(&elements[index].colors[0])> table{&elements[index].colors[0]};
         const auto color = [&](const float share) { return element.color_count > 0U ? ramp_sample(table, 0U, element.color_count, element.color_offset, share).rgb : float3(1.0F); };
-        return held + flare_drawn(view, element, branch(element.seed, index), glass, color);
+        return held + flare_drawn(view, element, branch(element.seed, index), glass, color, includes...);
     });
 }
 

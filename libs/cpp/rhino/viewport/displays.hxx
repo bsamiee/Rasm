@@ -84,7 +84,12 @@ struct Clipping {
         return std::ranges::all_of(other.planes, [this](const ON_ClippingPlaneInfo& plane) { return std::ranges::contains(planes, plane.m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); });
     }
 
-    auto same_planes(const Clipping& other) const -> bool { return std::ranges::equal(planes, other.planes, {}, &ON_ClippingPlaneInfo::m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); }
+    auto same_planes(const Clipping& other) const -> bool {
+        return enabled == other.enabled && std::ranges::equal(planes, other.planes, [](const ON_ClippingPlaneInfo& left, const ON_ClippingPlaneInfo& right) static {
+            return left.m_plane_id == right.m_plane_id && left.m_bEnabled == right.m_bEnabled && left.m_plane_equation == right.m_plane_equation
+                   && ON_CompareDouble(depth_of(left), depth_of(right)) == 0;
+        });
+    }
 
     auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
 };

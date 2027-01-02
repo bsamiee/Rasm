@@ -24,9 +24,14 @@ public static partial class TraceEnvironment {
         return unit;
     }
 
-    public static Option<ActivityContext> Parent(Option<string> program = default) {
-        DistributedContextPropagator.Current.ExtractTraceIdAndState(program, static (carrier, field, out value, out values) => {
-            value = carrier is Option<string> name ? Environment.GetEnvironmentVariable(Key(name, field)) : null;
+    public static Func<string, string?> Reader(Option<string> program = default, Option<IReadOnlyDictionary<string, string?>> environment = default)
+        => environment.Match<Func<string, string?>>(
+            Some: variables => field => variables.GetValueOrDefault(Key(program, field)),
+            None: () => field => Environment.GetEnvironmentVariable(Key(program, field)));
+
+    public static Option<ActivityContext> Parent(Option<string> program = default, Option<IReadOnlyDictionary<string, string?>> environment = default) {
+        DistributedContextPropagator.Current.ExtractTraceIdAndState(Reader(program, environment), static (carrier, field, out value, out values) => {
+            value = (carrier as Func<string, string?>)?.Invoke(field);
             values = null;
         }, out string? parent, out string? state);
         return ActivityContext.TryParse(parent, state, isRemote: true, out ActivityContext context) ? Some(context) : None;

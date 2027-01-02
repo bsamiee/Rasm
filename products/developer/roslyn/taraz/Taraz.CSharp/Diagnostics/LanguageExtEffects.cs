@@ -48,7 +48,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor SynchronousRelease = Create(
         "TNET0907", LanguageExtEffectsCategory,
         "Synchronous registration blocks on asynchronous disposal",
-        "`{0}` registers `{1}.DisposeAsync` in a scope that waits synchronously for release",
+        "`{0}` registers a suspending release of `{1}` in a scope that waits synchronously",
         "A release that can suspend holds a thread when the scope waits synchronously. Keep the owning scope alive until the asynchronous consumer has completed its release.");
 
     public static readonly DiagnosticDescriptor LeaseIdentity = Create(
@@ -76,4 +76,11 @@ internal static partial class Descriptors {
         "Cancellation can interrupt the run before it returns a failure",
         "`{0}` uses the token being cancelled, so it can throw before returning `Errors.Cancelled`, observe cancellation outside that scope",
         "RunSafe and RunSafeAsync execute the error handler in the supplied environment. Cancelling its token can interrupt the handler itself.");
+
+    public static readonly DiagnosticDescriptor BlockingInitializer = Create(
+        "TNET0912", LanguageExtEffectsCategory,
+        "Avoid waiting synchronously for an asynchronous effect during initialization",
+        "`{0}` can block initialization waiting for scheduled work, open synchronously or await the effect during startup",
+        "A synchronous IO runner waits when the effect suspends. Static initialization and lazy value factories can hold a lock while waiting.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 }

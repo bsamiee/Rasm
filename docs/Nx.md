@@ -39,7 +39,8 @@ Workspace configuration and operations for Nx plugins.
 - `NxWorkspace.system` reads any spelling of a platform (`darwin-arm64`, `macos-arm64`, a wheel tag) as its Nix system
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - `unchecked:` lists requested rows awaiting results from other systems. A final `unchecked:` identifies rows that still have no result
-- Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
+- `local: true` lets the executor return a command to a caller on the same platform, as `context.install` rows do
+- `local: 'target'` hands the whole target back, including when both systems run Linux. Pulumi uses it for local stacks
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
 - Named projects with one target set and configuration on a remote system run as one `run-on <system> nx run-many -t <targets> -p <projects>`
@@ -146,11 +147,11 @@ Workspace configuration and operations for Nx plugins.
 - Nx supplies the initiating tasks after sharding and sync, and only projects named explicitly trigger remote work
 - Excluded projects appearing as a dependency stay a dependency
 - For `nx affected` and wildcard selections, use `not run:` to identify outstanding Darwin targets
-- Group the outer targets with their original arguments and let Nx schedule their prerequisites
-- Give one agent the shared prerequisites for a source snapshot
-- Group compatible requests in one `nx run-many` graph, which schedules each shared task once
-- When Darwin consumers share build state but need different arguments, run them in dependency order in one `run-on darwin` shell
-- Concurrent calls can use separate checkouts and miss the same result. Independent graphs can run in parallel
+- One coordinator runs project commands on the combined edits and sends each diagnostic to the owner of the source file
+- Group compatible targets with their original arguments in one `nx run-many` graph so Nx schedules shared prerequisites once
+- Keep successful results for unchanged inputs. After a fix, run the affected targets and any consumers the failure blocked
+- For a shader error, use `nx check--metal rasm -- <shader>` to isolate the failing unit before rebuilding the host
+- Run Darwin consumers that share outputs in dependency order in one `run-on darwin` shell. Separate calls can rebuild the same inputs
 - Off Darwin, [surface baking](../tests/libs/python/blender/imaging/textures/test_surface_baking.py) cases skip. On it they need the library on disk
 - Off Darwin, [Metal baking](../tests/libs/python/blender/imaging/textures/test_metal_baking.py) cases skip
 - Until pytest hashes the outputs of the library, keep its build cached and run both suites uncached in one Darwin shell
@@ -176,6 +177,7 @@ Workspace configuration and operations for Nx plugins.
 - Plugin and executor contexts hold `parallel`, the count of processes or workers their code starts at once
 - Nx interprets counts and percentages in `NX_PARALLEL` for both the scheduler and plugin workers. `--parallel` changes one run's scheduler slots
 - Without `--parallel`, CMake uses the caller's `CMAKE_BUILD_PARALLEL_LEVEL`, then the build preset's `jobs`, then Ninja's default
+- Material previews use `CMAKE_BUILD_PARALLEL_LEVEL` to set the processor share for each bake. Without a limit they use the scheduler’s shared pace
 - Nx weighs CMake builds by the job count or `context.cores`, whichever is smaller. A smaller compile pool lowers the weight
 - Batched Vitest suites share `parallel` workers, each suite running on as many as its weight
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone

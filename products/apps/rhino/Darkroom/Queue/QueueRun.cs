@@ -143,20 +143,17 @@ internal static partial class QueueRun {
 
     internal static IO<Unit> Retry(RhinoDoc doc, params Seq<Guid> entries)
         => from reading in Read(doc)
-           from run in IO.lift(reading.Work.Filter(_ => entries.Exists(reading.CanRetry)).ToFin(Fault.Of(FinishingReason.Missing, entries)))
-           from views in ViewList.Read(doc).Map(static held => held with { Starts = None, Target = new QueueTarget.Here() })
-           from set in Stated(doc, views)
-           from model in DocumentStamp.Of(doc)
-           let requested = toHashSet(entries)
+           let requested = toHashSet(entries.Filter(reading.CanRetry))
+           from run in IO.lift(reading.Work.Filter(_ => !requested.IsEmpty).ToFin(Fault.Of(FinishingReason.Missing, entries)))
+           from views in ViewList.Read(doc)
            let current = toHashMap(views.Entries.Map(static entry => (entry.Id, entry)))
-           let asked = run.Jobs.Filter(job => requested.Contains(job.Entry.Id) && reading.CanRetry(job.Entry.Id))
-               .Map(job => (Job: job, Entry: current.Find(job.Entry.Id).IfNone(job.Entry)))
-               .Partition(row => row.Job.Unfinished && row.Job.Renders(row.Entry) && row.Job.Renders(model, set.Output))
-           from resumed in unless(asked.First.IsEmpty, ViewRendering.Resume(asked.First.Map(static row => row.Job))).As()
-           from started in unless(asked.Second.IsEmpty, Started(doc, views with {
-               Entries = asked.Second.Map(static row => row.Entry with { Active = true }).Strict(),
-           }, Some(run.Id))).As()
-           select unit;
+           from started in Started(doc, views with {
+               Starts = None,
+               Target = new QueueTarget.Here(),
+               Entries = run.Entries.Filter(entry => requested.Contains(entry.Id))
+                   .Map(entry => current.Find(entry.Id).IfNone(entry) with { Active = true }).Strict(),
+           }, Some(run))
+           select started;
 
     // --- [STARTS]
 
@@ -173,7 +170,7 @@ internal static partial class QueueRun {
             }).Find(start => start > now).Map(start => start - now);
         });
 
-    private static IO<Unit> Started(RhinoDoc doc, ViewList views, Option<Guid> run = default)
+    private static IO<Unit> Started(RhinoDoc doc, ViewList views, Option<ViewRun> retry = default)
         => from camera in CameraNavigation.Stop(doc)
            from settings in QueueSettings.Read
            from set in Stated(doc, views)
@@ -185,9 +182,10 @@ internal static partial class QueueRun {
            let refused = QueueChecks.Refused(findings)
            from accepted in IO.lift(RenderFinding.Accepted(plan.Entries.ForAll(row => refused.Contains(row.Index)) ? findings : QueueChecks.Global(findings)))
            from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Iter(found => Cautioned(logger, found.Reason.Message))))
-           from works in plan.Works(run.IfNone(static () => Guid.CreateVersion7()), set, refused)
+           from stamp in DocumentStamp.Of(doc)
+           from works in plan.Works(retry.Map(static run => run.Id).IfNone(static () => Guid.CreateVersion7()), set, refused, stamp)
            from now in IO.lift(static () => DarkroomPlugIn.Now)
-           let submitted = fun((RenderQueue queue) => ViewRendering.Submit(doc, queue, works, views.Priority, Delay(views.Starts, now)).Uninterrupted)
+           let submitted = fun((RenderQueue queue) => ViewRendering.Submit(doc, queue, works, views.Priority, Delay(views.Starts, now), retry).Uninterrupted)
            from ran in views.Target switch {
                QueueTarget.Here => submitted(shared) >> ViewRendering.Start(shared.Folder),
                QueueTarget.JobFile file => Packed(doc, set, file, submitted),

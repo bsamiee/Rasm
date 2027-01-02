@@ -8,6 +8,7 @@
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include "graphics/imaging/camera/flares.h"
+#include "graphics/imaging/camera/glare.h"
 #include "metal/operation.hxx"
 #include "testing/tolerance.hxx"
 
@@ -16,6 +17,12 @@ namespace imaging {
 using test::metal::Operation_stage;
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Glare keeps distinct color lobes whose core and reach add up to the same distance", "[camera]") {
+    const auto spread = imaging_glare_by_color({.x = 1.0F, .y = 1.0F, .z = 1.0F}, {.x = 2.0F, .y = 1.0F, .z = 3.0F}, {.x = 3.0F, .y = 4.0F, .z = 2.0F}, 3.0F, 1.0F);
+    REQUIRE(spread.count == 3U);
+    CHECK((std::array{spread.lobes[1].core, spread.lobes[2].reach} == std::array{1.0F, 2.0F}));
+}
 
 TEST_CASE("An element reads its own colors at the place its ramp states", "[native][gpu][camera]") {
     const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));

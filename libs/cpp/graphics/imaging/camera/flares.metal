@@ -12,6 +12,7 @@
 
 constant bool reflections_stated [[function_constant(imaging_flare_constant_reflections)]];
 constant bool cylindrical_stated [[function_constant(imaging_flare_constant_cylindrical)]];
+constant uint shapes_stated [[function_constant(imaging_flare_constant_shapes)]];
 
 namespace {
 
@@ -611,7 +612,9 @@ struct Lens_reflections {
     };
     const auto drawn = [&] {
         const Flare_view view = Flare_view::of(flare, lamp.radius, middle, shown.a, at, extent);
-        return flare_elements(view, flare.elements, glass, elements);
+        return flare_elements(view, flare.elements, glass, elements, [](const imaging_flare_shape shape) __attribute__((always_inline)) {
+            return !is_function_constant_defined(shapes_stated) || (shapes_stated & (1U << uint(shape))) != 0U;
+        });
     };
     const float3 traced =
         (!is_function_constant_defined(reflections_stated) || reflections_stated) && lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);

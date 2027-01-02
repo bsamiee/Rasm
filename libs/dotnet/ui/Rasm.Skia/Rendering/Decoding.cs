@@ -22,7 +22,7 @@ internal readonly record struct DecodedKey(ImageSource.Encoded Source, SKSizeI P
 internal closed record ArtKey {
     internal sealed record Lottie(Icon.Art Source, bool Shaded) : ArtKey;
 
-    internal sealed record Vector(Icon.Art Source, bool Shaded, Option<SKColor> Current, HashMap<string, SKColor> Classes, HashMap<string, SKColor> Keywords) : ArtKey;
+    internal sealed record Vector(Icon.Art Source, bool Shaded, Option<SKColor> Current, HashMap<(string Name, SKPaintStyle Style), SKColor> Classes, HashMap<string, SKColor> Keywords) : ArtKey;
 }
 
 internal sealed class LoadedArtwork(IDisposable source, long bytes, Option<Func<NodaTime.Duration, double>> clock, Func<double, Option<SKPicture>> frame) : IDisposable {
@@ -243,8 +243,13 @@ internal sealed class Decoding {
             .ToDictionary(static pair => pair.Key, static pair => Drawn(pair.Value), StringComparer.OrdinalIgnoreCase));
         SvgParameters parameters = new(
             Entities: null,
-            Css: key.Classes.IsEmpty ? null : string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture,
-                $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{(float)pair.Value.Alpha / byte.MaxValue}}}"))),
+            Css: key.Classes.IsEmpty ? null : string.Concat(key.Classes.AsIterable().Select(static pair => {
+                (string name, SKPaintStyle style) = pair.Key;
+                SKColor color = pair.Value;
+                string Rule(string part) => string.Create(CultureInfo.InvariantCulture,
+                    $"{part}:#{color.Red:x2}{color.Green:x2}{color.Blue:x2};{part}-opacity:{(float)color.Alpha / byte.MaxValue};");
+                return $".{name}{{{(style is SKPaintStyle.Stroke ? "" : Rule("fill"))}{(style is SKPaintStyle.Fill ? "" : Rule("stroke"))}}}";
+            })),
             CurrentColor: key.Current.Map(Drawn).ToNullable());
         return Try.lift(static () => new SKSvg()).Run().Transferring(loaded => {
             _settings.CopyTo(loaded.Settings);

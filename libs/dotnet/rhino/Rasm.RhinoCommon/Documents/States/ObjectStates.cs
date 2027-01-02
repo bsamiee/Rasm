@@ -110,7 +110,7 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
 
     // --- [READS]
 
-    public IO<SelectionSet> Read(RhinoDoc doc) => Table.Held(doc, Stored(doc).Bind(SelectionSet.Of).Bracket());
+    public IO<SelectionSet> Read(RhinoDoc doc) => Table.Held(doc, Stored(doc).Bind(static rows => SelectionSet.Of(rows)).Bracket());
 
     public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
         => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
@@ -132,7 +132,7 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     protected override IO<Unit> RestoreCore(RhinoDoc doc)
         => Change == SelectionChange.Replace
             ? IO.lift(() => Fault.Unless(doc.NamedSelections.Select(Name) > 0, RhinoReason.Missing, Name))
-            : Stored(doc).Bind(SelectionSet.Of).Bind(members => members.Select(doc, Change)).Bracket();
+            : Stored(doc).Bind(static rows => SelectionSet.Of(rows)).Bind(members => members.Select(doc, Change)).Bracket();
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedSelections.Rename(from, to));
     protected override IO<Unit> DeleteCore(RhinoDoc doc)

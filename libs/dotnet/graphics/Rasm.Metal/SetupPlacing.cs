@@ -40,7 +40,7 @@ public static class SetupPlacing {
 
         public unsafe PlacedSetup Placed(Matrix4x4 stand) {
             using PinnedMemory pins = new();
-            shading_light[] lamps = new shading_light[setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps];
+            shading_light[] lamps = new shading_light[setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps + setup.Cards.Count];
             shading_lamp[] spectra = new shading_lamp[lamps.Length];
             shading_light_mask[] cards = new shading_light_mask[setup.Cards.Count];
             shading_light_rig_placed placed = NativeMethods.shading_rig_place(pins.Of<shading_light_rig>(setup.Parameters(Gamut.StandardRgb, pins)), pins.Of<shading_light_daylight>(s_daylight),

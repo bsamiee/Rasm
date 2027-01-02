@@ -236,13 +236,19 @@ typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
     rhino_drag_flags_ortho = 1U << 1U,
     rhino_drag_flags_tracking_line = 1U << 2U,
     rhino_drag_flags_from = 1U << 3U,
-    rhino_drag_flags_tab = 1U << 4U,
-    rhino_drag_flags_curve_marks = 1U << 5U,
-    rhino_drag_flags_scrub = 1U << 6U,
-    rhino_drag_flags_grid_snap = 1U << 7U,
-    rhino_drag_flags_ruler_snap = 1U << 8U,
-    rhino_drag_flags_free_ruler = 1U << 9U,
-    rhino_drag_flags_portable = 1U << 10U
+    rhino_drag_flags_constraints = 1U << 4U,
+    rhino_drag_flags_tab = 1U << 5U,
+    rhino_drag_flags_tangent_bar = 1U << 6U,
+    rhino_drag_flags_perpendicular_bar = 1U << 7U,
+    rhino_drag_flags_arrow = 1U << 8U,
+    rhino_drag_flags_reversed_arrow = 1U << 9U,
+    rhino_drag_flags_tangent_bar_ends = 1U << 10U,
+    rhino_drag_flags_perpendicular_bar_ends = 1U << 11U,
+    rhino_drag_flags_scrub = 1U << 12U,
+    rhino_drag_flags_grid_snap = 1U << 13U,
+    rhino_drag_flags_ruler_snap = 1U << 14U,
+    rhino_drag_flags_free_ruler = 1U << 15U,
+    rhino_drag_flags_portable = 1U << 16U
 } rhino_drag_flags;
 
 typedef struct rhino_drag {

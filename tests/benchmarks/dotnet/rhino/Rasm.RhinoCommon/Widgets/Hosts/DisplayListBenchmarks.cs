@@ -54,7 +54,7 @@ public class DisplayListBenchmarks : RhinoBenchmark {
         _ = Open(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
-                from store in Scopes.Acquired(source.Open(RhinoQuantities.Of(document)))
+                from store in Scopes.Retained(source.Open(RhinoQuantities.Of(document)))
                 from fonts in Scopes.Acquired(IO.lift(static () => new FontCatalog()))
                 let history = new WidgetHistory()
                 let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }

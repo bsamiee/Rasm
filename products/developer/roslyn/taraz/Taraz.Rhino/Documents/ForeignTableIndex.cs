@@ -13,7 +13,21 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         if (sdk.Document is null) return [];
 
-        ImmutableArray<ISymbol> archiveTables = host.Members("P:Rhino.FileIO.File3dm.Objects", "P:Rhino.FileIO.File3dm.InstanceDefinitions");
+        ImmutableArray<ISymbol> archiveTables = host.Members("P:Rhino.FileIO.File3dm.Objects", "P:Rhino.FileIO.File3dm.InstanceDefinitions",
+            "P:Rhino.FileIO.File3dm.AllInstanceDefinitions", "P:Rhino.FileIO.File3dm.AllMaterials", "P:Rhino.FileIO.File3dm.AllLayers");
+        ImmutableArray<ISymbol> fileIndexes = host.Members("O:Rhino.FileIO.File3dmMaterialTable.AddMaterial", "O:Rhino.FileIO.File3dmLayerTable.AddLayer",
+            "O:Rhino.FileIO.File3dmLayerTable.AddDefaultLayer");
+        ImmutableArray<ISymbol> filePositions = host.Members("O:Rhino.FileIO.File3dmInstanceDefinitionTable.FindIndex", "O:Rhino.FileIO.File3dmObjectTable.AddInstanceObject",
+            "M:Rhino.FileIO.File3dmMaterialTable.FindIndex(System.Int32)", "M:Rhino.FileIO.File3dmLayerTable.FindIndex(System.Int32)");
+        INamedTypeSymbol? guid = host.Type(typeof(Guid));
+        ImmutableArray<ISymbol> fileLookups = [
+            .. filePositions,
+            .. host.Members("M:Rhino.FileIO.File3dmLayerTable.FindName(System.String,System.Guid)",
+                "M:Rhino.FileIO.File3dmLayerTable.FindNameHash(Rhino.FileIO.NameHash)"),
+            .. archiveTables.OfType<IPropertySymbol>().SelectMany(static property => BaseTypesAndSelf(property.Type))
+                .SelectMany(static type => type.GetMembers("FindId")).OfType<IMethodSymbol>()
+                .Where(method => method.Parameters is [var id] && IsSame(id.Type, guid)),
+        ];
         INamedTypeSymbol? archiveDefinitions = host.Type("T:Rhino.FileIO.File3dmInstanceDefinitionTable");
         INamedTypeSymbol? archivedDefinition = host.Type("T:Rhino.DocObjects.InstanceDefinitionGeometry");
         ImmutableArray<IMethodSymbol> archiveAdditions = GetMethods(archiveDefinitions, "Add", "AddLinked")
@@ -26,13 +40,14 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
         ImmutableHashSet<ISymbol> indexes = [
             with(DeclarationComparer.s_shared),
             .. archiveAdditions,
+            .. fileIndexes.OfType<IMethodSymbol>().Where(static method => method.ReturnType.SpecialType is SpecialType.System_Int32),
             .. members.Where(static member => MemberType(member)?.SpecialType is SpecialType.System_Int32
                 && (IsIndexName(member.Name) || (member is IMethodSymbol && (member.Name is "Duplicate" or "LinetypeIndexForObject"
                     || member.Name.StartsWith("Find", StringComparison.Ordinal) || member.Name.StartsWith("Add", StringComparison.Ordinal)
                     || member.Name.StartsWith("Create", StringComparison.Ordinal))))),
         ];
         ILookup<ISymbol, int> positions = (
-            from method in members.Concat(host.Members("O:Rhino.FileIO.File3dmInstanceDefinitionTable.FindIndex", "O:Rhino.FileIO.File3dmObjectTable.AddInstanceObject")).OfType<IMethodSymbol>()
+            from method in members.Concat(filePositions).OfType<IMethodSymbol>()
             where method is { IsStatic: false, MethodKind: MethodKind.Ordinary }
             from parameter in method.Parameters
             where IsPosition(parameter)
@@ -50,7 +65,7 @@ public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descripto
         IOperation? TableOwner(IOperation value)
             => value switch {
                 _ when TargetSymbol(value) is { } member && !IsTable(member)
-                    && (IsIndex(member) || IsOneOf(member, sdk.ObjectStates) || sdk.IsTableMember(member)) => CallGraph.Instance(value),
+                    && (IsIndex(member) || IsOneOf(member, fileLookups) || IsOneOf(member, sdk.ObjectStates) || sdk.IsTableMember(member)) => CallGraph.Instance(value),
                 _ when IsSame(value.Type, archivedDefinition) && CallGraph.Instance(value) is { } owner && IsSame(owner.Type, archiveDefinitions) => owner,
                 _ => RhinoCommonSymbols.SourceCollection(value),
             };

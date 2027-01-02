@@ -89,7 +89,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly systems?: readonly string[];
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly configurations?: Record.ReadonlyRecord<string, readonly (typeof NxWorkspace.Platform.Type)[]>;
-    readonly local?: boolean;
+    readonly local?: typeof NxWorkspace.Local.Type;
     readonly technology?: string | null;
     readonly variant?: string;
     readonly merge?: boolean;
@@ -999,7 +999,7 @@ const Plugin = Object.assign(
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['randomSeed', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
-                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, systems: row.systems ?? [], local: row.local === true, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
+                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, systems: row.systems ?? [], local: row.local ?? false, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
                         return launch && suite && row.randomSeed !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, freshSeed: true } } } }] : [entry];
                     });
                     const variants = Array.groupBy(rows, Struct.get('name'));
@@ -1030,7 +1030,7 @@ const Plugin = Object.assign(
                             target: { ...(states.length > 0 && { outputs: globalThis.Array.from({ length: slots }, (_, i) => `{options.outputs.${i}}`) }), ...(SEQUENCED_EXECUTORS.has(target.executor ?? '') ? spreadTarget(target) : target) } satisfies TargetConfiguration,
                             platforms: platformsOf(group.map(Struct.get('platforms'))),
                             selections: Record.map(Array.groupBy(choices, Struct.get('name')), (stating) => platformsOf(stating.map(Struct.get('platforms')))),
-                            local: group.some(Struct.get('local')),
+                            local: group.map(Struct.get('local')).find((local) => local === 'target') ?? group.some(({ local }) => local === true),
                             releaseElsewhere: first.elsewhere && group.some(Struct.get('release')),
                         };
                     });
@@ -1106,7 +1106,7 @@ const Plugin = Object.assign(
                                 Record.map(target.configurations ?? {}, (_, configuration) => ({ platforms: platformsOf(holders.flatMap((holder) => Option.toArray(Record.get(operations[holder]?.selections ?? {}, configuration)))) })),
                                 (selected) => selected.platforms.length > 0 && !Equal.equals(selected.platforms, platforms),
                             );
-                            const placement = { ...(platforms.length > 0 && { platforms }), ...(!Record.isEmptyRecord(configurations) && { configurations }), ...(operations[name]?.local === true && { local: true }) };
+                            const placement = { ...(platforms.length > 0 && { platforms }), ...(!Record.isEmptyRecord(configurations) && { configurations }), ...(operations[name]?.local && { local: operations[name].local }) };
                             return Struct.keys(placement).length === 0 ? target : { ...target, metadata: { ...target.metadata, ...placement } };
                         },
                     );

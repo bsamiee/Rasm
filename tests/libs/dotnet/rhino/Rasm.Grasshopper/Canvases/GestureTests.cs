@@ -90,7 +90,7 @@ public sealed class GestureTests {
             from doubled in counter.Modify(Counter.Count, static value => value.Map(static count => count * 2), name, first)
             from changed in counter.Modify(Counter.Count, static value => value.Map(static count => count + 7), name, Guid.NewGuid())
             from unchanged in counter.Modify(Counter.Count, static value => value, name, Guid.NewGuid())
-            let newest = document.Undo.FirstUndo.Record.Name
+            let newest = Assert.Single(Optional(document.Undo.FirstUndo).ToSeq()).Record.Name
             from prior in moved(document.Undo.Undo)
             from initial in moved(document.Undo.Undo)
             from intermediate in moved(document.Undo.Redo)

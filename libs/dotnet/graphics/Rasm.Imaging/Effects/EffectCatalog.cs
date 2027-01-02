@@ -307,7 +307,7 @@ public sealed class EffectCatalog {
 
     private readonly FrozenDictionary<string, EffectKind> _byKey;
     private readonly FrozenDictionary<Type, EffectKind> _firstByType;
-    private readonly Lazy<JsonTypeInfo<EffectChain>> _info;
+    internal EffectChainJson Json { get; }
 
     public Seq<EffectKind> Kinds { get; }
     public EffectChain Initial { get; }
@@ -316,10 +316,10 @@ public sealed class EffectCatalog {
         (Kinds, Initial) = (kinds, initial);
         _byKey = kinds.ToFrozenDictionary(static kind => kind.Key, StringComparer.Ordinal);
         _firstByType = kinds.AsEnumerable().DistinctBy(static kind => kind.StateType).ToFrozenDictionary(static kind => kind.StateType);
-        _info = new(() => EffectChainJson.TypeInfo(this));
+        Json = new(this);
     }
 
-    public JsonTypeInfo<EffectChain> Info => _info.Value;
+    public JsonTypeInfo<EffectChain> Info => Json.Info;
 
     private static Seq<Property<Effect>> Spreading
         => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];

@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -65,7 +64,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
         }
     }
 
-    public IO<Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>> Sprites(
+    public IO<Func<NodaTime.Duration, ParticleView, SpriteScene>> Sprites(
         SolvedScene.Flow flow, Seq<ParticleLook> looks, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true, Option<Gamut> working = default) {
         IO<Standing<(Solver<FluidScene> Fluid, Option<Solver<ParticleDesign>> Carried)>> standing = Leased(_flows, flow, Opened);
         return Roomed((from world in standing
@@ -74,7 +73,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        from living in frame.Living(particles)
                        from seen in ParticleView.Bound(renderer, looks, working.IfNone(Gamut.StandardRgb), flow.Box, flow.Interval)
                        select (Seen: seen, Rows: Living(world.Name, living.Particles.Count))).Bracket()
-            .Map<Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>>(static view => (time, camera, around) => view.Seen(new ParticleView(camera) { Volumes = around }, view.Rows(time))), clears);
+            .Map<Func<NodaTime.Duration, ParticleView, SpriteScene>>(static bound => (time, view) => bound.Seen(view, bound.Rows(time))), clears);
 
         Func<NodaTime.Duration, LivingParticles> Living(UInt128 name, int count)
             => flow.Moment.Compose(moment => LivingParticles.Of<Func<LivingParticles, KernelRows>>(count, moment.TotalSeconds,

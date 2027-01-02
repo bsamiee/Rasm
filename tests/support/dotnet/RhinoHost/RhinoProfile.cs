@@ -1,38 +1,17 @@
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 
 namespace Rasm.RhinoCommon.Host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static partial class RhinoProfile {
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct Account {
-        internal readonly nint _name;
-        internal readonly nint _password;
-        internal readonly uint _user;
-        internal readonly uint _group;
-        internal readonly long _changed;
-        internal readonly nint _class;
-        internal readonly nint _fullName;
-        internal readonly nint _home;
-    }
-
+internal static class RhinoProfile {
     internal const string SourceVariable = "HOST_APPLICATION_SUPPORT";
 
     private static readonly string[] s_registration = ["License Manager", "keypairs"];
     private static readonly EnumerationOptions s_folder = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
     private static readonly EnumerationOptions s_tree = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false, RecurseSubdirectories = true };
 
-    internal static unsafe string OwnerHome {
-        get {
-            Account* account = GetAccount(GetRealUserId());
-            string? home = account is null ? null : Marshal.PtrToStringUTF8(account->_home);
-            return home is not null && Path.IsPathFullyQualified(home)
-                ? home
-                : throw new InvalidOperationException("Could not resolve the macOS account's home directory.");
-        }
-    }
+    internal static string OwnerHome => Environment.GetEnvironmentVariable("HOST_USER_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     internal static DirectoryInfo ApplicationSupport
         => (Environment.GetEnvironmentVariable(SourceVariable) ?? Path.Join(OwnerHome, "Library", "Application Support")) switch {
@@ -56,10 +35,4 @@ internal static partial class RhinoProfile {
             File.Copy(file, copy.FullName);
         }
     }
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getuid")]
-    private static partial uint GetRealUserId();
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getpwuid")]
-    private static partial Account* GetAccount(uint user);
 }

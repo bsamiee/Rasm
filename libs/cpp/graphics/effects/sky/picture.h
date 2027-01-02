@@ -17,6 +17,7 @@
 
 #include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/climate.h"
 
 #include "ephemeris.h"
 #include "fog.h"
@@ -121,8 +122,8 @@ effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, shading_light* _N
 
 [[gnu::nothrow]]
 MEANING("The sky over a place at a time, for a person to bend: air of Earth over its ground, sun and moon where they stand, and an exposure that suits their light. The caller sets the view. A night, "
-        "where one is given, is turned to that sky and joined to the scene") effect_sky_scene
-effect_sky_scene_read(const effect_sky_place* _Nonnull place, effect_sky_night* _Nullable night);
+        "where one is given, is turned to that sky and joined to the scene. Monthly haze follows the nearest station, using the measured presets when none are supplied") effect_sky_scene
+effect_sky_scene_read(const effect_sky_place* _Nonnull place, effect_sky_night* _Nullable night, const shading_haze* _Nullable COUNTED_BY(count) stations, size_t count);
 
 #endif
 

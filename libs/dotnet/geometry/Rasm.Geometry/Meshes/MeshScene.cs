@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Traversals;
-using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -31,15 +30,16 @@ public sealed unsafe class MeshScene : IDisposable {
         Origin = origin;
     }
 
-    public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
-        => (from token in cancelToken
+    public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<(double X, double Y, double Z)> origin = default, Option<IProgress<double>> progress = default)
+        => (from loaded in Loaded
+            from token in cancelToken
             from held in placements.Map(static placed => placed.Shape).Distinct().MapM(static shape => shape.Held.Map(address => (shape, address)))
             let shapes = held.ToDictionary(static pair => pair.shape, static pair => pair.address)
-            let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
+            let chosen = (origin || placements.Head.Map(static placed => placed.Origin)).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
                 mesh_placement[] stated = Rows(placements.Map(placed => new mesh_placement {
                     shape = (mesh_shape*)shapes[placed.Shape], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
-                    frame = PinnedMesh.FrameOf(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
+                    frame = PinnedMesh.FrameOf(placed.Frame with { Translation = placed.Frame.Translation + From(chosen, placed.Origin) }),
                 }));
                 nuint refused = 0;
                 nuint* at = &refused;
@@ -47,7 +47,7 @@ public sealed unsafe class MeshScene : IDisposable {
                 mesh_scene** opened = &made;
                 return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => Checked(
                         NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at), token)
-                    .Map(_ => new MeshScene((nint)(*opened), origin));
+                    .Map(_ => new MeshScene((nint)(*opened), chosen));
             })
             select scene).Bracket();
 
@@ -57,11 +57,14 @@ public sealed unsafe class MeshScene : IDisposable {
         => new((float)(point.X - origin.X), (float)(point.Y - origin.Y), (float)(point.Z - origin.Z));
 
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
-        ReadOnlyMemory<Vector3> points, UnitsNet.Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
+        ReadOnlyMemory<Vector3> points, UnitsNet.Length reach, Option<uint> body = default, Option<uint> except = default,
+        MeshRows wanted = MeshRows.Sites | MeshRows.Distances, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
-            (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
+            mesh_site[] sites = Rows<mesh_site>(points.Length, wanted.HasFlag(MeshRows.Sites));
+            float[] distances = Rows<float>(points.Length, wanted.HasFlag(MeshRows.Distances));
             using MemoryHandle pinned = points.Pin();
-            return Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, (Vector3*)pinned.Pointer, (nuint)points.Length, Chosen(body), Chosen(except), (float)reach.Meters, cancelled, share, First(sites), First(distances)), reach)
+            return Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, (Vector3*)pinned.Pointer, (nuint)points.Length, body.IfNone(uint.MaxValue), except.IfNone(uint.MaxValue),
+                    (float)reach.Meters, cancelled, share, First(sites), First(distances)), reach)
                 .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
         });
 
@@ -75,11 +78,9 @@ public sealed unsafe class MeshScene : IDisposable {
             });
         });
 
-    public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<UnitsNet.Length> gap = default, Option<IProgress<double>> progress = default)
-        => Native.Walked(progress, (scene, cancelled, share) => Made((body, kind), static lines => new MeshLines(lines), made => {
-            mesh_edge_search stated = new() {
-                body = (uint)body, kind = kind, crease = (float)crease.IfNone(static () => Angle.FromDegrees(30d)).Radians, gap = (float)gap.IfNone(static () => UnitsNet.Length.FromMillimeters(2d)).Meters,
-            };
+    public IO<MeshLines> Edges(MeshEdgeSearch search, Option<IProgress<double>> progress = default)
+        => Native.Walked(progress, (scene, cancelled, share) => Made(search, static lines => new MeshLines(lines), made => {
+            mesh_edge_search stated = search.Parameters();
             return NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, (mesh_lines**)made);
         }));
 

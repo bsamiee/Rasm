@@ -20,6 +20,7 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/textures.h"
 #include "metal/operation.hxx"
+#include "metal/refusals.hxx"
 #include "testing/tolerance.hxx"
 
 namespace {
@@ -64,6 +65,14 @@ auto torn(const Operation_stage& stage, const imaging_glitch_settings& glitch, i
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Nested damage needs a nonzero grid spacing", "[media]") {
+    auto glitch = intact;
+    glitch.layout = imaging_glitch_layout_nested;
+    glitch.shift.x = 0.25F;
+    glitch.blocks.spacing = 0.0F;
+    test::metal::refuses(imaging_glitch_plan, imaging_glitch{.glitch = glitch, .pixels = codes}, "blocks.spacing");
+}
 
 TEST_CASE("Split channels read their picture at their own lean, streaks at the mean of theirs, and no damage returns it", "[gpu][media]") {
     constexpr std::uint32_t side = 16U;

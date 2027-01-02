@@ -102,7 +102,7 @@ auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const schedulin
         const auto* const embedded = getsectiondata(&_mh_dylib_header, SEG_TEXT, "__metallib", &size);
         const scheduling_shaders shaders{.path = nullptr, .bytes = embedded, .size = size};
         return valid({{.holds = queue != nil, .reason = "a session needs a command queue"}})
-            .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ}, shader_validation(NSProcessInfo.processInfo))); })
+            .and_then([&] { return Queue::open(queue, Opening::of(borrowed(opening), std::span{&shaders, 1UZ}, shader_validation(NSProcessInfo.processInfo), graphics_interface_digest)); })
             .transform([&](std::shared_ptr<Queue> opened) { *session = std::make_unique<graphics_session>(std::move(opened)).release(); });
     });
 }
@@ -180,9 +180,12 @@ auto graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nu
 
 auto graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* _Nullable kept, size_t count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     constexpr auto pair_of = [](const graphics_kept& row) static { return Stream::Pair{.held = row.object, .bytes = row.bytes, .identity = row.identity, .number = row.pair, .role = row.role}; };
-    return reported(error, [&] -> std::expected<void, graphics::scheduling::Failure> {
-        stream->resume(borrowed(kept, count) | std::views::transform(pair_of) | std::ranges::to<std::vector>());
-        return {};
+    return reported(error, [&] {
+        const auto rows = borrowed(kept, count);
+        return valid({{.holds = rows.size() == count && std::ranges::all_of(rows, [](const graphics_kept& row) static { return row.object != nil; }),
+                         .reason = "each kept frame needs a Metal resource",
+                         .control = "kept"}})
+            .transform([&] { stream->resume(rows | std::views::transform(pair_of) | std::ranges::to<std::vector>()); });
     });
 }
 

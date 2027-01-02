@@ -18,7 +18,7 @@ public closed record RigEmitter {
     public sealed record SpotLight(Angle Angle, double HotSpot) : RigEmitter;
     public sealed record DirectionalLight : RigEmitter;
     public sealed record RectangularLight(double Aspect = 1d) : RigEmitter;
-    public sealed record LinearLight(Angle Width) : RigEmitter;
+    public sealed record LinearLight(Angle Width, Option<Vector3d> Direction = default) : RigEmitter;
     public sealed record AmbientLight : RigEmitter;
 }
 
@@ -44,7 +44,7 @@ public closed record RigTarget {
 public closed record RigBasis {
     public sealed record World : RigBasis;
     public sealed record View(Guid Viewport) : RigBasis;
-    public sealed record Frame(Guid Object) : RigBasis;
+    public sealed record Frame(Guid Object, bool YUp = false) : RigBasis;
 
     public IO<Plane> At(RhinoDoc doc, Point3d focus)
         => this switch {
@@ -55,7 +55,7 @@ public closed record RigBasis {
                 .Map(frame => frame with { Origin = focus }).OnMainThread,
             Frame frame => IO.lift(() => Conversions.Required(doc.Objects.FindId(frame.Object), subject: frame.Object)
                     .Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
-                .Map(axes => new Plane(focus, axes.XAxis, axes.ZAxis)).OnMainThread,
+                .Map(axes => new Plane(focus, axes.XAxis, frame.YUp ? axes.YAxis : axes.ZAxis)).OnMainThread,
         };
 }
 
@@ -90,7 +90,8 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             RigEmitter.SpotLight spot => (new LightShape.SpotLight(at, target.Focus - at, spot.Angle, spot.HotSpot, side / 2d), gain),
             RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at), 1d),
             RigEmitter.RectangularLight face => (new LightShape.RectangularLight(at - (across + side / face.Aspect * rise) / 2d, across, side / face.Aspect * rise, target.Focus - at), gain),
-            RigEmitter.LinearLight line => (new LightShape.LinearLight(at - across / 2d, across, Span(line.Width) * rise), gain),
+            RigEmitter.LinearLight line => (new LightShape.LinearLight(at - across / 2d, across, Span(line.Width) * rise,
+                line.Direction.Map(direction => placing * direction * target.Radius).IfNone(target.Focus - at)), gain),
             RigEmitter.AmbientLight => (new LightShape.AmbientLight(), 1d),
         };
         return new(Some(light.Name), Enabled: true, emitted.Shape, light.Color, Level * double.Exp2(light.Stops) * emitted.Scale, light.Power, light.ShadowIntensity, light.Falloff);
@@ -100,23 +101,27 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     public static IO<Seq<RigLight>> Standing(RhinoDoc doc, RigTarget target, RigBasis basis)
         => from located in Located(doc, target, basis)
+           from camera in IO.lift(() => basis is RigBasis.View view
+               ? Viewports.Read(doc, view.Viewport, static row => Some(row.Viewport.GetTransform(CoordinateSystem.Camera, CoordinateSystem.World))).Filter(static world => world.IsValid)
+               : Option<Transform>.None).OnMainThread
            from lights in Objects.Lights.Read(doc)
            select lights.Filter(static light => light.Spec is { Enabled: true, Intensity: > 0d })
-               .Choose(light => Standing(light.Spec, located.Target, located.Basis, LengthUnit.Scale(light.Unit, in LengthUnit.Meters))).Strict();
+               .Choose(light => Standing(light.Spec, located.Target, located.Basis, camera, LengthUnit.Scale(light.Unit, in LengthUnit.Meters))).Strict();
 
-    private static Option<RigLight> Standing(LightSpec light, RigTarget.Fixed target, Plane basis, double metersPerUnit) {
+    private static Option<RigLight> Standing(LightSpec light, RigTarget.Fixed target, Plane basis, Option<Transform> camera, double metersPerUnit) {
         return light.Shape switch {
-            LightShape.PointLight point => Seen(2d * point.Radius, static _ => new RigEmitter.PointLight()),
-            LightShape.SpotLight spot => Seen(2d * spot.Radius, _ => new RigEmitter.SpotLight(spot.Angle, spot.HotSpot)),
+            LightShape.PointLight point => Seen(2d * point.Radius, static _ => new RigEmitter.PointLight(), camera.Map(world => world * point.Location)),
+            LightShape.SpotLight spot => Seen(2d * spot.Radius, _ => new RigEmitter.SpotLight(spot.Angle, spot.HotSpot), camera.Map(world => world * spot.Location)),
             LightShape.RectangularLight face => Seen(face.Length.Length, _ => new RigEmitter.RectangularLight(face.Length.Length / face.Width.Length)),
-            LightShape.LinearLight line => Seen(line.Length.Length, reach => new RigEmitter.LinearLight(Covered(line.Width.Length, reach))),
-            LightShape.DirectionalLight { Space: LightSpace.World } sun => Placed(new RigEmitter.DirectionalLight(), -sun.Direction, (sun.Location - target.Focus).Length, 0d, 1d),
+            LightShape.LinearLight line => Seen(line.Length.Length,
+                reach => new RigEmitter.LinearLight(Covered(line.Width.Length, reach), Transform.PlaneToPlane(basis, Plane.WorldXY) * line.Direction / target.Radius)),
+            LightShape.DirectionalLight sun => (sun.Space is LightSpace.Camera ? camera : Some(Transform.Identity)).Bind(world =>
+                Placed(new RigEmitter.DirectionalLight(), -(world * sun.Direction), (world * sun.Location - target.Focus).Length, 0d, 1d)),
             LightShape.AmbientLight => Placed(new RigEmitter.AmbientLight(), basis.ZAxis, 0d, 0d, 1d),
-            LightShape.DirectionalLight => None,
         };
 
-        Option<RigLight> Seen(double side, Func<double, RigEmitter> emitter)
-            => light.Shape.Center.Map(at => at - target.Focus).Bind(away =>
+        Option<RigLight> Seen(double side, Func<double, RigEmitter> emitter, Option<Point3d> projected = default)
+            => (light.Shape.Center || projected).Map(at => at - target.Focus).Bind(away =>
                 Placed(emitter(away.Length), away, away.Length, side, Faded(light.AttenuationVector, away.Length * metersPerUnit)));
 
         Option<RigLight> Placed(RigEmitter emitter, Vector3d away, double reach, double side, double gain)
@@ -129,11 +134,12 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [RECONCILIATION]
 
-    public IO<RowChanges> Reconcile(RhinoDoc doc) => Located(doc, Target, Basis).Bind(located => Reconciled(doc, located));
+    public IO<RowChanges> Reconcile(RhinoDoc doc, Option<ObjectAttributes> attributes = default)
+        => Located(doc, Target, Basis).Bind(located => Reconciled(doc, located, attributes));
 
-    private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
+    private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located, Option<ObjectAttributes> attributes)
         => Commits.Write(doc,
-            from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
+            from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)), attributes)
             from grouped in when(result.Members.Count > 1 && (!result.Changes.Created.IsEmpty || !result.Changes.Removed.IsEmpty || !SameGroup(doc, result.Members)),
                 Groups.Created(doc, result.Members).Map(unit)).As()
             select result.Changes);
@@ -145,7 +151,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     // --- [FOLLOWING]
 
-    public IO<Unit> Follow(RhinoDoc doc, string name, Option<Redraw> redraw = default) {
+    public IO<Unit> Follow(RhinoDoc doc, string name, Option<Redraw> redraw = default, Option<ObjectAttributes> attributes = default) {
         HashSet<Guid> followed = toHashSet(Target switch {
             RigTarget.Subjects subjects => toSeq(subjects.Ids),
             RigTarget.Fixed => Seq<Guid>(),
@@ -162,11 +168,12 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         return trigger.Match(
             Some: watch =>
                 from initial in Located(doc, Target, Basis)
+                from retained in Scopes.Acquired(IO.lift(() => attributes.Map(static source => source.Duplicate())))
                 from held in atomIO(initial)
                 from watched in watch.Signal(perTurn: true).Within(_ =>
                     from located in Located(doc, Target, Basis)
                     from prior in held.ValueIO
-                    from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)
+                    from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located, retained), redraw)
                         .Bind(_ => held.SwapIO(_ => located)).Map(unit)).As()
                     select unit)
                 select unit,
@@ -175,6 +182,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)
         => DocumentEvents.ObjectReplacing.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
+            + DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(ids.Contains(args.RhinoObject.Id), unit))
             + (DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present((args.Objects + args.GripOwners).Exists(row => ids.Contains(row.Id)), unit));
 

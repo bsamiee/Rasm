@@ -25,7 +25,7 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_peak_key& key, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return supplies(request, imaging_peak_key_role_picture, "picture").and_then([&] { return within_limits(key); }).transform([&] {
+    return scheduling::every(scheduling::sized(request), supplies(request, imaging_peak_key_role_picture, "picture"), within_limits(key)).transform([&] {
         Plan plan{request, imaging_peak_key_role_matte};
         const auto content = plan.picture(scheduling_format_rg16_float);
         const auto longest = std::max(content.extent[0], content.extent[1]);

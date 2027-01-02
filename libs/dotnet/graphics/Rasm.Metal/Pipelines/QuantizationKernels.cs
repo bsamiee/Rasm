@@ -20,17 +20,13 @@ namespace Rasm.Metal.Pipelines;
 internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<Picture>> s_screens = [];
 
-    internal static ColorStep Uniform(QuantizationScheme.Uniform uniform) {
+    internal static Fin<ColorStep> Uniform(QuantizationScheme.Uniform uniform) {
         imaging_quantized rounding = Rounding(uniform);
-        return ColorStep.Of(imaging_color_step_code.quantized, bind => rounding with {
+        return (uniform.Amount is 0f ? Option<Picture>.None : Screen(uniform.Pattern)).Map(thresholds => ColorStep.Of(imaging_color_step_code.quantized, bind => rounding with {
             dither = rounding.dither with {
-                thresholds = uniform.Amount is 0f ? default : uniform.Pattern switch {
-                    DitherPattern.Ordered ordered => bind(Screen(ordered).ThrowIfFail()),
-                    DitherPattern.Noise { Values: var values } => values.Map(mask => bind(new Picture.Retained(mask))).IfNone(default(shading_texture_table)),
-                    DitherPattern.Diffusion => default,
-                },
+                thresholds = thresholds.Map(mask => bind(uniform.Pattern is DitherPattern.Noise ? new Picture.Retained(mask) : mask)).IfNone(default(shading_texture_table)),
             },
-        });
+        }));
     }
 
     internal static IO<Unit> Rounded(CommandScope scope, QuantizationScheme scheme, MPSImage input, MPSImage destination)
@@ -55,11 +51,7 @@ internal static class QuantizationKernels {
         };
 
         Fin<PlannedOperation> Passed(imaging_quantized rounding, DitherPattern pattern)
-            => (pattern switch {
-                DitherPattern.Ordered ordered => Screen(ordered).Map(Some),
-                DitherPattern.Noise { Values: var values } => values,
-                DitherPattern.Diffusion => Option<Picture>.None,
-            }).Map(thresholds => PlannedOperation.Of(nameof(Planners.imaging_dither_plan), new imaging_dither {
+            => Screen(pattern).Map(thresholds => PlannedOperation.Of(nameof(Planners.imaging_dither_plan), new imaging_dither {
                 rounding = scheme is QuantizationScheme.Palettized palette ? rounding with { dither = Thresholds(pattern, palette.Period, palette.First) } : rounding,
                 errors = pattern is DitherPattern.Diffusion { Errors: var errors } ? errors.Parameters() : default,
             }, imaging_dither_role.picture, [
@@ -81,6 +73,10 @@ internal static class QuantizationKernels {
             DitherPattern.Diffusion => default,
         }) with { period = period, cell = 1f, origin = first.Parameters() };
 
-    private static Fin<Picture> Screen(DitherPattern.Ordered pattern)
-        => s_screens.GetValue(pattern, static held => Picture.Table(System.Array.ConvertAll([.. held.Thresholds.Span], Vector4.CreateScalar), held.Thresholds.Width));
+    private static Fin<Option<Picture>> Screen(DitherPattern pattern)
+        => pattern switch {
+            DitherPattern.Ordered ordered => s_screens.GetValue(ordered, static held => Picture.Table(System.Array.ConvertAll([.. held.Thresholds.Span], Vector4.CreateScalar), held.Thresholds.Width)).Map(Some),
+            DitherPattern.Noise { Values: var values } => values,
+            DitherPattern.Diffusion => Option<Picture>.None,
+        };
 }

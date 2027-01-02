@@ -205,6 +205,7 @@ public sealed class DocumentEdit {
     public static DocumentEdit SetData<T>(IParameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, Guid gesture = default) where T : notnull {
         Guid extending = Gesture(gesture);
         return Acting((document, actions) =>
+            from located in Member(document, parameter)
             from writable in Fault.Unless(!parameter.IsDriven(), RhinoReason.Unwritable, parameter.InstanceId)
             let before = parameter.PersistentData
             from after in change(before)
@@ -219,21 +220,23 @@ public sealed class DocumentEdit {
         => Each(objects, (member, actions) => Conversions.Cast<IParameter>(member, member.InstanceId)
             .Bind(parameter => Recorded(actions, () => parameter.Modifiers = change(parameter.Modifiers), new ParameterModifierAction(parameter))));
 
-    public static DocumentEdit SetExpression(ObjectQuery objects, Option<string> expression)
-        => Each(objects, (member, actions) => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
+    public static DocumentEdit SetExpression(ObjectQuery objects, Option<string> expression) {
+        Option<string> text = expression.Filter(static value => !string.IsNullOrWhiteSpace(value));
+        return Each(objects, (member, actions) => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
             .Bind(parameter => Recorded(actions,
-                () => (parameter.ExpressionText, parameter.ExpressionEnabled) = (expression.ValueUnsafe(), expression.IsSome),
+                () => (parameter.ExpressionText, parameter.ExpressionEnabled) = (text.ValueUnsafe(), text.IsSome),
                 new ExpressionTextAction(parameter), new ExpressionEnabledAction(parameter))));
+    }
 
     // --- [PARAMETERS]
 
     public static DocumentEdit AddParameter(Component component, IParameter parameter, Side side, int at)
-        => Sided(component, side, (known, actions) => Fault.Unless(!component.Document.Objects.Contains(parameter.InstanceId, ObjectLevel.Both),
-            RhinoReason.Repeated, parameter.InstanceId).Map(_ => {
-                Action<IParameter, int, ActionList> insert = known is Side.Input ? component.Parameters.AddInput : component.Parameters.AddOutput;
-                insert(parameter, at, actions);
-                return unit;
-            }));
+        => Sided(component, side, (known, actions) => {
+            ComponentParameters ports = component.Parameters;
+            (int Count, Action<IParameter, int, ActionList> Insert) target = known is Side.Input ? (ports.InputCount, ports.AddInput) : (ports.OutputCount, ports.AddOutput);
+            return Available(component.Document, parameter).Bind(_ => Conversions.Within(at, target.Count + 1))
+                .Bind(_ => Try.lift(() => target.Insert(parameter, at, actions)).Run());
+        });
 
     public static DocumentEdit CreateParameter(Component component, Side side, int at)
         => Sided(component, side, (known, actions) => Varied(component, known, at, component.CanCreateParameter, component.DoCreateParameter, actions));
@@ -384,9 +387,10 @@ public sealed class DocumentEdit {
 
     private static Fin<Unit> Slid(NumberSliderObject slider, ITree data, Guid gesture, ActionList actions)
         => from pear in Conversions.Required(data.LeafCount is 1 ? data.Pears[0] : null, subject: slider.InstanceId)
-           from number in pear.Converted<double>(slider.InstanceId)
-           from finite in Fault.Unless(double.IsFinite(number.Item), RhinoReason.Invalid, number.Item)
-           from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(decimal.CreateSaturating(number.Item))),
+           from value in pear.Item is decimal exact ? exact : pear.Converted<double>(slider.InstanceId)
+               .Bind(static number => Try.lift(() => decimal.CreateChecked(number.Item)).Run()
+                   .MapFail(error => Fault.Of(double.IsFinite(number.Item) ? RhinoReason.OutOfRange : RhinoReason.Invalid, number.Item, inner: error)))
+           from moved in Recorded(actions, () => slider.InternalSlider.SetLimits(slider.InternalNumber.WithValue(value)),
                new GestureAction(new NumberSliderObject.SliderNumberUndoAction(slider), gesture))
            select unit;
 
@@ -411,6 +415,10 @@ public sealed class DocumentEdit {
         return added.Map(static member => fun(member.SetCreationInfo)());
     }
 
+    private static Fin<Unit> Available(Document document, IDocumentObject member)
+        => Fault.Unless(member.Document is null && member.ParentObject is null, RhinoReason.Declined, member.InstanceId)
+            .Bind(_ => Fault.Unless(!member.EntireFamily.Any(item => document.Objects.Contains(item.InstanceId, ObjectLevel.Both)), RhinoReason.Repeated, member.InstanceId));
+
     private static Fin<Unit> Placed(Document document, IDocumentObject member, PointF at, ActionList actions) {
         Fin<Unit> Paired(JumpObject jump) {
             jump.Attributes.Layout(Shape.Default);
@@ -420,12 +428,8 @@ public sealed class DocumentEdit {
             return Added(document, jump, actions, at.Move(-offset, 0f)).Bind(_ => Added(document, twin, actions, at.Move(offset, 0f)));
         }
 
-        return Located(at).Bind(_ => member switch { { Document: not null } or { ParentObject: not null } => Fault.Of(RhinoReason.Declined, member.InstanceId),
-            _ when member.EntireFamily.Any(item => document.Objects.Contains(item.InstanceId, ObjectLevel.Both))
-                => Fault.Of(RhinoReason.Repeated, member.InstanceId),
-            JumpObject jump when jump.Family == Guid.Empty => Paired(jump),
-            _ => Added(document, member, actions, at),
-        });
+        return Located(at).Bind(_ => Available(document, member))
+            .Bind(_ => member is JumpObject jump && jump.Family == Guid.Empty ? Paired(jump) : Added(document, member, actions, at));
     }
 
     private static IO<HashMap<Guid, Guid>> Merged(Document document, DefinitionSource content, PointF point, PasteBehaviour connections, ActionList actions) {

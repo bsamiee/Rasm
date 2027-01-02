@@ -164,6 +164,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         shown.view = seen.view;
         shown.whole = seen.seen;
         shown.lamps = nullptr;
+        shown.backdrop = nullptr;
         const auto waves = layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count);
         const auto ripples = plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume});
         const auto lights = borrowed(scene.lamps, scene.lamp_count);
@@ -187,7 +188,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},
             as_role(effect_water_role_picture, plan.picture()),
             {.resources = {seen.picture, seen.depth, seen.light, seen.beyond, waves, layered(effect_water_role_foam, scene.window.rings), ripples, plan.supplied(effect_water_role_sunlight), net},
-                .records = {Record{shown}, lamps, Record{beam}},
+                .records = {Record{shown}, lamps, Record{beam}, Record{scene.backdrop != nullptr ? *scene.backdrop : shading_light_studio_photographic}},
                 .handles = {surroundings<effect_water_scene>(plan, effect_water_role_surroundings)},
                 .reach = {Reach{}, Reach{}, everywhere, everywhere}});
         return plan;

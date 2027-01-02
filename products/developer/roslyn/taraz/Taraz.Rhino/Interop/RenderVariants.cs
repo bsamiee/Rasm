@@ -22,10 +22,10 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
         if (readers.IsEmpty && requirementReaders.IsEmpty) return [];
 
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        bool IsVariant(IOperation origin)
-            => origin is IInvocationOperation { TargetMethod: var reader, Instance: var content }
-            && (IsOneOf(reader, readers) || IsOneOf(reader, requirementReaders))
-            && (!IsOneOf(reader, requirementReaders) || !RhinoCommonSymbols.HasOverride(content?.Type, slotReaders));
+        bool IsVariant(IOperation origin, DataFlow flow)
+            => origin is IInvocationOperation { TargetMethod: var reader } call
+            && (IsOneOf(reader, readers) ? MemberDispatch.UsesImplementation(call, flow, reader, exact: true)
+                : IsOneOf(reader, requirementReaders) && slotReaders is [IMethodSymbol slot] && MemberDispatch.UsesImplementation(call, flow, slot, exact: true));
 
         IOperation? TestedValue(IOperation condition)
             => SkipConversions(condition) switch {
@@ -57,7 +57,7 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
             ], (operation, analysis) => TypeTest(operation) is ({ } value, { } target, var throws) && sdk.ExcludesVariant(target)
                 && (value is IPatternOperation pattern ? pattern.InputType : value.Type) is { SpecialType: SpecialType.System_Object } or { TypeKind: TypeKind.Interface }
                 && host.Flow(analysis) is var flow
-                && flow.ReachingDefinitions(value) is [IInvocationOperation call, ..] origins && origins.All(IsVariant)
+                && flow.ReachingDefinitions(value) is [IInvocationOperation call, ..] origins && origins.All(origin => IsVariant(origin, flow))
                 && (throws
                     ? !flow.Guarded(operation, (condition, outcome) => outcome && TestedValue(condition) is { } tested && flow.SameOrigin(tested, value, static _ => false))
                     : origins.SelectMany(origin => flow.Copies(origin)).All(IsOnlyTypeTested))

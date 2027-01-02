@@ -4,12 +4,18 @@ namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class UndoHistory(int depth = int.MaxValue) {
+public sealed class UndoHistory {
     private sealed record Entry(string Name, IO<Unit> Undo, IO<Unit> Redo);
 
     private readonly Atom<(Seq<Entry> Done, Seq<Entry> Undone)> _entries = Atom((Done: Seq<Entry>(), Undone: Seq<Entry>()));
     private readonly Broadcast<Unit> _changes = new(replay: true);
     private readonly SerialGate _gate = new(typeof(UndoHistory));
+    private readonly Option<int> _depth;
+
+    public UndoHistory(Option<int> depth = default) {
+        depth.IfSome(static count => ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count));
+        _depth = depth;
+    }
 
     public StateReading<(Seq<string> Undo, Seq<string> Redo)> Names
         => new(_entries.ValueIO.Map(static held => (held.Done.Map(static entry => entry.Name).Strict(), held.Undone.Map(static entry => entry.Name).Strict())), _changes.Source);
@@ -25,7 +31,7 @@ public sealed class UndoHistory(int depth = int.MaxValue) {
             let changes = StateSource.Differences(before, after)
             let edit = StateSource.Replacing(source, commit.Name, changes)
             from recorded in when(!changes.IsEmpty, (StateSource.AppliedTogether([edit])
-                >> Moved(held => (new Entry(commit.Name, edit.Revert, edit.Write).Cons(held.Done).Take(depth).Strict(), []))).Uninterrupted).As()
+                >> Moved(held => (_depth.Fold(new Entry(commit.Name, edit.Revert, edit.Write).Cons(held.Done), static (done, count) => done.Take(count).Strict()), []))).Uninterrupted).As()
             select unit)
         };
 

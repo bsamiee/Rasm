@@ -23,12 +23,14 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Guid Id, int Layer, (double, bool, double) Before, Fin<Unit> Refused, (double, bool, double) Kept, (double, bool, double) Night) seen = await RhinoHost.RunAsync(RhinoHost.Native(
             from model in IO.lift(() => (Id: doc.Objects.AddPoint(new Point3d(5d, 0d, 0d)), Gone: doc.Objects.AddPoint(Point3d.Origin), Layer: doc.Layers.Add("Survey", Color.Red)))
-            from dressed in IO.lift(() => (doc.RenderSettings.Sun.Altitude, doc.Layers[model.Layer].IsVisible) = (10d, false))
+            from settings in use(() => doc.RenderSettings)
+            from sun in use(() => settings.Sun)
+            from dressed in IO.lift(() => (sun.ManualControlOn, sun.Altitude, doc.Layers[model.Layer].IsVisible) = (true, 10d, false))
             from saved in s_night.Save(doc)
             from moved in Moved(doc, model.Id, -5d)
             from changed in IO.lift(() => {
                 Assert.True(doc.Objects.Delete(model.Gone, quiet: true));
-                (doc.RenderSettings.Sun.Altitude, doc.Layers[model.Layer].IsVisible) = (60d, true);
+                (sun.Altitude, doc.Layers[model.Layer].IsVisible) = (60d, true);
             })
             from before in Look(doc, model.Id, model.Layer)
             from refused in Commits.Commit(doc, "Refused", s_night.Restore(doc) >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, model.Id))).Try().Run().As()
@@ -40,13 +42,16 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         (double, bool, double) after = await RhinoHost.RunOnMainThreadAsync(Look(doc, seen.Id, seen.Layer));
 
         Expect.FailedReason(seen.Refused, RhinoReason.Declined);
+        Assert.Equal((0d, true, 60d), seen.Before);
         Assert.Equal((5d, false, 10d), seen.Night);
         Assert.Equal(seen.Before, seen.Kept);
         Assert.Equal(seen.Before, after);
     }
 
     private static IO<(double Place, bool Shown, double Altitude)> Look(RhinoDoc doc, Guid id, int layer)
-        => IO.lift(() => (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
+        => (from settings in use(() => doc.RenderSettings)
+            from sun in use(() => settings.Sun)
+            select (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, sun.Altitude)).Bracket();
 
     [Fact]
     public Task ASelectiveRestoreRefusesADisabledClientAndUndoEnablesItAgain()

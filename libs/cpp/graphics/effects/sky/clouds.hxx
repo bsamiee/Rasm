@@ -665,13 +665,18 @@ static inline auto gridded(const float3 point, const device Cloud_row& row) -> C
     const Cloud_place here = Cloud_place::of(row, point.xz);
     const Cloud_age age = Cloud_age::of(row, 0.0F);
     const float2 across = (point.xz - float2(row.deck.center)) * rotation(body.turn);
-    const float3 size(body.size[0], here.depth, body.size[1]);
-    const float3 local(across.x, point.y - here.base - 0.5F * here.depth, across.y);
-    const float3 share = local / size;
+    const field_picture reading = body.reading;
+    const float3 extent(reading.extent);
+    const bool boxed = metal::all(extent > 0.0F);
+    const float3 size = boxed ? extent : float3(body.size[0], here.depth, body.size[1]);
+    const float3 unturned(across.x + row.deck.center.x, point.y, across.y + row.deck.center.y);
+    const float3 local =
+        boxed ? reading.place(Field_site(Surface_location{unturned, float3(0.0F), float3(0.0F)})).point : float3(across.x + 0.5F * size.x, point.y - here.base, across.y + 0.5F * size.z);
+    const float3 share = safe_div(local, size);
     const shading_texture_volume grid = row.grid;
-    const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(unit_linear, 0.5F + (body.z_up != 0U ? float3(share.x, -share.z, share.y) : share), metal::level(0.0F))[body.lane];
+    const float held = reading.quantity(Field_sample(grid.sample(unit_linear, share, metal::level(0.0F)))).value.x;
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
-    const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
+    const float outside = metal::length(metal::max(metal::abs(local - 0.5F * size) - 0.5F * size, 0.0F));
     const Cloud_traits traits = Cloud_traits::of(with<&Cloud_place::water>(here, here.coverage * here.share * here.water), age, here.base, point);
     return age.fullness > 0.0F && traits.water > 0.0F ? Cloud_surface{outside > 0.0F ? outside + metal::max(inside, 0.0F) : inside, INFINITY, traits} : Cloud_surface::none();
 }

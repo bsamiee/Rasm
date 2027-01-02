@@ -85,13 +85,13 @@ auto Shaders::on(Scene& scene, const viewport::Pass& pass) -> std::expected<std:
     const bool ready = held && held->device() == device;
     return (ready ? all<values::Rhino_error>() : viewport::library_of(device).and_then(open)).transform([&] {
         auto shaders = held;
-        const auto changed = borrowed(shaders->prepared_ == pass.format ? nullptr : &pass.format);
+        const auto changed = borrowed(std::ranges::contains(shaders->prepared_, pass.format) ? nullptr : &pass.format);
         std::ranges::for_each(changed, [&](const viewport::Pass::Format& format) {
             const std::array stages{
                 shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->stroke(MTLBlendFactorOneMinusSourceAlpha, true), shaders->burst(), shaders->inset(), shaders->letters()
             };
             shaders->prepare(format, stages);
-            shaders->prepared_ = format;
+            shaders->prepared_.push_back(format);
         });
         return shaders;
     });

@@ -10,9 +10,7 @@ namespace Taraz.Rhino.Hosting;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.ScriptedMember) {
-    private const char Unknown = '\0';
-
-    private static readonly char[] s_prefixes = ['_', '-', '\''];
+    private static readonly char[] s_prefixes = ['_', '-'];
     private static readonly char[] s_pathSeparators = ['/', '\\'];
 
     private static readonly Regex s_word = new("\\G\\s*(?<word>(?:\"[^\"]*\"|[^\\s\"])+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
@@ -21,6 +19,8 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
         ImmutableArray<ISymbol> scripts = host.Members("O:Rhino.RhinoApp.RunScript");
         if (scripts.IsEmpty) return [];
 
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
+        ImmutableArray<ISymbol> serials = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
         INamedTypeSymbol? document = host.Type("T:Rhino.RhinoDoc");
         INamedTypeSymbol? viewport = host.Type("T:Rhino.Display.RhinoViewport");
         ImmutableArray<(string Name, ImmutableArray<IMethodSymbol> Members)> replacements = [
@@ -41,23 +41,29 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
             => Enumerable.Range(1, Math.Min(longest, words.Length)).Reverse()
                 .Select(count => string.Join(" ", words.Take(count).Select(static word => word.TrimStart(s_prefixes))) is var name
                     && commands.TryGetValue(name, out (string Members, bool ReadsFile, bool Prompts) entry)
-                    && (!entry.Prompts || words[0].TrimStart('_', '\'') is ['-', ..])
+                    && (!entry.Prompts || words[0].TrimStart('_') is ['-', ..])
                     && words.RemoveRange(0, count) is var rest
                     && (!entry.ReadsFile || (rest is [var file, ..] && IsSupportedFile(name, file)))
-                    && rest.Skip(entry.ReadsFile ? 1 : 0).All(static word => string.Equals(word.TrimStart(s_prefixes), "Enter", StringComparison.OrdinalIgnoreCase))
+                    && (entry.ReadsFile ? rest.RemoveAt(0) : rest) is var trailing
+                    && (trailing.IsEmpty || (entry.ReadsFile && trailing is [var end] && string.Equals(end.TrimStart('_'), "Enter", StringComparison.OrdinalIgnoreCase)))
                     ? (Name: (string?)name, Members: (string?)entry.Members)
                     : default)
                 .FirstOrDefault(static match => match.Name is not null);
 
         return commands.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(scripts, (operation, _)
-                => operation is IInvocationOperation call
+            new AnalyzerAction.MemberReference(scripts, (operation, analysis)
+                => operation is IInvocationOperation call && IsResultDiscarded(call) && CallGraph.EnclosingFunction(call) is null
+                    && analysis.ContainingSymbol is IMethodSymbol { ContainingType.IsAbstract: false, Parameters: [var doc, _] } method
+                    && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, sdk.RunCommand)) && sdk.ScriptsSynchronously(method.ContainingType)
+                    && call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_UInt32)
+                        .All(argument => host.Flow(analysis).ReachingDefinitions(argument.Value) is [IPropertyReferenceOperation { Instance: { } owner, Property: var property }]
+                            && IsOneOf(property, serials) && host.Flow(analysis).ReachingDefinitions(owner) is [IParameterReferenceOperation { Parameter: var input }] && IsSame(doc, input))
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
                         is { Value.ConstantValue.Value: false }
                     && call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String)
                         .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is [{ Value: var script }, .. var history]
                     && history.All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: "" or null })
-                    && string.Concat(TextParts(script)).TrimEnd() is var text && s_word.Matches(text) is { Count: > 0 } matches
+                    && script.ConstantValue is { HasValue: true, Value: string literal } && literal.TrimEnd() is var text && s_word.Matches(text) is { Count: > 0 } matches
                     && matches[^1] is var last && last.Index + last.Length == text.Length
                     && ReplacedCommand([.. matches.Cast<Match>().Select(static match => match.Groups["word"].Value)]) is ({ } name, { } members)
                     ? [Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), DisplayName(call.TargetMethod), name, members)]
@@ -66,22 +72,9 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
     }
 
     private static bool IsSupportedFile(string command, string word)
-        => (word is ['"', _, .., '"'] || (word is [not ('_' or '-'), ..] && word.IndexOf('.') >= 0 && word.IndexOf(Unknown) < 0))
+        => (word is ['"', _, .., '"'] || (word is [not ('_' or '-'), ..] && word.IndexOf('.') >= 0))
         && (!string.Equals(command, "SaveAs", StringComparison.OrdinalIgnoreCase)
             || ((word is ['"', .. var inner, '"'] ? inner : word) is var path
                 && path.LastIndexOf('.') is var dot
-                && (dot <= path.LastIndexOfAny(s_pathSeparators) || dot < path.LastIndexOf(Unknown) || path.EndsWith(".3dm", StringComparison.OrdinalIgnoreCase))));
-
-    private static IEnumerable<string> TextParts(IOperation script)
-        => SkipConversions(script) switch {
-            { ConstantValue.Value: string text } => [text],
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } concatenation
-                => TextParts(concatenation.LeftOperand).Concat(TextParts(concatenation.RightOperand)),
-            IInterpolatedStringOperation interpolation => interpolation.Parts.Select(static part => part switch {
-                IInterpolatedStringTextOperation { Text.ConstantValue.Value: string text } => text,
-                IInterpolationOperation { Alignment: null, FormatString: null, Expression.ConstantValue.Value: string text } => text,
-                _ => $"{Unknown}",
-            }),
-            _ => [$"{Unknown}"],
-        };
+                && (dot <= path.LastIndexOfAny(s_pathSeparators) || path.EndsWith(".3dm", StringComparison.OrdinalIgnoreCase))));
 }

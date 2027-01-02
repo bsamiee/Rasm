@@ -70,6 +70,9 @@ public static partial class ShaderTypes {
             lumSat: imaging_hue_curve_kind.luma_vs_saturation, satSat: imaging_hue_curve_kind.saturation_vs_saturation, lumLum: imaging_hue_curve_kind.luma_vs_luma,
             satLum: imaging_hue_curve_kind.saturation_vs_luma, hueFx: imaging_hue_curve_kind.hue_effects);
 
+    internal static shading_color_pixel Parameters(this PixelContent content)
+        => new() { encoding = content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = content.Code() };
+
     internal static shading_color_alpha Code(this PixelContent content)
         => content switch {
             PixelContent.Colors colors => colors.Alpha.Map(straight: shading_color_alpha.straight, associated: shading_color_alpha.premultiplied, opaque: shading_color_alpha.opaque),
@@ -99,36 +102,8 @@ public static partial class ShaderTypes {
         }
     }
 
-    public static shading_camera_lens Parameters(this LensProjection lens)
-        => (lens, new shading_camera_lens { width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height }) switch {
-            (LensProjection.Rectilinear shape, var header) => Windowed(header with { kind = shading_camera_projection.rectilinear }, shape.Window, shape.Distortion),
-            (LensProjection.Fitted shape, _) => ShadingTypes.shading_camera_straightened(shape.Distorted.Parameters(), shape.Alpha),
-            (LensProjection.Orthographic shape, var header) => Windowed(header with { kind = shading_camera_projection.orthographic }, shape.Window, None),
-            (LensProjection.Equirectangular, var header) => header with { kind = shading_camera_projection.equirectangular, size = new Vector2(float.Tau, float.Pi) },
-            (LensProjection.Cylindrical shape, var header) => Windowed(header with { kind = shading_camera_projection.cylindrical }, shape.Window, None),
-            (LensProjection.Equidistant shape, var header) => ShadingTypes.shading_camera_spanning(
-                header with { kind = shading_camera_projection.fisheye, sweep = (float)shape.Sweep.Radians }, (float)shape.Sweep.Radians, shape.Extent.ShortSide),
-            (LensProjection.Equisolid shape, var header) => header with {
-                kind = shading_camera_projection.fisheye,
-                factor = -0.5f,
-                sweep = (float)shape.Sweep.Radians,
-                size = new Vector2(1f, (float)shape.Extent.Height / shape.Extent.Width) / (float)shape.FocalRatio,
-            },
-            (LensProjection.Stereographic shape, var header) => ShadingTypes.shading_camera_spanning(
-                header with { kind = shading_camera_projection.fisheye, factor = 0.5f }, (float)shape.Sweep.Radians, shape.Extent.Width),
-            (LensProjection.Panini shape, var header) => ShadingTypes.shading_camera_spanning(
-                header with { kind = shading_camera_projection.panini, panini = new Vector2(shape.Distance, shape.Compression) }, (float)shape.Field.Radians, shape.Extent.Width),
-        };
-
     public static shading_camera_pose Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
     public static shading_camera_view Metric(this Camera camera) => new() { camera = camera.Parameters(), depth = Metered };
-
-    private static shading_camera_lens Windowed(shading_camera_lens parameters, ViewWindow window, Option<LensDistortion> distortion)
-        => parameters with {
-            center = window.Center,
-            size = window.Size,
-            distortion = distortion.Map(static lens => ShadingTypes.shading_camera_folding(lens.Parameters())).IfNone(new shading_camera_distortion()),
-        };
 
     internal static shading_color_gamut Parameters(this Gamut gamut)
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = gamut.FromXyz.Packed() };
@@ -160,9 +135,6 @@ public static partial class ShaderTypes {
     internal static partial denoising_encoding Code(this DenoiseColorEncoding value);
 
     public static partial shading_random_seed Parameters(this HashSeed source);
-
-    private static shading_camera_distortion Parameters(this LensDistortion lens)
-        => new() { k1 = (float)lens.K1, k2 = (float)lens.K2, p1 = (float)lens.P1, p2 = (float)lens.P2, k3 = (float)lens.K3 };
 
     internal static partial imaging_affine Parameters(this ColorTransform.Affine source);
 
@@ -228,7 +200,7 @@ public static partial class ShaderTypes {
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     internal static Fin<FieldChain> Followed(this DamagedSignal source, PixelExtent extent) {
-        ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
+        ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters(), pixels = source.Codes.Content.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
             Field.Offset(static (ref imaging_glitch_settings held) => ref held.blocks)).Lowered(record);
     }

@@ -7,7 +7,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using SuperLinq;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;
 
@@ -187,14 +186,12 @@ public sealed record MeasuredLighting {
     public required LightingStyle Style { get; init; }
 
     public EffectLamp LampIn(Camera camera, float albedo = 0.18f, Option<Gamut> working = default)
-        => EffectLamp.Facing(new(Vector3.TransformNormal(Direction, camera.ViewToWorld), 0f),
+        => EffectLamp.Facing(Vector3.TransformNormal(Direction, camera.ViewToWorld),
             Vector3.Transform(Lamp, working.IfNone(Gamut.StandardRgb).MatrixTo(Gamut.StandardRgb)) * (float.Pi / albedo), AngularRadius);
 
     public Seq<PaletteColor> Gels(Palette palette, int candidates = 2, double minimumSaturation = 0.18d)
-        => toSeq(palette.Colors.Take(candidates).Filter(color => {
-            Vector4 light = Gamut.StandardRgb.Linear(color.Color);
-            return new Unicolour(ColourSpace.Rgb, light.X, light.Y, light.Z).Hsb.S >= minimumSaturation;
-        }).OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero), new Vector2(Direction.X, -Direction.Y))));
+        => toSeq(palette.Colors.Take(candidates).Filter(color => color.Color.Hsb.S >= minimumSaturation)
+            .OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero), new Vector2(Direction.X, -Direction.Y))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

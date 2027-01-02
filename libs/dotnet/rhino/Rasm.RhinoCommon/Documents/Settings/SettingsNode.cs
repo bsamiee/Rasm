@@ -104,18 +104,18 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
     internal Preference<Option<T>> Stored<T>(
         string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
         SettingAccess<T> access = SettingAccess.Of(name, fallback, migrations);
-        ConditionalWeakTable<SettingValue, SettingValue> registered = [];
+        ConditionalWeakTable<SettingValue, Lazy<PersistentSettings>> registered = [];
         IO<PersistentSettings> opened = fallback.Match(
             Some: value => Created.Map(settings => {
                 SettingValue? existing = access.Find(settings, name);
-                return registered.GetValue(existing ?? settings.GetValue(name, access.NativeType), entry => {
+                return registered.GetValue(existing ?? settings.GetValue(name, access.NativeType), entry => new(() => {
                     rule.Iter(accept => access.Guard(settings, name, accept));
                     access.Write(entry, arg2: true, value);
                     if (existing is null && typeof(T) == typeof(string))
                         entry.SetValue(isDefault: false, entry.GetValue(isDefault: true), setChangedFlag: false);
                     Conceal(settings, name);
-                    return entry;
-                }).Parent;
+                    return settings;
+                })).Value;
             }),
             None: () => Created);
         IO<Option<PersistentSettings>> read = fallback.IsSome ? opened.Map(static settings => Some(settings)) : Existing;

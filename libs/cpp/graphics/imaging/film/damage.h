@@ -926,11 +926,31 @@ static inline auto damaged_picture(const float4 color, const float2 at, const im
 
 // --- [GATE]
 
-template <typename Picture, typename Marks, typename Strip>
-[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share, const Strip strip)
-    -> float4 {
-    constexpr uint most = 64U;
-    constexpr uint least = 8U;
+struct Film_aperture {
+    Film_picture under;
+    float2 place;
+    float blur;
+    float opened;
+    float reflected;
+    float flicker;
+    float3 transmission;
+
+    template <typename Picture>
+    auto sampled(const Picture picture, const float2 source, const float2 at, const imaging_film_frame frame) const -> float4 {
+        constexpr uint most = 64U;
+        constexpr uint least = 8U;
+        const float radius = blur / frame.pixel;
+        const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
+        const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
+        return fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
+            const float2 shift = taps > 1U ? radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc() : float2(0.0F);
+            return sum + picture(source + shift, taps > 1U);
+        }) / float(taps);
+    }
+};
+
+template <typename Marks>
+static inline auto aperture_at(const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share) -> Film_aperture {
     const imaging_film_frame frame = gate.marking.frame;
     const imaging_film_frame straight = frame.straight();
     const imaging_film_motion motion = imaging_film_gate_moved(gate);
@@ -938,17 +958,6 @@ template <typename Picture, typename Marks, typename Strip>
     const float2 film = point * (1.0F + share * motion.reduction) - share * float2(motion.shift);
     const Film_picture under = straight.picture(frame.axes() * film);
     const float blur = share * imaging_film_gate_blur(gate);
-    const float radius = blur / frame.pixel;
-    const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
-    const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
-    const auto light = [&](const float2 shift) {
-        const float2 source = under.texel - shift;
-        const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-            return sum + (taps > 1U ? picture(source + radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc(), true) : picture(source, false));
-        }) / float(taps);
-        return float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a);
-    };
-    const float4 passed = strip(light, straight.texel(film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * float2(gate.opening) * float2(frame.gauge.picture);
     const float2 local = point - float2(gate.center);
@@ -959,9 +968,21 @@ template <typename Picture, typename Marks, typename Strip>
     const float2 pixel(metal::length(float2(gate.clearance * gate.marking.defocus, frame.pixel)));
     const float opened = edge.area(pixel);
     const float polished = gate.bevel > 0.0F && gate.reflection > 0.0F ? edge.grown(gate.bevel).area(pixel) - opened : 0.0F;
-    const float3 lighted = passed.rgb * opened + passed.a * polished * gate.reflection;
     const float flicker = gate.flicker != 0.0F ? metal::exp2(gate.flicker * with<&imaging_film_frame::index>(frame, metal::addsat(frame.index, gate.stood)).drift(0U, gate.flutter)) : 1.0F;
-    return float4(metal::mix(passed.rgb, lighted * flicker, share) * metal::exp10(-change.rgb - change.a), passed.a);
+    return {under, straight.texel(film), blur, opened, polished * gate.reflection, flicker, metal::exp10(-change.rgb - change.a)};
+}
+
+template <typename Picture, typename Marks, typename Strip>
+[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share, const Strip strip)
+    -> float4 {
+    const Film_aperture aperture = aperture_at(at, gate, marks, share);
+    const auto light = [&](const float2 shift) {
+        const float4 seen = aperture.sampled(picture, aperture.under.texel - shift, at, gate.marking.frame);
+        return float4(seen.rgb * metal::mix(1.0F, aperture.under.share, share), seen.a);
+    };
+    const float4 passed = strip(light, aperture.place, aperture.blur);
+    const float3 lighted = passed.rgb * aperture.opened + passed.a * aperture.reflected;
+    return float4(metal::mix(passed.rgb, lighted * aperture.flicker, share) * aperture.transmission, passed.a);
 }
 
 #endif

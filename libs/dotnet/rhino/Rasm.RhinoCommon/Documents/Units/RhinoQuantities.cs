@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -10,17 +9,21 @@ namespace Rasm.RhinoCommon.Documents.Units;
 
 public static class RhinoQuantities {
     public static QuantityFormat Of(RhinoDoc doc, Option<Space> space = default, bool coordinates = false)
+        => Of(() => DocumentUnits.Read(doc, space).RunSafe(), coordinates);
+
+    public static QuantityFormat Of(DocumentUnits units, bool coordinates = false) => Of(() => units, coordinates);
+
+    private static QuantityFormat Of(Func<Fin<DocumentUnits>> read, bool coordinates)
         => new(LocalText.Culture) {
             Written = (notation, value) => notation switch {
                 Notation.Spatial { Power: >= 1 and <= 3 } spatial when RhinoMath.IsValidDouble(value) =>
-                    DocumentUnits.Read(doc, space).Map(units => Written(units, spatial, coordinates ? value : notation.Shown(value, units.Length)))
-                        .OnMainThread.RunSafe().ToOption().Flatten(),
+                    read().ToOption().Bind(units => Written(units, spatial, coordinates ? value : notation.Shown(value, units.Length))),
                 Notation.Spatial or Notation.Number or Notation.Angle or Notation.Time or Notation.Physical => None,
             },
             Parsed = (notation, text) => notation switch {
                 Notation.Spatial { Power: >= 1 and <= 3 } spatial =>
-                    Some(DocumentUnits.Read(doc, space).Bind(units => Entered(units, spatial, text)
-                        .Map(value => coordinates ? value : notation.Based(value, units.Length))).OnMainThread.RunSafe()),
+                    Some(read().Bind(units => Entered(units, spatial, text).RunSafe()
+                        .Map(value => coordinates ? value : notation.Based(value, units.Length)))),
                 Notation.Angle => Some((UnitText.ParseNumber(text).Map(number => notation.Based(number, LengthUnit.None))
                     | @catch(_ => UnitText.ParseAngle(text).Map(static angle => angle.Radians.ToDouble()))).RunSafe()),
                 Notation.Number => Some(UnitText.ParseNumber(text).RunSafe()),
@@ -30,7 +33,8 @@ public static class RhinoQuantities {
 
     private static Option<(string Figure, Option<string> Unit)> Written(DocumentUnits units, Notation.Spatial notation, double amount)
         => Conversions.Present(amount).Bind(value => notation.Power is 1
-            ? Conversions.Present(units.Format(value, appendUnit: true, precision: notation.Places.Map(places => Resolution.Of(DistanceDisplayMode.Decimal, places, units.Length).Precision(units.Display, units.Length)), culture: CultureInfo.InvariantCulture)).Map(static figure => (figure, Option<string>.None))
+            ? Conversions.Present(units.Figure(value, appendUnit: true, notation.Places.Map(places =>
+                Resolution.Of(DistanceDisplayMode.Decimal, places, units.Length).Precision(units.Display, units.Length)))).Map(static figure => (figure, Option<string>.None))
             : Conversions.Present(Localization.FormatNumber(value, LengthUnit.None, DistanceDisplayMode.Decimal, notation.Places.IfNone(units.Precision), appendUnitSystemName: false))
                 .Map(figure => (figure, notation.Symbol(units.Length))));
 
@@ -38,7 +42,7 @@ public static class RhinoQuantities {
         => notation.Power is 1
             ? UnitText.ParseLength(text, units.Length).Map(length => Quantities.As(length, units.Length))
             : UnitText.ParseNumber(notation.Symbol(units.Length)
-                .Filter(symbol => text.EndsWith(symbol, StringComparison.CurrentCultureIgnoreCase))
+                .Filter(symbol => text.EndsWith(symbol, StringComparison.OrdinalIgnoreCase))
                 .Map(symbol => text[..^symbol.Length].TrimEnd()).IfNone(text));
 
     extension(Notation notation) {

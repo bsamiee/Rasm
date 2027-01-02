@@ -137,11 +137,10 @@ internal static class Atmospheres {
         };
 
     private static effect_cloud_deck Deck(SkyView sky, CloudDeck deck, PinnedMemory pins) {
-        Option<VolumeGrid> grid = deck.Grid.Bind(number => Grid(sky, number));
-        field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
+        field_picture reading = deck.Grid.Bind(number => Grid(sky, number)).Map(LitVolumes.Upright).IfNone(default(field_picture));
         uint world = deck.WorldMap.Bind(path => sky.CloudMaps.Map((map, index) => (map.Path, Slot: (uint)(sky.CloudGrids.Count + index + 1)))
             .Find(map => string.Equals(map.Path, path, StringComparison.Ordinal)).Map(static map => map.Slot)).IfNone(0u);
-        return deck.Parameters(pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f).Flag, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: world);
+        return deck.Parameters(pins: pins, volume_reading: reading, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: world);
     }
 
     private static unsafe effect_sky_scene Scene(Weather view, double interval, PinnedMemory pins) {
@@ -150,7 +149,7 @@ internal static class Atmospheres {
             time = (float)sky.Time,
             shade = pins.Of(sky.Shade.Map(shade => new effect_volume_shade { view = Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = (float)sky.Settings.ShadowBias.Meters }).ToNullable()),
             clouds = pins.Of(Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => sky.Drawing.Parameters(
-                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
+                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: sky.Frame, interval: (float)interval) with {
                 lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                 decks = pins.Of<effect_cloud_deck>(decks.Map((deck, index) => view.Layers.At(index).Fold(Deck(sky, deck, pins),
                     static (row, layer) => Applied(row, MemoryMarshal.Read<effect_cloud_deck>(layer.Chain.Record.Span)))).ToArray()),
@@ -222,7 +221,7 @@ internal static class Atmospheres {
             : Field.Max(Field.Of(fog.Source.Field(fog.Width, fog.Seed)) * fog.Variation + 1f, 0f) * bank.IfNone(() => extinction);
         return new FieldGraph {
             Time = (float)fog.Time, Controls = thickness.Map(static field => FieldPart.Following.Of(static (ref effect_sky_fog held) => ref held.extinction, field)).ToSeq(),
-        }.Lowered(record).Map(chain => (fog, chain, fog.Encoding.Table(fog.Colors.Samples.AsSpan()).ThrowIfFail()));
+        }.Lowered(record).Bind(chain => fog.Encoding.Table(fog.Colors.Samples.AsSpan()).Map(colors => (fog, chain, colors)));
     }
 
     private static unsafe PlannedOperation Veiled((FogLayer Fog, FieldChain Chain, Picture Colors) held)
@@ -240,29 +239,28 @@ internal static class Atmospheres {
 
 internal static class Starfields {
     internal static Fin<Work> Encode(StarfieldLayer field, PixelExtent extent)
-        => DrawnEffect.Of(
-            nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of(bind => Record(field, extent, source => bind(source))),
+        => field.Settings.Instrument.Traverse(Opened).As().Bind(opened => DrawnEffect.Of(
+            nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of(bind => Record(field, extent, opened, source => bind(source))),
             Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
-            static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
+            static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas }));
 
     // --- [RECORDS]
 
-    private static KernelRun Opened(StarInstrument telescope) {
-        PixelExtent tile = PixelExtent.Validated(telescope.Resolution, telescope.Resolution).ThrowIfFail();
-        PixelExtent rings = PixelExtent.Validated(telescope.Resolution / 2 + 1, 1).ThrowIfFail();
+    private static Fin<KernelRun> Opened(StarInstrument telescope) {
         double aperture = telescope.Aperture.Meters.ToDouble();
         imaging_diffraction star = new() {
             iris = ((telescope.Edges is 0 ? Iris.Round : Iris.Round with { Blades = telescope.Edges, Roundness = 0f, Rotation = telescope.EdgeAngle }) with { Obstruction = telescope.Obstruction }).Parameters(),
             glass = new imaging_lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
             radius = (float)(telescope.Airy / telescope.Resolution), scale = telescope.Resolution, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
-        return PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
-            .Run(tile, Some(Reliefs.Version(star)), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
+        return from tile in PixelExtent.Validated(telescope.Resolution, telescope.Resolution)
+               from rings in PixelExtent.Validated(telescope.Resolution / 2 + 1, 1)
+               select PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
+                   .Run(tile, Some(Reliefs.Version(star)), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
     }
 
-    private static effect_star_field Record(StarfieldLayer field, PixelExtent extent, Func<Picture, shading_texture_table> bind) {
+    private static effect_star_field Record(StarfieldLayer field, PixelExtent extent, Option<KernelRun> opened, Func<Picture, shading_texture_table> bind) {
         Starfield sky = field.Settings;
-        Option<KernelRun> opened = sky.Instrument.Map(Opened);
         float shutter = (float)sky.Shutter.TotalSeconds;
         float turn = -(float)sky.Placement.Rotation.Radians;
         effect_population_scatter population = Populations.Downward(field.Stars.Parameters(bind), DistanceField.Point(extent, sky.Placement.Center), turn);

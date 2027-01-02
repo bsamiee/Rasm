@@ -165,7 +165,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
             Seq<(Course Course, Seq<Vector2> Points)> routed = plans.Map(plan => (plan.Course, plan.Legs.IsEmpty ? Loop(plan.Course)
                 : plan.Course.Start.At.Cons(plan.Legs.Bind(static leg => Corners(leg.Edge.Curve).Add(leg.To))).Strict())).Strict();
             edges.Iter(router.RemoveEdgeGeometryToRoute);
-            _routers.Add((avoids, clearance), (router, ends));
+            if (clearance == layout.WireSize(None).Clearance) _routers.Add((avoids, clearance), (router, ends));
             return routed;
 
             Seq<(Vector2 To, EdgeGeometry Edge)> Legs(Course course) {

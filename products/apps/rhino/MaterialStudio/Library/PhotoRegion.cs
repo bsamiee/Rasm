@@ -13,7 +13,6 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Storage.Files;
 
 namespace MaterialStudio.Library;
 
@@ -25,7 +24,7 @@ internal sealed record KnownLine(UnitLine Line) {
     public Option<UnitsNet.Length> Length { get; init; }
 }
 
-internal sealed record PhotoRegion(FilePath File) {
+internal sealed record PhotoRegion(string Name) {
     private static readonly Seq<Lens<PhotoRegion, Vector2>> s_corners = toSeq(Range(0, 4)).Map(static index => Lens<PhotoRegion, Vector2>.New(
         region => region.Corners[index].Vector,
         to => region => region with {
@@ -38,6 +37,9 @@ internal sealed record PhotoRegion(FilePath File) {
     private static readonly Grips<PhotoRegion> s_measured = Grips.Fixed(s_corners
         .Add(End(static line => line.From, static (line, at) => line with { From = at }))
         .Add(End(static line => line.To, static (line, at) => line with { To = at }))) with { Placed = None };
+
+    internal Option<ReadOnlyMemory<byte>> Data { get; init; }
+    internal ImageLocation File => new(Name, Data);
 
     public Seq<UnitPoint> Corners { get; init; } = [UnitPoint.Start, UnitPoint.TopTrailing, UnitPoint.BottomTrailing, UnitPoint.BottomLeading];
     public bool Cropped { get; init; }
@@ -55,7 +57,7 @@ internal sealed record PhotoRegion(FilePath File) {
 
     internal static View Drawn(Photo photo, Bound<PhotoRegion> bound, Func<UnitsNet.Length, string> written)
         => new ImageView(photo.Picture) {
-            Caption = Path.GetFileName(photo.File.To()),
+            Caption = Path.GetFileName(photo.File.Name),
             Overlays = bound.Value.Map<ImageOverlay>(region => new Interaction.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
                 .Drawn(ImageView.Plane, [Outlined(region), .. region.Known.Map(known => new View.Plotted(ImageView.Plane,
             new View.Mark(new Figure.Path([known.Line.From.Vector, known.Line.To.Vector])) { Style = StyleRole.Needle },
@@ -73,14 +75,14 @@ internal sealed record PhotoRegion(FilePath File) {
             to => region => region with { Known = region.Known.Map(known => known with { Line = write(known.Line, UnitPoint.Clamped(to)) }) });
 }
 
-internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture, Option<float> FocalLength) {
+internal sealed record Photo(ImageLocation File, PixelFrame Pixels, ImageSource Picture, Option<float> FocalLength) {
     private const double LongSide = 2000d;
 
     private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, bool Cropped, Fin<PictureAppearance> Look)>> _measured =
         Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, bool Cropped, Fin<PictureAppearance> Look)>.None);
 
-    internal static IO<Photo> Open(FilePath file)
-        => PictureFile.Open(file.To(), image =>
+    internal static IO<Photo> Open(ImageLocation file)
+        => PictureFile.Open(file, image =>
             from stored in image.Pixels(new())
             from whole in IO.lift(stored.Rebased())
             from small in IO.lift(Small(whole))

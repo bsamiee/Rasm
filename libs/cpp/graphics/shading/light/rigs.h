@@ -386,8 +386,8 @@ shading_light_rig_lamp_at(const shading_light_rig* rig, const shading_light_dayl
 
 [[gnu::nothrow]]
 MEANING("A rig as renderers read it, its light over what a white card shows as 1. It stands by the directions to the right, up and toward the camera, each as long as the radius of the "
-        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and their spectra take room for those of the rig and shading_light_rig_added_lamps more, "
-        "a number uint32_t holds, and cards for those of the rig") shading_light_rig_placed
+        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and spectra take room for the rig lamps, shading_light_rig_added_lamps and one per card, "
+        "a number uint32_t holds. Cards take room for those of the rig. A null card buffer omits both their masks and their reflected light") shading_light_rig_placed
 shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards);
 
 #pragma clang assume_nonnull end
@@ -395,5 +395,11 @@ shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* da
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+
+namespace graphics::shading {
+
+auto card_light(const shading_light_rig& rig, const shading_light_daylight& days, const shading_light_rig_card& card) -> packed_float3;
+
 }
 #endif

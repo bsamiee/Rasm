@@ -15,14 +15,14 @@ namespace Rasm.RhinoCommon.PlugIns.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CommandEvent(Guid CommandId, string CommandEnglishName, string CommandLocalName, string CommandPluginName,
-    Option<string> CommandHelpURL, bool CommandIsHiddenFromUser, uint DocumentRuntimeSerialNumber, RunMode RunMode, Result CommandResult) {
+    Option<string> CommandHelpURL, bool CommandIsHiddenFromUser, uint DocumentRuntimeSerialNumber, RunMode RunMode, Option<Result> CommandResult) {
     public Option<RhinoDoc> Document => Conversions.Document(DocumentRuntimeSerialNumber);
 
     internal static DocumentEvent<CommandEvent> Of(Action<EventHandler<CommandEventArgs>> add, Action<EventHandler<CommandEventArgs>> remove,
-        [System.Runtime.CompilerServices.CallerMemberName] string label = "")
-        => HostEvent.Of(add, remove, label).Choose(static args => Some(new CommandEvent(
+        Func<CommandEventArgs, Option<Result>> result, [System.Runtime.CompilerServices.CallerMemberName] string label = "")
+        => HostEvent.Of(add, remove, label).Choose(args => Some(new CommandEvent(
                 args.CommandId, args.CommandEnglishName, args.CommandLocalName, args.CommandPluginName, Conversions.Present(args.CommandHelpURL),
-                args.CommandIsHiddenFromUser, args.DocumentRuntimeSerialNumber, args.RunMode, args.CommandResult)))
+                args.CommandIsHiddenFromUser, args.DocumentRuntimeSerialNumber, args.RunMode, result(args))))
             .Shared().Documented(static row => Conversions.Present(row.DocumentRuntimeSerialNumber));
 }
 

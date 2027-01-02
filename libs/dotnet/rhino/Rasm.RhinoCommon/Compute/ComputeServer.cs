@@ -93,7 +93,7 @@ public sealed class ComputeServer(Uri endpoint) {
         return from valid in IO.lift(Fault.Unless(callsPerRequest > 0, RhinoReason.OutOfRange, callsPerRequest))
                let asked = calls.Strict()
                let units = toSeq(asked.Map(static (call, index) => (Index: index, call.Asked))
-                   .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RhinoVersion, row.Asked.Needs, row.Asked.Metadata, row.Asked.Joins))
+                   .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RequestedVersion, row.Asked.Needs, row.Asked.Metadata, row.Asked.Joins))
                    .SelectMany(alike => alike.Chunk(alike.Key.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
                from room in Requests.Match(
                    Some: static count => IO.pure(count),
@@ -179,7 +179,7 @@ public sealed class ComputeServer(Uri endpoint) {
         => Exchanged(HttpMethod.Get, "validate").Bind(static reply => IO.lift(
             reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? false : reply.Accepted ? Fin.Succ(value: true) : reply.Refusal));
 
-    public IO<int> ActiveChildren => Read<int>(HttpMethod.Get, "activechildren");
+    public IO<int> ActiveChildren => Read<int>(HttpMethod.Get, "activechildren?initialize=false");
     public IO<NodaTime.Duration> IdleSpan => Read<double>(HttpMethod.Get, "idlespan").Bind(static seconds => IO.lift(ComputeJson.Decoded(() => NodaTime.Duration.FromSeconds(seconds))));
 
     public IO<(Version Rhino, Version Compute, Option<string> Commit)> Version
@@ -194,7 +194,7 @@ public sealed class ComputeServer(Uri endpoint) {
             { Enabled: false, DisabledReason: var reason } => Fault.Of(RhinoReason.Unsupported, Endpoint, inner: Conversions.Present(reason).Map(static text => Error.New(text))),
             { Runtime: not "ready", RuntimeError: var reason } => Fault.Of(RhinoReason.Unavailable, Endpoint, inner: Conversions.Present(reason).Map(static text => Error.New(text))),
             { Languages: var languages } => Fin.Succ(toHashMap(toSeq(languages ?? [])
-                .Choose(static language => ScriptLanguage.TryGet(language.Name, out ScriptLanguage? known) ? Some((known, language.Started)) : None))),
+                .Map(static language => (new ScriptLanguage(language.Name), language.Started)))),
         }));
 
     public IO<bool> Answers<T>(ComputeCall<T> call) where T : notnull => Exchanged(HttpMethod.Get, call.Asked.Path).Map(static reply => reply.Status is not HttpStatusCode.NotFound);

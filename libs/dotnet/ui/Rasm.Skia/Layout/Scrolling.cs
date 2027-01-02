@@ -50,7 +50,8 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal (float Distance, bool Eligible) Movement(Gesture.Scroll scroll) {
         bool redirected = Axis == PhysicalAxis.Horizontal && scroll.Delta.X is 0f;
         float travel = redirected ? scroll.Delta.Y : Axis.Of(scroll.Delta);
-        return (scroll.Precise ? travel : travel * Step, Overflow.Max > 0f && travel is not 0f && (redirected || scroll.Along == Axis));
+        float distance = scroll.Precise ? travel : travel * scroll.Input.LinesPerNotch.Map(lines => lines * Step).IfNone(Overflow.Viewport);
+        return (distance, Overflow.Max > 0f && distance is not 0f && (redirected || scroll.Along == Axis));
     }
 
     // --- [OFFSETS]

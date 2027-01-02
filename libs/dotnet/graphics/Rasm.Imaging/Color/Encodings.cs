@@ -106,23 +106,26 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                 (IccColorSpaceType.CieXyz, IccColorSpaceType.Rgb) =>
                     from columns in Seq("rXYZ", "gXYZ", "bXYZ").Traverse(signature => Numbers(source, signature, 3)).As()
                     let colorants = Matrix4x4.Transpose(Gamut.Homogeneous([.. columns.Flatten()], 3))
-                    from transfer in Matched(device, 3, Vector3.Transform(Vector3.One, colorants))
+                    from transfer in Matched(source, device, 3, Vector3.Transform(Vector3.One, colorants))
                     from gamut in Gamut.Known.Find(known => Apart(s_colorants(known) - colorants) < 2e-3f) || Stated(source, colorants)
                     select new ColorEncoding(gamut, transfer),
-                (IccColorSpaceType.CieXyz, IccColorSpaceType.Gray) => Matched(device, 1, s_d50).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
+                (IccColorSpaceType.CieXyz, IccColorSpaceType.Gray) => Matched(source, device, 1, s_d50).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
                 _ => None,
             };
         }).Run().ToOption().Flatten();
 
     private static float Apart(Matrix4x4 difference) => Vector4.Sum(Vector4.Abs(difference.X) + Vector4.Abs(difference.Y) + Vector4.Abs(difference.Z));
 
-    private static Option<Transfer> Matched(IccConfiguration device, int channels, Vector3 white) {
+    private static Option<Transfer> Matched(Profile profile, IccConfiguration device, int channels, Vector3 white) {
         Configuration connected = new(xyzConfig: s_pcs.Xyz, iccConfig: device);
         (Vector3 Signal, Vector3 Light)[] samples = Generate.LinearSpacedMap(33, 0d, 1d, signal =>
             (new Vector3((float)signal), Gamut.Vector(new Unicolour(connected, new Channels([.. Enumerable.Repeat(signal, channels)])).Xyz) / white));
         Option<Transfer> measured = samples[samples.Length / 2].Light.Y is > 0f and < 1f and var middle
             ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4, MidpointRounding.ToEven)).ToOption().Map(static Transfer (gamma) => gamma) : None;
-        return (Seq(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => {
+        Option<Transfer> stated = Numbers(profile, channels is 1 ? "kTRC" : "rTRC", 4, IccTypeSignature.ParametricCurve)
+            .Filter(static values => values[2] > 0f)
+            .Bind(static values => Transfer.Gamma.Of(values[1], values[3] / values[2]).ToOption()).Map(static Transfer (gamma) => gamma);
+        return (Seq(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq() + stated.ToSeq()).Find(candidate => {
             (Func<Vector3, Vector3> light, _) = candidate.Response(Gamut.StandardRgb);
             return samples.All(sample => Vector3.LessThanAll(Vector3.Abs(light(sample.Signal) - sample.Light), new Vector3(5e-4f)));
         });
@@ -135,14 +138,14 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
            from gamut in Gamut.Of(colorants * native, Vector3.Transform(s_d50, native)).ToOption()
            select gamut;
 
-    private static Option<Seq<float>> Numbers(Profile source, string signature, int count)
+    private static Option<Seq<float>> Numbers(Profile source, string signature, int count, Option<IccTypeSignature> format = default)
         => Optional(source.Tags.Find(tag => string.Equals(tag.Signature, signature, StringComparison.Ordinal)))
-            .Filter(tag => tag.Data.Length >= 2 * sizeof(uint) + sizeof(int) * count)
+            .Filter(tag => tag.Data.Length >= 2 * sizeof(uint) + sizeof(int) * count && format.ForAll(type => BinaryPrimitives.ReadUInt32BigEndian(tag.Data) == (uint)type))
             .Map(tag => toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadInt32BigEndian(tag.Data.AsSpan(2 * sizeof(uint) + sizeof(int) * at)) / 65536f).Strict());
 
     private static Matrix4x4 Adapted(WhitePoint white) => Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(white)), ColourSpace.Xyz, s_pcs, ColourSpace.Xyz);
 
-    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
+    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default, IccRenderingIntent intent = IccRenderingIntent.Perceptual)
         => Trc.Bind(curve => {
             Matrix4x4 columns = s_colorants(Gamut);
             return Assembled(IccColorSpaceType.Rgb, [
@@ -150,12 +153,12 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                 ([IccProfileTag.GreenMatrixColumn], Fixed(IccTypeSignature.Xyz, columns.Y.AsVector3())),
                 ([IccProfileTag.BlueMatrixColumn], Fixed(IccTypeSignature.Xyz, columns.Z.AsVector3())),
                 ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], curve),
-            ], created);
+            ], created, intent);
         });
 
     internal Option<IccProfile> Gray(Option<DateTimeOffset> created) => Trc.Bind(curve => Assembled(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created));
 
-    private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created) {
+    private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created, IccRenderingIntent intent = IccRenderingIntent.Perceptual) {
         Matrix4x4 adaptation = Matrix4x4.Transpose(Adapted(Gamut.Configuration.Rgb.WhitePoint));
         return
             from white in Fixed(IccTypeSignature.Xyz, s_d50)
@@ -172,7 +175,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                     (uint)offsets[elements.Count], 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)space, (uint)IccColorSpaceType.CieXyz,
                     .. created.Map(static held => held.UtcDateTime).Map(static at =>
                         Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second))).IfNone(Seq(0u, 0u, 0u)),
-                    BinaryPrimitives.ReadUInt32BigEndian("acsp"u8), .. new uint[6], (uint)IccRenderingIntent.Perceptual,
+                    BinaryPrimitives.ReadUInt32BigEndian("acsp"u8), .. new uint[6], (uint)intent,
                 ]),
                 .. white[(2 * sizeof(uint))..],
                 .. BigEndian([

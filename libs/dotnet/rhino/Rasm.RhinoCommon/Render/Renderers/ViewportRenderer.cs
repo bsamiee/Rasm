@@ -36,6 +36,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     internal sealed class Info : RealtimeDisplayModeClassInfo {
         public override string Name => s_engine.Caption.Local;
         public override Guid GUID => s_mode.Id;
+        public override bool DontRegisterAttributesOnStart => !s_mode.RegisterDefaultAttributes;
         public override bool DrawOpenGl => s_mode.OpenGl;
         public override DisplayTechnology RequiredDisplayTechnology => s_mode.Technology;
         public override Type RealtimeDisplayModeType => typeof(ViewportRenderer<TEngine>);

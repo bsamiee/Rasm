@@ -230,7 +230,7 @@ internal static class ExrOutput {
 
     private static IO<Unit> Opened(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Chunks, Seq<PartPlan>, IO<Unit>> store)
         => from floating in IO.lift(Fault.Unless(file.Layers.Choose(static layer => layer.Depth).Add(file.Depth).ForAll(static depth => depth.Levels.IsNone), ImagingReason.Unsupported, file.Depth))
-           from tiled in IO.lift(Fault.Unless(file.Tiles.ForAll(static tiles => tiles.Edge > 0), ImagingReason.Range, file.Tiles))
+           from tiled in IO.lift(Fault.Unless(file.Tiles.ForAll(static tiles => tiles is { Width: > 0, Height: > 0 }), ImagingReason.Range, file.Tiles))
            from canvas in IO.lift(PixelReader.Canvas(file.Layers.Map(static layer => layer.Pixels)))
            from linear in IO.lift(Fault.Unless(canvas.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, canvas.Encoding))
            let first = metadata with { Fields = metadata.Fields.AddOrUpdateRange(file.Fields.ToSeq()) }

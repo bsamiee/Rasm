@@ -63,19 +63,29 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto pixels = pixels_of(labels, count);
         const Record record{stipple};
         const auto picture = plan.supplied(imaging_stipple_role_picture);
-        const auto motion = plan.supplied(imaging_stipple_role_motion, plane(scheduling_format_any, 0U, 0U));
+        const auto map = plane(scheduling_format_any, 0U, 0U);
+        const auto motion = plan.supplied(imaging_stipple_role_motion, map);
         const auto darkness = plan.run({.function = "imaging_stipple_darkness"}, plan.picture(scheduling_format_rg32_float), {.resources = {picture}, .records = {record}});
-        const auto kept = stipple.rounds > 0U ? plan.kept(as_role(imaging_stipple_role_sites, placed)) : scheduling::Kept{};
-        const auto rounds = kept.previous != Resource::none ? 1U : stipple.rounds;
-        const auto started = [&] {
+        const auto kept = plan.kept(as_role(imaging_stipple_role_sites, placed));
+        const auto supplied = plan.supplied(imaging_stipple_role_start, placed);
+        const auto rounds = kept.previous != Resource::none && supplied == Resource::none ? 1U : stipple.rounds;
+        const auto fixed = supplied != Resource::none ? supplied : motion == Resource::none ? kept.previous : Resource::none;
+        const auto totals = [&] {
             std::vector read{kept.previous, motion, darkness};
             std::ranges::for_each(halvings(plan.picture(scheduling_format_r32_float)) | std::views::drop(1),
                 [&](const scheduling_resource& level) { read.push_back(plan.run({.function = "imaging_stipple_total"}, level, {.resources = {read.back()}})); });
-            return plan.run({.function = "imaging_stipple_start"}, placed, {.resources = std::move(read), .records = {record}});
+            return read;
         };
-        const bool stands = kept.previous != Resource::none && motion == Resource::none;
-        const auto start = plan.holds(imaging_stipple_role_start) ? plan.required(imaging_stipple_role_start, placed) : stands ? kept.previous : started();
-        const auto given = plan.supplied(imaging_stipple_role_form);
+        const auto started = [&] {
+            const auto target = rounds == 0U ? kept.next : plan.scratch(placed);
+            plan.update({.function = "imaging_stipple_start"},
+                target,
+                {.resources = fixed == Resource::none ? totals() : std::vector{fixed, Resource::none, darkness}, .records = {record}},
+                scheduling_access_written);
+            return target;
+        };
+        const auto start = fixed != Resource::none && rounds > 0U ? fixed : started();
+        const auto given = plan.supplied(imaging_stipple_role_form, map);
         const auto stamp = plan.supplied(imaging_stipple_role_stamp, scheduling::standing_whole(plane(scheduling_format_any, 0U, 0U)));
         const bool turns = std::max(stipple.stretch, stipple.dark_stretch) > 1.0F || stamp != Resource::none;
         const auto along =

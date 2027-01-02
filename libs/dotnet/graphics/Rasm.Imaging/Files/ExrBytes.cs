@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
+using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Egami;
 using Egami.Formats.Exr;
@@ -179,14 +180,26 @@ internal sealed class ExrBytes : IExactDataSource, IAsyncExactDataSource {
                     if ((region.MinY + line) % channel.YSampling is 0) offset += channel.RowBytes(region.Width);
             }
 
+            ExrReaderOptions options = new() { Recovery = Egami.Formats.RecoveryMode.Strict };
+            IGrouping<Option<string>, Channel>? rgb = header.Channels.GroupBy(static channel => ExrPlane.Prefix(channel.Name))
+                .FirstOrDefault(group => !group.Any(static channel => string.Equals(ExrPlane.LocalName(channel.Name), ExrChannels.Rgba.Names[^1], StringComparison.Ordinal))
+                    && ExrChannels.Rgb.Names.ForAll(name => group.Any(channel => channel is { XSampling: 1, YSampling: 1, PixelType: PixelType.Half or PixelType.Float }
+                        && string.Equals(ExrPlane.LocalName(channel.Name), name, StringComparison.Ordinal) && wanted(channel))));
+            file.Position = 0;
+            using Raster<RgbaF32>? colors = rgb is null ? null : Raster.Load<RgbaF32>(file, options: options with { Layer = rgb.Key.ValueUnsafe() });
+            using SpanOwner<float> samplesOfColor = SpanOwner<float>.Allocate(colors?.Width ?? 0);
             foreach (Channel channel in header.Channels) {
                 file.Position = 0;
                 int bytes = channel.RowBytes(region.Width);
                 int first = (int)((channel.YSampling - (long)region.MinY % channel.YSampling) % channel.YSampling);
-                using Raster<GrayF32>? plane = wanted(channel) && first < rows.Length
-                    ? ExrImage.ReadChannel(file, channel.Name, new ExrReaderOptions { Recovery = Egami.Formats.RecoveryMode.Strict }) : null;
+                int component = rgb?.Contains(channel) is true ? ExrChannels.Rgb.Names.AsSpan().IndexOf(ExrPlane.LocalName(channel.Name)) : -1;
+                using Raster<GrayF32>? plane = component < 0 && wanted(channel) && first < rows.Length ? ExrImage.ReadChannel(file, channel.Name, options) : null;
                 for (int line = first; line < rows.Length; line += channel.YSampling) {
-                    if (plane is not null) Stored(channel.PixelType, MemoryMarshal.Cast<GrayF32, float>(plane.Row(line / channel.YSampling)), samples.Span.Slice(rows.Span[line], bytes));
+                    Span<byte> row = samples.Span.Slice(rows.Span[line], bytes);
+                    if (component >= 0 && colors is not null) {
+                        MemoryMarshal.Cast<RgbaF32, float>(colors.Row(line)).AsSpan2D(colors.Width, 4).GetColumn(component).CopyTo(samplesOfColor.Span);
+                        Stored(channel.PixelType, samplesOfColor.Span, row);
+                    } else if (plane is not null) Stored(channel.PixelType, MemoryMarshal.Cast<GrayF32, float>(plane.Row(line / channel.YSampling)), row);
                     rows.Span[line] += bytes;
                 }
             }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
@@ -85,10 +86,16 @@ public sealed record UndoChange(uint DocumentSerialNumber, UndoRedoEventArgs Cha
 
     internal static Seq<UndoChange> Of(UndoRedoEventArgs args) {
         bool stepping = args.IsBeginUndo || args.IsEndUndo || args.IsBeginRedo || args.IsEndRedo;
-        Seq<(uint Document, uint Record)> open = Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true))
-            .Map(static doc => (doc.RuntimeSerialNumber, doc.CurrentUndoRecordSerialNumber)).Strict();
-        Seq<(uint Document, uint Record)> recording = open.Filter(row => row.Record == args.UndoSerialNumber || (stepping && row.Record is not 0u)).Strict();
-        return (recording.IsEmpty ? open : recording).Map(row => new UndoChange(row.Document, args)).Strict();
+        Option<uint> document = OperatingSystem.IsMacOS() ? Conversions.Present(args.DocumentSerialNumber) : stepping ? UndoRecords.Stepping : None;
+        return document.Match(Some: serial => Seq(new UndoChange(serial, args)), None: Inferred);
+
+        Seq<UndoChange> Inferred() {
+            Seq<RhinoDoc> open = Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true));
+            Seq<RhinoDoc> active = stepping ? open.Filter(static doc => doc.UndoActive || doc.RedoActive).Strict() : [];
+            Seq<RhinoDoc> recording = active.IsEmpty ? open.Filter(doc => doc.CurrentUndoRecordSerialNumber == args.UndoSerialNumber
+                || (stepping && doc.UndoRecordingIsActive)).Strict() : active;
+            return (recording.IsEmpty ? open : recording).Map(doc => new UndoChange(doc.RuntimeSerialNumber, args)).Strict();
+        }
     }
 }
 
@@ -199,7 +206,7 @@ public static unsafe class DocumentEvents {
     }
 
     public static HostEvent<Unit> ModelChanged(RhinoDoc doc)
-        => DocumentMark.Touches(doc).Choose(static change => Conversions.Present(change.Rescan || !change.Objects.IsEmpty, unit)) + UnitsChanged.In(doc).Signal();
+        => DocumentMark.Touches(doc).Choose(static change => Conversions.Present(change.Rescan || !change.Objects.IsEmpty, unit));
 
     public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application, bool coalesce = true)
         => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
@@ -260,8 +267,7 @@ public static unsafe class DocumentEvents {
             static change => Conversions.Present(change.DocumentSerialNumber), delivery: rhino_event_delivery.posted)
         | HostEvent.Of<RhinoDoc.ModifiedChangedEventArgs>(static h => RhinoDoc.ModifiedChanged += h, static h => RhinoDoc.ModifiedChanged -= h)
             .Choose(static args => Conversions.Serial(args.Document).Map(serial => (DocumentSerialNumber: serial, args.Modified)))
-            .PerTurn().Choose(static changes => changes)
-            .Documented(static change => Some(change.DocumentSerialNumber));
+            .Documented(static change => Some(change.DocumentSerialNumber)).Posted();
 
     public static DocumentEvent<(RhinoDoc Document, bool Merge)> ViewsPreparing { get; } = NativeEvents.Of(rhino_event_flags.before_post_read_view_update,
         static raised => Conversions.Document(raised->document).Map(document => (Document: document, Merge: raised->data.document.merge)),
@@ -302,16 +308,14 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<ObjectReplacement> ObjectReplaced { get; } = NativeEvents.Of(rhino_event_flags.object_replaced,
             static raised => Some(new ObjectReplacement(raised->document, NativeEvents.Revision(raised->data.@object.previous), NativeEvents.Revision(raised->data.@object.@object))),
             static change => Conversions.Present(change.DocumentSerialNumber))
-        | new DocumentEvent<ObjectReplacement>(nameof(ObjectReplaced), static (headless, wanted, deliver) => {
-            return Paired(
-                Heard(ObjectReplacing).Choose(static change => Some((Key: (change.DocumentSerialNumber, change.Added.RuntimeSerialNumber), Value: change))),
-                (Heard(ObjectAdded) + Heard(ObjectUndeleted)).Choose(static change => change.DocumentSerialNumber.Map(serial => (Document: serial, change.Revision))),
+        | new DocumentEvent<ObjectReplacement>(nameof(ObjectReplaced), static (headless, wanted, deliver) =>
+            Paired(
+                ObjectReplacing.Heard(headless, wanted).Choose(static change => Some((Key: (change.DocumentSerialNumber, change.Added.RuntimeSerialNumber), Value: change))),
+                (ObjectAdded.Heard(headless, wanted) + ObjectUndeleted.Heard(headless, wanted)).Choose(static change => change.DocumentSerialNumber.Map(serial => (Document: serial, change.Revision))),
                 static end => (end.Document, end.Revision.RuntimeSerialNumber),
                 static (change, end) => change with { Added = end.Revision },
-                static change => Some(change.DocumentSerialNumber), nameof(ObjectReplaced)).Subscribe(deliver);
-
-            HostEvent<T> Heard<T>(DocumentEvent<T> source) => new(source.Label, heard => source.Watch(headless, wanted, heard));
-        }, static change => Conversions.Present(change.DocumentSerialNumber));
+                static change => Some(change.DocumentSerialNumber), nameof(ObjectReplaced)).Subscribe(deliver),
+            static change => Conversions.Present(change.DocumentSerialNumber));
 
     public static DocumentEvent<TransformedObjects> ObjectsTransforming { get; } =
         HostEvent.Of<RhinoTransformObjectsEventArgs>(static h => RhinoDoc.BeforeTransformObjects += h, static h => RhinoDoc.BeforeTransformObjects -= h)

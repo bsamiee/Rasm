@@ -138,13 +138,13 @@ public static class Step {
             from shape in copy is Curve or Surface or Extrusion && xform.SimilarityType is TransformSimilarityType.NotSimilarity && !copy.IsDeformable ? Deformed(copy, None) : IO.pure(copy)
             let reversed = xform.Determinant < 0d && shape switch {
                 Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
-                Mesh mesh => mesh.SolidOrientation() > 0,
+                Mesh mesh => Conversions.SignedVolume(mesh) > 0d,
                 SubD subdivision => subdivision.IsSolid,
                 _ => false,
             }
             from oriented in Calls.Accepted(() => shape.Transform(xform)).Bind(_ => shape switch {
                 Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
-                Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true)),
+                Mesh mesh when reversed => IO.lift(() => Conversions.Flip(mesh)),
                 SubD subdivision when reversed => Calls.Accepted(subdivision.Flip),
                 _ => IO.pure(unit),
             })

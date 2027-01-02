@@ -499,12 +499,14 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             => PostgresSchema.Kind(spec) switch {
                 VectorIndexKind.Hnsw or VectorIndexKind.IvfFlat when exactly => Seq<(string Name, string Expression)>(),
                 VectorIndexKind.Hnsw => Seq(
-                    ("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)),
-                    ("hnsw.iterative_scan", "'relaxed_order'")),
+                    ("hnsw.ef_search", Sources.Address.Limits.HnswSearchCandidates.IfNone(int.Clamp(depth, 40, 1000)).ToString(CultureInfo.InvariantCulture)),
+                    ("hnsw.iterative_scan", Sources.Address.Limits.StrictHnswOrder ? "'strict_order'" : "'relaxed_order'")),
                 VectorIndexKind.IvfFlat => Seq(
                     ("ivfflat.iterative_scan", "'relaxed_order'"),
-                    ("ivfflat.probes", PostgresSchema.Probes(
-                        SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
+                    ("ivfflat.probes", Sources.Address.Limits.IvfProbes.Match(
+                        Some: static count => count.ToString(CultureInfo.InvariantCulture),
+                        None: () => PostgresSchema.Probes(
+                            SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth)))),
                 VectorIndexKind.DiskAnn or VectorIndexKind.Flat => Fault.Of(StorageReason.Unsupported, (Index: spec.Name, spec.Kind)),
             };
     }

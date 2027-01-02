@@ -154,8 +154,8 @@ inline auto led(scheduling::Plan& plan, const imaging_stripes& rows, std::uint32
     const auto& course = rows.course;
     const auto content = scheduling::plane(scheduling_format_rgba16_float, width, height);
     const imaging_structure structure{.deviation = course.smoothing * static_cast<float>(std::min(width, height)), .faint = course.faint};
-    const auto supplied = [&](imaging_guide guide) { return plan.supplied(guides + guide, scheduling::plane(scheduling_format_any, width, height)); };
-    const auto drawn = supplied(imaging_guide_outlines);
+    const auto supplied = [&](imaging_guide guide) { return plan.supplied(guides + guide, scheduling::plane(scheduling_format_any, 0U, 0U)); };
+    const auto drawn = plan.supplied(guides + imaging_guide_outlines, scheduling::plane(scheduling_format_any, width, height));
     const bool finds = drawn == scheduling::Resource::none && picture != scheduling::Resource::none && course.contrast > 0.0F;
     const auto lined = [&] {
         const auto halvings = static_cast<std::uint32_t>(std::bit_width(static_cast<std::uint32_t>(std::max(structure.deviation, 1.0F)))) - 1U;

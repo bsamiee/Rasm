@@ -45,15 +45,14 @@ struct Seen_scene {
 
 inline auto given_whole(scheduling::Plan& plan, std::uint32_t role) -> scheduling::Resource { return plan.supplied(role, scheduling::standing_whole(plan.picture())); }
 
-inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std::uint32_t whole, bool wide) -> scheduling::Resource {
+inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, const Scene_roles& roles, bool wide) -> scheduling::Resource {
     const auto softened = [&] {
-        return imaging::leveled(plan,
-            picture,
-            plan.picture(scheduling_format_rgba16_float),
-            std::numeric_limits<std::uint32_t>::max(),
-            {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
+        auto content = plan.picture();
+        content.role = roles.scene;
+        return imaging::leveled(
+            plan, picture, content, std::numeric_limits<std::uint32_t>::max(), {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
     };
-    return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : picture;
+    return wide ? given_whole(plan, roles.whole) : picture != scheduling::Resource::none ? softened() : picture;
 }
 
 template <typename Frame>
@@ -73,7 +72,7 @@ inline auto seen_scene(scheduling::Plan& plan, const auto& scene, const scheduli
         .seen = wide ? entire : view,
         .picture = picture,
         .depth = depth,
-        .light = mirrors ? seen_light(plan, picture, roles.whole, wide) : scheduling::Resource::none,
+        .light = mirrors ? seen_light(plan, picture, roles, wide) : scheduling::Resource::none,
         .beyond = !mirrors            ? scheduling::Resource::none
                   : !wide             ? depth
                   : roles.whole_depth ? given_whole(plan, *roles.whole_depth)

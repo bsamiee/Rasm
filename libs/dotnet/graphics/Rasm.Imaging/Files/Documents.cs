@@ -339,9 +339,10 @@ internal static class Documents {
 
     // --- [READING]
 
-    internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path)
+    internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path, short page)
         => (from stream in use(bytes.Open)
             from tiff in TiffFiles.Opened(stream, path, "r")
+            from placed in IO.lift(() => Fault.Unless(TiffFiles.Placed(tiff, page), ImagingReason.NoSamples, (path, page)))
             from directory in IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var block] ? LayerData.Directory(block.GetBytes()) : Option<LayerDirectory>.None)
             from canvas in IO.lift(TiffFiles.Extent(tiff))
             from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())

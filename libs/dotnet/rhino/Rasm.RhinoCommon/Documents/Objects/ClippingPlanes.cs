@@ -126,7 +126,7 @@ public static unsafe class ClippingPlanes {
     public static IO<Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills)>> Fills(RhinoDoc doc, ObjectTarget planes, bool unclippedFills = false)
         => IO.env.Bind(scope => (
             from selected in planes.In<ClippingPlaneObject>(doc)
-            let cutters = selected.Map(static plane => (Clipper: plane, Faces: Faces(plane.ClippingPlaneGeometry))).Strict()
+            let cutters = selected.Map(static plane => (Clipper: plane, Faces: Faces(plane.ClippingPlaneGeometry), Participation: ClipParticipation.Of(plane.ClippingPlaneGeometry))).Strict()
             from owners in cutters.IsEmpty ? IO.pure(Seq<RhinoObject>()) : ObjectTarget.All.Shaped.In(doc)
             from pieces in Instances.Placed(owners, static piece => piece.Object.Visible ? BlockEntry.Open : BlockEntry.None)
             from cache in use(static () => new PlaneIntersectionCache())
@@ -145,11 +145,15 @@ public static unsafe class ClippingPlanes {
     }
 
     private static IO<Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills)>> Cut(
-        PlacedObject piece, Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces)> planes, double tolerance, bool unclipped, PlaneIntersectionCache cache, EnvIO scope) {
+        PlacedObject piece, Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces, ClipParticipation Participation)> planes, double tolerance, bool unclipped, PlaneIntersectionCache cache, EnvIO scope) {
         GeometryBase shape = piece.Object.Geometry;
         BoundingBox bounds = shape is Brep or Extrusion or Surface or SubD or Mesh ? shape.GetBoundingBox(piece.Placement) : BoundingBox.Unset;
-        Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces)> cutters = planes
-            .Filter(row => !row.Clipper.ClippingPlaneGeometry.ParticipationListsEnabled || row.Clipper.ObjectParticipates(piece.Owner.Id)).Strict();
+        Seq<Guid> path = piece.Path;
+        Seq<(ClippingPlaneObject Clipper, Seq<Plane> Faces, ClipParticipation Participation)> cutters = planes.Filter(row => row.Participation switch {
+            ClipParticipation.Everything => true,
+            ClipParticipation.Only => path.Exists(row.Clipper.ObjectParticipates),
+            ClipParticipation.Except => path.ForAll(row.Clipper.ObjectParticipates),
+        }).Strict();
         Seq<Plane> bounding = unclipped ? [] : cutters.Bind(static cutter => cutter.Faces).Strict();
         Atom<FrozenSet<Brep>> visible = Atom(FrozenSet<Brep>.Empty);
         Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect =

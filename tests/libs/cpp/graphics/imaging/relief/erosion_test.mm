@@ -85,7 +85,7 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
         const auto settings = image.uniform(
             imaging_relief_erosion{.storm = {.film = 1.0F, .storms = 1.0F}, .ground = {.travel = reach, .soaking = 0.5F, .strength = 1.0e6F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 1.0F}});
         const auto domain = image.uniform(domain_of(reach / static_cast<float>(steps)));
-        const auto dose = image.uniform(std::array{1.0F, 1.0F});
+        const auto dose = image.uniform(std::array{1.0F, 1.0F, 0.0F, 0.0F});
         const auto shares = image.solid({}, side, side);
         const auto arrivals = image.solid({0.0F, 0.0F, std::numeric_limits<float>::infinity(), 0.0F}, side, side);
         const auto standing = image.solid({0.0F, 0.0F, 1.0F, 1.0F}, side, side);
@@ -95,7 +95,9 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
                 {settings, domain, dose},
                 {},
                 {},
-                {{.index = imaging_erosion_constant_crossings, .value = false}, {.index = imaging_erosion_constant_arrivals, .value = false}});
+                {{.index = imaging_erosion_constant_crossings, .value = false},
+                    {.index = imaging_erosion_constant_arrivals, .value = false},
+                    {.index = imaging_erosion_constant_ending, .value = false}});
         };
         const std::vector still(std::size_t{side} * side, std::array{1.0F, 0.0F, 1.0F, static_cast<float>(load)});
         image.each_pixel(std::ranges::fold_left(std::views::indices(steps), still, stepped), [&](std::size_t x, std::size_t y, const auto& state) {
@@ -124,11 +126,14 @@ TEST_CASE("Coarse erosion refines onto finer relief, keeping its detail and ever
                 .buffers = {{.index = 0, .buffer = image.uniform(imaging_relief_erosion{})}, {.index = 1, .buffer = image.uniform(domain)}},
                 .textures =
                     {{.index = 3, .texture = nil},
-                        {.index = 4, .texture = coarse},
-                        {.index = 5, .texture = nil},
+                        {.index = 4, .texture = nil},
+                        {.index = 5, .texture = coarse},
                         {.index = 6, .texture = nil},
-                        {.index = 7, .texture = levels(stage, domain, detail)},
-                        {.index = 18, .texture = nil}},
+                        {.index = 7, .texture = nil},
+                        {.index = 8, .texture = nil},
+                        {.index = 9, .texture = nil},
+                        {.index = 10, .texture = levels(stage, domain, detail)},
+                        {.index = 21, .texture = nil}},
                 .constants = {{.index = imaging_erosion_constant_crossings, .value = false}}
             });
             image.each_pixel(refined, [&](std::size_t x, std::size_t y, const auto& state) {
@@ -162,6 +167,26 @@ TEST_CASE("All that a storm takes from the bed ends as loose matter, whatever th
 }
 
 // --- [RAIN]
+
+TEST_CASE("Coverage washes once over an exposure while a soluble layer supplies depth per storm", "[gpu][relief]") {
+    const float storms = GENERATE(1.0F, 10.0F, 100.0F);
+    constexpr float reach = 0.125F;
+    constexpr float depth = 0.001F;
+    imaging_erosion asked{.domain = domain_of(fine), .process = wall_storm, .reach = {reach, 0.0F}};
+    asked.process.storm.storms = storms;
+    asked.process.ground.dissolving = {0.0F, depth};
+    asked.process.ground.fixing = {0.0F, 1.0F / reach};
+    asked.process.ground.redissolving = {0.5F, 0.5F};
+    const auto crust = test::metal::with_stage(side, side, [&](const Operation_stage& stage) {
+        return stage.picture<std::array<float, 2>>(imaging_erosion_plan,
+            asked,
+            imaging_erosion_role_crust,
+            {{.role = imaging_erosion_role_levels, .object = levels(stage, asked.domain, rolling)}, {.role = imaging_erosion_role_sources, .object = stage.solid({1.0F, 1.0F, 0.0F, 0.0F})}});
+    });
+    const auto coverage = average(crust | std::views::elements<0>);
+    CHECK(coverage > 0.0);
+    CHECK_THAT(average(crust | std::views::elements<1>), Catch::Matchers::WithinRel(coverage * double{storms} * double{depth}, 1e-5));
+}
 
 TEST_CASE("One storm takes from rammed earth and from limestone what each loses outdoors", "[gpu][relief]") {
     constexpr double rain_a_year = 0.25;

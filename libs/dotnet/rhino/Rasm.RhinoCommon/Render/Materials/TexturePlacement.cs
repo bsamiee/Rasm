@@ -22,7 +22,7 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     public IO<UInt128> Digest
         => (from sheet in Sheet
-            select ContentKeys.Of("TexturePlacement", hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
+            select ContentKeys.Of(nameof(TexturePlacement), hash => Seq(Mapping.PrimitiveTransform, Mapping.UvwTransform, Moved).Bind(static motion => toSeq(motion.ToDoubleArray(rowDominant: true)))
                 .Fold(hash.Integer((int)Mapping.MappingType).Integer((int)Mapping.Projection).Flag(Mapping.Capped), static (rows, entry) => rows.Number(double.Round(entry, 9, MidpointRounding.ToEven)))
                 .Optional(sheet, static (rows, mesh) => rows.Integer(mesh.DataCRC(0u))))).Bracket().OnMainThread;
 
@@ -90,12 +90,15 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             from sheet in Sheet
             let normals = Moved.Transpose()
             let mapped = sheet.Map(mesh => (Mesh: mesh, Local: Mapping.PrimitiveTransform * points, Uvw: Mapping.UvwTransform))
-            from found in IO.lift(() => Calls.Each(samples, (sample, index) => mapped.Match(
-                Some: held => Optional(held.Mesh.ClosestMeshPoint(held.Local * sample.Point, maximumDistance: 0d))
-                    .Map(at => (Texture: held.Uvw * CoordinatesAt(at), Side: 1)).ToFin(Fault.Of(RhinoReason.Declined, sample.Point, index)),
-                None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, normals) switch {
-                    0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
-                    var side => Fin.Succ((texture, side)),
+            from found in IO.lift(() => mapped.Match(
+                Some: held => Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
+                    held.Mesh.ClosestMeshPoint(held.Local * sample.Point, maximumDistance: 0d) is { } at
+                        ? (held.Uvw * CoordinatesAt(at), 1) : Fault.Of(RhinoReason.Declined, sample.Point, index)),
+                None: () => Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) => {
+                    Vector3d normal = normals * sample.Normal;
+                    _ = normal.Unitize();
+                    int side = Mapping.Evaluate(points * sample.Point, normal, out Point3d texture);
+                    return side is 0 ? Fault.Of(RhinoReason.Declined, sample.Point, index) : (texture, side);
                 })))
             select found).Bracket();
 

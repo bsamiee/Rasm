@@ -32,7 +32,7 @@ internal readonly record struct SpareShape(
 public sealed class TexturePool : IDisposable {
     private readonly record struct Spare(SpareShape Shape, IMTLResource Resource, long Bytes, long Turn);
 
-    public const int MaximumExtent = ShadingTypes.shading_grid_longest_side;
+    public const int MaximumExtent = ShadingTypes.shading_grid_common_side;
     private const long IdleTurns = 1L << 4;
     internal const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 
@@ -62,7 +62,9 @@ public sealed class TexturePool : IDisposable {
         SetBudget((long)device.RecommendedMaxWorkingSetSize);
     }
 
-    public int LargestSide => Device.SupportsFamily(MTLGpuFamily.Apple10) ? NativeMethods.imaging_pixel_maximum_texture_side : MaximumExtent;
+    public int LargestSide => Limit(Device);
+
+    internal static int Limit(IMTLDevice device) => device.SupportsFamily(MTLGpuFamily.Apple10) ? ShadingTypes.shading_grid_longest_side : MaximumExtent;
 
     public long Available {
         get {
@@ -156,7 +158,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     internal Fin<TextureLease> Leased(MTLTextureDescriptor descriptor, nuint stride = 0, Option<UInt128> digest = default)
-        => from extent in PixelExtent.Validated((int)descriptor.Width, (int)descriptor.Height).Bind(Held)
+        => from extent in PixelExtent.Validated((int)descriptor.Width, (int)descriptor.Height).Bind(Bounded)
            from hold in Taken(SpareShape.Of(descriptor, stride),
                () => stride is 0 ? Device.GetHeapTextureSizeAndAlign(descriptor).Size : stride * descriptor.Height,
                () => stride is 0 ? Device.CreateTexture(descriptor) : Linear(descriptor, stride))
@@ -261,15 +263,13 @@ public sealed class TexturePool : IDisposable {
 
     // --- [LAYOUTS]
 
-    internal static Fin<PixelExtent> Bounded(PixelExtent extent) => Within(extent, MaximumExtent);
-
-    private Fin<PixelExtent> Held(PixelExtent extent) => Within(extent, LargestSide);
-
-    private static Fin<PixelExtent> Within(PixelExtent extent, int side)
-        => Fault.Unless(extent.Width <= side && extent.Height <= side, MetalReason.Oversize, (extent.Width, extent.Height, side)).Map(_ => extent);
+    internal Fin<PixelExtent> Bounded(PixelExtent extent) {
+        int side = LargestSide;
+        return Fault.Unless(extent.Width <= side && extent.Height <= side, MetalReason.Oversize, (extent.Width, extent.Height, side)).Map(_ => extent);
+    }
 
     private Fin<(nuint Stride, long Length)> LinearLayout(TextureShape shape)
-        => from extent in Held(shape.Extent)
+        => from extent in Bounded(shape.Extent)
            from texel in TexelBytes(shape.Format)
            let alignment = Device.GetMinimumLinearTextureAlignment(shape.Format)
            let stride = alignment is 0 ? 0 : ((nuint)extent.Width * (nuint)texel + alignment - 1) / alignment * alignment

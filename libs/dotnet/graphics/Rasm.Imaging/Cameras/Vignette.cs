@@ -31,6 +31,7 @@ public closed record Vignette : IEffect<Vignette> {
 
         public bool Elliptical { get; init; }
         public UnitPoint Center { get; init; } = UnitPoint.Center;
+        public Angle Rotation { get; init; }
 
         [Unit(RatioUnit.DecimalFraction)][Range(0d, double.PositiveInfinity)][Usual(0d, 0.5d)] public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
 
@@ -41,7 +42,7 @@ public closed record Vignette : IEffect<Vignette> {
             Fin<DistanceField.Shape> outline = Elliptical && half is { X: > 0f, Y: > 0f }
                 ? ShapePrimitive.Default.Sized(half)
                 : DistanceField.Shape.Box(half, Elliptical ? 0f : Roundness);
-            return outline.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Angle.Zero));
+            return outline.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Rotation));
         }
     }
 
@@ -53,8 +54,8 @@ public closed record Vignette : IEffect<Vignette> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from pull in this switch {
-            Natural natural => context.Camera.Traverse(_ => context.WholeView).As().Map(seen => seen.Bind(static camera => camera.Rectilinear)
-                .Map(lens => new VignettePull(new SignalLight(Vector4.UnitW, context.Encoding.Encode), new PullField.Illumination(lens, natural.SlopeScale), Highlights))),
+            Natural natural => context.Camera.Traverse(_ => context.WholeView).As().Map(seen => seen
+                .Map(camera => new VignettePull(new SignalLight(Vector4.UnitW, context.Encoding.Encode), new PullField.Illumination(camera.Lens, natural.SlopeScale), Highlights))),
             Outline outline => outline.Boundary(context.Canvas).Map(boundary => Some(new VignettePull(
                 context.Encoded(outline.Pull), new PullField.Coverage(boundary, DistanceField.Band(outline.Feather, context.Canvas)), Highlights))),
         }
@@ -64,6 +65,6 @@ public closed record Vignette : IEffect<Vignette> {
 public sealed record VignettePull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
 
 public closed record PullField {
-    public sealed record Illumination(LensProjection.Rectilinear Lens, float Reach) : PullField;
+    public sealed record Illumination(LensProjection Lens, float Reach) : PullField;
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }

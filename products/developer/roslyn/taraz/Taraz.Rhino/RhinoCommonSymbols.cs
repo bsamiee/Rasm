@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Documents;
@@ -13,6 +14,8 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         = host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var container } ? host.Compilation.GetCompilationNamespace(container) : null;
 
     private INamedTypeSymbol? Variant { get; } = host.Type("T:Rhino.Render.Variant");
+    internal Guid? AssemblyId { get; } = FindAttribute(host.Compilation.Assembly, host.Type(typeof(System.Runtime.InteropServices.GuidAttribute)))
+        is { ConstructorArguments: [{ Value: string text }] } && Guid.TryParse(text, out Guid id) && id != Guid.Empty ? id : null;
     internal INamedTypeSymbol? Document { get; } = host.Type("T:Rhino.RhinoDoc");
     internal INamedTypeSymbol? App { get; } = host.Type("T:Rhino.RhinoApp");
     internal INamedTypeSymbol? CommandStyle { get; } = host.Type("T:Rhino.Commands.CommandStyleAttribute");
@@ -68,6 +71,12 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> RunCommand { get; } = host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)");
     internal IFieldSymbol? ScriptRunner { get; } = host.Member("F:Rhino.Commands.Style.ScriptRunner") as IFieldSymbol;
+    internal ImmutableArray<ISymbol> CommandLineEvents { get; } = [
+        .. host.Type("T:Rhino.Input.CommandLineEvents")?.GetMembers().OfType<IEventSymbol>().Where(static raised => raised.IsStatic) ?? [],
+    ];
+    internal ImmutableArray<ISymbol> CommandInput { get; } = host.Members(
+        "M:Rhino.RhinoApp.PostEnterEvent(System.UInt32,System.Boolean)", "M:Rhino.RhinoApp.PostCancelEvent(System.UInt32)",
+        "M:Rhino.RhinoApp.ExecuteCommand(Rhino.RhinoDoc,System.String)", "M:Rhino.RhinoApp.SendKeystrokes(System.String,System.Boolean)");
     internal ImmutableArray<ISymbol> Deletions { get; } = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
 
     internal ImmutableArray<ISymbol> UndoRecords { get; } = host.Members("O:Rhino.RhinoDoc.BeginUndoRecord");
@@ -91,16 +100,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "O:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.ConfiguredTaskAwaiter.GetResult",
         "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.ConfiguredTaskAwaiter.GetResult");
 
-    internal ImmutableArray<ISymbol> AwaitConfigurations { get; } = host.Members(
-        $"O:{typeof(Task).FullName}.{nameof(Task.ConfigureAwait)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ConfigureAwait)}",
-        "O:System.Threading.Tasks.ValueTask.ConfigureAwait", "O:System.Threading.Tasks.ValueTask`1.ConfigureAwait");
-
-    private ImmutableHashSet<ISymbol> Awaiters => field ??= [
-        with(DeclarationComparer.s_shared), .. AwaitConfigurations,
-        .. host.Members("O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter",
-            "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.GetAwaiter", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.GetAwaiter"),
-    ];
-
+    internal TaskFacts Tasks { get; } = host.Table(static start => new TaskFacts(start));
     internal ImmutableArray<ISymbol> Disposals { get; } = host.Members("M:System.IDisposable.Dispose", "M:System.IAsyncDisposable.DisposeAsync");
 
     internal ImmutableArray<ISymbol> TaskLaunches { get; } = host.Members(
@@ -138,9 +138,15 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "P:Grasshopper2.Components.Standard.ConstraintEquations.Network", "P:Grasshopper2.Components.Standard.ConstraintGeometry.Sketch"),
     ];
 
+    private readonly ImmutableArray<ISymbol> _watcherConstructor = host.Members("M:Rhino.EventWatcher.#ctor(System.Boolean)");
+    private readonly ImmutableArray<ISymbol> _includesHeadless = host.Members("P:Rhino.EventWatcher.IncludeHeadlessDocuments");
     internal ImmutableArray<ISymbol> Watchers { get; } = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
     internal ImmutableArray<ISymbol> InvokeRequired { get; } = host.Members("P:Rhino.RhinoApp.InvokeRequired");
     internal ImmutableArray<ISymbol> IsOnMainThread { get; } = host.Members("P:Rhino.RhinoApp.IsOnMainThread", "P:Eto.Forms.Application.IsUIThread");
+
+    internal bool ScriptsSynchronously(INamedTypeSymbol type)
+        => BaseTypesAndSelf(type).Select(owner => FindAttribute(owner, CommandStyle)).FirstOrDefault(static attribute => attribute is not null)
+            ?.ConstructorArguments is [{ Value: int flags }] && ScriptRunner?.ConstantValue is int runner && (flags & runner) is not 0;
 
     internal bool TestsThread(IOperation operation) => TargetSymbol(operation) is var member && (IsOneOf(member, InvokeRequired) || IsOneOf(member, IsOnMainThread));
 
@@ -153,8 +159,48 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     // --- [QUERIES]
 
-    internal IOperation? AwaitedTask(IOperation value)
-        => value is IInvocationOperation call && Awaiters.Contains(call.TargetMethod) ? call.Instance : null;
+    internal bool? IncludesHeadless(IOperation source, IOperation subscription, DataFlow flow, CancellationToken token) {
+        bool Guarded(bool expected)
+            => flow.Guarded(subscription, (condition, outcome) => outcome == expected
+                && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } receiver, Property: var property }
+                && IsOneOf(property, _includesHeadless) && flow.SameOrigin(source, receiver, static property => HasBackingField(property) && property.IsReadOnly));
+
+        bool? Constructed(IOperation? value)
+            => value is IObjectCreationOperation { Constructor: var constructor, Arguments: [{ Value.ConstantValue.Value: bool included }] }
+                && IsOneOf(constructor, _watcherConstructor) ? included : null;
+
+        IEnumerable<bool?> Modes(IOperation value) {
+            if (value is not IMemberReferenceOperation { Member: var member } || member is not (IFieldSymbol { IsReadOnly: true }
+                or IPropertySymbol { IsReadOnly: true, GetMethod: { IsVirtual: false, IsOverride: false } }) || !HasBackingField(member)
+                || member.DeclaringSyntaxReferences is not [var reference]) return [Constructed(value)];
+
+            ExpressionSyntax? initial = reference.GetSyntax(token) switch {
+                VariableDeclaratorSyntax field => field.Initializer?.Value,
+                PropertyDeclarationSyntax property => property.Initializer?.Value,
+                _ => null,
+            };
+            bool? fallback = initial is null ? null : Constructed(host.Operation(initial, token));
+            IEnumerable<bool?> At(IOperation site, DataFlow path) {
+                (ImmutableArray<IOperation> writes, bool entered) = path.Before(site, step =>
+                    step is ISimpleAssignmentOperation { Target: IMemberReferenceOperation write } && IsSame(write.Member, member));
+                return writes.OfType<ISimpleAssignmentOperation>().Select(write => Constructed(write.Value)).Concat(entered ? [fallback] : []);
+            }
+
+            return Root(value) is IConstructorBodyOperation construction && host.Model(construction.Syntax.SyntaxTree).GetDeclaredSymbol(construction.Syntax, token)
+                is IMethodSymbol constructor && IsSame(constructor.ContainingType, member.ContainingType) && constructor.IsStatic == member.IsStatic
+                ? At(value, flow)
+                : (member.IsStatic ? member.ContainingType.StaticConstructors : member.ContainingType.InstanceConstructors).SelectMany(method =>
+                    method.DeclaringSyntaxReferences is [var declaration] && host.Operation(declaration.GetSyntax(token), token) is IConstructorBodyOperation body
+                        ? At(body, host.Flow(body, ControlFlowGraph.Create(body, token), token)) : [fallback]).DefaultIfEmpty(fallback);
+        }
+
+        return Guarded(expected: true) ? true : Guarded(expected: false) ? false
+            : flow.ReachingDefinitions(source).SelectMany(Modes).Distinct().ToImmutableArray() switch {
+                [false] => false,
+                var modes when modes.Contains(true) => true,
+                _ => null,
+            };
+    }
 
     internal static bool IsPublic(ISymbol member)
         => ContainingSymbols(member).TakeWhile(static symbol => symbol is not INamespaceSymbol).All(static symbol => symbol.DeclaredAccessibility is Accessibility.Public);
@@ -211,7 +257,4 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             } when IsSame(pattern.NarrowedType, pattern.InputType) => false,
             _ => null,
         };
-
-    internal static bool HasOverride(ITypeSymbol? type, ImmutableArray<ISymbol> members)
-        => type is INamedTypeSymbol receiver && members.OfType<IMethodSymbol>().Any(method => MemberDispatch.Implementation(receiver, method) is { IsOverride: true });
 }

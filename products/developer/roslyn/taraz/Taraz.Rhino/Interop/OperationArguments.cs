@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.Rhino.Documents.Lifetimes;
 
 namespace Taraz.Rhino.Interop;
 
@@ -40,6 +41,7 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
         ImmutableArray<ISymbol> factories = host.Members($"M:{typeof(Guid).FullName}.{nameof(Guid.NewGuid)}");
         return [
             .. Storage(host, sdk),
+            .. Rendering(host, sdk),
             .. MeshReports(host, sdk),
             .. Shapes(host, sdk),
             .. Transforms(host),
@@ -110,7 +112,7 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
                 "O:Rhino.DocObjects.ObjectAttributes.SetDisplayModeOverride", "M:Rhino.DocObjects.ObjectAttributes.AddHideInDetailOverride(System.Guid)"), static (call, _)
                 => !IsResultDiscarded(call) ? [Ignored(call, "the override is read back because a successful insertion returns false", "the return value as a success condition")] : []),
             Check<IInvocationOperation>(setters, (call, analysis)
-                => call.Instance is { } content && IsOneOf(call.TargetMethod, setters) && !RhinoCommonSymbols.HasOverride(content.Type, slots)
+                => IsOneOf(call.TargetMethod, setters) && slots is [IMethodSymbol slot] && MemberDispatch.UsesImplementation(call, host.Flow(analysis), slot)
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Object)?.Value is { } value
                     && host.Flow(analysis).ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(origin => IsNullConstant(origin) || sdk.ExcludesVariant(origin.Type))
                     ? [Ignored(call, "a render parameter reader returned the value, as the base member ignores every other type", site: value)] : []),
@@ -120,6 +122,77 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
                     && !Equals(requirement, optional.ConstantValue) && !ContainingBody(call).Descendants().Any(step => IsOneOf(TargetSymbol(step), inputs))
                     ? [Ignored(call, "the returned parameter is given a value, as an empty required input stops the component from running", Argument(call, 0)?.Syntax, input)] : []),
             Blocks(host),
+        ];
+    }
+
+    private static IEnumerable<AnalyzerAction> Rendering(CompilationStart host, RhinoCommonSymbols sdk) {
+        ImmutableArray<ISymbol> reads = host.Members("O:Rhino.Render.PostEffects.PostEffectPipeline.GetChannelForRead");
+        ImmutableArray<ISymbol> cpu = host.Members("O:Rhino.Render.PostEffects.PostEffectChannel.CPU");
+        ImmutableArray<ISymbol> gpu = host.Members("O:Rhino.Render.PostEffects.PostEffectChannel.GPU");
+        ImmutableArray<ISymbol> wraps = host.Members("O:ObjCRuntime.Runtime.GetINativeObject",
+            "M:ObjCRuntime.Runtime.GetNSObject``1(System.IntPtr,System.Boolean)", "M:ObjCRuntime.Runtime.GetNSObject(ObjCRuntime.NativeHandle,System.Boolean)");
+        ImmutableArray<ISymbol> handles = host.Members("O:ObjCRuntime.NativeHandle.op_Implicit");
+        ImmutableArray<IParameterSymbol> ownership = [.. wraps.OfType<IMethodSymbol>().SelectMany(static method => method.Parameters)
+            .Where(static parameter => parameter.Name is "owns" && parameter.Type.SpecialType is SpecialType.System_Boolean)];
+        ImmutableArray<ISymbol> encoder = host.Members("M:Rhino.Display.DisplayPipeline.GetMetalRenderCommandEncoder");
+        ImmutableArray<ISymbol> borrowed = [.. encoder, .. host.Members("M:Rhino.Display.DisplayPipeline.GetMetalDevice", "M:Rhino.Display.DisplayPipeline.GetMetalCommandQueue")];
+        ImmutableHashSet<ITypeSymbol> fields = (host.Type("T:Rhino.Render.Fields.Field")?.GetMembers() ?? []).OfType<IMethodSymbol>()
+            .Where(static method => method is { DeclaredAccessibility: Accessibility.Protected, Parameters.IsEmpty: true, ReturnsVoid: false }
+                && method.Name.StartsWith("ValueAs", StringComparison.Ordinal))
+            .Select(static method => method.ReturnType).ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+
+        static bool IsKnown(ITypeSymbol type)
+            => type switch {
+                ITypeParameterSymbol or IDynamicTypeSymbol or IErrorTypeSymbol => false,
+                IArrayTypeSymbol array => IsKnown(array.ElementType),
+                INamedTypeSymbol named => named.TypeArguments.All(IsKnown),
+                _ => true,
+            };
+
+        static bool From(DataFlow flow, IOperation value, ImmutableArray<ISymbol> sources, Func<IInvocationOperation, bool>? accepts = null)
+            => flow.ReachingDefinitions(value) is { IsEmpty: false } origins
+            && origins.All(origin => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, sources) && accepts?.Invoke(call) is not false);
+
+        bool Wraps(IInvocationOperation call, ImmutableArray<ISymbol> pointers)
+            => Argument(call, 0) is { } value
+            && (value is IConversionOperation { OperatorMethod: var method } cast && IsOneOf(method, handles) ? cast.Operand : SkipConversions(value))
+                is IInvocationOperation pointer && IsOneOf(pointer.TargetMethod, pointers);
+
+        IEnumerable<Diagnostic> Writes(IInvocationOperation call, IOperation? target, DataFlow flow)
+            => target is not null && From(flow, target, cpu, source => source.Instance is { } channel && From(flow, channel, reads))
+                ? [Ignored(call, "the destination channel was opened for writing", site: target)] : [];
+
+        AnalyzerAction.MemberReference Executed(ImmutableArray<ISymbol> targets, Func<IInvocationOperation, OperationAnalysisContext, IEnumerable<Diagnostic>> find)
+            => Check<IInvocationOperation>(targets, (call, analysis) => IsQuoted(call, host) ? [] : find(call, analysis));
+
+        return [
+            Executed(host.Members("M:Rhino.Render.Fields.Field.GetValue``1"), (call, _)
+                => !fields.IsEmpty && call.TargetMethod.TypeArguments is [var type] && IsKnown(type) && !fields.Contains(type)
+                    ? [Ignored(call, "the requested type has a field reader. An unsupported type returns its default value", type.ToDisplayString())] : []),
+            Executed(host.Members("M:Rhino.Render.PostEffects.PostEffectChannel.Commit"), (call, analysis)
+                => call.Instance is { } target && From(host.Flow(analysis), target, reads)
+                    ? [Ignored(call, "the channel came from GetChannelForWrite", site: target)] : []),
+            Executed(host.Members("O:Rhino.Render.RenderWindow.Channel.SetValue", "O:Rhino.Render.RenderWindow.Channel.AddValue",
+                "O:Rhino.Render.RenderWindow.Channel.SetValues", "O:Rhino.Render.RenderWindow.Channel.SetValuesFlipped"),
+                (call, analysis) => Writes(call, call.Instance, host.Flow(analysis))),
+            Executed(host.Members("M:Rhino.Render.RenderWindow.ChannelGPU.CopyTo(Rhino.Render.RenderWindow.Channel)"),
+                (call, analysis) => Writes(call, Argument(call, 0), host.Flow(analysis))),
+            Executed(host.Members("M:Rhino.Render.RenderWindow.ChannelGPU.Close"), (call, analysis)
+                => call.Instance is { } target && From(host.Flow(analysis), target, gpu)
+                    ? [Ignored(call, "the caller owns the native channel", site: target)] : []),
+            Executed(host.Members("O:Rhino.Render.RenderContent.SetChild"), (call, analysis)
+                => analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && CallGraph.EnclosingFunction(call) is null
+                    && call.Instance is { } receiver && host.Flow(analysis).ReachingDefinitions(receiver) is [IInstanceReferenceOperation {
+                        ReferenceKind: InstanceReferenceKind.ContainingTypeInstance,
+                    }] ? [Ignored(call, "the content has been constructed. Set children in Initialize")] : []),
+            Executed(wraps, (call, _) => Wraps(call, borrowed)
+                && call.Arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter, ownership))?.Value is { ConstantValue.Value: true } owns
+                    ? [Ignored(call, "the pointer was retained for transfer. The display pipeline lends its Metal objects", site: owns)] : []),
+            .. host.Table(start => new ClosingPairs(start, sdk)).EndEncoding is { } end ? new[] {
+                Executed([end], (call, analysis) => call.Instance is { } target
+                    && From(host.Flow(analysis), target, wraps, wrapper => Wraps(wrapper, encoder))
+                    ? [Ignored(call, "the caller created the encoder. The display pipeline ends its own encoding", site: target)] : []),
+            } : [],
         ];
     }
 
@@ -201,7 +274,7 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
             bool Launch(IOperation step)
                 => step is IInvocationOperation call && IsOneOf(call.TargetMethod, sdk.Backgrounds) && Scheduled(flow, call).Any(work => Uses(flow, work, storage));
             bool Joined(IOperation step)
-                => step is IAwaitOperation wait && flow.ReachingDefinitions(wait.Operation, sdk.AwaitedTask) is [var task] && Launch(task);
+                => step is IAwaitOperation wait && flow.ReachingDefinitions(wait.Operation, sdk.Tasks.AwaitedTask) is [var task] && Launch(task);
             return AssignedValues(flow, site, storage, request).Any(static value => value.ConstantValue.Value is true)
                 && flow.Before(site, step => step.Syntax == storage.Syntax || Launch(step) || Joined(step)).Nearest.Any(Launch);
         }

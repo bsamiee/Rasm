@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
+using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -69,7 +70,7 @@ public closed record Tiling : PictureGenerator {
         public int Count => Elements.Count * Weights;
 
         public Seq<string> Text(PixelFrame letters)
-            => toSeq(Range(0, letters.Size.Height)).Map(row => string.Concat(letters.View.Span.GetRowSpan(row).ToArray().Select(cell => cell.W is 0f ? " " : Elements[(int)cell.X % Elements.Count]))).Strict();
+            => toSeq(Range(0, letters.Size.Height)).Map(row => string.Concat(letters.View.Span.GetRowSpan(row).ToArray().Select(cell => cell.W is 0f ? " " : Elements[Euclid.Modulus((int)cell.X, Elements.Count)]))).Strict();
 
         [MethodShape]
         public static Fin<Glyphs> Validated(string characters, double cell, Seq<string> fonts = default) => Arranged(Split(characters), cell, fonts);
@@ -99,7 +100,7 @@ public closed record Tiling : PictureGenerator {
 
     internal static Fin<Option<(Picture Entries, PixelExtent Extent)>> Table(Seq<Vector4> entries, Vector4 fill) {
         Seq<Vector4> values = entries.Strict();
-        int rows = 1 + (values.Count - 1) / ShadingTypes.shading_grid_longest_side;
+        int rows = 1 + (values.Count - 1) / ShadingTypes.shading_grid_common_side;
         int columns = 1 + (values.Count - 1) / rows;
         return values.IsEmpty ? Option<(Picture, PixelExtent)>.None
             : from size in PixelExtent.Validated(columns, rows)
@@ -160,7 +161,8 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     private static Fin<(Picture Regions, uint Greatest, PixelExtent Extent, Option<Picture> Distances)> Numbered(Picture regions)
         => regions switch {
             Picture.Generated { Extent: var extent, Generator: VectorView { Reading: VectorReading.Shape } view }
-                => (regions, view.Drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u), extent, Some((view with { Reach = 1f }).Picture(VectorReading.Distance))),
+                when (view with { Reach = 1f }).Pictures(VectorReading.Shape, VectorReading.Distance) is var planes
+                => (planes[VectorReading.Shape], view.Drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u), extent, Some(planes[VectorReading.Distance])),
             Picture.Image { Source: PixelSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, Extent: var extent, UInt32Samples: var samples } } }
                 => samples.Map(held => (regions, Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))), extent, Option<Picture>.None))
                     .ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples))),

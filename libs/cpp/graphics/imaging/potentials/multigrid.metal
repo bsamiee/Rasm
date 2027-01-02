@@ -81,13 +81,13 @@ struct Bottom_cell {
     ushort3 after;
     Value source;
     Value share;
-    float drain;
+    Value drain;
     uint parity;
 
     template <typename Cells>
     static auto of(Grid grid, uint index, Cells source, Cells faces, Cells drains) -> Bottom_cell;
 
-    auto balanced(const threadgroup Value* const values, const float surplus) const -> Value {
+    auto balanced(const threadgroup Value* const values, const Value surplus) const -> Value {
         const auto along = [&](const uint axis) { return below[axis] * values[before[axis]] + above[axis] * values[after[axis]]; };
         return share * (along(0U) + along(1U) + along(2U) - (source - surplus));
     }
@@ -158,15 +158,15 @@ inline auto Bottom_cell<Value>::of(const Grid grid, const uint index, const Cell
         .after = ushort3(metal::max(after, 0)),
         .source = lanes<Value>(layered(source).read(uint3(cell))),
         .share = share,
-        .drain = float4(conductance.drain).r,
+        .drain = conductance.drain,
         .parity = uint(cell.x + cell.y + cell.z) & 1U
     };
 }
 
-template <typename Cells>
-inline auto applied(const multigrid_box box, const uint3 index, const Cells field, const Cells faces, const Cells drains) -> float {
-    const auto stored = [&](const int3 beside) { return layered(field).read(uint3(beside)).r; };
-    const auto conductance = Conductance<float>::of(grid_over(box, layered(field)), int3(index), faces, drains);
+template <typename Value, typename Cells>
+inline auto applied(const multigrid_box box, const uint3 index, const Cells field, const Cells faces, const Cells drains) -> Value {
+    const auto stored = [&](const int3 beside) { return lanes<Value>(layered(field).read(uint3(beside))); };
+    const auto conductance = Conductance<Value>::of(grid_over(box, layered(field)), int3(index), faces, drains);
     return conductance.gathered(stored) - conductance.total() * stored(int3(index));
 }
 
@@ -232,7 +232,7 @@ template <uint Axes>
     metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at); })), index);
 }
 
-template <uint Axes, typename Value>
+template <uint Axes, typename Value, typename Totals>
 [[kernel, required_threads_per_threadgroup(multigrid_bottom_lanes, 1, 1)]] void settled(typename Field<Axes, metal::access::read_write>::type solution [[texture(0)]],
     const typename Field<Axes, metal::access::read>::type source [[texture(1)]],
     const typename Field<Axes, metal::access::read>::type faces [[texture(2)]],
@@ -242,8 +242,8 @@ template <uint Axes, typename Value>
     const uint part [[simdgroup_index_in_threadgroup]],
     const uint parts [[simdgroups_per_threadgroup]]) {
     threadgroup Value values[multigrid_bottom_cells];
-    threadgroup float3 subtotals[uint(multigrid_bottom_lanes) / least_lanes];
-    threadgroup float3 whole;
+    threadgroup Totals subtotals[uint(multigrid_bottom_lanes) / least_lanes];
+    threadgroup Totals whole;
     constexpr uint turns = multigrid_bottom_cells / multigrid_bottom_lanes;
     const Worker worker{lane, multigrid_bottom_lanes};
     const Grid grid = grid_over(solve.box, layered(source));
@@ -252,13 +252,13 @@ template <uint Axes, typename Value>
     const auto cells = collected<turns>([&](const uint turn) { return Bottom_cell<Value>::of(grid, metal::min(lane + turn * multigrid_bottom_lanes, count - 1U), source, faces, drains); });
     const auto each_own = [&](const auto body) { each_share<turns>(count, worker, [&](const uint index) { body(index, cells[index / multigrid_bottom_lanes]); }); };
     each_own([&](const uint index, const Bottom_cell<Value>) { values[index] = multigrid_blank ? Value(0.0F) : lanes<Value>(layered(solution).read(cell_of(index, size))); });
-    const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
+    const Totals own = fold_share<turns>(count, worker, Totals(0.0F), [&](const uint index, const Totals summed) {
         const Bottom_cell<Value> cell = cells[index / multigrid_bottom_lanes];
-        const float wet = float(float4(cell.share).r > 0.0F);
-        return summed + float3(wet * float4(cell.source).r, wet, cell.drain);
+        const Value wet = metal::select(Value(0.0F), Value(1.0F), cell.share > 0.0F);
+        return summed + Totals(wet * cell.source, wet, cell.drain);
     });
-    const float3 total = group_sum(own, subtotals, whole, {part, parts});
-    const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
+    const Totals total = group_sum(own, subtotals, whole, {part, parts});
+    const Value surplus = metal::any(grid.open_below | grid.open_above) ? Value(0.0F) : metal::select(safe_div(total[0], total[1]), Value(0.0F), total[2] > 0.0F);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * multigrid_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {
         each_own([&](const uint index, const Bottom_cell<Value> cell) {
@@ -272,92 +272,109 @@ template <uint Axes, typename Value>
 INSTANTIATE("imaging_multigrid_relax", kernel, relax, 3U, float);
 INSTANTIATE("imaging_multigrid_relax_lanes", kernel, relax, 3U, float4);
 INSTANTIATE("imaging_multigrid_relax_flat", kernel, relax, 2U, float);
+INSTANTIATE("imaging_multigrid_relax_flat_lanes", kernel, relax, 2U, float4);
 INSTANTIATE("imaging_multigrid_restrict", kernel, restricted, 3U, float);
 INSTANTIATE("imaging_multigrid_restrict_lanes", kernel, restricted, 3U, float4);
 INSTANTIATE("imaging_multigrid_restrict_flat", kernel, restricted, 2U, float);
+INSTANTIATE("imaging_multigrid_restrict_flat_lanes", kernel, restricted, 2U, float4);
 INSTANTIATE("imaging_multigrid_faces", kernel, coarsened, 3U);
 INSTANTIATE("imaging_multigrid_faces_flat", kernel, coarsened, 2U);
-INSTANTIATE("imaging_multigrid_bottom", kernel, settled, 3U, float);
-INSTANTIATE("imaging_multigrid_bottom_lanes", kernel, settled, 3U, float4);
-INSTANTIATE("imaging_multigrid_bottom_flat", kernel, settled, 2U, float);
+INSTANTIATE("imaging_multigrid_bottom", kernel, settled, 3U, float, float3);
+INSTANTIATE("imaging_multigrid_bottom_lanes", kernel, settled, 3U, float4, metal::float3x4);
+INSTANTIATE("imaging_multigrid_bottom_flat_lanes", kernel, settled, 2U, float4, metal::float3x4);
+INSTANTIATE("imaging_multigrid_bottom_flat", kernel, settled, 2U, float, float3);
 
 // --- [STEERING]
 
-[[kernel]] void imaging_multigrid_residual(metal::texture3d<float, metal::access::read_write> source [[texture(0)]],
-    const metal::texture3d<float, metal::access::read> solution [[texture(1)]],
-    const metal::texture3d<float, metal::access::read> faces [[texture(2)]],
-    const metal::texture3d<float, metal::access::read> drains [[texture(3)]],
+template <uint Axes, typename Value>
+[[kernel]] void residual(typename Field<Axes, metal::access::read_write>::type source [[texture(0)]],
+    const typename Field<Axes, metal::access::read>::type solution [[texture(1)]],
+    const typename Field<Axes, metal::access::read>::type faces [[texture(2)]],
+    const typename Field<Axes, metal::access::read>::type drains [[texture(3)]],
     constant multigrid_box& box [[buffer(0)]]) {
     const uint3 index = grid_index();
-    source.write(float4(source.read(index).r - applied(box, index, solution, faces, drains)), index);
+    layered(source).write(float4(lanes<Value>(layered(source).read(index)) - applied<Value>(box, index, solution, faces, drains)), index);
 }
 
-[[kernel]] void imaging_multigrid_sum(device float2& total [[buffer(0)]],
-    const device float2* const pieces [[buffer(1)]],
+template <typename Pair>
+[[kernel]] void summed(device Pair& total [[buffer(0)]],
+    const device Pair* const pieces [[buffer(1)]],
     constant uint& count [[buffer(2)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint part [[simdgroup_index_in_threadgroup]],
     const uint parts [[simdgroups_per_threadgroup]]) {
-    threadgroup float2 scratch[group_waves];
-    threadgroup float2 whole;
-    const float2 own = fold_share<0x7FFFFFFFU / multigrid_bottom_lanes>(count, {lane, multigrid_bottom_lanes}, float2(0.0F), [&](const uint at, const float2 sum) { return sum + pieces[at]; });
-    const float2 sum = group_sum(own, scratch, whole, {part, parts});
+    threadgroup Pair scratch[group_waves];
+    threadgroup Pair whole;
+    const Pair own = fold_share<0x7FFFFFFFU / multigrid_bottom_lanes>(count, {lane, multigrid_bottom_lanes}, Pair(0.0F), [&](const uint at, const Pair sum) { return sum + pieces[at]; });
+    const Pair sum = group_sum(own, scratch, whole, {part, parts});
     lane == 0U ? void(total = sum) : void();
 }
 
-template <uint Axes>
+template <uint Axes, typename Value, typename Pair>
 [[kernel]] void search(typename Field<Axes, metal::access::read_write>::type way [[texture(0)]],
     const typename Field<Axes, metal::access::read>::type change [[texture(1)]],
-    const device float2& aligned [[buffer(0)]],
-    const device float2& sums [[buffer(1)]]) {
+    const device Pair& aligned [[buffer(0)]],
+    const device Pair& sums [[buffer(1)]]) {
     const uint3 index = grid_index();
-    layered(way).write(float4(layered(change).read(index).r - safe_div(aligned.x, sums.x) * layered(way).read(index).r), index);
+    layered(way).write(float4(lanes<Value>(layered(change).read(index)) - safe_div(aligned[0], sums[0]) * lanes<Value>(layered(way).read(index))), index);
 }
 
-template <uint Axes>
+template <uint Axes, typename Value, typename Pair>
 [[kernel]] void measure(typename Field<Axes, metal::access::write>::type curved [[texture(0), function_constant(multigrid_curvature)]],
     const typename Field<Axes, metal::access::read>::type way [[texture(1)]],
     const typename Field<Axes, metal::access::read>::type remaining [[texture(2)]],
     const typename Field<Axes, metal::access::read>::type faces [[texture(3), function_constant(multigrid_curvature)]],
     const typename Field<Axes, metal::access::read>::type drains [[texture(4), function_constant(multigrid_curvature)]],
-    device float2* const pieces [[buffer(0)]],
+    device Pair* const pieces [[buffer(0)]],
     constant multigrid_box* box [[buffer(1), function_constant(multigrid_curvature)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint part [[simdgroup_index_in_threadgroup]],
     const uint parts [[simdgroups_per_threadgroup]]) {
-    threadgroup float2 scratch[group_waves];
-    threadgroup float2 whole;
+    threadgroup Pair scratch[group_waves];
+    threadgroup Pair whole;
     const uint3 index = grid_index();
-    const float other = layered(remaining).read(index).r;
+    const Value own = lanes<Value>(layered(way).read(index));
+    const Value other = lanes<Value>(layered(remaining).read(index));
     const auto measured = [&] {
-        const float bent = applied(*box, index, way, faces, drains);
+        const Value bent = applied<Value>(*box, index, way, faces, drains);
         layered(curved).write(float4(bent), index);
-        return float2(bent, other);
+        return Pair(own * bent, own * other);
     };
-    const float own = layered(way).read(index).r;
-    const float2 products = multigrid_curvature ? own * measured() : float2(own * other, 0.0F);
-    const float2 sum = group_sum(products, scratch, whole, {part, parts});
+    const Pair products = multigrid_curvature ? measured() : Pair(own * other, Value(0.0F));
+    const Pair sum = group_sum(products, scratch, whole, {part, parts});
     const uint2 tile = index.xy / uint(multigrid_tile);
     const uint2 tiles = (Grid::extent(layered(way)).xy + uint(multigrid_tile) - 1U) / uint(multigrid_tile);
     lane == 0U ? void(pieces[tile.x + tiles.x * (tile.y + tiles.y * index.z)] = sum) : void();
 }
 
-template <uint Axes>
+template <uint Axes, typename Value, typename Pair>
 [[kernel]] void advance(typename Field<Axes, metal::access::read_write>::type solution [[texture(0)]],
     typename Field<Axes, metal::access::read_write>::type remaining [[texture(1)]],
     const typename Field<Axes, metal::access::read>::type way [[texture(2)]],
     const typename Field<Axes, metal::access::read>::type curved [[texture(3)]],
-    const device float2& sums [[buffer(0)]]) {
+    const device Pair& sums [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const float share = safe_div(sums.y, sums.x);
-    const float prior = multigrid_blank ? 0.0F : layered(solution).read(index).r;
-    layered(solution).write(float4(prior + share * layered(way).read(index).r), index);
-    layered(remaining).write(float4(layered(remaining).read(index).r - share * layered(curved).read(index).r), index);
+    const Value share = safe_div(sums[1], sums[0]);
+    const Value prior = multigrid_blank ? Value(0.0F) : lanes<Value>(layered(solution).read(index));
+    layered(solution).write(float4(prior + share * lanes<Value>(layered(way).read(index))), index);
+    layered(remaining).write(float4(lanes<Value>(layered(remaining).read(index)) - share * lanes<Value>(layered(curved).read(index))), index);
 }
 
-INSTANTIATE("imaging_multigrid_search", kernel, search, 2U);
-INSTANTIATE("imaging_multigrid_search_deep", kernel, search, 3U);
-INSTANTIATE("imaging_multigrid_measure", kernel, measure, 2U);
-INSTANTIATE("imaging_multigrid_measure_deep", kernel, measure, 3U);
-INSTANTIATE("imaging_multigrid_advance", kernel, advance, 2U);
-INSTANTIATE("imaging_multigrid_advance_deep", kernel, advance, 3U);
+INSTANTIATE("imaging_multigrid_sum", kernel, summed, float2);
+INSTANTIATE("imaging_multigrid_sum_lanes", kernel, summed, metal::float2x4);
+INSTANTIATE("imaging_multigrid_residual_flat", kernel, residual, 2U, float);
+INSTANTIATE("imaging_multigrid_residual_flat_lanes", kernel, residual, 2U, float4);
+INSTANTIATE("imaging_multigrid_residual", kernel, residual, 3U, float);
+INSTANTIATE("imaging_multigrid_residual_lanes", kernel, residual, 3U, float4);
+INSTANTIATE("imaging_multigrid_search", kernel, search, 2U, float, float2);
+INSTANTIATE("imaging_multigrid_search_lanes", kernel, search, 2U, float4, metal::float2x4);
+INSTANTIATE("imaging_multigrid_search_deep", kernel, search, 3U, float, float2);
+INSTANTIATE("imaging_multigrid_search_deep_lanes", kernel, search, 3U, float4, metal::float2x4);
+INSTANTIATE("imaging_multigrid_measure", kernel, measure, 2U, float, float2);
+INSTANTIATE("imaging_multigrid_measure_lanes", kernel, measure, 2U, float4, metal::float2x4);
+INSTANTIATE("imaging_multigrid_measure_deep", kernel, measure, 3U, float, float2);
+INSTANTIATE("imaging_multigrid_measure_deep_lanes", kernel, measure, 3U, float4, metal::float2x4);
+INSTANTIATE("imaging_multigrid_advance", kernel, advance, 2U, float, float2);
+INSTANTIATE("imaging_multigrid_advance_lanes", kernel, advance, 2U, float4, metal::float2x4);
+INSTANTIATE("imaging_multigrid_advance_deep", kernel, advance, 3U, float, float2);
+INSTANTIATE("imaging_multigrid_advance_deep_lanes", kernel, advance, 3U, float4, metal::float2x4);

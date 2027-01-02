@@ -78,7 +78,6 @@ struct Stages {
     std::optional<Placement_maps> placement{};
     std::uint32_t side{};
     std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
-    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
     bool identifying{};
     bool sampled{};
 

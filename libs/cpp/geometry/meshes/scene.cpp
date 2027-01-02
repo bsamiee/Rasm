@@ -633,13 +633,17 @@ extern "C" mesh_status mesh_sites_find(const mesh_scene* scene,
         const auto results = borrowed(sites, count);
         const auto lengths = borrowed(distances, count);
         const auto find = [&](std::span<const packed_float3> places) {
-            return each(count, sites_per_task, progress, [&](std::size_t index) {
+            const auto query = [&](std::size_t index) {
                 const auto found = scene->held->nearest(vector_of(places[index]), body, except, reach).value_or(Hit{.site = nowhere, .distance = std::numeric_limits<float>::max()});
                 put(results, index, found.site);
                 put(lengths, index, found.distance);
+            };
+            return require(std::ranges::all_of(places, [](packed_float3 point) static { return vector_of(point).allFinite(); }), mesh_status_invalid).and_then([&] {
+                return require(results.empty() && lengths.empty(), [&] { return each(count, sites_per_task, progress, query); });
             });
         };
-        return require((body == absent || body < scene->held->bodies.size()) && reach >= 0.0F, mesh_status_invalid).and_then([&] { return elements(points, count); }).and_then(find);
+        const auto valid = [&](std::uint32_t index) { return index == absent || index < scene->held->bodies.size(); };
+        return require(valid(body) && valid(except) && reach >= 0.0F, mesh_status_invalid).and_then([&] { return elements(points, count); }).and_then(find);
     });
 }
 
@@ -683,7 +687,9 @@ extern "C" mesh_status mesh_sites_read(const mesh_places* places,
             };
             return require(names.empty(), [&] { return each_shape(held, progress.part(0.2), &Shape::name_parts); }).and_then([&] { return each_place(held, progress.part(0.8), each_read); });
         };
-        return require(space < mesh_space_raster && (facings == nullptr || !above.isZero()), mesh_status_invalid).and_then([&] { return places_of(*places, false); }).and_then(read);
+        return require(space < mesh_space_raster && (facings == nullptr || (above.allFinite() && !above.isZero())), mesh_status_invalid)
+            .and_then([&] { return places_of(*places, false); })
+            .and_then(read);
     });
 }
 

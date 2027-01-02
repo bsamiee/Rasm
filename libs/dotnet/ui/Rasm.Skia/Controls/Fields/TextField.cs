@@ -1,3 +1,4 @@
+using System.Text;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -18,7 +19,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 public sealed record TextField(Bound<string> Value) : View.Component {
     private static readonly StyleSheet s_masked = new(toHashMap(Seq(StyleRole.Field, StyleRole.SearchField)
-        .Map(static role => (role, new ViewStyle { TextStyle = new() { Replacement = '•' } }))));
+        .Map(static role => (role, new ViewStyle { TextStyle = new() { Replacement = new Rune('•') } }))));
 
     public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<Icon> Icon { get; init; }

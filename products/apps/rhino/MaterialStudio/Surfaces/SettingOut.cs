@@ -281,8 +281,8 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
 
     internal (MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement) On(MaterialAppearance appearance, MaterialTarget target) {
         Option<MaterialFinish> finish = Optional(appearance as MaterialFinish);
-        Option<MaterialFinish> shared = finish.Filter(static held => held is { IsMapped: true, Across: 0d, Up: 0d, Rotation: 0d });
-        return (shared.IsSome ? appearance : finish.Map<MaterialAppearance>(static held => held with { Across = 0d, Up = 0d, Rotation = 0d, MappedScale = 1d }).IfNone(appearance), target,
+        Option<MaterialFinish> shared = finish.Filter(static held => held is { IsMapped: true, Across: 0d, Up: 0d } && held.Rotation == UnitsNet.Angle.Zero);
+        return (shared.IsSome ? appearance : finish.Map<MaterialAppearance>(static held => held with { Across = 0d, Up = 0d, Rotation = UnitsNet.Angle.Zero, MappedScale = 1d }).IfNone(appearance), target,
             new MappedPlacement(TextureMappingType.MeshMappingPrimitive) {
                 Faces = Started(finish.Bind(Nearest).Map(static bond => bond.Lead).IfNone(Vector2d.Zero)).Map(static wall => Papered(wall.Face, wall.Start)).Strict(),
                 Width = shared.Map(static held => held.Width / Quantities.Exact(held.MappedScale)) || appearance.Repeat,

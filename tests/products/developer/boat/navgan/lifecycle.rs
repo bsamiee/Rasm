@@ -39,6 +39,11 @@ struct StartWindow {
     starts_free_at: i64,
 }
 
+#[derive(Deserialize)]
+struct Release {
+    released: bool,
+}
+
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Sync {
     pack_route: String,
@@ -102,6 +107,23 @@ fn a_day_window_refusal_stops_create_requests_until_the_provider_deadline() -> R
     let after = start()?;
     let creates = setup.boat.world().creates().count();
     assert_eq!((creates, after), (1, before));
+    Ok(())
+}
+
+#[test]
+fn release_during_preparation_retires_the_worker_after_the_command_even_if_the_project_changes() -> Result<(), Failure> {
+    let setup = Setup::new("[[ensure]]\nname = 'settle'\nrun = 'settle'\n")?;
+    setup
+        .scratch
+        .tool("settle", &format!(r#"cd "{}" && "{}" --json release >"$TMPDIR/release" && printf '[project]\nname = "renamed"\n' >navgan.toml"#, setup.repo.display(), env!("CARGO_BIN_FILE_NAVGAN")))?;
+    let run = setup.run(&["run", "--", "cat", "a.txt"])?.exits(0);
+    assert!(decoded::<Release>(&fs_err::read(setup.scratch.path("tmp/release"))?)?.released);
+    assert_eq!(run.stdout(), "one\n");
+    assert!(setup.scratch.settled(), "a helper still runs");
+    assert!(!setup.run(&["--json", "release"])?.exits(0).decode::<Release>()?.released);
+    let world = setup.boat.world();
+    let deleted = world.requests.iter().filter(|request| request.method.as_str() == "DELETE").map(|request| request.url.path()).collect::<Vec<_>>();
+    assert_eq!(deleted, [format!("/sandboxes/{ID}")]);
     Ok(())
 }
 

@@ -161,7 +161,9 @@ struct Flake {
             };
             const auto pictured = [&] {
                 const float2 uv = 0.5F + 0.5F * (grown.plane * (at - grown.center)) / grown.size;
-                return metal::all(uv >= 0.0F && uv <= 1.0F) ? ice.sample(edge_trilinear, float3(uv, 0.5F), metal::level(0.0F)).r : 0.0F;
+                const float sheets = float(ice.get_depth());
+                const float depth = (metal::floor(second.x * sheets) + 0.5F) / sheets;
+                return metal::all(uv >= 0.0F && uv <= 1.0F) ? ice.sample(edge_trilinear, float3(uv, depth), metal::level(0.0F)).r : 0.0F;
             };
             return held + (1.0F - held) * (metal::is_null_texture(ice) ? grown.cover(at, pixel) : pictured());
         };

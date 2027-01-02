@@ -112,9 +112,9 @@ static inline shading_light imaging_light_lamp(const imaging_light light, const 
     const packed_float4 right = camera.view_to_world.rows[0];
     const packed_float4 above = camera.view_to_world.rows[1];
     const packed_float4 behind = camera.view_to_world.rows[2];
-    const float returned = albedo / 3.14159265F;
+    const float factor = albedo > 0.0F ? 3.14159265F / albedo : 0.0F;
     const packed_float3 toward = {right.x * way.x + above.x * way.y + behind.x * way.z, right.y * way.x + above.y * way.y + behind.y * way.z, right.z * way.x + above.z * way.y + behind.z * way.z};
-    const packed_float3 irradiance = {light.lamp.x / returned, light.lamp.y / returned, light.lamp.z / returned};
+    const packed_float3 irradiance = {light.lamp.x * factor, light.lamp.y * factor, light.lamp.z * factor};
     return shading_light_facing(shading_light_shape_distant, toward, light.angular_radius, irradiance);
 }
 

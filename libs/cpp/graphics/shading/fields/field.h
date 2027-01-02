@@ -23,6 +23,7 @@ enum {
     field_sparse_constant = 40,
     field_form_constant = 41,
     field_kinds_constant = 42,
+    field_noise_constant = 43,
     field_rows_limit = 1U << 16U
 };
 

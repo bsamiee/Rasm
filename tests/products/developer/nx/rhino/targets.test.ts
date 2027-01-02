@@ -23,6 +23,7 @@ const { it } = Workspace;
 
 describe('pack', () => {
     it.for([
+        { case: 'a library published through an isolated Rhino shell', files: { 'Arches/Arches.csproj': rhinoPlugIn({ TargetExt: '.dll', PublishExtension: '.rhp' }) }, platform: 'any' },
         { case: 'a Grasshopper assembly dropping macOS', files: { 'Arches/Arches.csproj': rhinoPlugIn({ TargetExt: '.gha' }, '  <ItemGroup>\n    <SupportedPlatform Remove="macOS" />\n  </ItemGroup>\n') }, platform: 'win' },
         {
             case: 'a plug-in whose Directory.Build.props names its extension and whose project drops Windows from the SDK platforms',

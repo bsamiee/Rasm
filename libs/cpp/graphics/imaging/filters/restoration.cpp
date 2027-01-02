@@ -69,8 +69,9 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
     const auto& [reduction, measurement, levels] = settings;
     const bool unknown = reduction.measured != 0U;
     return every(scheduling::sized(request),
+        supplies(request, imaging_noise_role_picture, "picture"),
         within_limits(settings, reduction.luminance, reduction.chroma, measurement, levels),
-        unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise.shot))
+        unknown ? std::expected<void, scheduling_refusal>{} : within_limits(settings, reduction.noise))
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture();
@@ -88,7 +89,7 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
 
 auto planned(const imaging_defects& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& search = settings.search;
-    return within_limits(settings).transform([&] {
+    return every(scheduling::sized(request), supplies(request, imaging_defects_role_picture, "picture"), within_limits(settings)).transform([&] {
         Plan plan{request, imaging_defects_role_marks};
         const auto any = plan.picture();
         const auto light = plan.picture(scheduling_format_rgba32_float);
@@ -124,7 +125,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
 // --- [ALIASING]
 
 auto planned(const imaging_antialias& edges, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(edges).transform([&] {
+    return every(scheduling::sized(request), supplies(request, imaging_antialiasing_role_picture, "picture"), within_limits(edges)).transform([&] {
         Plan plan{request, imaging_antialiasing_role_smooth};
         const auto picture = plan.supplied(imaging_antialiasing_role_picture);
         const auto kept = plan.supplied(imaging_antialiasing_role_kept, plane(scheduling_format_any, 0U, 0U));
@@ -151,14 +152,14 @@ auto restored(const scheduling_request& request, const scheduling_pass& pass, co
 auto planned(const imaging_debanding& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& deband = settings.deband;
     const bool spreads = deband.radius > 0.0F && deband.threshold > 0.0F;
-    return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(settings, deband)).transform([&] {
+    return every(scheduling::sized(request), supplies(request, imaging_restoration_role_picture, "picture"), within_limits(settings, deband)).transform([&] {
         const auto rings = spreads ? std::max(std::ceil(std::log2(deband.radius)), 1.0F) : 0.0F;
         return restored(request, {.function = "imaging_deband_picture", .weight = 1.0F + 4.0F * rings}, settings, spreads ? deband.radius + 1.0F : 0.0F);
     });
 }
 
 auto planned(const imaging_fringe_removal& fringes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(fringes)).transform([&] {
+    return every(scheduling::sized(request), supplies(request, imaging_restoration_role_picture, "picture"), within_limits(fringes)).transform([&] {
         return restored(request, {.function = "imaging_fringes_removed"}, fringes, fringes.radius + 1.0F);
     });
 }
@@ -166,7 +167,8 @@ auto planned(const imaging_fringe_removal& fringes, const scheduling_request& re
 // --- [FLICKER]
 
 auto planned(const imaging_flicker_removal& flicker, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, imaging_flicker_role_picture, "picture"),
+    return every(scheduling::sized(request),
+        supplies(request, imaging_flicker_role_picture, "picture"),
         supplies(request, imaging_flicker_role_levels, "levels"),
         supplies(request, imaging_flicker_role_steady, "steady"),
         within_limits(flicker),

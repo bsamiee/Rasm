@@ -81,7 +81,7 @@ public closed record GripReference(Guid OwnerId, GripSet Set) {
            from resolved in Calls.Each(grips, (key, index) => (key switch {
                Installed held when owners[held.OwnerId].RuntimeSerialNumber == held.OwnerSerial => held.Current(doc, index),
                Installed => Fault.Of(RhinoReason.Missing, key, index),
-               Indexed or SubD when GripSet.Of(owners[key.OwnerId]) != key.Set => Fault.Of(RhinoReason.Mismatched, key, index),
+               Indexed or SubD when GripSet.Of(owners[key.OwnerId]) is not GripSet.Off and var set && set != key.Set => Fault.Of(RhinoReason.Mismatched, key, index),
                Indexed or SubD => Unique(available[key], key, index),
            }).Map(active => (Reference: key, Grip: active)))
            select (owners, toSeq(resolved.DistinctBy(static row => row.Grip.RuntimeSerialNumber)).Strict());

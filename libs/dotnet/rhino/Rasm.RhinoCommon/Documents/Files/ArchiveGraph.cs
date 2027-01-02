@@ -160,6 +160,11 @@ public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, Componen
             using SectionStyle? section = held.SectionAttributesSource is ObjectSectionAttributesSource.FromObject ? held.GetCustomSectionStyle() : null;
             Seq<DanglingLink> styled = held.SectionAttributesSource is not ObjectSectionAttributesSource.FromObject ? []
                 : section is null ? Links((RelationKind.UsesSectionStyle, held.SectionStyleIndex)) : SectionLinks(section);
+            Seq<DanglingLink> materials = toSeq(held.MaterialRefs.Values).Bind(reference => {
+                using MaterialRef material = reference;
+                return material.MaterialSource is ObjectMaterialSource.MaterialFromObject
+                    ? Links((RelationKind.UsesMaterial, material.FrontFaceMaterialId), (RelationKind.UsesMaterial, material.BackFaceMaterialId)) : [];
+            }).Strict();
             Seq<DanglingLink> decals = toSeq(held.Decals).Bind(decal => {
                 using Decal owned = decal;
                 return Links((RelationKind.UsesDecal, owned.TextureInstanceId));
@@ -167,7 +172,7 @@ public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, Componen
             return Links((RelationKind.OnLayer, held.LayerIndex), (RelationKind.InMarkup, held.MarkupId),
                     (RelationKind.UsesMaterial, held.MaterialSource is ObjectMaterialSource.MaterialFromObject ? held.MaterialIndex : -1),
                     (RelationKind.UsesLinetype, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject && line is null ? held.LinetypeIndex : -1))
-                + styled + Conversions.Rows(held.GetGroupList()).Bind(group => Links((RelationKind.InGroup, group))) + decals
+                + styled + materials + Conversions.Rows(held.GetGroupList()).Bind(group => Links((RelationKind.InGroup, group))) + decals
                 + shape switch {
                     Hatch hatch => Links((RelationKind.UsesHatchPattern, hatch.PatternIndex)),
                     AnnotationBase annotation => Links((RelationKind.UsesDimensionStyle, annotation.DimensionStyleId))

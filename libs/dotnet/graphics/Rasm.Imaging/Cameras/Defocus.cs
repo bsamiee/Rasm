@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -61,19 +62,27 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public Option<string> Opening { get; init; }
     public bool GrainKept { get; init; }
+    public NoiseRemoval Grain { get; init; } = new(Chroma: 1f);
 
     public bool Idle => (float)Radius.Value is 0f || Pupil.Iris.Obstruction is 1f;
-    public EffectNeeds Needs => new EffectNeeds { Guides = this is Depth ? [PlaneRole.Depth] : [], Images = Opening.ToSeq() } + Radius.Needs;
+    public EffectNeeds Needs => new EffectNeeds { Guides = this is Depth ? [PlaneRole.Depth] : [], Images = Opening.ToSeq() } + Radius.Needs + (GrainKept ? Grain.Needs : EffectNeeds.None);
 
-    public Option<EffectReach> Reach(EffectContext context) => GrainKept ? None : Bokeh.Reach(context, Radius, Blurred);
+    public Option<EffectReach> Reach(EffectContext context)
+        => from lens in Bokeh.Reach(context, Radius, Blurred)
+           from grain in GrainKept ? Grain.Reach(context) : Some(new EffectReach(0))
+           select lens + grain;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Picture quiet = new Picture.Filtered(input, new NoiseReduction(1f, 1f, 5));
-        return !GrainKept ? Bokeh.Drawn(input, context, Blurred) : Bokeh.Drawn(quiet, context, Blurred).Map(drawn => drawn.Map(result => result switch {
-            EffectResult.Replacement { Pass: var blurred } => (EffectResult)new Picture.Filtered(input, new ImageFilter.Residual(quiet, blurred)),
-            _ => result,
-        }));
-    }
+    public Option<Func<PixelReader, IRenderer, IO<Defocus>>> Measuring()
+        => GrainKept ? Grain.Measuring().Map<Func<PixelReader, IRenderer, IO<Defocus>>>(measure => (pixels, renderer) =>
+            measure(pixels, renderer).Map(grain => this with { Grain = grain })) : None;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => !GrainKept || Grain.Idle ? Bokeh.Drawn(input, context, Blurred)
+            : from reduced in Grain.Pass(input, context)
+              let quiet = reduced.Map(result => result is EffectResult.Replacement held ? held.Pass : input).IfNone(input)
+              from drawn in Bokeh.Drawn(quiet, context, Blurred)
+              select drawn.Map(result => result is EffectResult.Replacement { Pass: var blurred }
+                  ? (EffectResult)new Picture.Filtered(input, new ImageFilter.Residual(quiet, blurred)) : result);
 
     private Fin<Option<DefocusFilter>> Blurred(Picture input, EffectContext context) {
         return from opening in Opening.Traverse(context.Image).As()

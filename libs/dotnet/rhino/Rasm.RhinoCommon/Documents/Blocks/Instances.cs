@@ -34,6 +34,9 @@ public sealed record InstanceSeries(DefinitionMetadata Metadata, GeometryBase Sh
                 LinetypeSource = ObjectLinetypeSource.LinetypeFromParent,
                 PlotColorSource = ObjectPlotColorSource.PlotColorFromParent,
                 PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromParent,
+                SectionAttributesSource = ObjectSectionAttributesSource.FromParent,
+                HatchBoundaryColorSource = ItemColorSource.ColorFromParent,
+                HatchBoundaryPlotColorSource = ItemColorSource.ColorFromParent,
             }).Bind(style => Definitions.Add(doc, Metadata, Point3d.Origin, [new GeometryPair(Shape, style)])))).Bracket();
 }
 
@@ -241,7 +244,7 @@ public static partial class Instances {
 
     public static IO<Seq<Guid>> Explode(
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true,
-        Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)
+        Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null, Option<Guid> viewport = default)
         => (from found in instances.In<InstanceObject>(doc)
             from pieces in Placed(found.Map<RhinoObject>(static block => block), at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
                 (true, _, _) or (_, true, true) => BlockEntry.Open,
@@ -249,18 +252,19 @@ public static partial class Instances {
                 (_, _, false) => BlockEntry.None,
             })
             from baked in Commits.Write(doc,
-                from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
+                from added in pieces.Map((piece, index) => Baked(doc, piece, index, attributes, viewport).Bracket()).MapM(identity)
                 from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
                 select added)
             select baked).OnMainThread;
 
-    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>> edits)
-        => IO.lift(() => edits(piece)).Bind(steps => piece.Attributes(doc).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, steps))).Bind(attributes => piece.Object switch {
-            InstanceObject { InstanceDefinition: { } definition } instance => IO.lift(() => Conversions.Required(
-                Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Placement * instance.InstanceXform, attributes)), index, piece.Owner.Id)),
-            var item => from moved in Scopes.Acquired(piece.Geometry().MapFail(error => error.Indexed(index)))
-                        from added in ObjectEdits.Add(doc, [new GeometryPair(moved, Some(attributes))])
-                        from id in IO.lift(() => Conversions.Required(added.Head, index, item.Id))
-                        select id,
-        });
+    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? edits, Option<Guid> viewport)
+        => IO.lift(() => edits?.Invoke(piece) ?? Seq<Step<ObjectAttributes>>())
+            .Bind(steps => piece.Attributes(doc, viewport).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, steps))).Bind(attributes => piece.Object switch {
+                InstanceObject { InstanceDefinition: { } definition } instance => IO.lift(() => Conversions.Required(
+                    Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Placement * instance.InstanceXform, attributes)), index, piece.Owner.Id)),
+                var item => from moved in Scopes.Acquired(piece.Geometry().MapFail(error => error.Indexed(index)))
+                            from added in ObjectEdits.Add(doc, [new GeometryPair(moved, Some(attributes))])
+                            from id in IO.lift(() => Conversions.Required(added.Head, index, item.Id))
+                            select id,
+            });
 }

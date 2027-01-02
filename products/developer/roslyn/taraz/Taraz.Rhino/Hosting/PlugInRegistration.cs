@@ -9,7 +9,8 @@ namespace Taraz.Rhino.Hosting;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptors.ConstructedPlugIn, Descriptors.UnusableRegistration) {
+public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptors.ConstructedPlugIn, Descriptors.UnusableRegistration,
+    Descriptors.EarlyPlugInIdentity, Descriptors.PlugInEntry) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         INamedTypeSymbol? plugIn = host.Type("T:Rhino.PlugIns.PlugIn");
@@ -17,6 +18,7 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
 
         INamedTypeSymbol? systemType = host.Type(typeof(Type));
         ImmutableArray<ISymbol> activators = [
+            .. host.Members("M:Rhino.Runtime.HostUtils.CreatePlugIn(System.Type,System.Boolean)"),
             .. host.Members($"O:{typeof(Activator).FullName}.{nameof(Activator.CreateInstance)}").OfType<IMethodSymbol>()
                 .Where(method => method.TypeParameters.Length is 1 || (method.Parameters is [{ Type: var first }, ..] && IsSame(first, systemType))),
         ];
@@ -77,6 +79,7 @@ public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptor
                 && type.GetMembers().All(static member => member.IsStatic || member is not (IFieldSymbol or IPropertySymbol or IEventSymbol)));
 
         return [
+            .. plugIn is null ? [] : new[] { new AnalyzerAction.CompilationEnd(new PlugInCreation(host, sdk, plugIn)) },
             new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation], (creation, _) => creation switch {
                 _ when IsPlugIn(creation.Type) => [Diagnostic.Create(Descriptors.ConstructedPlugIn, creation.Syntax.GetLocation(), creation.Syntax)],
                 IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Type: INamedTypeSymbol type, Initializer: var initializer } when InheritsFrom(type, sdk.Conduit)

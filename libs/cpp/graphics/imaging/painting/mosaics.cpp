@@ -134,7 +134,8 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request, bool
     const bool cuts = arranged && work.arrangement != imaging_mosaic_arrangement_lattice;
     const bool pointed = cuts && work.arrangement == imaging_mosaic_arrangement_points && !stood;
     const double least = pointed || (cuts && stood) ? 1.0 : 0.0;
-    constexpr double widest = std::numeric_limits<std::uint16_t>::max();
+    const double widest = std::numeric_limits<std::uint16_t>::max() - (arranged && !cuts ? 2U * imaging_mosaic_margin : 0U);
+    const bool scattered = arranged && !cuts && (work.cuts.wander != 0.0F || work.cuts.scatter != 0.0F);
     const double pixel = 1.0 / std::max(std::min(work.whole.x, work.whole.y), 1U);
     return every(lies_in_whole(work, request, imaging_mosaic_role_guides),
         supplies(request, imaging_mosaic_role_picture, "picture"),
@@ -147,7 +148,9 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request, bool
         within("texels.x", work.texels.x, least, widest),
         within("texels.y", work.texels.y, least, widest),
         within("size", arranged ? double{work.size} : pixel, pixel, scheduling::greatest_finite),
-        within_limits(work, work.rounds, work.fitting, work.detailed),
+        within("arrangement", work.arrangement, imaging_mosaic_arrangement_lattice, imaging_mosaic_arrangement_drawing),
+        within_limits(work, work.rounds, work.fitting, work.detailed, work.leading, work.setting, work.course),
+        scattered ? within_limits(work, work.cuts) : std::expected<void, scheduling_refusal>{},
         arranged ? within_limits(work, work.size, work.proportion) : std::expected<void, scheduling_refusal>{},
         cuts ? within_limits(work, work.rows) : std::expected<void, scheduling_refusal>{});
 }

@@ -9,7 +9,9 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Tests.Components;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -17,6 +19,36 @@ namespace Rasm.Grasshopper.Tests.Documents;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class QueryTests {
+    [Fact]
+    public Task OnlyAnExplicitIdCanAddressTheLocalCopyOfAForeignObject()
+        => RhinoHost.RunOnMainThreadAsync(
+            from graph in RelayGraph.Of(1)
+            from copy in DefinitionFiles.Snapshot(graph.Document)
+            let local = graph[0]
+            let foreign = Assert.IsType<Relay>(copy.Objects.Find(local.InstanceId))
+            let callback = new ObjectQuery((_, _) => Seq<IDocumentObject>(foreign))
+            let filtered = new ObjectQuery(foreign).Where(static _ => true)
+            let ids = new ObjectQuery(Seq(foreign.InstanceId, Guid.Empty))
+            let rename = fun((ObjectQuery target) => graph.Document.Edit(("Rename", nameof(Relay)), DocumentEdit.Rename(target, "changed")).Try().Run().As())
+            from included in callback.Select(graph.Document, SelectionMode.Include).Try().Run().As()
+            from renamed in rename(filtered)
+            from selected in ids.Select(graph.Document, SelectionMode.Include)
+            from stale in rename(ids & ObjectQuery.Everything)
+            from promoted in (new ObjectQuery(local) - callback).Select(graph.Document, SelectionMode.Promote).Try().Run().As()
+            from observed in IO.lift(() => {
+                _ = Expect.FailedReason(included, RhinoReason.Invalid);
+                _ = Expect.FailedReason(renamed, RhinoReason.Invalid);
+                Assert.Equal(Guid.Empty, Expect.FailedReason(stale, RhinoReason.Missing).Subject);
+                _ = Expect.FailedReason(promoted, RhinoReason.Invalid);
+                Assert.Empty(filtered.Find(graph.Document));
+                Assert.Same(local, Assert.Single(ids.Where(static _ => true).Find(graph.Document)));
+                Assert.Empty(graph.Document.Undo.CentralUndoSequence);
+                Assert.Equal(1, selected);
+                Assert.True(local.Selected);
+                Assert.False(foreign.Selected);
+            })
+            select unit);
+
     [Fact]
     public Task TraversalFromAPortStopsAtTheRequestedDepthAndCannotCrossAFilteredRelayOrReturnToItsOwner()
         => RhinoHost.RunOnMainThreadAsync(
@@ -69,7 +101,7 @@ public sealed class QueryTests {
             from graph in RelayGraph.Of(Seq("bay-10", "bay-1", "end", "bay-3", "bay-4", "bay-2").Map(static name => new Relay { UserName = name }).Strict())
             from prior in IO.lift(() => Assert.All([0, 1], at => graph[at].Selection = ObjectSelection.Selected))
             let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != graph[4])
-            let included = matching | new ObjectQuery(Seq(graph[1].InstanceId, graph[1].InstanceId, graph[2].InstanceId))
+            let included = matching | new ObjectQuery(Seq(graph[1].InstanceId, Guid.Empty, graph[1].InstanceId, graph[2].InstanceId))
             from changed in (included - new ObjectQuery(graph[3])).Select(graph.Document, mode)
             from observed in IO.lift(() => {
                 Assert.Equal(changes, changed);

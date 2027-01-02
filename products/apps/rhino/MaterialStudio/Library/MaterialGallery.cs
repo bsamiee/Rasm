@@ -33,7 +33,6 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -60,7 +59,7 @@ internal sealed record MaterialQuery {
             Some: region => opened.Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen).Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)),
             None: () => Colors.Map(PictureAppearance.Of));
 
-    internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
+    internal MaterialQuery By(Option<ImageLocation> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file.Name) { Data = file.Data }), Seen = None };
 
     internal Fin<MaterialQuery> With(Palette colors) => With(Colors.ToSeq().Bind(static held => held.Colors) + colors.Colors);
 
@@ -72,14 +71,16 @@ internal sealed record MaterialQuery {
 }
 
 internal sealed record GalleryContents {
-    internal sealed record PhotoRequest(FilePath File, Option<Fin<Photo>> Opened = default);
+    internal sealed record PhotoRequest(ImageLocation File, Option<Fin<Photo>> Opened = default);
 
     internal Seq<MaterialTile> Saved { get; init; }
     internal Option<PhotoRequest> Opening { get; init; }
     internal MaterialLooks Looks { get; init; } = new([]);
     internal Option<Seq<MaterialTile>> Own { get; init; }
+    internal Seq<MaterialTile> Requested { get; init; }
     internal Option<Fin<TileCatalog>> Catalog { get; init; }
 
+    internal Unit CloseCatalog() => Catalog.Bind(static result => result.ToOption()).Iter(static catalog => catalog.Dispose());
     internal Option<Photo> Photo => Opening.Bind(static request => request.Opened).Bind(static opened => opened.ToOption());
 }
 
@@ -108,7 +109,7 @@ internal static class MaterialGallery {
            select Marked(state, held => held with { LeftOut = whole.Palette.Colors.Filter(color => !kept.Exists(left => left.Oklab == color.Oklab)).Strict() });
 
     private static IO<Unit> Asking(StudioState state, Func<MaterialQuery, Fin<MaterialQuery>> change)
-        => state.Bring(bench => bench with { Gallery = change(bench.Gallery).ThrowIfFail() });
+        => state.Commit("Find", held => change(held.Bench.Gallery).Map(gallery => Asked(held, _ => gallery)));
 
     private static IO<Unit> UnderLamps(StudioState state)
         => from stand in Viewports.With(state.Document, ViewportTarget.Active, view => IO.lift(() => (
@@ -120,24 +121,15 @@ internal static class MaterialGallery {
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, DataTransfer transfer)
         => transfer switch {
-            SKData picture => Pasted(state, picture),
+            SKData picture => Looking(state, new ImageLocation($"Pasted photo{ImageFormat.Png.Extension}", picture.ToArray())),
             Seq<FileSystemInfo> files => FilePath.From(files).Map(paths => paths switch {
-                [var file] when IsPhoto(file) => Looking(state, file),
+                [var file] when IsPhoto(file) => Looking(state, file.To()),
                 _ => MaterialFiles.Import(state, paths),
             }),
             _ => Fault.Of(SkiaReason.Unfit, transfer),
         };
 
-    internal static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
-
-    private static IO<Unit> Pasted(StudioState state, SKData picture)
-        => from folder in IO.lift(static () => Session.SettingsFolder)
-           from name in IO.lift(() => NamePart.From($"Pasted photo {ContentKeys.Of(nameof(Pasted), picture.AsSpan()):x32}.png"))
-           from file in IO.lift(folder.File([name]))
-           from written in FilePublication.Together([(file, new BlobSource.Bytes(picture.ToArray()))], FileWriteMode.Overwrite)
-           from looked in Looking(state, file)
-           from replaced in state.Bench.Gallery.Photo.Map(static region => region.File).Filter(prior => prior.Folder == folder && prior != file).Traverse(static prior => IO.lift(() => File.Delete(prior.To()))).As()
-           select unit;
+    internal static IO<Unit> Looking(StudioState state, ImageLocation photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
 
     private static bool IsPhoto(FilePath file)
         => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => PictureFile.Extensions.Contains(extension.To())
@@ -240,12 +232,12 @@ internal static class MaterialGallery {
             Name = "Find by",
             Actions = [
                 Row.Run<StudioState>("Photo…", static state => StockDialog.File("Find by Photo", new FileRules(FileChoice.Open), state.Document)
-                    .Bind(file => Asking(state, query => query.By(Some(file))))) with { Help = "Or drop one here." },
+                    .Bind(file => Asking(state, query => query.By(Some(new ImageLocation(file.To())))))) with { Help = "Or drop one here." },
                 Row.Run<StudioState>("Paste a Photo", static state => IO.lift(static () => EtoTransfer.Copied).OnMainThread.Bind(held => IO.lift(
                     held.Filter(static transfer => transfer is SKData or Seq<FileSystemInfo>).ToFin(Fault.Of(RhinoReason.Missing, nameof(EtoTransfer.Copied))).Bind(transfer => Dropped(state, transfer)))).Bind(identity)) with {
                     Help = "A screenshot, or a picture copied from a page or another program.",
                 },
-                Row.Run<StudioState>("Color…", static state => StockDialog.Color("Color to Find", state.Document).Bind(color => Asking(state, query => query.With(Palette.Of(color))))),
+                Row.Run<StudioState>("Color…", static state => StockDialog.Color("Color to Find").Bind(color => Asking(state, query => query.With(Palette.Of(color))))),
                 Row.Run<StudioState>("Color From the Model", static state => Placement.Sampled(state, "Click a surface with the color you want", material =>
                     MaterialTile.Of(MaterialEntry.Of(material)).Look(state.Document).Bind(look => Asking(state, query => query.With(look.Palette))))) with {
                     Help = "Click a surface and look for its colors.",
@@ -282,7 +274,7 @@ internal static class MaterialGallery {
             Some: photo => Seq<Row<StudioState>>(new Display<StudioState, View>((_, _) => Some(PhotoRegion.Drawn(photo, s_photo.In(snapshot), length => state.Units.Format(length)))) { Name = nameof(MaterialQuery.Photo) })
                 + photo.Look(region).Match(Succ: static _ => Seq<string>(), Fail: static error => Seq(error.Message)).Map(Told),
             None: () => Seq(Told(state.Gallery.Opening.Filter(request => request.File == region.File).Bind(static held => held.Opened).Bind(static opened => opened.Match(Succ: static _ => Option<string>.None, Fail: static error => Some(error.Message)))
-                .IfNone(LocalText.Write("Opening {file}", ("file", LocalText.Isolated(Path.GetFileName(region.File.To())))))))));
+                .IfNone(LocalText.Write("Opening {file}", ("file", LocalText.Isolated(Path.GetFileName(region.Name)))))))));
 
     private static Row<StudioState> Told(string text) => Row.Show<StudioState>(text, _ => new View.Text(text) { Role = TypeRole.Note });
 
@@ -455,45 +447,56 @@ internal static class MaterialGallery {
         StateReading<Seq<PresetEntry<SavedDesign>>> saved = SavedDesigns.Library.Of(Some(doc));
         IO<Unit> listed = from presets in saved.Read
                           from tiles in presets.MapM(preset => MaterialTile.Of(doc, preset))
-                          from known in MaterialLooks.Know(tiles.Choose(static tile => tile.Kept.Bind(static preset => preset.Value.ToOption()).Bind(static design => design.Look).Map(look => (tile.Content, look))))
                           from kept in contents.Exchange(held => held with { Saved = tiles })
                           select unit;
-        IO<Unit> looked = MaterialLooks.Read.Bind(looks => contents.Exchange(held => held with { Looks = looks })).Map(static _ => unit);
         IO<Unit> settle = from current in bench.ValueIO
                           from opened in Opened(contents, current.Gallery.Photo.Map(static region => region.File))
                           from state in StudioState.Read(doc)
                           let query = state.Bench.Gallery
                           let seen = query.Photo.Bind(region => state.Photo.Bind(photo => photo.Whole(region).ToOption())) || query.Seen
-                          from kept in Place.Write(query with { Seen = seen })
+                          from kept in Place.Write(query.Photo.Exists(static region => region.Data.IsSome) ? query.By(None) : query with { Seen = seen })
                           from cataloged in Cataloged(state, worded: false)
                           select unit;
         return from place in Place.Read
                from restored in StudioState.Bring(doc, current => current with { Gallery = place })
-               from first in listed >> looked
+               from closed in Scopes.Released(contents.Exchange(static held => held with { Own = None, Catalog = None, Requested = [] }).Map(static held => held.CloseCatalog()))
+               from loaded in HostEvent.Of(contents).Distinct(static _ => unit, static held => held.Own)
+                   .Within(held => held.Own.Filter(_ => held.Catalog.IsNone).Traverse(Load).As().Map(unit), Rasm.RhinoCommon.Events.Delivery.Latest)
+               from measured in HostEvent.Of(contents).Distinct(static _ => unit, static held => held.Requested)
+                   .Within(held => held.Looks.Measure(doc, held.Requested, contents), Rasm.RhinoCommon.Events.Delivery.Latest)
+               from first in listed
                from relisted in HostEvent.Of(saved.Changed).Signal(perTurn: true).Within(_ => listed >> StudioState.Read(doc).Bind(state => Cataloged(state, worded: false)), Rasm.RhinoCommon.Events.Delivery.Started)
-               from measured in MaterialLooks.Changed.Signal(perTurn: true).Within(_ => looked)
                from released in Scopes.Released(Opened(contents, None))
                from settled in moved.Signal(perTurn: true).Within(_ => settle, Rasm.RhinoCommon.Events.Delivery.Started)
                from opened in Scopes.Forked(settle)
                select unit;
+
+        IO<Unit> Load(Seq<MaterialTile> own)
+            => (TileCatalog.Of(own).OffMainThread.Map(static catalog => Fin.Succ(catalog))
+                    | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<TileCatalog>(error))))
+                .Bind(catalog => contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held)
+                    .Map(prior => prior.Own == Some(own) ? prior.CloseCatalog() : catalog.ToOption().Iter(static stale => stale.Dispose())).Uninterrupted);
     }
 
     private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(new GalleryContents()));
 
     private static IO<Unit> Cataloged(StudioState state, bool worded) {
-        Ref<GalleryContents> contents = Held(state.Document);
         Seq<MaterialTile> own = Own(state);
         bool visual = state.Bench.Gallery.IsVisual;
-        IO<Unit> Publish(Fin<TileCatalog> catalog)
-            => contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held).Map(unit);
-        IO<Unit> load = TileCatalog.Of(own).OffMainThread.Bind(catalog => Publish(catalog)) | @catch(error => Publish(error));
-        return from prior in contents.Exchange(held => held.Own == Some(own) ? held : held with { Own = Some(own), Catalog = None })
-               from started in when(prior.Own != Some(own), IO.lift(() => ignore(Session.StartAsync(load)))).As()
-               from measured in when(worded || visual, MaterialLooks.Measure(state.Document, visual ? own + MaterialTile.Stock : own)).As()
-               select unit;
+        return Held(state.Document).Exchange(held => {
+            bool same = held.Own == Some(own);
+            Seq<MaterialTile> requested = (visual, worded, same) switch {
+                (true, _, _) => own + MaterialTile.Stock,
+                (_, true, _) => own,
+                (_, _, true) => held.Requested,
+                _ => [],
+            };
+            return same ? held with { Requested = requested }
+                : held with { Own = Some(own), Catalog = None, Requested = requested, Looks = held.Looks.Among(own + MaterialTile.Stock) };
+        }).Map(unit);
     }
 
-    private static IO<Unit> Opened(Ref<GalleryContents> contents, Option<FilePath> file) {
+    private static IO<Unit> Opened(Ref<GalleryContents> contents, Option<ImageLocation> file) {
         Option<GalleryContents.PhotoRequest> next = file.Map(static path => new GalleryContents.PhotoRequest(path));
         bool Same(GalleryContents held) => held.Opening.Map(static request => request.File) == file;
         return contents.Exchange(held => Same(held) ? held : held with { Opening = next })

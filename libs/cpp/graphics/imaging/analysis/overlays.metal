@@ -10,7 +10,9 @@
 
 namespace {
 
-auto inked(const float4 color, const shading_texture_table ink, const float opacity) -> float4 { return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color; }
+auto inked(const float4 color, const shading_texture_table ink, const float opacity) -> float4 {
+    return opacity > 0.0F && !metal::is_null_texture(ink) ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
+}
 
 auto overlaid(const float4 color, const uint2 position, const uint2 extent, const thread imaging_overlay& drawn) -> float4 {
     constexpr float longest_footprint = 0x1p24F;
@@ -47,7 +49,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
     const auto laid = [&] {
         const bool struck = value >= drawn.hatched_from && (drawn.hatched_span <= 0.0F || value < drawn.hatched_from + drawn.hatched_span);
         const float4 base = value < drawn.kept_from ? dimmed : color;
-        const float4 tinted = drawn.scale_opacity > 0.0F ? scaled(base) : base;
+        const float4 tinted = drawn.scale_opacity > 0.0F && drawn.scale_high != drawn.scale_low && !metal::is_null_texture(drawn.scale) ? scaled(base) : base;
         const float4 marked = struck && drawn.hatch_opacity > 0.0F ? inked(tinted, drawn.hatch, drawn.hatch_opacity * hatched()) : tinted;
         return drawn.above_opacity > 0.0F || drawn.below_opacity > 0.0F ? lined(marked) : marked;
     };
@@ -60,5 +62,5 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
 
 [[stitchable]] auto imaging_overlaid(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
     const imaging_overlay drawn = parameters_of<imaging_overlay>(step);
-    return overlaid(color, position + part.xy, part.zw, drawn);
+    return metal::is_null_texture(drawn.field) ? color : overlaid(color, position + part.xy, part.zw, drawn);
 }

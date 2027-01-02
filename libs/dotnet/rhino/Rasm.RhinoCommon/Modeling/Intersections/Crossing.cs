@@ -201,13 +201,14 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
                 Some(Events(curve, () => (Intersection.CurveSurfaceValidate(curve, surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log), OnSurface)),
             (Curve curve, Brep brep) => Some(Solid(curve, () => (Intersection.CurveBrep(curve, brep, tolerance, out Curve[] shared, out Point3d[] points, out double[] at), shared, points, at))),
             (Curve curve, Mesh mesh) => Some(Pierced(conditions.Tolerances, curve, mesh)),
-            (GeometryBase shape and not BrepFace, Plane plane) => Some(Drawn(() => (Intersection.GeometryPlane(shape, plane, tolerance, Join, doc: null, out Curve[] curves, out Point3d[] points), curves, points))),
-            (Brep brep, Brep other) => Some(Drawn(() => (Intersection.BrepBrep(brep, other, tolerance, Join, out Curve[] curves, out Point3d[] points), curves, points))),
+            (GeometryBase shape and not BrepFace, Plane plane) => Some(Drawn(token => (Intersection.GeometryPlane(shape, plane, tolerance, Join,
+                pointCloudAsPoints: false, includeHiddenObjects: false, doc: null, Transform.Identity, cache: null, token, out Curve[] curves, out Point3d[] points), curves, points))),
+            (Brep brep, Brep other) => Some(Drawn(_ => (Intersection.BrepBrep(brep, other, tolerance, Join, out Curve[] curves, out Point3d[] points), curves, points))),
             (Brep brep, Surface surface and not (BrepFace or Extrusion)) =>
-                Some(Drawn(() => (Intersection.BrepSurface(brep, surface, tolerance, Join, out Curve[] curves, out Point3d[] points), curves, points))),
+                Some(Drawn(_ => (Intersection.BrepSurface(brep, surface, tolerance, Join, out Curve[] curves, out Point3d[] points), curves, points))),
             (Surface surface and not (BrepFace or Extrusion), Surface other and not (BrepFace or Extrusion)) => Some(Native.Available ? Read(conditions.Tolerances, surface, other)
                 : OverlapTolerance.IsSome || FittingTolerance.IsSome ? IO.fail<CrossingShapes>(Fault.Of(RhinoReason.Unavailable, (OverlapTolerance, FittingTolerance)))
-                : Drawn(() => (Intersection.SurfaceSurface(surface, other, tolerance, out Curve[] curves, out Point3d[] points), curves, points))),
+                : Drawn(_ => (Intersection.SurfaceSurface(surface, other, tolerance, out Curve[] curves, out Point3d[] points), curves, points))),
             (Mesh mesh, Mesh other) => Some(Meshes(conditions, mesh, Some(other))),
             _ => None,
         };
@@ -271,8 +272,10 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
 
     // --- [SURFACES]
 
-    private static IO<CrossingShapes> Drawn(Func<(bool Accepted, Curve[]? Curves, Point3d[]? Points)> host)
-        => (from answer in Scopes.Captured(host, static result => result.Curves ?? [])
+    private static IO<CrossingShapes> Drawn(Func<CancellationToken, (bool Accepted, Curve[]? Curves, Point3d[]? Points)> host)
+        => (from token in cancelToken
+            from answer in Scopes.Captured(() => host(token), static result => result.Curves ?? [])
+            from complete in token.Active
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, nameof(Crossing)))
             from curves in Calls.Many(() => answer.Curves ?? [], minimum: 0)
             select new CrossingShapes(curves.Map(static curve => new Contact(None, curve)) + Conversions.Rows(answer.Points).Map(static point => new Contact(None, point)))).BracketFail();

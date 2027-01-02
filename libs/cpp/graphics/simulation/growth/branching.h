@@ -25,7 +25,7 @@ typedef struct SUBJECT(pattern) simulation_growth_tip {
 static_assert(sizeof(simulation_growth_tip) == 28U && alignof(simulation_growth_tip) == 4U);
 
 typedef struct simulation_growth_scene {
-    simulation_domain domain MEANING("Box growth stays in. A depth shorter than one step leaves a flat sheet, and an axis periodic at both ends repeats");
+    simulation_domain domain MEANING("Box growth stays in. One axis shorter than a step leaves a flat sheet with one cell on that axis, and an axis periodic at both ends repeats");
     uint32_t cells MEANING("Cells of the lists along each axis")[3];
     const float* _Nullable openness MEANING("Share of open ground in each cell, along x, then y, then z. More of it draws more growth, and 0 is a wall. Null leaves the whole box open");
     const float* _Nullable opening MEANING("Seconds at which each cell opens to growth, as the arrival of another growth does. Null opens all at the start");

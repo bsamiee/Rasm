@@ -43,8 +43,7 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     let key = workspace.as_ref().map_or_else(|| cwd.display().to_string(), Workspace::key);
     let release = |(project, store): (String, Store)| {
         let members = store.update(|pool| pool.release(&key))?;
-        let ids = members.iter().filter(|member| member.released()).filter_map(|member| member.id.clone()).collect_vec();
-        (!ids.is_empty()).then(|| lease::detach(Task::Prune { project, ids }));
+        members.iter().any(Member::prunable).then(|| lease::detach(Task::Prune { project }));
         Ok::<_, StateError>(members)
     };
     let (released, failures): (Vec<_>, Vec<_>) = Store::affiliated(&ctx.paths, &key)?.map(|entry| entry.and_then(release)).partition_result();
@@ -67,16 +66,16 @@ pub(crate) fn release(ctx: &Context) -> Result<u8, AppError> {
     }
 }
 
-pub(super) fn prune(ctx: &Context, project: &str, ids: &[String]) -> Result<u8, AppError> {
+pub(super) fn prune(ctx: &Context, project: &str) -> Result<u8, AppError> {
     let store = Store::new(&ctx.paths, project);
     let provider = provider::connect()?;
     let fleet = Fleet { paths: &ctx.paths, project, store: &store, provider: &provider };
     let owned = fleet.list()?;
-    let released = |member: &Member| member.released() && member.id.as_ref().is_some_and(|id| ids.contains(id) && owned.iter().any(|sandbox| &sandbox.id == id && sandbox.owned()));
     let candidates = store.update(|state| {
         let now = system::now_ms();
-        let idle = !state.has_no_start(now) && state.live_requests().next().is_none();
-        let surplus = state.pool().filter(|member| idle && released(member)).filter_map(|member| member.id.clone()).collect_vec();
+        let idle = state.can_prune(now);
+        let released = state.pool().filter(|member| idle && member.prunable()).filter_map(|member| member.id.as_ref());
+        let surplus = released.filter(|&id| owned.iter().any(|sandbox| &sandbox.id == id && sandbox.owned())).cloned().collect_vec();
         state.retire(surplus, now).collect_vec()
     })?;
     fleet.retire(candidates);

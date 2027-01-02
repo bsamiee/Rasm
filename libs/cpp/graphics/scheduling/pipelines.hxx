@@ -17,6 +17,7 @@
 
 #import <Foundation/NSData.h>
 #import <Metal/Metal.h>
+#include <dispatch/dispatch.h>
 #import <objc/objc.h>
 
 #include "data/outcomes/overloaded.hxx"
@@ -100,8 +101,9 @@ private:
 
     struct Compilation;
 
-    Pipelines(id<MTL4Compiler> compiler, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture);
+    Pipelines(id<MTLDevice> device, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture);
 
+    auto open_compiler() -> std::expected<void, Failure>;
     auto holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure>;
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
@@ -110,10 +112,12 @@ private:
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
+    auto flush() -> std::expected<void, Failure>;
     auto publish_archive() -> std::expected<void, Failure>;
     auto publish_script() -> std::expected<void, Failure>;
 
-    id<MTL4Compiler> compiler_;
+    id<MTLDevice> device_;
+    id<MTL4Compiler> _Nullable compiler_{};
     MTLShaderValidation validation_;
     std::filesystem::path folder_;
     std::set<std::filesystem::path> shipped_{};
@@ -126,7 +130,7 @@ private:
     std::optional<std::filesystem::path> pending_archive_{};
     NSData* _Nullable pending_script_{};
     mutable std::mutex lock_{};
-    std::mutex saving_{};
+    dispatch_queue_t recording_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::chrono::steady_clock::time_point (*now_)() noexcept {std::chrono::steady_clock::now};
 };
 

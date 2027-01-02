@@ -47,10 +47,10 @@ public sealed class ChartBuffersTests : IDisposable {
         (Picture stroked, Picture other) = (s_page.Solid(Vector4.One), s_page.Solid(Vector4.UnitW));
         Chart chart = new(new Series("held", s_line with { Fill = Samples.Of(Enumerable.Repeat(1f, samples)) }));
 
-        Fin<Picture> drawn = buffers.Drawn(chart, new QuantityFormat(CultureInfo.InvariantCulture), s_page, s_blank, static (_, _) => (Vector4.One, 1f, 1f),
-            (_, _, _, _) => stroked, (_, _, _) => other);
+        using ChartFrame drawn = buffers.Drawn(chart, new QuantityFormat(CultureInfo.InvariantCulture), s_page, s_blank, static (_, _) => (Vector4.One, 1f, 1f),
+            (_, _, _, _) => stroked, (_, _, _) => other).ThrowIfFail();
 
-        Assert.Same(held ? stroked : other, drawn.ThrowIfFail());
+        Assert.Same(held ? stroked : other, drawn.Picture);
     }
 
     public void Dispose() => _renderer.Dispose();

@@ -22,7 +22,7 @@ namespace Rasm.RhinoCommon.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class FrameArchive : IRenderedFrame {
+public sealed class FrameArchive : IArchivedFrame {
     private const int HeldHeaders = 1 << 14;
 
     private static readonly FileCache<FrameArchive> s_read = new(static path => IO.lift(FilePath.From(path)).Bind(Opened), HeldHeaders);
@@ -37,7 +37,8 @@ public sealed class FrameArchive : IRenderedFrame {
     public Option<NodaTime.Duration> Time { get; private init; }
     public Option<CameraView> PreviousCamera { get; private init; }
     public Seq<RenderOwnerId> Owners { get; private init; }
-    internal UInt128 Key { get; }
+    public UInt128 Key { get; }
+    public Seq<PlaneRole> Roles => Guides.Map(static guide => guide.Plane).Strict();
 
     private FrameArchive(FilePath file, UInt128 key, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides)
         => (File, Key, Extent, Working, Camera, Window, Guides) = (file, key, extent, working, camera, window, guides);
@@ -86,30 +87,6 @@ public sealed class FrameArchive : IRenderedFrame {
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => this.Samples(channel, region);
 
-    internal Picture Deferred(RenderChannel.Standard channel, PixelContent content, Option<Rectangle> region = default)
-        => Deferred(channel.Channel.ToString(), content, region, this.Plane(channel, content, region).Map(static plane => plane.Rebased()));
-
-    internal Picture Subject
-        => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => FrameImaging.Subject(light.Rebased())));
-
-    private Picture.Image Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
-        => new(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
-            .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
-            content, read.Map(static frame => (PixelReader)frame)));
-
-    internal static IO<Shot> Shot(FrameSequence frames, PixelExtent drawn, Func<FrameArchive, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> build)
-        => frames.Files.AsIterable().ToSeq().MapM(Environment.ProcessorCount, static row => row.Value.MapM(Read).Map(saved => (row.Key, Saved: toSeq(saved.OrderBy(static file => file.Extent.Width)).Strict())))
-            .Map(rows => {
-                HashMap<int, Seq<FrameArchive>> held = toHashMap(rows);
-                return new Shot(
-                    frames.Rate,
-                    number => held.Find(number).Map(static saved => saved.Fold(new XxHash128(), static (digest, file) => digest.Integer(file.Key)).GetCurrentHashAsUInt128()).IfNone(UInt128.Zero),
-                    (number, size) => held.Find(number)
-                        .Bind(saved => saved.Find(file => size.IfNone(drawn) is var asked && file.Extent.Width >= asked.Width && file.Extent.Height >= asked.Height) || saved.Last)
-                        .Match(Some: file => build(file, size), None: () => SequenceNumber.From(number).Bind(absent =>
-                            Fin.Fail<(Picture Input, EffectContext Context)>(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), absent)))))) { Frames = frames.Frames };
-            });
-
     // --- [KEEPING]
 
     public static IO<Unit> Keep(RenderedView view, Gamut working, TimeProvider clock, Seq<(FilePath Layers, Option<int> LongSide)> files)
@@ -140,4 +117,35 @@ public sealed class FrameArchive : IRenderedFrame {
            select saved;
 
     private static Option<(string, string)> Encoded<T>(string name, Option<T> value) => value.Map(held => (name, JsonSerializer.Serialize(held, RhinoJson.Options)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class FrameSequences {
+    extension(FrameSequence frames) {
+        public IO<FrameSequence> With(Seq<(int Number, Seq<FilePath> Files)> moments)
+            => moments.MapM(Environment.ProcessorCount, static row => row.Files.MapM(FrameArchive.Read)
+                .Map(saved => (row.Number, Sizes: saved.Map<IArchivedFrame>(identity)))).Map(frames.Updated);
+
+        internal Shot Shot(PixelExtent drawn, Func<IArchivedFrame, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> build)
+            => new(frames.Rate,
+                number => frames.Archives.Find(number).Map(static saved => saved.Fold(new XxHash128(), static (digest, file) => digest.Integer(file.Key)).GetCurrentHashAsUInt128()).IfNone(UInt128.Zero),
+                (number, size) => frames.Archives.Find(number)
+                    .Bind(saved => saved.Find(file => size.IfNone(drawn) is var asked && file.Extent.Width >= asked.Width && file.Extent.Height >= asked.Height) || saved.Last)
+                    .Match(Some: file => build(file, size), None: () => SequenceNumber.From(number).Bind(absent =>
+                        Fin.Fail<(Picture Input, EffectContext Context)>(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), absent)))))) { Frames = frames.Frames };
+    }
+
+    extension(IArchivedFrame frame) {
+        internal Picture Deferred(RenderChannel.Standard channel, PixelContent content, Option<Rectangle> region = default)
+            => frame.Deferred(channel.Channel.ToString(), content, region, frame.Plane(channel, content, region).Map(static plane => plane.Rebased()));
+
+        internal Picture Subject
+            => frame.Deferred(nameof(FrameImaging.Subject), new PixelContent.Values(), None, frame.Plane(RenderChannel.Rgba, FrameImaging.Light(frame.Working)).Bind(static light => FrameImaging.Subject(light.Rebased())));
+
+        private Picture.Image Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
+            => new(new PixelSource.Deferred(new XxHash128().Integer(frame.Key).Text(plane)
+                .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
+                content, read.Map(static pixels => (PixelReader)pixels)));
+    }
 }

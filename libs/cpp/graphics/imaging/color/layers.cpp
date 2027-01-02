@@ -61,9 +61,9 @@ auto carried(std::span<const imaging_layer> layers, std::uint64_t pictures, std:
     const auto drawable = [&](const imaging_layer& layer, std::uint32_t row) {
         return within("layers.picture", layer.picture.handle, 1.0, pictures, row).and_then([&] { return within("layers.fields", layer.fields, 0.0, chains.size(), row); });
     };
-    return each_row(layers, drawable).and_then([&] {
-        return within("layers", static_cast<double>(pictures) + static_cast<double>(followed), 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_layers_role_laid);
-    });
+    return scheduling::every(each_row(layers, drawable),
+        within("layers", static_cast<double>(pictures) + static_cast<double>(followed), 0.0, std::numeric_limits<std::uint64_t>::digits - imaging_layers_role_laid),
+        each_row(chains, [](const Field_view& chain, std::uint32_t) static { return chain.fits(imaging_layers_role_laid); }));
 }
 
 // --- [PLANS]
@@ -72,7 +72,7 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
     const auto layers = borrowed(stack.layers, stack.layer_count);
     const auto pictures = std::ranges::fold_left(layers | std::views::transform(numbers_of) | std::views::join, std::uint64_t{}, std::ranges::max);
     const auto chains = borrowed(stack.fields, stack.field_count) | std::views::transform(scheduling::fields_of) | std::ranges::to<std::vector>();
-    return carried(layers, pictures, chains).transform([&] {
+    return scheduling::every(scheduling::sized(request), carried(layers, pictures, chains)).transform([&] {
         Plan plan{request, imaging_layers_role_picture};
         auto role = std::uint32_t{imaging_layers_role_laid} + static_cast<std::uint32_t>(pictures);
         std::array<Resource, std::numeric_limits<std::uint64_t>::digits> supplied{};

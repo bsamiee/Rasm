@@ -44,12 +44,11 @@ public closed record EffectLamp {
             Tube { Start: var start, End: var end } => new((start + end) / 2f, 1f),
         };
 
-    public static EffectLamp Facing(Vector4 place, Vector3 irradiance, Angle radius) {
-        float half = float.Clamp((float)radius.Radians, 0.00465f, 1.5f);
-        float sine = float.Sin(half);
-        Vector3 radiance = irradiance / (float.Pi * sine * sine);
-        return place.W > 0f ? new Sphere(place.AsVector3(), UnitsNet.Length.FromMeters(sine), radiance) : new Distant(place.AsVector3(), radiance) { Radius = Angle.FromRadians(half) };
-    }
+    public static EffectLamp Facing(Vector3 direction, Vector3 irradiance, Angle radius)
+        => Of(ShadingTypes.shading_light_facing(shading_light_shape.distant, direction, (float)radius.Radians, irradiance));
+
+    public static EffectLamp Facing(Vector3 center, Vector3 irradiance, UnitsNet.Length radius)
+        => Of(ShadingTypes.shading_light_facing(shading_light_shape.sphere, center, (float)radius.Meters, irradiance));
 
     public static Face Aimed(Vector3 from, Vector3 at, Vector2 size, Vector3 radiance, Vector3 up = default) {
         Vector3 facing = Vector3.Normalize(at - from);
@@ -88,6 +87,7 @@ public closed record EffectLamp {
                 shape = face.Round ? shading_light_shape.ellipse : shading_light_shape.rectangle, center = face.Center, across = face.Across, up = face.Up,
                 focus = face.Focus, edge = face.Edge, fade = face.Fade, radiance = face.Radiance, beam = face.Beam.Map(static beam => (float)beam.Radians).IfNone(0f), blend = face.Blend,
             },
+            Tube tube when tube.Start == tube.End => new Sphere(tube.Start, tube.Radius, tube.Radiance).Parameters(),
             Tube { End: var end, Start: var start } tube => new() {
                 shape = shading_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,
                 up = (float)tube.Radius.Meters * Vector3.Normalize(Vector3.Cross(end - start, float.Abs(end.Y - start.Y) < 0.9f * Vector3.Distance(start, end) ? Vector3.UnitY : Vector3.UnitX)),
@@ -148,8 +148,8 @@ public closed record LampPlace {
             Toward { Direction: var direction } => Standing(new(direction, 0f)),
             Shaped { Lamp.Middle: var middle } => Standing(middle),
             Headlight turned => Turned(Vector3.Transform(Vector3.UnitZ, Quaternion.CreateFromYawPitchRoll((float)turned.Azimuth.Radians, -(float)turned.Elevation.Radians, 0f))),
-            Seen { Share: var share } => Turned(new Vector3(
-                camera.Rectilinear.Map(lens => lens.Window.Center + (share - new Vector2(0.5f)) * new Vector2(1f, -1f) * lens.Window.Size).IfNone(Vector2.Zero), -1f)),
+            Seen { Share: var share } => Standing(Turned(ShadingTypes.shading_camera_direction(camera.Lens.Parameters(),
+                share * new Vector2(camera.Lens.Extent.Width, camera.Lens.Extent.Height)))),
         };
 
         static Option<Vector4> Standing(Vector4 place) => Some(place).Filter(static held => held.LengthSquared() is > 0f and < float.PositiveInfinity);

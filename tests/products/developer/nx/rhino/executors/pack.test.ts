@@ -71,6 +71,18 @@ describe('pack executor', () => {
         expect([...workspace.files()].filter((file) => file.startsWith('out/package/')).toSorted()).toStrictEqual(['out/package/arches-0.1.0-rh9_0-mac.yak', 'out/package/arches-0.1.0-rh9_0-win.yak', 'out/package/arches-studio-0.1.0-rh9_0-mac.yak', 'out/package/notes.txt']);
     });
 
+    it('keeps obsolete assemblies out of a universal package even when the host has its own platform', async ({ workspace, pack }) => {
+        await workspace.zip('any.zip', { 'manifest.yml': arches, 'Arches.rhp': 'plug-in' });
+        workspace
+            .commands({ yak: `find . -type f | LC_ALL=C sort > '${workspace.root}/yak.log'\ncp "${workspace.root}/$3.zip" "arches-0.1.0-rh9_0-$3.yak"` })
+            .write({ 'out/publish/manifest.yml': arches, 'out/publish/Arches.rhp': 'plug-in', 'out/publish/yak-files.json': Formatter.formatJson({ any: ['Arches.rhp', 'manifest.yml'] }), 'out/publish/old.dll': 'obsolete' });
+
+        const { success } = await pack('mac');
+
+        expect(success).toBe(true);
+        expect(readFileSync(join(workspace.root, 'yak.log'), 'utf-8')).toBe('./Arches.rhp\n./manifest.yml\n');
+    });
+
     it('finds the publish folder by the manifest the build outputs, where no source is set', async ({ workspace }) => {
         await workspace.zip('built.zip', { 'manifest.yml': manifest('Marker', '1.2.3') });
         const graph = await workspace

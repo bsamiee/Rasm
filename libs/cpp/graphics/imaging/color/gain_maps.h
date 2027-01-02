@@ -28,7 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_gain_map_role :
 typedef struct SUBJECT(tone) imaging_gain_map {
     packed_float3 least MEANING("Stops from the standard picture to the alternate one where the map holds 0");
     packed_float3 greatest MEANING("Stops where it holds 1");
-    packed_float3 gamma MEANING("Power on the share between both, as the map stores it");
+    packed_float3 gamma PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power on the share between both, as the map stores it") LANES("red", "green", "blue");
     packed_float3 standard_offset MEANING("Light added to the standard picture before its stops are taken, which keeps black finite");
     packed_float3 alternate_offset MEANING("The same for the alternate picture");
     packed_float3 luminance MEANING("Shares of red, green and blue in the light that one gain for all of them is taken from. 0 for a gain of each");

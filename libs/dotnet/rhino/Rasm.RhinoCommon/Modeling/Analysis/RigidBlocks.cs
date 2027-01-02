@@ -14,6 +14,7 @@ public sealed record ThrustSection(Plane Frame, RigidBlockRing Ring) {
 }
 
 public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double Density) {
+    public Option<double> Friction { get; init; }
     public Seq<(int Block, Point3d At, Vector3d Force)> Loads { get; init; }
 
     public IO<ThrustSection> Run(Conditions conditions, (Curve Intrados, Curve Extrados) ring, int blocks)
@@ -78,7 +79,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
                    && double.Abs(load.Force * frame.ZAxis) <= conditions.Tolerances.Relative * load.Force.Length, RhinoReason.Mismatched, load, index)
                select load)
            let applied = placed.ToLookup(static load => load.Block, load => new Load(load.At.ToComplex(frame), load.Force.ToComplex(frame)))
-           from ring in RigidBlockRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
+           from ring in RigidBlockRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute, friction: Friction)
                .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, joints))
            select new ThrustSection(frame, ring);
 

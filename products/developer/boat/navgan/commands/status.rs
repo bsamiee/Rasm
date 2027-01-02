@@ -63,7 +63,7 @@ impl Row<'_> {
                     write!(formatter, " files {hydration} auto-stop {}", stop_deadline(status.auto_stop_at))
                 })
                 .transpose()?;
-            member.affinity.as_ref().map(|affinity| write!(formatter, " for {affinity}")).transpose()?;
+            member.owner().map(|owner| write!(formatter, " for {owner}")).transpose()?;
             [environment_warning.as_deref(), base_warning.as_deref()].into_iter().flatten().try_for_each(|warning| write!(formatter, "  {warning}"))?;
             used(formatter, leases, member.last_used_at, now)?;
             services.iter().try_for_each(|service| match service {
@@ -95,7 +95,6 @@ struct Membership {
     name: String,
     id: Option<String>,
     role: Role,
-    affinity: Option<String>,
     bringing_up: Option<BringingUp>,
     created_at: u64,
     last_used_at: u64,
@@ -105,6 +104,7 @@ struct Membership {
 pub(super) struct MemberStatus<'state> {
     #[serde(flatten, with = "Membership")]
     member: &'state Member,
+    affinity: Option<&'state str>,
     state: MemberState,
     services: &'state [ServiceState],
     hydration: Option<Hydration>,
@@ -130,6 +130,7 @@ impl<'state> MemberStatus<'state> {
         });
         Self {
             member,
+            affinity: member.owner(),
             state: match (sandbox, &member.id) {
                 (Some(seen), _) => MemberState::Recorded(seen.state),
                 (None, Some(_)) => MemberState::Gone,
@@ -142,7 +143,7 @@ impl<'state> MemberStatus<'state> {
             size: sandbox.and_then(|seen| seen.size),
             auto_stop_at: sandbox.and_then(|seen| seen.auto_stop_at),
             leases: member.live_leases().collect(),
-            this_workspace: member.affinity.as_deref() == Some(workspace),
+            this_workspace: member.owner() == Some(workspace),
             ssh,
             broken: member.broken.as_ref().map(|broken| broken.reason.as_str()),
         }

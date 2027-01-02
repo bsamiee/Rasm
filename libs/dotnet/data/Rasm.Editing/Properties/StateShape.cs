@@ -130,14 +130,11 @@ public closed partial record StateShape {
             return Opened(objectShape, new Walk(objectShape, Recognized(objectShape) || typeof(T) switch {
                 { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
                     && Related(objectShape, optional.GenericTypeArguments[0]) is var inner => Some(Opened(inner, new Optioning(objectShape, inner))),
-                var length when length == typeof(UnitsNet.Length) => Measured(Scale.Length.Notation),
-                var angle when angle == typeof(UnitsNet.Angle) => Measured(Scale.Angle.Notation),
-                var area when area == typeof(UnitsNet.Area) => Measured(new Notation.Spatial(2)),
-                var volume when volume == typeof(UnitsNet.Volume) => Measured(new Notation.Spatial(3)),
                 var quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-                    => Measured(new Notation.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)),
+                    => Measured(Notation.Storing(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)),
                 var day when day == typeof(NodaTime.LocalDate) => Measured(new Notation.Time(NodaTime.Duration.FromDays(1))),
-                var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
+                var duration when duration == typeof(NodaTime.Duration) => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
+                var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(None),
                 var colour when colour.IsAssignableTo(typeof(Unicolour)) => Measured(None),
                 var map when map == typeof(Colourmap) => Some<StateShape>(Chosen(objectShape, ColourmapJson.Published)),
                 { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider && ClosedRecord.Below(root) is { IsEmpty: false } below

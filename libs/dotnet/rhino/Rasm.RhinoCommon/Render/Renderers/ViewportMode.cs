@@ -15,6 +15,7 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ViewportMode(Guid Id) {
+    public bool RegisterDefaultAttributes { get; init; } = true;
     public bool OpenGl { get; init; }
     public bool FastDraw { get; init; }
     public DisplayTechnology Technology { get; init; } = DisplayTechnology.None;

@@ -27,7 +27,7 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_structure& structure, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(structure, structure.deviation, structure.faint).transform([&] {
+    return scheduling::every(scheduling::sized(request), within_limits(structure, structure.deviation, structure.faint)).transform([&] {
         Plan plan{request, imaging_structure_role_form};
         const auto guides = request.held & scheduling::role_mask(imaging_structure_role_strokes, imaging_structure_role_positions, imaging_structure_role_normals);
         const auto picture = guides != 0U ? plan.supplied(imaging_structure_role_picture) : plan.required(imaging_structure_role_picture, plan.picture());

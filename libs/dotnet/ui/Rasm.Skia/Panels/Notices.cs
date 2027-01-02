@@ -12,6 +12,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Unicode;
 using UnitsNet;
 
 namespace Rasm.Skia.Panels;
@@ -43,7 +44,8 @@ public sealed record Toast(string Text) {
             Action = Action.Map(action => (messages.Localized(culture, action.Name), action.Run)),
         };
 
-    internal NodaTime.Duration Lifetime((NodaTime.Duration Least, NodaTime.Duration Each) reading) => NodaTime.Duration.Max(reading.Least, reading.Each * new StringInfo(Text).LengthInTextElements);
+    internal NodaTime.Duration Lifetime((NodaTime.Duration Least, NodaTime.Duration Each) reading)
+        => NodaTime.Duration.Max(reading.Least, reading.Each * (TextBoundaries.Graphemes(Text).Count - 1));
 }
 
 internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {

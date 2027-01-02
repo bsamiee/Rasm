@@ -489,20 +489,23 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
         const auto rows = as<glz::generic::object_t>(member(document, group));
         return each(rows | std::views::join, keep);
     };
-    const auto keep_color = [&](const auto& row) -> std::expected<void, Failure> {
-        const auto& [name, value] = row;
-        const auto mean = lanes_of<double, 3U>(value);
-        const auto [held, fresh] = colors.try_emplace(name, mean);
-        return fresh || held->second == mean ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings measure the color {} differently", name));
+    const auto measure = [](auto& known, const auto& name, const auto& value) static -> std::expected<void, Failure> {
+        const auto [held, fresh] = known.try_emplace(name, value);
+        return fresh || held->second == value ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings measure the color {} differently", name));
     };
+    const auto keep_color = [&](const auto& row) { return measure(colors, row.first, lanes_of<double, 3U>(row.second)); };
     const auto keep_spread = [&](const auto& row) -> std::expected<void, Failure> {
         const auto& [name, value] = row;
-        const auto mean = find(colors, name).value_or(std::array<double, 3U>{});
-        std::array<double, 3U> spread{};
-        std::ranges::transform(
-            lanes_of<double, 3U>(value), mean, spread.begin(), [](double strayed, double middle) static { return middle > 0.0 ? std::sqrt(std::log1p(strayed / middle * (strayed / middle))) : 0.0; });
-        spreads.insert_or_assign(name, spread);
-        return {};
+        const auto mean = find(colors, name);
+        const auto keep = [&](const auto& color) {
+            auto spread = lanes_of<double, 3U>(value);
+            std::ranges::transform(spread, color, spread.begin(), [](double strayed, double middle) static {
+                const auto ratio = middle > 0.0 ? strayed / middle : 0.0;
+                return std::sqrt(std::log1p(ratio * ratio));
+            });
+            return measure(spreads, name, spread);
+        };
+        return mean ? keep(*mean) : failure(Cause::invalid, std::format("a deviation needs the measured color {}", name));
     };
     return fault ? failure(Cause::invalid, std::format("the listing is no JSON: {}", glz::format_error(fault, listing)))
                  : describe_channels()

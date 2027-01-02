@@ -18,6 +18,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/vectors.hxx"
 
 namespace graphics::imaging {
@@ -126,7 +127,11 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
             const auto gather = [&](std::uint32_t step, Resource fine) {
                 return plan.run({.function = "imaging_downsample"},
                     level_of(light, step),
-                    {.resources = {fine}, .records = {Record{imaging_downsample{.restraint = first + step - 1U < glare.restraint ? 1.0F : 0.0F}}}, .reach = {around(3U)}});
+                    {.resources = {fine},
+                        .records = {Record{
+                            imaging_downsample{.restraint = first + step - 1U < glare.restraint ? 1.0F : 0.0F, .across = shading_texture_wrap_mirror, .down = shading_texture_wrap_mirror}
+                        }},
+                        .reach = {around(3U)}});
             };
             const auto join = [&](std::uint32_t step, Resource fine, Resource coarse) {
                 const auto level = first + step;

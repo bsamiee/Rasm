@@ -7,7 +7,7 @@
         <EmbeddedResource Include="$(NativeOutputRoot)$(NativePreset)/$(MetalLibrary)/$(MetalLibrary).metallib" LogicalName="$([MSBuild]::ValueOrDefault('$(MetalResource)', '$(AssemblyName)')).metallib" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Image Records">
+    <ItemGroup Label="Image Records" Condition="'$(RecordForm)' != '' and '$(RecordPackage)' == ''">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
         <ImageRecord Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h" MethodClassName="MediaTypes" />
@@ -51,7 +51,7 @@
         <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
     </ItemGroup>
 
-    <ItemGroup Label="Record Types">
+    <ItemGroup Label="Record Types" Condition="'$(RecordForm)' != ''">
         <RecordType Include="Rasm.Imaging.Color.ColorEncoding" Declaration="shading_color_encoding" />
         <RecordType Include="Rasm.Imaging.Color.Gamut" Declaration="shading_color_gamut" />
         <RecordType Include="Rasm.Imaging.Color.Transfer" Declaration="shading_transfer" Looks="true" />
@@ -95,12 +95,14 @@
         <RecordEnumeration Include="Rasm.Imaging.VectorDriver" Declaration="vector_driver" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorKnockout" Declaration="vector_knockout" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkCrossing" Declaration="vector_mark_crossing" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkFit" Declaration="vector_mark_fit" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkForm" Declaration="vector_mark_form" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkOrigin" Declaration="vector_mark_origin" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkSite" Declaration="vector_mark_site" />
         <RecordEnumeration Include="Rasm.Imaging.VectorPageSpace" Declaration="vector_page_space" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorPaintSpace" Declaration="vector_paint_space" />
         <RecordEnumeration Include="Rasm.Imaging.VectorProcess" Declaration="vector_process" />
         <RecordEnumeration Include="Rasm.Imaging.VectorScrollOrder" Declaration="vector_scroll_order" />
         <RecordEnumeration Include="Rasm.Imaging.VectorTarget" Declaration="vector_target" />

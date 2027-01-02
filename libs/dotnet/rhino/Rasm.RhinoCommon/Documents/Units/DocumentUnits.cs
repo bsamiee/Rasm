@@ -110,7 +110,7 @@ public sealed partial class DocumentUnits {
             Written = (_, shown) => Some((Figure(shown, appendUnit, precision), Option<string>.None)),
         }.Write(new Notation.Spatial(), length);
 
-    private string Figure(double length, bool appendUnit, Option<int> precision) {
+    internal string Figure(double length, bool appendUnit, Option<int> precision) {
         int digits = precision.IfNone(Precision);
         string text = double.IsFinite(length) && (Display, LengthUnit.IsNone(Length)) is (DistanceDisplayMode.Fractional, _) or (DistanceDisplayMode.FeetInches, false)
             ? Fractional(length, digits)

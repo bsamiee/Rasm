@@ -1,8 +1,11 @@
 using System.Drawing;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Render.Content;
 using Rhino;
@@ -31,7 +34,7 @@ public closed record RenderChannel {
 
     public static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
     public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
-        .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
+        .Filter(static channel => channel is not (RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe)).Map(static channel => new Standard(channel)).Strict();
 
     internal Seq<Guid> ComponentIds => this is Custom ? [Id] : Components.Map(RenderWindow.ChannelId);
     internal Seq<Guid> Ids => Components.Count > 1 ? Id.Cons(ComponentIds) : ComponentIds;
@@ -44,7 +47,7 @@ public closed record RenderChannel {
 
     public Seq<RenderWindow.StandardChannels> Components
         => this switch {
-            Standard { Channel: RenderWindow.StandardChannels.None } or Custom => [],
+            Standard { Channel: RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe } or Custom => [],
             Standard { Channel: RenderWindow.StandardChannels.RGBA } =>
                 [RenderWindow.StandardChannels.Red, RenderWindow.StandardChannels.Green, RenderWindow.StandardChannels.Blue, RenderWindow.StandardChannels.Alpha],
             Standard { Channel: RenderWindow.StandardChannels.RGB } => [RenderWindow.StandardChannels.Red, RenderWindow.StandardChannels.Green, RenderWindow.StandardChannels.Blue],
@@ -90,19 +93,30 @@ public closed record RenderChannel {
                : Bounded<float>(region, bytes, channel.Id).Bind(bounds => Try.lift(() => Samples(channel, region, bounds, order)).Run())
            select read;
 
-    public static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
+    public static Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
+        => Written(channel, region, pixels, RenderWindow.StandardChannelForGuid(channel.Id));
+
+    internal static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels, RenderWindow.StandardChannels requested)
         => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
            let bytes = channel.PixelSize()
-           let wireframe = bytes == sizeof(float) && IsWireframe(RenderWindow.StandardChannelForGuid(channel.Id))
-           from bounds in Bounded<float>(region, wireframe ? 4 * sizeof(float) : bytes, channel.Id)
+           let wireframe = bytes == sizeof(float) && IsWireframe(requested)
+           let rgb = requested is RenderWindow.StandardChannels.RGB && bytes == 4 * sizeof(float) && pixels.Width == 3L * region.Width
+           let size = rgb ? 3 * sizeof(float) : bytes
+           from bounds in Bounded<float>(region, wireframe ? 4 * sizeof(float) : size, channel.Id)
            from lanes in Fault.Unless(pixels.Height == region.Height && pixels.Width == bounds.Width,
                RhinoReason.Mismatched, (channel.Id, region, pixels.Width, pixels.Height))
            let data = wireframe ? Packed(pixels) : pixels
-           from written in Native.Available ? Native.Value<Unit>(channel, _ => Filled(data.Span, region, bytes, block => ChannelSource.Transfer(channel, channel.Id, block, write: true)), channel) : bytes switch {
-               sizeof(float) => Try.lift(() => SetScalar(channel, region, data)).Run(),
-               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, data.Span)).Run(),
-               _ => Fault.Of(RhinoReason.Unsupported, (channel.Id, bytes)),
-           }
+           from written in Native.Available
+               ? Native.Value<Unit>(channel, _ => Filled(data.Span, region, size, block => ChannelSource.Transfer(channel, channel.Id, block, write: true)), channel)
+               : bytes switch {
+                   _ when rgb => Stored(channel, region).Bind(rgba => Try.lift(() => {
+                       for (int row = 0; row < region.Height; row++)
+                           data.Span.GetRowSpan(row).AsSpan2D(region.Width, 3).CopyTo(rgba.Span.GetRowSpan(row).AsSpan2D(0, region.Width, 3, 1));
+                       return SetValues(channel, region, rgba.Span, bytes);
+                   }).Run()),
+                   sizeof(float) or 3 * sizeof(float) or 4 * sizeof(float) => Try.lift(() => SetValues(channel, region, data.Span, bytes)).Run(),
+                   _ => Fault.Of(RhinoReason.Unsupported, (channel.Id, bytes)),
+               }
            select unit;
 
     internal static Fin<Memory2D<float>> Blank(Rectangle region)
@@ -137,8 +151,8 @@ public closed record RenderChannel {
 
     internal static void Widen(ReadOnlySpan<float> samples, Span<float> pixels, bool wireframe) {
         if (wireframe) {
-            ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(samples);
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = bytes[i] / (float)byte.MaxValue;
+            TensorPrimitives.ConvertChecked(MemoryMarshal.AsBytes(samples), pixels);
+            TensorPrimitives.Divide(pixels, byte.MaxValue, pixels);
             return;
         }
 
@@ -152,9 +166,10 @@ public closed record RenderChannel {
     private static ReadOnlyMemory2D<float> Packed(ReadOnlyMemory2D<float> pixels) {
         Memory2D<float> packed = new(GC.AllocateUninitializedArray<float>(checked(pixels.Width / 4 * pixels.Height)), pixels.Height, pixels.Width / 4);
         _ = Parallel.For(0, pixels.Height, row => {
-            ReadOnlySpan<float> source = pixels.Span.GetRowSpan(row);
-            Span<byte> bytes = MemoryMarshal.AsBytes(packed.Span.GetRowSpan(row));
-            for (int i = 0; i < bytes.Length; i++) bytes[i] = byte.CreateSaturating(float.Round(source[i] * byte.MaxValue, MidpointRounding.ToEven));
+            using SpanOwner<float> scaled = SpanOwner<float>.Allocate(pixels.Width);
+            TensorPrimitives.Multiply(pixels.Span.GetRowSpan(row), byte.MaxValue, scaled.Span);
+            TensorPrimitives.Round(scaled.Span, scaled.Span);
+            TensorPrimitives.ConvertSaturating(scaled.Span, MemoryMarshal.AsBytes(packed.Span.GetRowSpan(row)));
         });
         return packed;
     }
@@ -198,14 +213,10 @@ public closed record RenderChannel {
         return new Memory2D<float>(samples, region.Height, bounds.Width);
     }
 
-    private static Unit SetScalar(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => toSeq(Range(0, region.Height)).Iter(row => toSeq(Range(0, region.Width)).Iter(column => channel.SetValue(region.X + column, region.Y + row, pixels.Span[row, column])));
-
-    private static Unit SetRgba(RenderWindow.Channel channel, Rectangle region, ReadOnlySpan2D<float> pixels) {
-        const int Bytes = 4 * sizeof(float);
+    private static Unit SetValues(RenderWindow.Channel channel, Rectangle region, ReadOnlySpan2D<float> pixels, int bytes) {
         nuint pitch = Pitch(pixels);
-        ReadOnlySpan2D<float> samples = pitch <= int.MaxValue && pitch % Bytes is 0 ? pixels : pixels.ToArray();
-        Size resolution = new(checked((int)(Pitch(samples) / Bytes)), samples.Height);
+        ReadOnlySpan2D<float> samples = pitch <= int.MaxValue && pitch % (uint)bytes is 0 ? pixels : pixels.ToArray();
+        Size resolution = new(checked((int)(Pitch(samples) / (uint)bytes)), samples.Height);
         fixed (float* first = samples) channel.SetValues(region, resolution, new PixelBuffer((nint)first));
         return unit;
     }
@@ -230,16 +241,17 @@ public closed record RenderChannel {
 }
 
 public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
-    public Seq<Guid> Requested
-        => Listed.IfNone(static () => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
-            .Map(RenderWindow.ChannelId));
+    private Option<Seq<Guid>> Automatic { get; init; }
 
-    private Seq<RenderChannel.Standard> Standards => Requested.Map(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id)));
+    public Seq<Guid> Requested => (Listed | Automatic).IfNone(static () => RenderChannel.Standards
+        .Filter(static channel => channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.RGBA or RenderWindow.StandardChannels.DistanceFromCamera)
+        .Map(static channel => channel.Id));
 
-    internal int PixelBytes => RenderChannel.Rgba.Cons(Standards).Bind(static channel => channel.Components)
-        .Distinct().Sum(static channel => new RenderChannel.Standard(channel).PixelBytes);
+    private Seq<Guid> Planes => Requested.Bind(static id =>
+        new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id)).ComponentIds is { IsEmpty: false } parts ? parts : Seq(id));
 
-    private HashSet<Guid> Coverage => toHashSet(Requested + Standards.Bind(static standard => standard.ComponentIds));
+    internal int PixelBytes => sizeof(float) * (RenderChannel.Rgba.ComponentIds + Planes).Distinct().Count;
+    private HashSet<Guid> Coverage => toHashSet(Requested + Planes);
 
     private Seq<Step<RenderChannels>> Steps
         => Listed.Match(
@@ -259,7 +271,8 @@ public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
         => RenderSettingsSource.Read(source, Read);
 
-    internal static IO<ChannelRequest> Read(RenderSettings settings) => use(Calls.Of(() => settings.RenderChannels)).Map(Decoded).Bracket();
+    internal static IO<ChannelRequest> Read(RenderSettings settings)
+        => use(Calls.Of(() => settings.RenderChannels)).Bind(channels => Decoded(settings, channels)).Bracket();
 
     public static IO<Unit> Write(RenderSettingsSource source, ChannelRequest request)
         => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, request.Steps));
@@ -268,19 +281,35 @@ public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
         => Read(source).Bind(held => held.Added(channels).Match(Some: request => Write(source, request), None: static () => unitIO));
 
     public static Step<RenderSettings> Including(params Seq<RenderChannel> channels)
-        => RenderSettingsSource.Part(static settings => settings.RenderChannels, Step.Then<RenderChannels>(held =>
-            EditStage.InPlace<RenderChannels>().Apply(held, Decoded(held).Added(channels).Map(static request => request.Steps).IfNone([]))));
+        => Including(channels, declared: false);
+
+    internal static Step<RenderSettings> Including(Seq<RenderChannel> channels, bool declared)
+        => Step.Then<RenderSettings>(settings => (
+            from held in use(Calls.Of(() => settings.RenderChannels))
+            from edited in declared && held.Mode is RenderChannels.Modes.Automatic ? IO.pure(held) :
+                Decoded(settings, held).Bind(current => EditStage.InPlace<RenderChannels>().Apply(held, current.Added(channels).Map(static request => request.Steps).IfNone([])))
+            select settings).Bracket());
 
     private Option<ChannelRequest> Added(Seq<RenderChannel> channels) {
         HashSet<Guid> available = Coverage;
         return Conversions.Present(!channels.ForAll(channel => channel.CoveredBy(available)), new ChannelRequest(Some((Requested + channels.Map(static channel => channel.Id)).Distinct())));
     }
 
-    private static ChannelRequest Decoded(RenderChannels channels)
-        => new(channels.Mode switch {
-            RenderChannels.Modes.Custom => Some(toSeq(channels.CustomList)),
-            RenderChannels.Modes.Automatic => None,
-        });
+    private static unsafe IO<ChannelRequest> Decoded(RenderSettings settings, RenderChannels channels)
+        => channels.Mode switch {
+            RenderChannels.Modes.Custom => IO.pure(new ChannelRequest(Some(toSeq(channels.CustomList).Strict()))),
+            RenderChannels.Modes.Automatic when Native.Available && RenderSettingsSource.Document(settings).ToSeq() is [var key] =>
+                IO.lift(() => RhinoDoc.Live(key.Serial).Filter(UsesAutomatic).Match(
+                    Some: doc => Native.Rows<Guid, Guid>(doc, identity, rows => NativeMethods.rhino_render_channels_read(key.Serial, *rows)).Found,
+                    None: static () => Option<Seq<Guid>>.None)).Map(static ids => new ChannelRequest { Automatic = ids }).OnMainThread,
+            RenderChannels.Modes.Automatic => IO.pure(new ChannelRequest()),
+        };
+
+    private static bool UsesAutomatic(RhinoDoc doc) {
+        using RenderSettings settings = doc.RenderSettings;
+        using RenderChannels channels = settings.RenderChannels;
+        return channels.Mode is RenderChannels.Modes.Automatic;
+    }
 
     private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set(static (RenderChannels held) => held.Mode, mode);
 }

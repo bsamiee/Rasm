@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Panels;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Panels;
@@ -13,7 +14,7 @@ namespace Rasm.RhinoCommon.Tests.Panels;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class RasterPage : IDisposable, IAsyncDisposable {
-    private readonly Atom<Seq<IDisposable>> _opened = Atom(Seq<IDisposable>());
+    private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
 
     internal FakeTimeProvider Clock { get; } = new();
     internal EtoPaneHost Host { get; }
@@ -41,24 +42,16 @@ internal sealed class RasterPage : IDisposable, IAsyncDisposable {
     }
 
     internal InterfaceSession<TState> Opened<TState>(Interface<TState> declared, StateSource<TState> state, StateSource<SessionLayout> layout) where TState : notnull
-        => (from appearance in Host.Appearance
-            from store in state.Open(appearance.Format)
-            from kept in _opened.SwapIO(held => held.Add(store))
-            from session in (declared with { Theme = theme => declared.Theme(theme) with { Motion = MotionLevel.None } }).Open(Host, store, layout, Clock)
-            from shown in _opened.SwapIO(held => held.Add(session))
-            select session).Run();
+        => Session.Run(Scopes.Retained((declared with { Theme = theme => declared.Theme(theme) with { Motion = MotionLevel.None } })
+            .Open(Host, state, Clock, layout), static session => session.Close()).Scoped(Some(_scope))).ThrowIfFail();
 
-    public ValueTask DisposeAsync() => new(Application.Instance.InvokeAsync(Dispose));
+    private IO<Unit> Closed => Scopes.Closed(_scope).Ensuring(
+        IO.lift(() => { Owner.Content = null; })
+            .Ensuring(IO.lift(Host.Dispose))
+            .Ensuring(IO.lift(Owner.Close))
+            .Ensuring(IO.lift(Owner.Dispose)).OnMainThread);
 
-    public void Dispose() {
-        using (Owner) {
-            try {
-                _opened.Value.Rev().Iter(static held => held.Dispose());
-            } finally {
-                Owner.Content = null;
-                Host.Dispose();
-                Owner.Close();
-            }
-        }
-    }
+    public async ValueTask DisposeAsync() => _ = await Closed.RunAsync(CancellationToken.None).ConfigureAwait(false);
+
+    public void Dispose() => Scopes.Retire(Closed);
 }

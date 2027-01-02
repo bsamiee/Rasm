@@ -116,10 +116,8 @@ public static class ProcessEnvironment {
 
     public static Option<PropagationContext> Read(
         Option<string> program = default, Option<IReadOnlyDictionary<string, string?>> environment = default, Option<TextMapPropagator> propagator = default) {
-        Func<string, string?> lookup = environment.Match<Func<string, string?>>(
-            Some: static variables => variables.GetValueOrDefault, None: static () => Environment.GetEnvironmentVariable);
-        PropagationContext context = propagator.IfNone(static () => Propagator).Extract(default, (Program: program, Lookup: lookup),
-            static (carrier, field) => carrier.Lookup(TraceEnvironment.Key(carrier.Program, field)) is { } value ? [value] : []);
+        PropagationContext context = propagator.IfNone(static () => Propagator).Extract(default, TraceEnvironment.Reader(program, environment),
+            static (lookup, field) => lookup(field) is { } value ? [value] : []);
         return HasTraceIdentity(context.ActivityContext) || context.Baggage.Count > 0 ? Some(context) : None;
     }
 

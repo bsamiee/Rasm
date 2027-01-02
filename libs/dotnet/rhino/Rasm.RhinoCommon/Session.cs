@@ -107,7 +107,7 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     private closed record Lifecycle {
         internal sealed record Opening(bool Cancelled) : Lifecycle;
         internal sealed record Live(HostSession Owner) : Lifecycle;
-        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion) : Lifecycle;
+        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion, bool Draining = false) : Lifecycle;
         internal sealed record Closed : Lifecycle;
     }
 
@@ -124,6 +124,7 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     internal bool IsSkin => Host.Exists(static registered => registered.IsLeft);
     internal (bool Unbound, bool Skin) Priority => (Host.IsNone, IsSkin);
     internal bool IsLive => _state is Lifecycle.Live;
+    internal bool AcceptsCleanup => _state is Lifecycle.Live or Lifecycle.Closing { Draining: false };
     internal bool IsClosingOrOpening => _state is Lifecycle.Opening or Lifecycle.Closing;
     internal HostSession? LiveSession => (_state as Lifecycle.Live)?.Owner;
 
@@ -148,6 +149,8 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
         };
         return Optional((_state as Lifecycle.Closing)?.Completion);
     }
+
+    internal void Drain() => _state = _state is Lifecycle.Closing closing ? closing with { Draining = true } : _state;
 
     internal void MarkClosed() => _state = s_closed;
 
@@ -176,13 +179,14 @@ public static class Session {
     }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
+    private static readonly Lazy<JoinableTaskCollection> s_unbound = new(static () => s_threading.Value.CreateCollection());
+    private static readonly Lazy<ReentrantSemaphore> s_commandGate = new(static () => ReentrantSemaphore.Create(1, s_threading.Value, ReentrantSemaphore.ReentrancyMode.Freeform));
     private static readonly Lock s_gate = new();
     private static readonly List<SessionRegistration> s_registrations = [];
     private static readonly System.Threading.AsyncLocal<HostSession?> s_ambient = new();
     private static readonly System.Threading.AsyncLocal<ActiveRun?> s_active = new();
     private static readonly ThreadLocal<int> s_blockingDepth = new(static () => 0);
-    private static readonly AsyncSemaphore s_headlessGate = new(1);
-    private static readonly System.Threading.AsyncLocal<TaskCompletionSource?> s_headlessTurn = new();
+    private static readonly ReentrantSemaphore s_headlessGate = ReentrantSemaphore.Create(mode: ReentrantSemaphore.ReentrancyMode.Freeform);
 
     private static Option<HostSession> ResolvePrimary() {
         lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(Optional(s_ambient.Value));
@@ -271,7 +275,26 @@ public static class Session {
 
     public static IO<Unit> Close
         => IO.lift(static () => s_ambient.Value)
-            .Bind(static ambient => ambient?.Close ?? Closed(static _ => true)).Uninterrupted;
+            .Bind(static ambient => ambient?.Close ?? Closed(static _ => true).Ensuring(IO.liftAsync(static () => s_unbound.IsValueCreated
+                ? s_unbound.Value.JoinTillEmptyAsync(CancellationToken.None).ToUnit() : Task.FromResult(unit)))).Uninterrupted;
+
+    internal static void Retire(IO<Unit> cleanup, Option<HostSession> requested) {
+        Option<HostSession> owner;
+        lock (s_gate) {
+            owner = (requested || Optional(s_ambient.Value) || LiveLocked(None)).Filter(static session =>
+                session.Registration.AcceptsCleanup || IsExecuting(session.Registration));
+            JoinableTaskFactory factory = owner.Map(static bound => bound.Starting).IfNone(static () => s_threading.Value.CreateFactory(s_unbound.Value));
+            using AsyncFlowControl flow = ExecutionContext.IsFlowSuppressed() ? default : ExecutionContext.SuppressFlow();
+            _ = factory.RunAsync(() => Task.Run(() => factory.RunAsync(ReleaseAsync).JoinAsync(CancellationToken.None), CancellationToken.None));
+        }
+
+        async Task ReleaseAsync() {
+            Fin<Unit> outcome = await RanAsync(Tracking(owner, cleanup), CancellationToken.None).ConfigureAwait(false);
+            _ = outcome.IfFail(error => owner.Match(
+                Some: bound => bound.Logger.Failed(error, nameof(Retire)),
+                None: () => { Trace.TraceError(error.ToString()); return unit; }));
+        }
+    }
 
     internal static IO<Unit> Closed(Func<SessionRegistration, bool> matches) {
         return IO.liftAsync(() => Task.WhenAll(Closing()
@@ -302,7 +325,9 @@ public static class Session {
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => bound.Registration.WaitForEnqueuingAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
-                IO.lift(bound.Scope.DisposeResources).OnMainThread,
+                Scopes.Disposed(bound.Scope),
+                IO.lift(() => { lock (s_gate) bound.Registration.Drain(); }),
+                IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
                 IO.lift(bound.HangNotifications.Dispose),
@@ -390,12 +415,14 @@ public static class Session {
         => pending.IsValueFactoryCompleted ? IO.lift(scope => pending.GetValue(scope.Token)) : Waited(pending.GetValueAsync, operation);
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
+        => Waitable(operation) >> IO.liftAsync(environment => wait(environment.Token));
+
+    internal static IO<Unit> Waitable(string operation)
         => IO.lift(() => Fault.Unless(
                 !((s_blockingDepth.IsValueCreated && s_blockingDepth.Value > 0)
                     || (s_threading.IsValueCreated && s_threading.Value.IsMainThreadBlocked())),
                 RhinoReason.Unavailable,
-                operation))
-            .Bind(_ => IO.liftAsync(environment => wait(environment.Token)));
+                operation));
 
     public static IO<Task<Fin<T>>> Detached<T>(IO<T> work)
         => IO.lift(environment => OutcomeAsync(Begin(nameof(Detached), None, async held => {
@@ -419,20 +446,11 @@ public static class Session {
             return await RanAsync(Tracking(held, body), scope).ConfigureAwait(false);
         });
 
-    private static ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
-        return s_headlessTurn.Value is { Task.IsCompleted: false } ? work.RunAsync(environment) : EnteredAsync();
+    private static ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment)
+        => s_headlessGate.ExecuteAsync(() => work.RunAsync(environment), environment.Token);
 
-        async ValueTask<T> EnteredAsync() {
-            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-            TaskCompletionSource turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            s_headlessTurn.Value = turn;
-            try {
-                return await work.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                turn.SetResult();
-            }
-        }
-    }
+    internal static IO<T> SerializedCommand<T>(IO<T> work)
+        => IO.liftVAsync(environment => s_commandGate.Value.ExecuteAsync(() => work.Bracket().RunAsync(environment), environment.Token)).OnMainThread;
 
     internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
 

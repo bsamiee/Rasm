@@ -166,7 +166,7 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
             const auto cutout = shown || scene ? as_role(imaging_foreground_role_cutout, shown ? any : plan.picture(scheduling_format_rgba16_float)) : scheduling_resource{};
             auto window = settings;
             window.whole = scheduling::whole_of(settings, request);
-            const auto matte = coverage(plan, window, picture, plan.required(imaging_foreground_role_matte, any));
+            const auto matte = coverage(plan, window, picture, plan.required(imaging_foreground_role_matte, plane(scheduling_format_any, 0U, 0U)));
             const auto parts = parted(plan, window, picture, matte, cutout);
             std::ranges::for_each(scene, [&](const scheduling_resource& held) { compose(plan, window, parts[1], parts[2], plan.required(imaging_foreground_role_scene, held)); });
             return plan;

@@ -15,7 +15,7 @@ public sealed record GrasshopperTree {
 
     private GrasshopperTree(Seq<(Seq<int> Path, Seq<Option<object>> Items)> branches) => _branches = branches.Strict();
 
-    internal int Release => ComputeJson.Release(_branches.Bind(static branch => branch.Items.Somes()));
+    internal int Release(int rhinoVersion) => ComputeJson.Release(_branches.Bind(static branch => branch.Items.Somes()), rhinoVersion);
 
     public static GrasshopperTree Of<T>(params Seq<T> values) where T : notnull => OfBranches([(Path: Seq(0), Items: values.Map(static value => Some(value)))]);
 

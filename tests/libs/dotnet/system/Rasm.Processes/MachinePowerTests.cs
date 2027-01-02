@@ -6,6 +6,17 @@ namespace Rasm.Processes.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MachinePowerTests {
+    [Fact]
+    public void AnOperatingSystemRefusalAndAChildExitWithTheSameStatusAreDistinctFailures() {
+        ProcessReason.Exited exit = new("worker", 1);
+        ProcessReason.Refused refusal = new(exit.Command, exit.Status);
+
+        Assert.False(exit.Is(refusal));
+        Assert.False(refusal.Is(exit));
+        Assert.False(exit.Is(Error.New(exit.Status, "unrelated failure")));
+        Assert.True(exit.Is(new ProcessReason.Exited(exit.Command, exit.Status)));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

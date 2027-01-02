@@ -10,7 +10,7 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
-#include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -71,8 +71,12 @@ struct Gathered {
 constexpr auto only(bool needed, Resource picture) -> Resource { return needed ? picture : Resource::none; }
 
 auto rests(const reconstruction_frame_motion& view) -> bool {
-    const auto bytes = [](const shading_camera_pose& camera) static { return std::as_bytes(std::span{&camera, 1UZ}); };
-    return view.objects == 0U && std::ranges::equal(bytes(view.current.camera), bytes(view.previous));
+    constexpr auto pose = [](const shading_camera_pose& camera) static {
+        constexpr auto values = [](const auto& record) static { return std::bit_cast<std::array<float, sizeof(record) / sizeof(float)>>(record); };
+        const auto& [kind, width, height, center, size, factor, sweep, panini, distortion] = camera.lens;
+        return std::tuple{kind, width, height, values(camera.view_to_world), values(center), values(size), factor, sweep, values(panini), values(distortion)};
+    };
+    return view.objects == 0U && pose(view.current.camera) == pose(view.previous);
 }
 
 auto weighed(reconstruction_accumulation settings, float half_life, float frames) -> reconstruction_accumulation {
@@ -187,7 +191,6 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
         const auto drawn = composes ? plan.run({.function = "history_compose"}, shown, {.resources = {lit, divided.diffuse, divided.specular, images, only(parts, albedos.specular)}}) : lit;
         std::ranges::for_each(averages, [&](reconstruction_accumulation settings) {
             settings.certainty = std::numeric_limits<float>::infinity();
-            settings.clip = std::min(settings.clip, reconstruction_frame_history_live.accumulation.clip);
             const auto mean =
                 gathered(settings, {.light = drawn, .motion = motion}, kept(reconstruction_history_role_antialiased), kept(reconstruction_history_role_antialiased_state), Resource::none);
             plan.output({.function = "history_compose"}, finished, {.resources = {mean.light, Resource::none, Resource::none, Resource::none, Resource::none}});

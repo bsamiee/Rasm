@@ -430,7 +430,7 @@ template <typename Read>
     // --- [ENCODER]
 
     const float4 expected = first ? float4(0.0F) : sampled(clean_before, point + float2(piece.expected), cubic);
-    const float4 base = block.whole ? float4(0.0F) : expected;
+    const float4 base = piece.whole ? float4(0.0F) : expected;
     const float3 span = max_code * chroma_scale;
     const float3 codes = span * component_signal(now.rgb - base.rgb);
     const float3 sent = recoded(Coding(parameters.correction), float4(codes, 0.0F) + level, texels, samples).xyz - level;

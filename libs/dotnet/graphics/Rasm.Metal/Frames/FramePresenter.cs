@@ -4,7 +4,6 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
-using ObjCRuntime;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -20,26 +19,23 @@ namespace Rasm.Metal.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial record PassAttachments(
+public sealed record PassAttachments(
     Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
     public bool Metal4 { get; init; }
 
     public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount);
     public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount) with { Metal4 = true };
 
-    private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil, nuint samples) {
+    private static unsafe PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil, nuint samples) {
         Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, PaceTypes.scheduling_color_limit)).Map(slot => Optional(colors[slot].Texture)).Strict();
         return new(drawn.Map(static color => color.Map(static texture => texture.PixelFormat).IfNone(MTLPixelFormat.Invalid)).Strict(),
             depth?.PixelFormat ?? MTLPixelFormat.Invalid, stencil?.PixelFormat ?? MTLPixelFormat.Invalid,
             (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => {
-                nuint count = SampleCount(texture.Handle, Selector.GetHandle("sampleCount"));
+                nuint count = NativeMethods.imaging_texture_samples((void*)(nint)texture.Handle);
                 GC.KeepAlive(texture);
                 return count;
             }).IfNone(samples));
     }
-
-    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial nuint SampleCount(nint texture, nint selector);
 }
 
 public sealed record PictureView(Matrix4x4 WorldToClip, Camera Camera, Either<UnitsNet.Length, (IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump)> Surface) {
@@ -225,18 +221,19 @@ public sealed class FramePresenter {
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
                               let compress = input.Peak > output.Peak
-                              select !compress && input.Pixel.encoding.primaries == output.Pixel.encoding.primaries
+                              let levels = destination switch {
+                                  MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm => byte.MaxValue,
+                                  MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.BGR10A2Unorm => (1 << 10) - 1,
+                                  MTLPixelFormat.RGBA16Unorm => ushort.MaxValue,
+                                  _ => 0f,
+                              }
+                              select !compress && (source == destination || levels is 0f) && input.Pixel.encoding.primaries == output.Pixel.encoding.primaries
                                   && input.Pixel.encoding.transfer is shading_color_transfer.linear && output.Pixel.encoding.transfer is shading_color_transfer.linear
                                   && input.Pixel.alpha is shading_color_alpha.premultiplied && output.Pixel.alpha is shading_color_alpha.premultiplied
                                   ? Option<imaging_present_color>.None
                                   : Some(new imaging_present_color {
                                       source = input.Pixel, destination = output.Pixel,
-                                      source_peak = input.Peak, destination_peak = compress ? output.Peak : 0f,
-                                      levels = destination switch {
-                                          MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm => byte.MaxValue,
-                                          MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.BGR10A2Unorm => (1 << 10) - 1,
-                                          _ => 0f,
-                                      },
+                                      source_peak = input.Peak, destination_peak = compress ? output.Peak : 0f, levels = levels,
                                   })).ToFin(Fault.Of(ImagingReason.Unsupported, mapping)),
             None: static () => Option<imaging_present_color>.None);
 }

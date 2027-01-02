@@ -59,7 +59,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 }
 
 public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values, IO<Instant> Now) {
-    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
+    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, Lazy<AsyncSemaphore>> s_gates = [];
 
     public Option<RhinoDoc> Document { get; init; }
     public Option<Redraw> Redraw { get; init; }
@@ -74,7 +74,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values
 
     private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
         => (from histories in Histories
-            from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
+            from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new(static () => new AsyncSemaphore(1))).Value.EnterAsync(environment.Token)))
             from history in Read(histories)
             from result in step(history)
             select result).Bracket();

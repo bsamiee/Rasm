@@ -36,6 +36,7 @@ public sealed partial class LayoutName {
 }
 
 public sealed record MarkStyle(ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
+    public CultureInfo Culture { get; init; } = CultureInfo.InvariantCulture;
     public string Key { get; init; } = "sheet-frame";
     public HashMap<TitleField, FieldText> Fields { get; init; }
 }
@@ -107,9 +108,15 @@ public static class Layouts {
             .Bind(found => found.Traverse(page => SheetOf(doc, page, convention)).As())
             .Bind(found => IO.lift(() =>
                 from sheet in found.Bind(static held => held)
-                from center in Conversions.Present(placed.Geometry.GetBoundingBox(accurate: true)).Map(static box => box.Center)
-                from zone in sheet.Locate(Quantities.From(center.X, doc.PageUnits), Quantities.From(center.Y, doc.PageUnits))
+                from center in Bounds(doc, placed).Map(static area => area.Center)
+                from zone in sheet.Locate(center.X, center.Y)
                 select zone)).OnMainThread;
+
+    internal static Option<SheetBounds> Bounds(RhinoDoc doc, RhinoObject placed) {
+        LengthUnit units = placed is DetailViewObject ? LengthUnit.Millimeters : doc.PageUnits;
+        return Conversions.Present(placed.Geometry.GetBoundingBox(accurate: true)).Map(box =>
+            new SheetBounds(Quantities.From(box.Min.X, units), Quantities.From(box.Min.Y, units), Quantities.From(box.Max.X, units), Quantities.From(box.Max.Y, units)));
+    }
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages)
         => pages.Head.Match(Some: first => (from doc in Calls.Of(() => first.Document)
@@ -176,7 +183,7 @@ public static class Layouts {
             from layer in Layers.Table.Find(doc, style.Layer)
             from lettering in style.Lettering.Find(doc)
             let space = page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace
-            let shown = Worded(marks, page.IsSome ? style.Fields : [])
+            let shown = Worded(marks, page.IsSome ? style.Fields : [], style.Culture)
             let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => Hashed(stream.Integer(layer.Index).Id(lettering.Id), shown)).Id:N}"
             from definition in Definition(doc, new DefinitionMetadata(name) { Description = style.Key }, shown, page.IsSome, layer, lettering)
             from present in new ObjectTarget.Lookup(objects => {
@@ -199,20 +206,21 @@ public static class Layouts {
             from replaced in stale.Map(static mark => mark.Key).Distinct().Strict().MapM(key => Definitions.Find(doc, key)
                 .Map(found => found.Filter(row => row.Id != definition && !row.IsReference).Map(static row => row.Id))).Bracket()
             let candidates = toHashSet(replaced.Somes())
+            from token in cancelToken
             from purged in unless(candidates.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>
-                graph.Removable(candidates, rewritten: []).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
+                graph.Removable(candidates, rewritten: [], token).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
             select unit);
 
-    private static DrawingMarks Worded(DrawingMarks marks, HashMap<TitleField, FieldText> fields)
+    private static DrawingMarks Worded(DrawingMarks marks, HashMap<TitleField, FieldText> fields, CultureInfo culture)
         => marks with {
             Labels = marks.Labels.Choose(label => (label.Field.Bind(fields.Find).Map(static field => field.Formula)
-                || Conversions.Present(label.Text).Map(static text => VisualOrder.Of(text, CultureInfo.InvariantCulture))).Map(text => label with { Text = text })).Strict(),
+                || Conversions.Present(label.Text).Map(text => VisualOrder.Of(text, culture))).Map(text => label with { Text = text })).Strict(),
         };
 
     private static XxHash128 Hashed(XxHash128 stream, DrawingMarks marks)
         => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(
                 held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
-            .Rows(marks.Labels, static (held, label) => Outlined(held.Text(label.Text).Number(Millimeters(label.Height)).Integer((int)label.Anchor), [label.At]))
+            .Rows(marks.Labels, static (held, label) => Outlined(held.Text(label.Text).Number(Millimeters(label.Height)).Number(label.Angle.Radians.ToDouble()).Integer((int)label.Anchor), [label.At]))
             .Rows(marks.Fills, static (held, area) => Hashed(held, area.Fill).Rows(area.Outlines, Outlined));
 
     private static XxHash128 Hashed(XxHash128 stream, HatchFill fill)
@@ -264,7 +272,7 @@ public static class Layouts {
 
         IO<GeometryPair> Lettered(DrawingLabel label)
             => from entity in use(Calls.Of(() => TextEntity.Create(label.Text, Plane.WorldXY with { Origin = Placed(label.At) }, lettering,
-                   wrapped: false, rectWidth: 0, rotationRadians: 0)))
+                   wrapped: false, rectWidth: 0, rotationRadians: label.Angle.Radians.ToDouble())))
                from written in EditStage.InPlace<TextEntity>().Apply(entity, [
                    Step.Set(static (TextEntity held) => held.Justification, label.Anchor switch {
                        LabelAnchor.Center => TextJustification.MiddleCenter,

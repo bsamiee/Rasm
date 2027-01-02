@@ -27,8 +27,8 @@ public static partial class SvgFile {
 
         public SKImage LoadImage(Stream stream) {
             byte[] data = SKImage.FromStream(stream);
-            SixLabors.ImageSharp.ImageInfo info = SixLabors.ImageSharp.Image.Identify(data);
-            return new SKImage { Data = data, Width = info.Width, Height = info.Height };
+            PixelExtent extent = PictureFile.Open(new ImageLocation(nameof(SvgImage), data), static image => image.Pixels(new()).Map(static pixels => pixels.Extent)).Run();
+            return new SKImage { Data = data, Width = extent.Width, Height = extent.Height };
         }
 
         public List<TypefaceSpan> FindTypefaces(string? text, SKPaint paintPreferredTypeface) => [];
@@ -94,8 +94,8 @@ public static partial class SvgFile {
             RestoreCanvasCommand => IO.pure(Closed(layers, layers.TakeWhile(static layer => !layer.Saved).Count + 1)),
             SetMatrixCanvasCommand { DeltaMatrix: var matrix } => IO.pure(
                 Layer.Changed(saved: false, static only => only.Transform.IsIdentity, only => only with { Transform = Affine(matrix) }).Cons(layers)),
-            ClipPathCanvasCommand { ClipPath: { } clip, Operation: SKClipOperation.Intersect } => IO.pure(Layer.Masked(new VectorMask(Covered(clip))).Cons(layers)),
-            ClipRectCanvasCommand { Rect: var frame, Operation: SKClipOperation.Intersect } => IO.pure(Layer.Masked(VectorMask.Clip(new VectorPath(Framed(frame)))).Cons(layers)),
+            ClipPathCanvasCommand { ClipPath: { } clip, Operation: var op } => IO.pure(Layer.Masked(new VectorMask(Covered(clip)) { Inverted = op is SKClipOperation.Difference }).Cons(layers)),
+            ClipRectCanvasCommand { Rect: var frame, Operation: var op } => IO.pure(Layer.Masked(VectorMask.Clip(new VectorPath(Framed(frame))) with { Inverted = op is SKClipOperation.Difference }).Cons(layers)),
             SaveLayerCanvasCommand { Paint: var paint } => IO.lift(Composited(paint ?? new SKPaint())).Map(layer => layer.Cons(layers)),
             DrawPathCanvasCommand { Path: { } path, Paint: { } paint, SourceElementAddress: var address } => Inked(path, paint, unit).Map(shape => Added(layers, shape with {
                 Name = address is not null && names.TryGetValue(address, out string? name) ? Some(name) : None,

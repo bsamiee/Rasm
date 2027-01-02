@@ -4,13 +4,12 @@ Forge describes the machines and their services. The [cloud program](../infra/cl
 
 ## [01]-[CLOUD]
 
-First apply runs locally with `nx deploy @rasm/infra`. The command creates or selects `bsamiee/rasm-infra/rasm`. Preview and destroy select existing stacks. Preview with `nx dry-run @rasm/infra`. Both preview and apply refresh provider state.
+For the first apply, run `NAVGAN=1 nx deploy @rasm/infra` on the caller. This creates the Boat environments that routed commands need. The command creates or selects `bsamiee/rasm-infra/rasm`. Preview and destroy select existing stacks. Preview with `nx dry-run @rasm/infra`. Both preview and apply refresh provider state.
 
 - First applies need the Pulumi organization, GitHub repository, Google project, and Cloudflare account, zone and Zero Trust organization
 - First applies need the Tailscale account, Doppler projects, each owner's GitHub integration, 1Password vault and cache signing key
-- Sign in with `gcloud auth login --update-adc`
 - Doppler config `deploy` supplies provider credentials, `PULUMI_ACCESS_TOKEN`, the provider's `DOPPLER_IAC_TOKEN` and `OP_SERVICE_ACCOUNT_TOKEN`
-- Enter those values by hand for the first apply
+- Populate `deploy` from 1Password before the first apply
 - Import existing provider objects under their declared resource names before managing them
 - Associate each DNS address with its address-based resource name and each owner device with its node ID
 - Tailnet DNS configuration belongs to the stack whole, global and split resolvers included
@@ -36,7 +35,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 `nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
-- `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
+- Nx hands local Pulumi stacks back to the caller, including Linux callers. Pulumi uses the engine that Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
 - App images build on that engine's own BuildKit, whatever builders a caller's machine lists, and pull base images as `dev`'s Docker Hub account
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver

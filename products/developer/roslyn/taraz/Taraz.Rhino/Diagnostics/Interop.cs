@@ -26,7 +26,7 @@ internal static partial class Descriptors {
         "continuity of edge constraints. The base child slot setter accepts the variant a render parameter reader returns. A turned box needs all eight " +
         "corners. A mirrored plane keeps a right-handed frame, so its normal faces the other side. Rotation grips take a radius in pixels. Arcs and " +
         "revolutions keep their type under an uneven transform. Viewport items leave by the group they were added with. A component waits for every " +
-        "required input, hidden ones included.");
+        "required input, hidden ones included. Use supported field types, write channels for output and leave borrowed native objects with their owner.");
 
     public static readonly DiagnosticDescriptor PrivatePointer = Create(
         "TRH0403", InteropCategory,

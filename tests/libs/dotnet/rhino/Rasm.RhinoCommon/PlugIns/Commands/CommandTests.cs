@@ -37,7 +37,7 @@ public sealed class CommandTests(Fixtures fixtures) {
             from completed in RhinoHost.Observed(RhinoCommands.Ended.In(doc).Choose(args => Conversions.Present(args.CommandId == id, args.CommandResult)), draw.Run(doc))
             from drained in MainLoop.Turn
             from recorded in IO.lift(() => {
-                Assert.Equal(Result.Success, completed);
+                Assert.Equal(Some(Result.Success), completed);
                 Assert.Empty(elsewhere.Value);
                 Assert.All(native.Value, static row => Assert.False(row.Inline));
                 Assert.Equal(native.Value.Map(static row => row.Event), observed.Value.Filter(static row => row.Value is CompletedGet)
@@ -101,15 +101,12 @@ public sealed class CommandTests(Fixtures fixtures) {
             Then = last.Map(static point => new Macro(nameof(Point), [point]) { Entry = MacroEntry.Input, Scripted = true }),
         };
         Macro chain = new(nameof(Point), [start]) { Scripted = true, Then = Some(line) };
-        static Option<(Guid, uint, RunMode, Option<Result>)> Entry(CommandEvent args, Option<Result> result)
-            => Some((args.CommandId, args.DocumentRuntimeSerialNumber, args.RunMode, result));
-
         await RhinoHost.InDocumentAsync(fixtures, doc =>
             from pointId in IO.lift(() => Command.LookupCommandId(chain.Command, searchForEnglishName: true))
             from lineId in IO.lift(() => Command.LookupCommandId(line.Command, searchForEnglishName: true))
             let serial = doc.RuntimeSerialNumber
-            from events in Recorded(RhinoCommands.Began.In(doc).Choose(static args => Entry(args, None))
-                + RhinoCommands.Ended.In(doc).Choose(static args => Entry(args, Some(args.CommandResult))))
+            from events in Recorded((RhinoCommands.Began.In(doc) + RhinoCommands.Ended.In(doc))
+                .Choose(static args => Some((args.CommandId, args.DocumentRuntimeSerialNumber, args.RunMode, args.CommandResult))))
             from drawn in chain.Completed(doc)
             let delivered = events.Value
             from geometry in IO.lift(() => {
@@ -123,6 +120,47 @@ public sealed class CommandTests(Fixtures fixtures) {
                 Assert.Equal(commands.Bind(id => Seq((id, serial, RunMode.Scripted, Option<Result>.None), (id, serial, RunMode.Scripted, Some(Result.Success)))), delivered);
             }).OnMainThread
             select unit, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ACompletedPointDoesNotHideAnUnknownWordLeftInTheScript() {
+        Macro draw = new(nameof(Point), [Point3d.Origin, MacroStep.Word(nameof(ACompletedPointDoesNotHideAnUnknownWordLeftInTheScript))]) { Scripted = true };
+        Fin<Unit> result = await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from attempted in draw.Completed(doc).Try().Run().As()
+            from placed in IO.lift(() => Assert.Single(doc.Objects.GetObjectList(ObjectType.Point))).OnMainThread
+            select attempted, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
+
+        Expect.FailedReason(result, RhinoReason.Unknown);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ABlockedCallerLeavesNoQueuedScriptForTheNextTurn() {
+        Macro point = new(nameof(Point), [new Point3d(2, 3, 5)]) { Entry = MacroEntry.Input, Scripted = true };
+        await RhinoHost.InDocumentAsync(fixtures, doc =>
+            from scripts in Recorded(CommandObservation.Dispatch.Choose(row => Conversions.Present(
+                row.DocumentSerialNumber == doc.RuntimeSerialNumber && row.Value is CommandLineScriptStateChangedEventArgs { State: CommandLineScriptState.Queued }, row)))
+            from refused in IO.lift(() => Expect.FailedReason(Session.Run(point.Completed(doc)), RhinoReason.Unavailable))
+            from resumed in MainLoop.Turn
+            from untouched in IO.lift(() => Assert.Empty(scripts.Value))
+            from drawn in point.Completed(doc)
+            from completed in IO.lift(() => {
+                Assert.Single(scripts.Value);
+                Assert.Single(doc.Objects.GetObjectList(ObjectType.Point));
+            }).OnMainThread
+            select unit, RhinoProcess.Bound()).WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task ACallbackFromAFinishedCommandWaitsForTheCurrentCommandWhileItsOwnNestedCallsRun() {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ExecutionContext prior = await RhinoHost.RunAsync(Session.SerializedCommand(IO.lift(static () => Assert.IsType<ExecutionContext>(ExecutionContext.Capture()))));
+        Task<Unit>? pending = null;
+        await RhinoHost.RunAsync(Session.SerializedCommand(Session.SerializedCommand(IO.lift(() => {
+            ExecutionContext.Run(prior, _ => pending = Session.SerializedCommand(unitIO).RunAsync(cancellation).AsTask(), state: null);
+            Assert.False(pending?.IsCompleted);
+        })))).WaitAsync(cancellation);
+        Assert.NotNull(pending);
+        await pending;
     }
 
     [Fact]

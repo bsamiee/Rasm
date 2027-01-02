@@ -164,7 +164,7 @@ public closed record ToneMapping {
             AgXView { Look: var look } => ViewTransform.AgX(display, look),
             AgXFalseColor { Look: var look } => ViewTransform.AgXFalseColor(look),
             FilmicView { Look: var look } => look.View(),
-            FilmPrint { Process: var process } => process.Developed(),
+            FilmPrint { Process: var process } => process.Developed(working),
             Sigmoid curve => ViewTransform.Curve(working, curve.Shape(display.Headroom), curve.Controls),
             DisplayPeak curve => ViewTransform.Curve(working, new ToneCurveShape.Sigmoid(
                 display.Headroom, 0f, curve.Contrast * display.Headroom / (display.Headroom - curve.ShownGray), 1f) { ShownGray = curve.ShownGray }, curve.Controls),

@@ -34,30 +34,30 @@ public enum CloudDerived {
 
 public static class Soundings {
     extension(CloudDeck deck) {
-        public unsafe CloudDeck Formed(Seq<AirLevel> levels, CloudDerived derived = CloudDerived.All) {
-            using PinnedMemory pins = new();
-            effect_cloud_deck stated = deck.Parameters(pins: pins, volume_lane: 0u, volume_scale: 0f, volume_z_up: 0u, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: 0u);
-            shading_weather_level[] rows = [.. levels.Map(static level => level.Parameters())];
-            effect_cloud_deck formed = ((delegate* unmanaged[Cdecl]<effect_cloud_deck*, shading_weather_level*, nuint, effect_cloud_derived_flags, effect_cloud_deck>)
-                GraphicsSession.Export(nameof(Planners.effect_cloud_formed)).ThrowIfFail())(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
-            Vector2 bend = formed.streaks.bend;
-            return deck with {
-                BaseHeight = UnitsNet.Length.FromMeters(formed.base_height),
-                Depth = UnitsNet.Length.FromMeters(formed.depth),
-                LeanX = formed.lean.X,
-                LeanZ = formed.lean.Y,
-                WindX = UnitsNet.Speed.FromMetersPerSecond(formed.wind.X),
-                WindZ = UnitsNet.Speed.FromMetersPerSecond(formed.wind.Y),
-                Matter = deck.Matter with {
-                    Condensate = formed.matter.condensate,
-                    Deficit = UnitsNet.Density.FromKilogramsPerCubicMeter(formed.matter.deficit),
-                    Freezing = UnitsNet.Length.FromMeters(formed.matter.freezing),
-                    Glaciation = UnitsNet.Length.FromMeters(formed.matter.glaciation),
-                    RainSlantX = formed.matter.rain_slant.X,
-                    RainSlantZ = formed.matter.rain_slant.Y,
-                },
-                Body = deck.Body is CloudStreaks streaks ? streaks with { BendX = bend.X, BendZ = bend.Y } : deck.Body,
-            };
-        }
+        public unsafe Fin<CloudDeck> Formed(Seq<AirLevel> levels, CloudDerived derived = CloudDerived.All)
+            => GraphicsSession.Interface.Run<CloudDeck>(() => {
+                using PinnedMemory pins = new();
+                effect_cloud_deck stated = deck.Parameters(pins: pins, volume_reading: default, working: Gamut.StandardRgb, paint_look_colors: default, paint_look_glow: default, world: 0u);
+                shading_weather_level[] rows = [.. levels.Map(static level => level.Parameters())];
+                effect_cloud_deck formed = Planners.effect_cloud_formed(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
+                Vector2 bend = formed.streaks.bend;
+                return deck with {
+                    BaseHeight = UnitsNet.Length.FromMeters(formed.base_height),
+                    Depth = UnitsNet.Length.FromMeters(formed.depth),
+                    LeanX = formed.lean.X,
+                    LeanZ = formed.lean.Y,
+                    WindX = UnitsNet.Speed.FromMetersPerSecond(formed.wind.X),
+                    WindZ = UnitsNet.Speed.FromMetersPerSecond(formed.wind.Y),
+                    Matter = deck.Matter with {
+                        Condensate = formed.matter.condensate,
+                        Deficit = UnitsNet.Density.FromKilogramsPerCubicMeter(formed.matter.deficit),
+                        Freezing = UnitsNet.Length.FromMeters(formed.matter.freezing),
+                        Glaciation = UnitsNet.Length.FromMeters(formed.matter.glaciation),
+                        RainSlantX = formed.matter.rain_slant.X,
+                        RainSlantZ = formed.matter.rain_slant.Y,
+                    },
+                    Body = deck.Body is CloudStreaks streaks ? streaks with { BendX = bend.X, BendZ = bend.Y } : deck.Body,
+                };
+            });
     }
 }

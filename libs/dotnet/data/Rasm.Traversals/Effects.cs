@@ -34,7 +34,7 @@ public static class Effects {
                     async (index, token) => {
                         using EnvIO worker = EnvIO.New(scope.Resources, token, scope.Source, scope.SyncContext);
                         results[index] = await step(rows[index]).RunAsync(worker).ConfigureAwait(false);
-                    }).ConfigureAwait(true);
+                    }).ConfigureAwait(false);
                 return toSeq(results);
             });
 
@@ -74,11 +74,11 @@ public static class Effects {
                 IAsyncEnumerator<TItem> cursor = await Read(() => {
                     scope.Token.ThrowIfCancellationRequested();
                     return ValueTask.FromResult(items.GetAsyncEnumerator(scope.Token));
-                }).RunAsync(masked).ConfigureAwait(true);
+                }).RunAsync(masked).ConfigureAwait(false);
 
                 return await IOResources.FinishAsync(
                     () => Monad.recur(initial, Advance).RunAsync(masked),
-                    _ => Read(() => cursor.DisposeAsync().ToUnit()), scope).ConfigureAwait(true);
+                    _ => Read(() => cursor.DisposeAsync().ToUnit()), scope).ConfigureAwait(false);
 
                 IO<Next<TState, TResult>> Advance(TState state) {
                     latest = state;
@@ -89,7 +89,7 @@ public static class Effects {
 
                 async ValueTask<Next<TItem, Unit>> PullAsync() {
                     scope.Token.ThrowIfCancellationRequested();
-                    bool moved = await cursor.MoveNextAsync().ConfigureAwait(true);
+                    bool moved = await cursor.MoveNextAsync().ConfigureAwait(false);
                     scope.Token.ThrowIfCancellationRequested();
                     return moved ? Next.Loop<TItem, Unit>(cursor.Current) : Next.Done<TItem, Unit>(unit);
                 }
@@ -147,13 +147,13 @@ public static class IOResources {
 
         public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body, Func<T, Fin<TResult>, K<IO, Unit>> release)
             => IO.liftVAsync(async scope => {
-                T held = await acquire.RunAsync(scope).ConfigureAwait(true);
-                return await FinishAsync(UseAsync, outcome => release(held, outcome), scope).ConfigureAwait(true);
+                T held = await acquire.RunAsync(scope).ConfigureAwait(false);
+                return await FinishAsync(UseAsync, outcome => release(held, outcome), scope).ConfigureAwait(false);
 
                 async ValueTask<TResult> UseAsync() {
                     using EnvIO local = scope.LocalResources;
                     return await FinishAsync(() => IO.liftVAsync(env => body(held).RunAsync(env)).RunAsync(local),
-                        _ => IO.lift(local.DisposeResources), local).ConfigureAwait(true);
+                        _ => IO.lift(local.DisposeResources), local).ConfigureAwait(false);
                 }
             });
 

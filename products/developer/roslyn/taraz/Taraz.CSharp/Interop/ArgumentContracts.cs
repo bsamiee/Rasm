@@ -18,6 +18,12 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
     private sealed record Contract(IParameterSymbol? Slot, TypeSyntax? Destination, string Name, Func<Candidate, bool?>[][] Refused, string Effect);
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Dictionary<string, ImmutableHashSet<ITypeSymbol>> inputs = [with(StringComparer.Ordinal)];
+        ImmutableHashSet<ITypeSymbol> Accepted(string id)
+            => inputs.TryGetValue(id, out ImmutableHashSet<ITypeSymbol>? types) ? types : inputs[id] = host.Members(id).OfType<IMethodSymbol>()
+                .Where(static method => method.Parameters is [{ Type.SpecialType: not SpecialType.System_Object }])
+                .Select(static method => method.Parameters[0].Type).ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+
         ILookup<ISymbol, Contract> contracts = (
             from row in host.Rows("Arguments")
             where row is [_, _, _, { Length: > 0 }]
@@ -30,7 +36,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             let slot = parameters.FirstOrDefault(parameter => string.Equals(parameter.Name, row[1], StringComparison.Ordinal))
             where member is ITypeSymbol || slot is not null
             let destination = member is ITypeSymbol ? SyntaxFactory.ParseTypeName(row[1]) : null
-            let refused = row[2].Split('|').Select(choice => choice.Split('&').Select(condition => Bind(condition.Trim(), host, parameters)).ToArray()).ToArray()
+            let refused = row[2].Split('|').Select(choice => choice.Split('&').Select(condition => Bind(condition.Trim(), host, parameters, member, Accepted)).ToArray()).ToArray()
             select (Member: member, Contract: new Contract(slot, destination, row[1], refused, row[3])))
             .ToLookup(static row => row.Member, static row => row.Contract, DeclarationComparer.s_shared);
 
@@ -74,10 +80,9 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
         };
 
     private static ImmutableArray<IOperation> Values(IOperation input, DataFlow flow)
-        => [
-            .. flow.ReachingDefinitions(input).Select(value => Iterate(
-                value, source => source != input && source.Parent is IConversionOperation { OperatorMethod: null, Type.IsValueType: true } conversion ? conversion : null).Last()),
-        ];
+        => flow.ReachingDefinitions(input, stop: static value => value is IConversionOperation {
+            Type: { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T }, Conversion.IsIdentity: false,
+        });
 
     private static IOperation ConversionSource(IOperation value)
         => Iterate(value, static conversion => conversion is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last();
@@ -99,18 +104,18 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ? values.Aggregate((bool?)true, (all, value) => all & test(candidate with { Input = input, Value = value }))
             : null;
 
-    private static Func<Candidate, bool?> Bind(string condition, CompilationStart host, ImmutableArray<IParameterSymbol> parameters) {
-        Func<Candidate, bool?> Nested(string text) => Bind(text, host, parameters);
+    private static Func<Candidate, bool?> Bind(string condition, CompilationStart host, ImmutableArray<IParameterSymbol> parameters, ISymbol member,
+        Func<string, ImmutableHashSet<ITypeSymbol>> accepted) {
+        Func<Candidate, bool?> Nested(string text) => Bind(text, host, parameters, member, accepted);
         IParameterSymbol? Parameter(string name) => parameters.FirstOrDefault(parameter => string.Equals(parameter.Name, name, StringComparison.Ordinal));
         return condition switch {
             ['!', .. var inner] when Nested(inner) is var negated => candidate => !negated(candidate),
             "default" => static candidate => candidate.Value is IDefaultValueOperation
                 or IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Arguments.IsEmpty: true, Initializer: null, Type.IsValueType: true },
+            "relative" => static candidate => candidate.Value.ConstantValue.Value is string path && IsRelativePath(path),
             "literal" => static candidate => ConversionSource(candidate.Value) is ILiteralOperation or IUnaryOperation { Operand: ILiteralOperation },
-            "direct" => static candidate => candidate.Call is IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call
-                && (!call.IsVirtual || (candidate.Flow.ReachingDefinitions(receiver) is { IsEmpty: false } owners && owners.All(owner =>
-                    owner is IObjectCreationOperation or { Type.IsSealed: true } && !BaseTypesAndSelf(owner.Type).SelectMany(type => type.GetMembers(method.Name))
-                        .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsSame(overridden, method)))))),
+            "direct" => candidate => member is IMethodSymbol method && candidate.Call is IInvocationOperation call && IsSame(call.TargetMethod, method)
+                && MemberDispatch.UsesImplementation(call, candidate.Flow, method, exact: true),
             "exact" => static candidate => candidate.Value is IObjectCreationOperation or IArrayCreationOperation or ILiteralOperation { ConstantValue: { HasValue: true, Value: not null } }
                 || ConversionTypes(candidate.Value, candidate.Input).Any(static type => type is {
                     IsValueType: true, TypeKind: not TypeKind.TypeParameter, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T,
@@ -132,6 +137,9 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 ["from", var source] when Nested(source) is var test => candidate => test(candidate with { Value = ConversionSource(candidate.Value) }),
                 ["on", var owner] when Nested(owner) is var test
                     => candidate => Every(candidate.Value is IConversionOperation cast ? cast.Operand : CallGraph.Instance(candidate.Value), candidate, test),
+                ["accepts", var id] when accepted(id) is { IsEmpty: false } types
+                    => candidate => candidate.Value.Type is { TypeKind: not (TypeKind.Error or TypeKind.Dynamic or TypeKind.TypeParameter) } type
+                        && type.OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T && !IsNullConstant(candidate.Value) ? types.Contains(type) : null,
                 ["after", var id] when host.Members(id) is { IsEmpty: false } earlier
                     => candidate => candidate.Flow.Before(candidate.Call, step => step is IInvocationOperation { Instance: { } instance } call && IsOneOf(call.TargetMethod, earlier)
                         && candidate.Flow.SameOrigin(instance, candidate.Input, static _ => false)) is ( { IsEmpty: false }, false),

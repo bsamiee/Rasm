@@ -1,76 +1,98 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using CsCheck;
-using Library;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.Geometry;
+using Rhino.UI;
 using Xunit;
 
 namespace Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SlabTests {
-    private const double Tolerance = 0.001;
+public sealed class ExtrusionTests {
+    private const double Grid = 0.001;
 
-    private static readonly Gen<double> Length = Gen.Int[2, 100_000].Select(static units => units * Tolerance);
+    private static readonly Gen<double> s_length = Gen.Int[2, 100_000].Select(static units => units * Grid);
 
-    private static Brep Slab(double width, double depth, double height) {
+    private static Brep Prism(double width, double depth, double height) {
         using NurbsCurve outline = new Rectangle3d(Plane.WorldXY, width, depth).ToNurbsCurve();
-        return Assert.IsType<Brep>(Slabs.Extrude(outline, height, Tolerance));
+        using Extrusion? extrusion = Extrusion.Create(outline, height, cap: true);
+        Assert.NotNull(extrusion);
+        Brep? prism = extrusion.ToBrep(splitKinkyFaces: true);
+        Assert.NotNull(prism);
+        return prism;
     }
 
-    [Fact]
-    public void ExtrudedSlabIsValidSolidWithExactVolume() => Gen.Select(Length, Length, Length).Sample(AssertSolid);
+    // --- [GEOMETRY]
 
     [Fact]
-    public void SmallestGridSlabKeepsItsVolume() => AssertSolid(2 * Tolerance, 2 * Tolerance, 2 * Tolerance);
+    public void CappedRectangleEnclosesItsAreaTimesHeight() => s_length.Select(s_length, s_length).Sample(AssertSolid);
 
     [Fact]
-    public void OpenOutlineHasNoSlab() {
+    public void SmallestGridPrismKeepsItsVolume() => AssertSolid(2 * Grid, 2 * Grid, 2 * Grid);
+
+    [Fact]
+    public void OpenProfileCannotBeCapped() {
         using LineCurve outline = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Assert.Null(Slabs.Extrude(outline, 1, Tolerance));
+        using Extrusion? extrusion = Extrusion.Create(outline, Plane.WorldXY, 1, cap: true);
+        Assert.NotNull(extrusion);
+        Assert.False(extrusion.IsSolid);
+        Assert.Equal(0, extrusion.CapCount);
     }
 
     private static void AssertSolid(double width, double depth, double height) {
-        using Brep slab = Slab(width, depth, height);
-        Assert.True(slab.IsValidWithLog(out string log), log);
-        Assert.True(slab.IsSolid);
-        Assert.Equal(width * depth * height, slab.GetVolume(Tolerance, Tolerance), Tolerance * ((width * depth) + (height * (width + depth))));
+        using Brep prism = Prism(width, depth, height);
+        Assert.True(prism.IsValidWithLog(out string log), log);
+        Assert.True(prism.IsSolid);
+        double volume = width * depth * height;
+        Assert.Equal(volume, prism.GetVolume(), volume * RhinoMath.SqrtEpsilon);
     }
 
+    // --- [DOCUMENTS]
+
     [Fact]
-    public async Task PlacedSlabsShareOneUndoRecordAndSurviveSave() {
+    public async Task ExtrusionsShareOneUndoRecordAndSurviveSave() {
         DirectoryInfo folder = Directory.CreateTempSubdirectory();
-        string file = Path.Combine(folder.FullName, "slabs.3dm");
+        string file = Path.Combine(folder.FullName, "extrusions.3dm");
         try {
-            var placed = await RhinoTestHost.OnMainThread(() => {
-                using RhinoDoc doc = RhinoDoc.CreateHeadless(null);
+            await RhinoTestHost.OnMainThreadAsync(() => {
+                using RhinoDoc doc = RhinoDoc.CreateHeadless(file3dmTemplatePath: null);
                 using TextLog audit = new();
                 using FileWriteOptions options = new() { SuppressDialogBoxes = true };
-                using Brep first = Slab(2, 1, 0.3);
-                using Brep second = Slab(2, 1, 0.3);
-                return (
-                    ids: Slabs.Place(doc, [first, second], "Slabs"),
-                    valid: doc.Audit(audit, attemptRepair: false),
-                    log: audit.ToString(),
-                    undo: doc.GetUndoRecords().Select(static record => record.Description).ToArray(),
-                    written: doc.Write3dmFile(file, options),
-                    undone: doc.Undo(),
-                    remaining: doc.Objects.ObjectCount(new ObjectEnumeratorSettings()));
+                using Brep first = Prism(2, 1, 0.3);
+                using Brep second = first.DuplicateBrep();
+                Assert.True(second.Translate(Vector3d.ZAxis));
+                doc.UndoRecordingEnabled = true;
+                uint record = doc.BeginUndoRecord("Add extrusions");
+                try {
+                    Assert.NotEqual(0u, record);
+                    using Layer layer = new() { Name = nameof(Extrusion) };
+                    using ObjectAttributes attributes = new() { LayerIndex = doc.Layers.Add(layer) };
+                    Assert.True(attributes.LayerIndex >= 0);
+                    Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(first, attributes));
+                    Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(second, attributes));
+                } finally {
+                    Assert.True(doc.EndUndoRecord(record));
+                }
+
+                Assert.True(doc.Audit(audit, attemptRepair: false), audit.ToString());
+                Assert.Equal(record, Assert.Single(doc.GetUndoRecords()).SerialNumber);
+                Assert.True(doc.Write3dmFile(file, options));
+                Assert.True(doc.Undo());
+                Assert.Equal(0, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()));
+                Assert.Null(doc.Layers.FindName(nameof(Extrusion)));
             });
-            Assert.DoesNotContain(Guid.Empty, placed.ids);
-            Assert.True(placed.valid, placed.log);
-            Assert.Equal(["Place Slabs"], placed.undo);
-            Assert.True(placed.undone);
-            Assert.Equal(0, placed.remaining);
-            Assert.True(placed.written);
-            using File3dm saved = File3dm.Read(file);
-            Assert.Contains("Slabs", saved.AllLayers.Select(static layer => layer.Name));
-            Assert.Equal(2, saved.Objects.Count(static item => item.Geometry is Brep { IsSolid: true }));
+            using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(file));
+            Layer layer = Assert.Single(saved.AllLayers, static layer => layer.Name is nameof(Extrusion));
+            void AssertPlaced(File3dmObject item) {
+                Assert.True(Assert.IsType<Brep>(item.Geometry).IsSolid);
+                Assert.Equal(layer.Index, item.Attributes.LayerIndex);
+            }
+
+            Assert.Collection(saved.Objects, AssertPlaced, AssertPlaced);
         } finally {
             folder.Delete(recursive: true);
         }
@@ -78,13 +100,13 @@ public sealed class SlabTests {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task PlacedSlabChangesTheViewItIsDrawnIn() {
-        var (empty, drawn) = await RhinoTestHost.OnMainThread(static () => RhinoProcess.Viewed(static doc => {
-            using Brep slab = Slab(4, 2, 1);
-            RhinoView view = doc.Views.Add(nameof(PlacedSlabChangesTheViewItIsDrawnIn), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 600, 400), floating: true);
-            view.ActiveViewport.ZoomBoundingBox(slab.GetBoundingBox(accurate: true));
+    public async Task ExtrusionChangesTheViewItIsDrawnIn() {
+        (byte[] empty, byte[] drawn) = await RhinoTestHost.OnMainThreadAsync(static () => RhinoProcess.Viewed(static doc => {
+            using Brep prism = Prism(4, 2, 1);
+            RhinoView view = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+            Assert.True(view.ActiveViewport.ZoomBoundingBox(prism.GetBoundingBox(accurate: true)));
             byte[] before = Captured(view);
-            Slabs.Place(doc, [slab], "Slabs");
+            Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(prism));
             return (before, Captured(view));
         }));
         Assert.NotEqual(empty, drawn);
@@ -92,9 +114,8 @@ public sealed class SlabTests {
 
     private static byte[] Captured(RhinoView view) {
         view.Redraw();
-        using Bitmap capture = view.CaptureToBitmap();
-        using MemoryStream image = new();
-        capture.Save(image, ImageFormat.Png);
-        return image.ToArray();
+        using Bitmap capture = view.CaptureToBitmap() ?? throw new InvalidOperationException("Rhino could not capture the view.");
+        using Eto.Drawing.Bitmap image = capture.ToEto();
+        return image.ToByteArray(Eto.Drawing.ImageFormat.Png);
     }
 }

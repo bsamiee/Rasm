@@ -67,14 +67,15 @@ public closed record ObjectTarget {
     }
 
     public sealed record Ids(Seq<Guid> Values) : ObjectTarget {
-        public StateSource<Plane> Placement(RhinoDoc doc) {
+        public StateSource<Plane> Placement(RhinoDoc doc, Option<Func<Seq<RhinoObject>, Option<Plane>>> frame = default) {
             FrozenSet<Guid> watched = Values.ToFrozenSet();
             IO<Seq<Plane>> read = IO.lift(Seq<Plane> () => Values.Choose(id => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted)).Strict() switch {
-                { IsEmpty: false } found when RhinoObject.GetTightBoundingBox(found, out BoundingBox box) => Seq(Plane.WorldXY with { Origin = box.Center }),
-                _ => [],
+                [] => [],
+                var found => (frame.Bind(basis => basis(found)) || Standard(found)).ToSeq(),
             }).OnMainThread;
             return StateSource.Of(read,
                 (DocumentEvents.ObjectChanges(doc).Choose(change => Touched(change.ObjectId))
+                    + DocumentEvents.AttributesChanged.In(doc).Choose(change => Touched(change.RhinoObject.Id))
                     + DocumentEvents.ObjectReplaced.In(doc).Choose(change => Touched(change.Added.Id))).Signal(perTurn: true).Feed,
                 commit => from frames in read
                           from held in IO.lift(frames.Head.ToFin(Fault.Of(RhinoReason.Missing, Values)))
@@ -83,6 +84,12 @@ public closed record ObjectTarget {
                           select unit);
 
             Option<Unit> Touched(Guid id) => Conversions.Present(watched.Contains(id), unit);
+
+            static Option<Plane> Standard(Seq<RhinoObject> found) => found switch {
+                [var item] when item.ObjectFrame() is { IsValid: true } held => held,
+                _ when RhinoObject.GetTightBoundingBox(found, out BoundingBox box) => Plane.WorldXY with { Origin = box.Center },
+                _ => None,
+            };
         }
     }
 
@@ -111,8 +118,8 @@ public closed record ObjectTarget {
     public sealed record Except(ObjectTarget Included, ObjectTarget Excluded) : ObjectTarget;
     public sealed record Where(ObjectTarget Source, Func<RhinoObject, bool> Predicate) : ObjectTarget;
 
-    public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region)
-        => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate: false).IsDisjoint(region) is false);
+    public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region, bool accurate = false)
+        => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate).IsDisjoint(region) is false);
 
     public static Lookup UserString(string key, Option<string> value = default, bool caseSensitive = true, bool searchGeometry = false, bool searchAttributes = true, ObjectType filter = ObjectType.AnyObject)
         => new(objects => objects.FindByUserString(key, value.IfNone("*"), caseSensitive, searchGeometry, searchAttributes, filter));

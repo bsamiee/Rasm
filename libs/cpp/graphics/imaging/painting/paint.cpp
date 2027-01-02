@@ -48,6 +48,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -273,24 +274,63 @@ auto workable(const imaging_paint_palette& below, const imaging_paint_palette& p
 auto carried(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto holds = [&](std::uint32_t role) { return includes(request.held, role); };
     const auto mixed = [&](const imaging_paint_medium& medium, std::uint32_t row) {
-        const auto ground = [&](const imaging_paint_pigment& pigment) { return entry_within_limits<&imaging_paint_palette::pigments>(pigment, row, pigment.grain, pigment.metal); };
+        const auto ground = [&](const imaging_paint_pigment& pigment) { return entry_within_limits<&imaging_paint_palette::pigments>(pigment, row); };
+        const auto& water = medium.water;
         return every(within("media.palette.count", medium.palette.count, 1.0, imaging_paint_limit_pigments, row),
-            entry_within_limits<&imaging_paint_work::media>(medium, row, medium.water.viscosity, medium.water.drying))
+            entry_within_limits<&imaging_paint_work::media>(
+                medium, row, medium.palette, water.viscosity, water.drying, water.rim, water.spreading, water.straying, water.tilt, water.fall, water.running, water.run_width, water.run_depth),
+            water.rim > 0.0F ? entry_within_limits<&imaging_paint_work::media>(medium, row, water.rim_width) : std::expected<void, scheduling_refusal>{})
             .and_then([&] { return data::outcomes::each(std::span{medium.palette.pigments}.first(medium.palette.count), ground); });
     };
     const auto done = [&](const imaging_paint_step& step, std::uint32_t row) {
         const bool paints = step.kind == imaging_paint_step_kind_brush;
-        const bool sprays = step.kind == imaging_paint_step_kind_spray;
         const auto role = imaging_paint_role_drawings + (2U * (std::clamp(step.drawing, 1U, std::uint32_t{imaging_paint_limit_drawings}) - 1U));
         const bool drawn = step.drawing == 0U || holds(role) || holds(role + 1U);
+        const auto limits = [&](const auto&... fields) { return entry_within_limits<&imaging_paint_work::steps>(step, row, fields...); };
         return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
             within("steps.medium", step.medium, 0.0, work.medium_count, row),
-            entry_within_limits<&imaging_paint_work::steps>(step, row, step.seconds),
-            step.kind == imaging_paint_step_kind_rub ? entry_within_limits<&imaging_paint_work::steps>(step, row, step.rub) : std::expected<void, scheduling_refusal>{},
-            sprays ? every(entry_within_limits<&imaging_paint_work::steps>(step, row, step.spray), within("steps.spray.finest", step.spray.finest, 0.0, step.spray.coarsest, row))
-                   : std::expected<void, scheduling_refusal>{},
-            within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
-            within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0, row));
+            limits(step.seconds))
+            .and_then([&] -> std::expected<void, scheduling_refusal> {
+                switch (step.kind) {
+                case imaging_paint_step_kind_wash: {
+                    const auto& wash = step.wash;
+                    return every(limits(wash.mix, wash.strength, wash.water, wash.unevenness, wash.bare, wash.stirring, wash.blotting),
+                        wash.unevenness > 0.0F ? limits(wash.pooling) : std::expected<void, scheduling_refusal>{},
+                        holds(imaging_paint_role_picture) && (step.drawing == 0U || !holds(role)) ? limits(wash.ending) : std::expected<void, scheduling_refusal>{});
+                }
+                case imaging_paint_step_kind_brush: {
+                    const auto& brush = step.brush;
+                    return step.drawing == 0U ? limits(brush)
+                                              : limits(brush.mix,
+                                                    brush.second,
+                                                    brush.second_mix,
+                                                    brush.parting,
+                                                    brush.width,
+                                                    brush.film,
+                                                    brush.pigment,
+                                                    brush.spending,
+                                                    brush.bristle,
+                                                    brush.furrow,
+                                                    brush.bead,
+                                                    brush.lip,
+                                                    brush.streaking,
+                                                    brush.rounding,
+                                                    brush.lifting,
+                                                    brush.pickup,
+                                                    brush.mingling,
+                                                    brush.carrying,
+                                                    brush.stacking,
+                                                    brush.length);
+                }
+                case imaging_paint_step_kind_spray:
+                    return every(limits(step.spray), within("steps.spray.finest", step.spray.finest, 0.0, step.spray.coarsest, row));
+                case imaging_paint_step_kind_rub:
+                    return limits(step.rub);
+                case imaging_paint_step_kind_glaze:
+                    return {};
+                }
+                return within("steps.kind", step.kind, imaging_paint_step_kind_wash, imaging_paint_step_kind_rub, row);
+            });
     };
     return every(sized(request),
         within("medium_count", work.medium_count, 1.0, includes(request.held | request.wanted, imaging_paint_role_mixtures) ? 1.0 : double{imaging_paint_limit_media}),
@@ -300,6 +340,9 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
         supplies(request, imaging_paint_role_painted_before, "painted_before", holds(imaging_paint_role_ground_before)),
         supplies(request, imaging_paint_role_ground_before, "ground_before", holds(imaging_paint_role_painted_before)),
         within("sheet.pixel", work.sheet.pixel, least_normal, greatest_finite),
+        within("map", work.map, imaging_paint_map_relief, imaging_paint_map_middle),
+        within_limits(work, work.sheet.sizing, work.sheet.grain, work.sheet.tooth.height, work.light, work.depth),
+        work.sheet.tooth.height > 0.0F ? within_limits(work, work.sheet.tooth) : std::expected<void, scheduling_refusal>{},
         motion_span(work.motion, holds(imaging_paint_role_motion)))
         .and_then([&] { return each_row(borrowed(work.media, work.medium_count), mixed); })
         .and_then([&] { return each_row(borrowed(work.steps, work.step_count), done); });
@@ -318,6 +361,7 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
         const auto extra = flakes ? std::uint32_t{imaging_paint_table_flakes} : 0U;
         const auto bands = planes(flat.format, request.width, request.height, 2U + extra);
         const auto picture = plan.supplied(imaging_paint_role_picture);
+        const auto map = plane(scheduling_format_any, 0U, 0U);
         const Studio inputs{
             .work = work,
             .flat = flat,
@@ -326,9 +370,9 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             .labels = plan.supplied(imaging_paint_role_labels),
             .numbers = plan.supplied(imaging_paint_role_numbers),
             .outlines = plan.supplied(imaging_paint_role_outlines),
-            .form = plan.supplied(imaging_paint_role_form),
-            .air = plan.supplied(imaging_paint_role_air),
-            .motion = plan.supplied(imaging_paint_role_motion),
+            .form = plan.supplied(imaging_paint_role_form, map),
+            .air = plan.supplied(imaging_paint_role_air, map),
+            .motion = plan.supplied(imaging_paint_role_motion, map),
             .constants = {scheduling::constant(imaging_paint_constant_flakes, flakes)}
         };
         const auto prepared = [&](const imaging_paint_medium& medium) {

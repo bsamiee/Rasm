@@ -34,7 +34,7 @@ public abstract class RhinoBenchmark {
         T opened = Session.Run(setup.OnMainThread.Scoped(Some(scope))).Bind(value => Try.lift(() => {
             validate?.Invoke(value, scope.Token);
             return value;
-        }).Run()).MapFail(failure => Session.Run(Released(scope)).Match(Succ: _ => failure, Fail: release => failure + release)).ThrowIfFail();
+        }).Run()).MapFail(failure => Session.Run(Scopes.Closed(scope)).Match(Succ: _ => failure, Fail: release => failure + release)).ThrowIfFail();
         _scope = scope;
         return opened;
     }
@@ -51,10 +51,7 @@ public abstract class RhinoBenchmark {
 
     private protected void CloseSession(IO<Unit>? verify = null)
         => Optional(Interlocked.Exchange(ref _scope, value: null)).Iter(held => Session.Run(
-            verify is { } check && !held.Token.IsCancellationRequested ? check.Scoped(Some(held)).Ensuring(Released(held)) : Released(held)).ThrowIfFail());
-
-    private static IO<Unit> Released(EnvIO scope)
-        => IO.lift(scope.DisposeResources).OnMainThread.Ensuring(IO.lift(scope.DisposeNonResources));
+            verify is { } check && !held.Token.IsCancellationRequested ? check.Scoped(Some(held)).Ensuring(Scopes.Closed(held)) : Scopes.Closed(held)).ThrowIfFail());
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

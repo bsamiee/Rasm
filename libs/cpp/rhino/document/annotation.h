@@ -24,10 +24,12 @@ typedef struct rhino_text_mesh_parameters {
     double height;
     double tolerance;
     double line_space_scale;
+    double tracking;
     rhino_text_layout layout;
     uint32_t managed_font_serial;
     bool kerning;
-    uint8_t reserved[7];
+    bool tabular;
+    uint8_t reserved[6];
 } rhino_text_mesh_parameters;
 
 typedef struct rhino_glyph_mesh_metrics {

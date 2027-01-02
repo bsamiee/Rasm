@@ -53,15 +53,22 @@ struct MTLResourceID {
 
 enum MTLPixelFormat : NSUInteger {
     MTLPixelFormatInvalid = scheduling_format_any,
+    MTLPixelFormatR8Unorm = scheduling_format_r8_unorm,
     MTLPixelFormatR16Unorm = scheduling_format_r16_unorm,
+    MTLPixelFormatR16Uint = scheduling_format_r16_uint,
     MTLPixelFormatR16Float = scheduling_format_r16_float,
     MTLPixelFormatR32Uint = scheduling_format_r32_uint,
     MTLPixelFormatR32Float = scheduling_format_r32_float,
     MTLPixelFormatRG16Float = scheduling_format_rg16_float,
+    MTLPixelFormatRGBA8Unorm = scheduling_format_rgba8_unorm,
+    MTLPixelFormatRG11B10Float = scheduling_format_rg11b10_float,
+    MTLPixelFormatRG32Uint = scheduling_format_rg32_uint,
     MTLPixelFormatRG32Float = scheduling_format_rg32_float,
+    MTLPixelFormatRGBA16Unorm = scheduling_format_rgba16_unorm,
     MTLPixelFormatRGBA16Float = scheduling_format_rgba16_float,
     MTLPixelFormatRGBA32Uint = scheduling_format_rgba32_uint,
-    MTLPixelFormatRGBA32Float = scheduling_format_rgba32_float
+    MTLPixelFormatRGBA32Float = scheduling_format_rgba32_float,
+    MTLPixelFormatDepth32Float = scheduling_format_depth32_float
 };
 
 enum MTLDataType : NSUInteger {

@@ -306,7 +306,9 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
         internal override Option<Step<Brep>> OnBrep(Conditions conditions)
             => Step.Then<Brep>(brep =>
-                from face in IO.lift(() => Named(brep, ComponentIndexType.BrepFace, [Face.IfNone(new ComponentIndex(ComponentIndexType.BrepFace, 0))]).Map(held => brep.Faces[held[0]]))
+                from held in IO.lift(() => Named(brep, ComponentIndexType.BrepFace, Face.ToSeq()))
+                from stated in IO.lift(Fault.Unless(!held.IsEmpty || brep.Faces.Count is 1, RhinoReason.Missing, (Face, brep.Faces.Count)))
+                let face = brep.Faces[held.Head.IfNone(0)]
                 from at in IO.lift(() => Placed(face))
                 from made in Calls.Of(() => Brep.ChangeSeam(face, at.Axis, at.Parameter, conditions.Tolerances.Absolute))
                 select made);

@@ -135,7 +135,8 @@ public sealed class LookTests(Fixtures fixtures) {
         Look.Stack evening = new(Guid.NewGuid(), "Evening", RenderSettingsSource.Stored,
             dawn.Effects.Applied(new EffectEdit.Insert(EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f }))).ThrowIfFail());
 
-        (Seq<EffectEntry> before, Seq<EffectEntry> after, int added, string latest, string echoed, DocumentGrade undone, DocumentGrade redone) = await RhinoHost.InDocumentAsync(fixtures, doc =>
+        (Seq<EffectEntry> before, Seq<EffectEntry> after, int added, string latest, string echoed,
+            DocumentGrade applied, DocumentGrade undone, DocumentGrade redone) = await RhinoHost.InDocumentAsync(fixtures, doc =>
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from opening in EffectList.Read(doc)
             from saved in Seq(dawn, evening).IterM(look => LookLibrary.Save(doc, look))
@@ -151,16 +152,19 @@ public sealed class LookTests(Fixtures fixtures) {
             from picked in band.Pick
             let records = doc.GetUndoRecords()
             let history = RhinoApp.CommandHistoryWindowText[offset..]
+            from selected in DocumentGrade.Read(doc)
             from back in UndoRecords.Move(doc, -1)
             from prior in DocumentGrade.Read(doc)
             from forth in UndoRecords.Move(doc, 1)
             from restored in DocumentGrade.Read(doc)
-            select (opening, closing, records.Length - held, records[0].Description, history, prior, restored));
+            select (opening, closing, records.Length - held, records[0].Description, history, selected, prior, restored));
 
         Assert.Equal((1, Name), (added, latest));
         Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), static line => string.Equals(line, Name, StringComparison.Ordinal));
-        Assert.Equal((Some(dawn.Id), dawn.Effects.Effects), (undone.ActiveLook, undone.Stack.Effects));
-        Assert.Equal((Some(evening.Id), evening.Effects.Effects), (redone.ActiveLook, redone.Stack.Effects));
+        Assert.All<(Look.Stack Look, DocumentGrade Grade)>([(evening, applied), (dawn, undone), (evening, redone)], static step => {
+            Assert.Equal(Some(step.Look.Id), step.Grade.ActiveLook);
+            Assert.True(step.Look.Effects.Equivalent(step.Grade.Stack));
+        });
         Assert.Single(after, static entry => entry.Id == typeof(GradeEffect).GUID);
         Assert.Equal(before.Filter(static entry => entry.Id != typeof(GradeEffect).GUID), after.Filter(static entry => entry.Id != typeof(GradeEffect).GUID));
     }

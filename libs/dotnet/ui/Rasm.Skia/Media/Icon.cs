@@ -43,7 +43,7 @@ public closed record Icon {
 
         public Option<SKData> Dark { get; init; }
         public bool Tinted { get; init; }
-        public HashMap<string, ColorValue> Classes { get; init; }
+        public HashMap<(string Name, SKPaintStyle Style), ColorValue> Classes { get; init; }
 
         internal bool AnimatedIn(SKColorF background) => MayAnimate(Shown(Shaded(background)));
 
@@ -76,7 +76,8 @@ public closed record Icon {
     private static readonly Seq<string> s_kinds = ["svg", "json"];
 
     public static Fin<Icon> Embedded(Assembly assembly, string name) {
-        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}")).Strict();
+        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}"))
+            .Add(($"{name}.svg", $"{name}_darkmode.svg")).Strict();
         return tried
             .Choose(resources => from light in Read(assembly, resources.Light)
                                  let dark = Read(assembly, resources.Dark)

@@ -159,12 +159,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
         ITypeSymbol? ResultType(IInvocationOperation call, INamedTypeSymbol carrier, CancellationToken token)
             => EnclosingReturnType(call, token) is { } type && (package.IsResult(type) || package.IsEffect(type))
             && (IsSame(carrier, package.Option) || !IsSame(type, package.Option)) ? type
-                : AcceptsCarrier(call, carrier) ? carrier
-                : call.SemanticModel?.GetEnclosingSymbol(call.Syntax.SpanStart, token) is IMethodSymbol {
-                    IsStatic: false, MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol { IsOverride: false } property,
-                } && !ImplementsInterfaceMember(property)
-                    ? carrier.ConstructedFrom.Construct([.. carrier.TypeArguments.RemoveAt(carrier.TypeArguments.Length - 1), property.Type])
-                    : null;
+                : AcceptsCarrier(call, carrier) ? carrier : null;
 
         bool IsGuarded(IInvocationOperation call, IOperation receiver, DataFlow flow)
             => Variable(SkipConversions(receiver)) is { } variable && !References(call, variable).Any(IsWrite)

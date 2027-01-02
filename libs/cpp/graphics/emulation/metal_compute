@@ -6,12 +6,6 @@
 
 namespace metal {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_texture = 4, mem_threadgroup_imageblock = 8, mem_object_data = 16 };
-
-enum thread_scope { thread_scope_thread, thread_scope_simdgroup, thread_scope_threadgroup, thread_scope_device };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto operator|(const mem_flags left, const mem_flags right) -> mem_flags { return mem_flags(int(left) | int(right)); }

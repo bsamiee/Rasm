@@ -184,8 +184,8 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
         => ExitSteps(site, closes, nests, rejected).Any(static step => !step.IsImplicitExit);
 
-    internal bool ExitsNormally(IOperation site)
-        => ExitSteps(site, static _ => false, nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
+    internal bool ExitsNormally(IOperation site, Func<IOperation, bool>? stops = null)
+        => ExitSteps(site, stops ?? (static _ => false), nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
 
     private IEnumerable<Step> ExitSteps(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected)
         => Forward(site, closes, rejected ?? (site.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && tested == site : null), nests)

@@ -123,7 +123,9 @@ public abstract class BlobTests(Func<IO<Instant>, ValueTask<StoreAddress>> provi
         BlobHeaders original = new("text/plain", "identity", Map(("owner", "old"), ("license", "private")));
         BlobHeaders changed = new("text/csv", Metadata: Map(("OWNER", "new")));
         _ = await store.Run(Blob.Write(new BlobTarget.Named("source"), new BlobSource.Bytes("a,b"u8.ToArray()), original)).RunTestAsync();
-        _ = await store.Run(Blob.Write(new BlobTarget.Named("copy"), new BlobSource.Stored("source"), changed)).RunTestAsync();
+        BlobTarget.Named target = new("copy") { Digest = DigestKind.Sha256 };
+        WriteOutcome<FileReceipt> copy = await store.Run(Blob.Write(target, new BlobSource.Stored("source"), changed)).RunTestAsync();
+        Assert.Equal(target.Digest, copy.Value.Digest.Kind);
         _ = await store.Run(Blob.Delete("source")).RunTestAsync();
 
         BlobHeaders headers = Assert.Single((await store.Run(Blob.Head("copy")).RunTestAsync()).ToSeq()).Headers;

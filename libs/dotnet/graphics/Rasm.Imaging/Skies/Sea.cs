@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -25,6 +26,7 @@ public sealed record Sea : IEffect<Sea> {
     public static Sea Peat { get; } = Harbor with { Look = WaterLook.Peat };
 
     public WaterLook Look { get; init; } = WaterLook.Sea;
+    public Option<Studio> Backdrop { get; init; }
     public WaterGathering Gathering { get; init; } = WaterGathering.Net;
     public Option<int> Waves { get; init; }
     public WeatherWind Wind { get; init; } = Blown(7d, 2.5d);

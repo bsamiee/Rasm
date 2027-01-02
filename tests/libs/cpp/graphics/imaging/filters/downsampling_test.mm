@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "graphics/imaging/filters/downsampling.h"
+#include "graphics/shading/textures.h"
 #include "metal/image.hxx"
 
 namespace imaging {
@@ -24,7 +25,7 @@ TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a 
     with_image(width, height, [&](const Image& image) {
         std::vector<std::array<float, 4>> texels(width * height);
         texels[height / 2U * width + lamp].fill(1.0F);
-        const auto settings = image.uniform(imaging_downsample{.restraint = 0.0F, .repeats = 0U});
+        const auto settings = image.uniform(imaging_downsample{.restraint = 0.0F, .across = shading_texture_wrap_mirror, .down = shading_texture_wrap_mirror});
         std::ranges::for_each(std::views::indices(4U), [&](unsigned level) {
             const auto finer = image.plane(texels, width >> level);
             const Image coarser{.gpu = image.gpu, .extent = MTLSizeMake(finer.width / 2U, finer.height / 2U, 1U)};

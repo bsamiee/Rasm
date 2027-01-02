@@ -341,18 +341,19 @@ auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<Dis
     return values::require_main_thread().and_then([&mode] { return present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
 }
 
-auto built_in_defaults(DisplayAttrsMgrListDesc source) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
+auto built_in_defaults(DisplayAttrsMgrListDesc& source) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
     return filled(DisplayAttrsMgrListDesc{}, values::Rhino_error::missing, [&](DisplayAttrsMgrListDesc& defaults) { return source.GetBuiltInDefaults(defaults); });
 }
 
 // --- [APPEARANCE]
 
-auto adopt_appearance(DisplayAttrsMgrListDesc& target, DisplayAttrsMgrListDesc& source) -> std::expected<void, values::Rhino_error> {
+auto adopt_appearance(DisplayAttrsMgrListDesc& target, const DisplayAttrsMgrListDesc& source) -> std::expected<void, values::Rhino_error> {
     return build_from(
-        [&](const CDisplayPipelineAttributes& prior, CDisplayPipelineAttributes& appearance) {
-            appearance.SetUuid(prior.Id());
-            appearance.SetName(prior.Name());
-            std::swap(target.m_pAttrs, source.m_pAttrs);
+        [&](CDisplayPipelineAttributes& current, const CDisplayPipelineAttributes& appearance) {
+            const auto [id, name] = std::pair{current.Id(), current.Name()};
+            current = appearance;
+            current.SetUuid(id);
+            current.SetName(name);
             target.m_bSupportsShadeCmd = source.m_bSupportsShadeCmd;
             target.m_bSupportsShading = source.m_bSupportsShading;
             target.m_bAllowObjectAssignment = source.m_bAllowObjectAssignment;
@@ -529,12 +530,14 @@ auto settings_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_set
 }
 
 auto effect_of(const rhino_mode_iso& iso, const std::shared_ptr<const CRhinoIsoDrawEffect>& prior) -> std::expected<std::shared_ptr<const CRhinoIsoDrawEffect>, values::Rhino_error> {
+    const auto point = values::point_of(iso.point);
+    const auto direction = values::check(std::bit_cast<ON_3dVector>(iso.direction));
     const auto set = [&](IsoDrawMode mode) -> std::expected<std::shared_ptr<const CRhinoIsoDrawEffect>, values::Rhino_error> {
         auto effect = prior ? std::make_shared<CRhinoIsoDrawEffect>(*prior) : std::make_shared<CRhinoIsoDrawEffect>();
         effect->SetDrawMode(mode);
         effect->SetFrequency(iso.frequency);
-        effect->SetPoint(std::bit_cast<ON_3dPoint>(iso.point));
-        effect->SetDirection(std::bit_cast<ON_3dVector>(iso.direction));
+        effect->SetPoint(*point);
+        effect->SetDirection(*direction);
         effect->SetGapColor(values::color_of(iso.gap_color));
         effect->SetGapSize(iso.gap_size);
         effect->SetFalloff(iso.falloff);
@@ -549,8 +552,9 @@ auto effect_of(const rhino_mode_iso& iso, const std::shared_ptr<const CRhinoIsoD
             })
             .transform([&] { return std::shared_ptr<const CRhinoIsoDrawEffect>{std::move(effect)}; });
     };
-    return require(
-        std::in_range<std::underlying_type_t<IsoDrawMode>>(iso.mode) && iso.used_band_count >= 0 && std::cmp_less_equal(iso.used_band_count, std::size(iso.bands)), values::Rhino_error::out_of_range)
+    const auto bounds = require(
+        std::in_range<std::underlying_type_t<IsoDrawMode>>(iso.mode) && iso.used_band_count >= 0 && std::cmp_less_equal(iso.used_band_count, std::size(iso.bands)), values::Rhino_error::out_of_range);
+    return all(bounds, point, direction, values::valid(iso.gap_size), values::valid(iso.falloff), values::valid(iso.rotation_radians))
         .and_then([&] { return values::enumerator_of(static_cast<IsoDrawMode>(iso.mode)); })
         .and_then(set);
 }
@@ -588,11 +592,7 @@ auto read_mode(const DisplayAttrsMgrListDesc& mode, std::optional<rhino_mode_set
 auto edit_mode(DisplayAttrsMgrListDesc& description, const rhino_mode_edit& edit) -> std::expected<void, values::Rhino_error> {
     DisplayAttrsMgrListDesc draft{description};
     const auto stated = borrowed(edit.appearance);
-    const auto adopt = [&] {
-        return (stated ? std::expected<DisplayAttrsMgrListDesc, values::Rhino_error>{*stated} : built_in_defaults(draft)).and_then([&](DisplayAttrsMgrListDesc adopted) {
-            return adopt_appearance(draft, adopted);
-        });
-    };
+    const auto adopt = [&] { return stated ? adopt_appearance(draft, *stated) : built_in_defaults(draft).and_then(std::bind_front(adopt_appearance, std::ref(draft))); };
     const auto set = [&] { return values::display_attributes_of(draft).and_then([&](CDisplayPipelineAttributes& attributes) { return apply_settings(attributes, *edit.settings); }); };
     const auto light = [&] {
         return build_from(replace_lights, values::display_attributes_of(draft), require(std::in_range<int>(edit.light_count), values::Rhino_error::out_of_range).and_then([&] {

@@ -10,25 +10,27 @@ namespace Rasm.ClangSharp;
 
 internal static class BundledNativeLibrary {
     private static readonly Assembly s_assembly = typeof(BundledNativeLibrary).Assembly;
-    private static readonly ConcurrentDictionary<string, Lazy<nint>> s_images = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Func<nint>> s_images = new(StringComparer.Ordinal);
 
     static BundledNativeLibrary()
-        => NativeLibrary.SetDllImportResolver(s_assembly, static (name, _, _) => s_images.GetValueOrDefault(name)?.Value ?? 0);
+        => NativeLibrary.SetDllImportResolver(s_assembly, static (name, _, _) => s_images.GetValueOrDefault(name)?.Invoke() ?? 0);
 
-    internal static nint Export(string library, string function) => NativeLibrary.GetExport(s_images[library].Value, function);
+    internal static nint Export(string library, string function) => NativeLibrary.GetExport(s_images[library](), function);
 
     internal static void Register(string library, bool shared = false)
-        => s_images.GetOrAdd(library, static (name, process) => new Lazy<nint>(() => {
+        => s_images.GetOrAdd(library, static (name, process) => {
+            nint image = 0;
+            bool loaded = false;
+            object? gate = process ? AssemblyLoadContext.Default : null;
             string file = OperatingSystem.IsMacOS() ? $"lib{name}.dylib" : OperatingSystem.IsWindows() ? $"{name}.dll" : $"lib{name}.so";
-            nint Open() => s_assembly.Location switch {
+            Func<nint> open = () => s_assembly.Location switch {
+                _ when process && NativeLibrary.TryLoad($"@rpath/{file}", out nint existing) => existing,
                 var location when Path.GetDirectoryName(location) is { Length: > 0 } folder
                     && (System.Array.Find([Path.Join(folder, file), Path.Join(folder, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", file)], File.Exists)
                         ?? (AppContext.GetData("APP_CONTEXT_DEPS_FILES") is null ? null : new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(name))) is { } path
                     => NativeLibrary.Load(path),
                 _ => NativeLibrary.Load(name, s_assembly, searchPath: null),
             };
-            if (!process || !OperatingSystem.IsMacOS()) return Open();
-            lock (AssemblyLoadContext.Default)
-                return NativeLibrary.TryLoad($"@rpath/{file}", out nint image) ? image : Open();
-        }), shared);
+            return () => LazyInitializer.EnsureInitialized(ref image, ref loaded, ref gate, open);
+        }, shared && OperatingSystem.IsMacOS());
 }

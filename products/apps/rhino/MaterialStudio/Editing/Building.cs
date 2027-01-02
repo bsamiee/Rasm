@@ -29,6 +29,7 @@ using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Layout;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -120,9 +121,9 @@ internal sealed class Building {
             from design in new MaterialTarget.Surfaces(surfaces.Strict()).Assign(run.Document, finish, name: Some(Path.GetFileNameWithoutExtension(file.To())))
             from made in forming.Assign(run.Document, target)
             from worn in IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, design.Id))
-            from refined in forming.Refine(run.Document, target)
-            select refined)
-        select applied);
+            select worn)
+        from refined in forming.Refine(run.Document, target)
+        select refined);
 
     internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), SiteChanged(doc)))).As();
 
@@ -337,7 +338,7 @@ internal sealed class Building {
             Help = "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.",
         },
         Row.Show<StudioState>("Colors", static state => state.Measured.Colored(state.Bench.Colored).Bind(static held => held.Colors.Legend.ToOption())
-            .Map<View>(static legend => legend with { StaysWhileHeld = true }).IfNone(View.Empty)) with {
+            .Map<View>(static legend => legend with { RampAxis = PhysicalAxis.Horizontal, StaysWhileHeld = true }).IfNone(View.Empty)) with {
             Shown = static state => state.Bench.Guided && state.Bench.Colored.IsSome,
         },
         new Group<StudioState>(BuildingReading.Asked.Map(static measure => Row.Of<StudioState, bool>(measure.Name,

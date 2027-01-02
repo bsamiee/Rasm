@@ -48,6 +48,7 @@ public sealed record MaterialMaps {
     }
 
     public Option<UnitsNet.Length> Pitch => Placement.Pitched(Extent);
+    internal bool IsSolid => Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
     private Fin<MaterialMaps> Valid => Values.Texel.Validated().Map(_ => this);
 
     public static Fin<MaterialMaps> Of(MaterialValues values, Seq<PropertyPlane> planes = default) {

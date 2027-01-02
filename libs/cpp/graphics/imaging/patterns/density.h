@@ -62,7 +62,8 @@ typedef struct SUBJECT(form) imaging_noise_density {
     float bank PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Height at which the matter has thinned to nothing, 0 to leave it whole");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the matter, its bend and the shadow it casts");
 #ifdef __METAL_VERSION__
-    auto operator()(const float3 place, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
+    template <typename Point>
+    auto operator()(const Point point, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
     auto shaded(const struct Density_sample& here, const float3 toward) const -> float;
 #endif
 } imaging_noise_density;
@@ -169,7 +170,16 @@ template <typename Table>
     return {held > 0.0F ? shone() : float3(0.0F), held, float3(extinction)};
 }
 
-[[gnu::always_inline]] inline auto imaging_noise_density::operator()(const float3 place, const metal::float2x2 pixel) const -> Density_sample {
+template <typename Point>
+[[gnu::always_inline]] inline auto imaging_noise_density::operator()(const Point point, const metal::float2x2 pixel) const -> Density_sample {
+    constexpr bool volume = metal::is_same_v<Point, float3>;
+    const float3 place = [&] {
+        if constexpr (volume) {
+            return point;
+        } else {
+            return float3(point, 0.0F);
+        }
+    }();
     const float height = bank > 0.0F ? metal::saturate(place.y / bank) : metal::saturate(0.5F + 0.5F * place.y * envelope.y);
     const float kept = bank > 0.0F ? 1.0F - metal::smoothstep(0.0F, bank, place.y) : 1.0F;
     const auto formed = [&]() __attribute__((always_inline)) {
@@ -194,10 +204,11 @@ template <typename Table>
             const auto pulled = [&](const uint axis) { return noise_at(with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)), still, time); };
             const Dual<2> across = pulled(0U);
             const Dual<2> up = pulled(1U);
+            const Dual<2> depth = volume ? pulled(2U) : Dual<2>(0.5F);
             return Surface_location{
-                still.point + bend_reach * float3(2.0F * across.value - 1.0F, 2.0F * up.value - 1.0F, 0.0F),
-                still.dx + 2.0F * bend_reach * float3(across.slope.x, up.slope.x, 0.0F),
-                still.dy + 2.0F * bend_reach * float3(across.slope.y, up.slope.y, 0.0F)
+                still.point + bend_reach * (2.0F * float3(across.value, up.value, depth.value) - 1.0F),
+                still.dx + 2.0F * bend_reach * float3(across.slope.x, up.slope.x, depth.slope.x),
+                still.dy + 2.0F * bend_reach * float3(across.slope.y, up.slope.y, depth.slope.y)
             };
         };
         const Surface_location here = bend_reach != 0.0F ? bent() : still;
@@ -221,7 +232,7 @@ template <typename Table>
     const float2 local = frame * float3(pixel, 1.0F);
     const float covered = metal::saturate(picture.cover);
     const auto laid = [&]() __attribute__((always_inline)) {
-        const Density_sample here = picture.matter(float3(local, 0.0F), metal::float2x2(frame[0], frame[1]));
+        const Density_sample here = picture.matter(local, metal::float2x2(frame[0], frame[1]));
         const float3 sun(picture.sun);
         const float cosine = sun.z > 0.0F ? sun.z * metal::rsqrt(sun.z * sun.z + metal::distance_squared(local, sun.xy)) : 0.0F;
         const bool turned = picture.paint.shadow != 0.0F || picture.paint.lit > 0.0F;

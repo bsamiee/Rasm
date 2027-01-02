@@ -15,6 +15,8 @@ TRH0110 | Host | Error | HeadlessEvent
 TRH0111 | Host | Error | ConstructedPlugIn
 TRH0112 | Host | Error | UnusableRegistration
 TRH0113 | Host | Error | TypeBeforeResolver
+TRH0114 | Host | Error | EarlyPlugInIdentity
+TRH0115 | Host | Error | PlugInEntry
 TRH0201 | Documents | Error | OpenHostState
 TRH0202 | Documents | Error | ForeignTableIndex
 TRH0203 | Documents | Error | DefinitionInUse

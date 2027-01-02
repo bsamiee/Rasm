@@ -43,16 +43,16 @@
 
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''"
         Inputs="@(ListingInput);@(ListingDigest);$(ListingManifest);$(_RecordOutputDir)headers" Outputs="@(RecordListing)">
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment);@(ListingDigest->'%(Variable)=%(FullPath)')" Command="bash &quot;$(ListingScript)&quot; &quot;%(RecordListing.FullPath)&quot; &quot;$(NativeIncludeRoot)&quot; &quot;%(RecordListing.Package)&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec WorkingDirectory="$(_RecordOutputDir)" EnvironmentVariables="$(NativeGeneratorEnvironment);@(ListingDigest->'%(Variable)=%(FullPath)')" Command="bash &quot;$(ListingScript)&quot; &quot;%(RecordListing.FullPath)&quot; &quot;$(NativeIncludeRoot)&quot; &quot;%(RecordListing.Package)&quot; graphics/shading" CustomErrorRegularExpression="^\S+:\d+: error: " />
         <Touch Files="@(RecordListing)" />
     </Target>
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''"
         Inputs="@(RecordListing);$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_ParametersRoot)listing/declarations.jq;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
         <PropertyGroup>
-            <_RecordScratch>$([System.IO.Path]::GetRandomFileName())</_RecordScratch>
+            <_RecordScratch>$(_RecordOutputDir)$([System.IO.Path]::GetRandomFileName())</_RecordScratch>
         </PropertyGroup>
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output -L&quot;$(_ParametersRoot)listing&quot; --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg scopes &quot;@(RecordSpace)&quot; --arg form &quot;%(_RecordSpace.Form)&quot; --arg namespace &quot;%(_RecordSpace.Namespace)&quot; --arg usings &quot;%(_RecordSpace.Usings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; &quot;@(RecordListing->'%(FullPath)')&quot; &gt; $(_RecordScratch)" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
-        <Move SourceFiles="$(_RecordOutputDir)$(_RecordScratch)" DestinationFiles="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs" />
+        <Exec WorkingDirectory="$(_RecordOutputDir)" EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output -L&quot;$(_ParametersRoot)listing&quot; --rawfile headers &quot;$(_RecordOutputDir)headers&quot; --rawfile types &quot;$(_RecordOutputDir)types&quot; --arg space &quot;%(_RecordSpace.Identity)&quot; --arg scopes &quot;@(RecordSpace)&quot; --arg form &quot;%(_RecordSpace.Form)&quot; --arg namespace &quot;%(_RecordSpace.Namespace)&quot; --arg usings &quot;%(_RecordSpace.Usings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; &quot;@(RecordListing->'%(FullPath)')&quot; &gt; &quot;$(_RecordScratch)&quot;" LogStandardErrorAsError="true" />
+        <Move SourceFiles="$(_RecordScratch)" DestinationFiles="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs" />
     </Target>
 </Project>

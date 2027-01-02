@@ -5,13 +5,14 @@ use rasm_boat::lifecycle::{Deletion, DeletionStatus};
 use rasm_boat::{Client, ErrorKind, Sandbox};
 use rasm_ssh::Target;
 
+use crate::cli::Task;
 use crate::config::NAME_PREFIX;
 use crate::errors::AppError;
 use crate::paths::Paths;
 use crate::project::{Definition, Workspace};
 use crate::runner::{Host, Spec};
 use crate::runs::{self, Removal, Removed};
-use crate::state::{BringingUp, Lease, Member, PendingDeletion, ProjectState, Requirements, Role, StateError, Step, Store};
+use crate::state::{BringingUp, Lease, Member, PendingDeletion, Requirements, Role, StateError, Step, Store};
 use crate::{Context, output, provider, system, telemetry, transport};
 
 // --- [MODULES] -------------------------------------------------------------------------
@@ -100,7 +101,14 @@ impl<'host> Pool<'host> {
         })
     }
 
-    pub(crate) fn release(&self) -> Result<(), PoolError> { self.store.update(ProjectState::drop_own_leases).map_err(PoolError::from) }
+    pub(crate) fn release(&self) -> Result<(), PoolError> {
+        let prune = self.store.update(|state| {
+            state.drop_own_leases();
+            state.can_prune(system::now_ms()) && state.pool().any(Member::prunable)
+        })?;
+        prune.then(|| lease::detach(Task::Prune { project: self.project.name.clone() }));
+        Ok(())
+    }
 
     pub(crate) fn fleet(&self) -> Fleet<'_> { Fleet { paths: self.paths, project: &self.project.name, store: &self.store, provider: &self.provider } }
 }

@@ -20,7 +20,7 @@ add_library(
 )
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES formats.hxx groups.h image.hxx kernel.hxx memory/bytes.hxx raster.hxx surface.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS "${native_include_root}" FILES formats.hxx groups.h image.hxx kernel.hxx memory/bytes.hxx raster.hxx
     INTERFACE
         FILE_SET metal
             TYPE SOURCES

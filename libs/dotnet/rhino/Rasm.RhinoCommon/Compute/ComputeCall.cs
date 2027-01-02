@@ -20,7 +20,8 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
     internal Func<Reply, Option<Error>> Explained { get; init; } = static _ => None;
     internal bool Joins { get; init; }
     internal bool Shortens { get; init; }
-    internal int RhinoVersion { get; init; } = ComputeJson.ServerVersion;
+    internal Option<int> RequestedVersion { get; init; }
+    internal int RhinoVersion => RequestedVersion.IfNone(ComputeJson.ServerVersion);
     internal ComputeRequirements Needs { get; init; } = new();
     internal Map<string, object> Metadata { get; init; }
 
@@ -32,7 +33,7 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
 
     internal ComputeRequirements Wanted(int rhino)
         => Needs with {
-            RhinoMinimum = int.Max(rhino, RhinoVersion) is > ComputeJson.ServerVersion and var major
+            RhinoMinimum = int.Max(rhino, RequestedVersion.IfNone(0)) is > SolveWire.DefaultVersion and var major
                 ? Some(Needs.RhinoMinimum.Fold(new Version(major, 0), static (held, stated) => held > stated ? held : stated))
                 : Needs.RhinoMinimum,
         };
@@ -64,7 +65,7 @@ public sealed record ComputeCall<T> where T : notnull {
 
     internal ComputeCall(Request asked, Func<JsonElement, Option<string>, Fin<T>> read) => (Asked, Read) = (asked, read);
 
-    public int RhinoVersion { get => Asked.RhinoVersion; init => Asked = Asked with { RhinoVersion = value }; }
+    public int RhinoVersion { get => Asked.RhinoVersion; init => Asked = Asked with { RequestedVersion = Some(value) }; }
     public ComputeRequirements Needs { get => Asked.Needs; init => Asked = Asked with { Needs = value }; }
     public Map<string, object> Metadata { get => Asked.Metadata; init => Asked = Asked with { Metadata = value }; }
 
@@ -87,10 +88,13 @@ public static class ComputeCall {
 
     // --- [CALLS]
 
-    public static ComputeCall<T> Of<T>(Expression<Func<T>> call, Option<string> prefix = default) where T : notnull
-        => Called<T>(call.Body, prefix);
+    public static ComputeCall<T> Of<T>(Expression<Func<T>> call, Option<string> prefix = default) where T : notnull {
+        Request asked = Called<T>(call.Body, prefix);
+        return new(asked, (answer, _) => ComputeJson.Read<T>(asked.Own(answer)));
+    }
 
-    public static ComputeCall<T> Of<T>(Expression<Action> call, Option<string> prefix = default) where T : notnull => Called<T>(call.Body, prefix);
+    public static ComputeCall<T> Of<T>(Expression<Action> call, Option<string> prefix = default) where T : notnull
+        => new(Called<T>(call.Body, prefix), static (answer, _) => ComputeJson.Read<T>(answer));
 
     public static ComputeCall<T> Of<T>(string route, params Seq<object> arguments) where T : notnull
         => new(Sent(route.Trim('/'), typeof(T), () => arguments.Map(static argument => Some(argument))), static (answer, _) => ComputeJson.Read<T>(answer));
@@ -98,10 +102,8 @@ public static class ComputeCall {
     public static T As<T>(this RhinoArchive archive) where T : CommonObject => archive.ToObject<T>().ThrowIfFail();
     public static IEnumerable<T> As<T>(this IEnumerable<RhinoArchive> archives) where T : CommonObject => archives.Select(static archive => archive.As<T>());
 
-    private static ComputeCall<T> Called<T>(Expression body, Option<string> prefix) where T : notnull {
-        Request asked = Requested(body, prefix).IfNone(() => Sent("", typeof(T), static () => Seq<Option<object>>()).Refused(body));
-        return new(asked, (answer, _) => ComputeJson.Read<T>(asked.Own(answer)));
-    }
+    private static Request Called<T>(Expression body, Option<string> prefix) where T : notnull
+        => Requested(body, prefix).IfNone(() => Sent("", typeof(T), static () => Seq<Option<object>>()).Refused(body));
 
     private static Option<Request> Requested(Expression node, Option<string> prefix)
         => node switch {
@@ -132,7 +134,7 @@ public static class ComputeCall {
     private static Request Sent(string route, Type answer, Func<Fin<Seq<Option<object>>>> given)
         => new(route, (version, _) => given()
             .Map(static values => values.Map(static value => value.ValueUnsafe()).ToArray())
-            .Bind(values => ComputeJson.Written(values, version).Map(json => (json, ComputeJson.Release(values))))
+            .Bind(values => ComputeJson.Written(values, version).Map(json => (json, ComputeJson.Release(values, version))))
             .MapFail(error => Fault.Of(RhinoReason.Unwritable, route, inner: error))) {
             Answer = answer,
             Joins = true,

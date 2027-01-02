@@ -204,6 +204,8 @@ typedef struct rhino_post_effect_parameter {
 
 // --- [CHANNELS]
 
+[[gnu::nothrow]] rhino_status rhino_render_channels_read(uint32_t document, rhino_rows channels);
+
 [[gnu::nothrow]] rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels);
 
 [[gnu::nothrow]] rhino_status rhino_channel_write(const rhino_channel_source* source, const rhino_pixels* pixels);

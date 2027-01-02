@@ -99,7 +99,7 @@ public sealed record PagePrint {
     public bool Keeps(SheetBounds area) {
         ((UnitsNet.Length left, UnitsNet.Length bottom), (UnitsNet.Length right, UnitsNet.Length top)) = (Inked((area.Left, area.Bottom)), Inked((area.Right, area.Top)));
         SheetBounds reached = Paper.Printable.Inset(UnitsNet.Length.FromInches(-0.5d / Density));
-        return left >= reached.Left && bottom >= reached.Bottom && right <= reached.Right && top <= reached.Top;
+        return reached.Contains(left, bottom) && reached.Contains(right, top);
     }
 
     public UnitsNet.Length Dot(DrawingScale detail) => detail.Compose(Reduced).ToModel(UnitsNet.Length.FromInches(1d / Density));
@@ -128,8 +128,7 @@ public sealed record PagePrint {
             from cropped in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
                 SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, LockedObjects = true, ReferenceObjects = true,
             }))
-                .Filter(row => Conversions.Present(row.Geometry.GetBoundingBox(accurate: true))
-                    .Exists(box => !print.Keeps(Bounds(box, row is DetailViewObject ? LengthUnit.Millimeters : doc.PageUnits))))
+                .Filter(row => Layouts.Bounds(doc, row).Exists(area => !print.Keeps(area)))
                 .Map(static row => row.Id).Strict())
             from details in Details.Read(new DetailSource.Page(page))
             let scales = details.Map(static row => (Detail: row.Id, Scale: row.State.Scale.Filter(_ => row.Viewport.IsParallelProjection))).Strict()
@@ -138,9 +137,6 @@ public sealed record PagePrint {
                 scales.Filter(static row => row.Scale.IsNone).Map(static row => row.Detail).Strict(),
                 scales.Choose(row => row.Scale.Map(print.Dot).Filter(dot => finest.Exists(size => size < dot)).Map(dot => (row.Detail, Dot: dot))).Strict(),
                 shown.Hatches.Filter(static row => row.Hatch.FollowsPaper).Strict(), shown.Pens.Filter(static row => row.Pen.IsNone).Map(static row => row.Object).Strict())).Bracket().OnMainThread;
-
-    private static SheetBounds Bounds(BoundingBox box, LengthUnit units)
-        => new(Quantities.From(box.Min.X, units), Quantities.From(box.Min.Y, units), Quantities.From(box.Max.X, units), Quantities.From(box.Max.Y, units));
 
     // --- [CAPTURE]
 
@@ -169,7 +165,7 @@ public sealed record PagePrint {
     }
 
     internal static void ScaleItems(ViewCaptureSettings settings, double ratio) {
-        settings.WireThicknessScale = ratio;
+        settings.WireThicknessScale *= ratio;
         settings.PointSizeMillimeters *= ratio;
         settings.ArrowheadSizeMillimeters *= ratio;
         settings.TextDotPointSize *= ratio;

@@ -113,6 +113,7 @@ internal static class Models {
         => Stated(exposure.Ground, view.Origin, view.Camera, cells) with {
             suns = pins.Of<viewport_sun>(exposure.Suns.Map(static sun => new viewport_sun { direction = Vector3.Normalize(sun.Toward), light = sun.Light }).ToArray()),
             exposure = new viewport_exposure {
+                sequence = exposure.Sequence, whole = exposure.Whole,
                 camera = view.Camera.Metric(), up = Vector3.Normalize(exposure.Up), suns = (uint)exposure.Suns.Count, rim = float.Cos((float)exposure.Radius.Radians), falloff = exposure.Falloff,
                 reading = exposure.Share switch {
                     ExposureShare.Received => viewport_exposure_reading.received,

@@ -82,6 +82,37 @@ public sealed class SessionTests {
         Assert.Equal(1, releases.Value);
     }
 
+    [Fact(Timeout = 30_000)]
+    public async Task ShutdownAwaitsRetainedOwnersBeforeReleasingTheirChildren() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Atom<int> released = Atom(0);
+        await RhinoHost.RunAsync(RhinoHost.Bound(Session.Use(Guid.NewGuid(), typeof(Enumerable).Assembly, NullLogger.Instance,
+            from owner in IO.lift(static () => Session.Current)
+            from retained in Scopes.Retained(Scopes.Released(released.SwapIO(static count => count + 1).Map(unit)),
+                _ => IO.liftAsync(async () => {
+                    closing.SetResult();
+                    await resume.Task.WaitAsync(token).ConfigureAwait(false);
+                    return unit;
+                })).Scoped(Some(owner.Scope))
+            from stopped in IO.liftAsync(async () => {
+                Task<Unit> shutdown = RhinoHost.RunAsync(owner.Close);
+                try {
+                    await closing.Task.WaitAsync(token).ConfigureAwait(false);
+                    Assert.False(shutdown.IsCompleted);
+                    Assert.Equal(0, released.Value);
+                } finally {
+                    resume.TrySetResult();
+                    await shutdown.WaitAsync(token).ConfigureAwait(false);
+                }
+
+                return unit;
+            })
+            select unit))).WaitAsync(token);
+        Assert.Equal(1, released.Value);
+    }
+
     [Fact]
     public async Task ReopeningAProductCannotReviveWorkFromItsClosedSession() {
         Guid product = Guid.NewGuid();

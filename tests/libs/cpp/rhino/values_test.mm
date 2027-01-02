@@ -6,6 +6,7 @@
 #include <expected>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -113,6 +114,9 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
     CHECK(rhino::values::terminated_text(test::nul_split_text(1UZ)) == ON_wString{L"a"});
     CHECK(rhino::values::terminated_text(test::nul_split_text(2UZ)) == std::unexpected{rhino::values::Rhino_error::invalid});
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
+    CHECK(rhino::values::optional_text({}) == std::nullopt);
+    CHECK(rhino::values::optional_text(test::nul_split_text(0UZ)) == ON_wString::EmptyString);
+    CHECK(rhino::values::optional_text({.count = 1U}) == std::unexpected{rhino::values::Rhino_error::invalid});
 }
 
 TEST_CASE("UTF-16 rows round-trip Rhino wide text, join the surrogate halves its macOS calls return and keep empty rows addressable", "[rhino][values]") {

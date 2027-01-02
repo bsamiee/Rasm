@@ -56,4 +56,20 @@ public sealed class RefusedArgumentTests : CSharpRuleTest<RefusedArgumentRule> {
                 }
             }
             """);
+
+    [Fact]
+    public Task AssemblyPathsMustBeQualifiedOnAtLeastOneTarget()
+        => VerifySourceAsync("""
+            using System.Runtime.Loader;
+
+            internal sealed class Loader : AssemblyLoadContext {
+                internal void Open(string unknown) {
+                    LoadFromAssemblyPath({|TNET0207:"a.dll"|});
+                    LoadUnmanagedDllFromPath({|TNET0207:@"C:relative.dll"|});
+                    LoadFromAssemblyPath(@"C:\absolute.dll");
+                    LoadUnmanagedDllFromPath("/lib/a.so");
+                    LoadFromAssemblyPath(unknown);
+                }
+            }
+            """);
 }

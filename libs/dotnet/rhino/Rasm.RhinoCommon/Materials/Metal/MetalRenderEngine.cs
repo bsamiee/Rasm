@@ -95,7 +95,7 @@ internal sealed class ModelScene {
     private static SceneSurroundings Dark => SceneSurroundings.Backdrop.Even(Vector3.Zero);
 
     internal static IO<RenderWork> Open(EngineStart start, SceneSampling sampling)
-        => from library in MetalMaterials.Default
+        => from library in use(MetalMaterials.Default)
            from able in IO.lift(() => Fault.Unless(library.Scenes.Supported, RhinoReason.Unsupported, nameof(MetalMaterials.Device)))
            from run in IO.env
            from tolerances in Tolerances.Read(start.Document)
@@ -534,10 +534,10 @@ internal sealed class ModelScene {
         (Vector3 at, float radius) = (Single((light.Location - _origin) * _meters), (float)(light.Radius * _meters));
         Vector3 along = Single(light.Direction * _meters);
         Vector3 toward = Vector3.Normalize(along);
-        (UnitsNet.Angle sun, UnitsNet.Angle ball) = (UnitsNet.Angle.FromDegrees(light.Radius / 2d), UnitsNet.Angle.FromRadians(double.Asin(double.Min(radius, 1d))));
+        UnitsNet.Angle sun = UnitsNet.Angle.FromDegrees(light.Radius / 2d);
         (Vector3 across, Vector3 up) = (Single(light.Width * _meters / 2d), Single(light.Length * _meters / 2d));
-        Option<Func<Vector3, SceneLamp>> made = light switch { { IsSunLight: true } or { IsDirectionalLight: true } => Of(shone => EffectLamp.Facing(new Vector4(-toward, 0f), SkyLighting.Facing * shone, sun)),
-            { IsPointLight: true } => Of(shone => EffectLamp.Facing(new Vector4(at, 1f), SkyLighting.Facing * shone, ball)),
+        Option<Func<Vector3, SceneLamp>> made = light switch { { IsSunLight: true } or { IsDirectionalLight: true } => Of(shone => EffectLamp.Facing(-toward, SkyLighting.Facing * shone, sun)),
+            { IsPointLight: true } => Of(shone => EffectLamp.Facing(at, SkyLighting.Facing * shone, UnitsNet.Length.FromMeters(radius))),
             { IsSpotLight: true } => Spot(light.SpotAngleRadians, light.HotSpot),
             { IsRectangularLight: true } => Of(shone => new EffectLamp.Face(at + across + up, across, Vector3.Dot(Vector3.Cross(across, up), toward) < 0f ? -up : up, Panel / (4f * Vector3.Cross(across, up).Length()) * shone)),
             { IsLinearLight: true } => Of(shone => new EffectLamp.Tube(at, at + along, UnitsNet.Length.FromMeters(float.Max(across.Length(), Least)), Tube * shone)),
@@ -562,6 +562,6 @@ internal sealed class ModelScene {
 
 [SupportedOSPlatform("macos")]
 public static class MetalRenderEngine {
-    public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
-        => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };
+    public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, ViewportMode viewport, SceneSampling? sampling = null)
+        => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = viewport };
 }

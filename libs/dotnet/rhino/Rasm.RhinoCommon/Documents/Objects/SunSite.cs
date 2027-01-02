@@ -62,7 +62,7 @@ public sealed record SunSite {
 
     private double Hours => Standard.Seconds / (double)NodaConstants.SecondsPerHour;
     private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
-    private static DateInterval Supported => new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
+    private static DateInterval Supported => field ??= new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
 
     [MethodShape]
     public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving)
@@ -120,13 +120,13 @@ public sealed record SunSite {
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
 
-    public Vector3d Direction(Instant at)
-        => _rotation * -Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
+    public Fin<Vector3d> Direction(Instant at)
+        => Universal(at).Map(utc => _rotation * -Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), utc));
 
     // --- [SAMPLING]
 
-    public IO<SunSample> Sample(LocalDateTime local)
-        => (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
+    public IO<SunSample> Sample(LocalDateTime local, Sun.Accuracies accuracy = Sun.Accuracies.Maximum)
+        => (from sun in use(() => new Sun { Accuracy = accuracy })
             from placed in Written.Run(sun)
             from timed in Dated(local).Run(sun)
             let altitude = sun.Altitude
@@ -259,9 +259,7 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
            let rows = (CalendarSystem.Iso.GetDaysInYear(year) - 1) / dayStep + 1
            let first = new LocalDate(year, 1, 1).AtMidnight().WithOffset(site.Standard).ToInstant()
            let at = fun((int index) => first + NodaTime.Duration.FromDays(index / slots * dayStep) + NodaTime.Duration.FromMinutes(index % slots * (long)lineMinutes))
-           from start in IO.lift(SunSite.Universal(first))
-           from last in IO.lift(SunSite.Universal(at(rows * slots - 1)))
-           from sky in IO.lift(() => Enumerable.Range(0, rows * slots).Select(index => site.Direction(at(index))).ToImmutableArray())
+           from sky in IO.lift(() => toSeq(Range(0, rows * slots)).Traverse(index => site.Direction(at(index))).As().Map(static points => points.ToImmutableArray()))
            let north = Math.SinCos(site.North.Radians.ToDouble())
            let latitude = Math.SinCos(site.Place.Latitude.Radians.ToDouble())
            let axis = new Vector3d(latitude.Cos * north.Cos, latitude.Cos * north.Sin, latitude.Sin)

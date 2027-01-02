@@ -220,7 +220,7 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
         HashMap<Key, int> ranks = toHashMap(graph.Nodes.Choose(static node => node.Rank.Map(rank => (node.Key, rank))));
         bool layered = layout.Kind == GraphLayoutKind.Layered;
         (Seq<Seq<Key>> coupled, Seq<Seq<Key>> free) = (layout.Kind == GraphLayoutKind.Circular || layout.Kind == GraphLayoutKind.Compound
-            ? [toSeq(topology.Vertices).Strict()] : graph.Islands).Partition(island => island.Exists(ranks.ContainsKey));
+            ? [toSeq(topology.Vertices).Strict()] : graph.Islands(token)).Partition(island => island.Exists(ranks.ContainsKey));
         Seq<Key> constrained = coupled.Flatten().Strict();
         HashMap<Key, long> layers = layered && !constrained.IsEmpty ? Layers(constrained, ranks) : ranks.Map(static rank => (long)rank);
         HashMap<long, (int Index, float Center)> bands = toSeq(layers.AsIterable().GroupBy(static pair => pair.Value, pair => Axis.Of(SizeOf(pair.Key))).OrderBy(static row => row.Key))

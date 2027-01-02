@@ -33,7 +33,9 @@ auto fitted(const imaging_glitch_settings& glitch, float side) -> std::expected<
         return every(within("blocks.layers", blocks.layers, 0.0, graphics::shading::most_layers(blocks)),
             within("blocks.spacing", blocks.spacing, graphics::shading::least_spacing(blocks, reach), greatest_finite));
     };
-    return glitch.layout == imaging_glitch_layout_scattered && imaging_glitch_breaks(glitch) ? walked() : std::expected<void, scheduling_refusal>{};
+    return !imaging_glitch_breaks(glitch)                  ? std::expected<void, scheduling_refusal>{}
+           : glitch.layout == imaging_glitch_layout_nested ? within("blocks.spacing", blocks.spacing, scheduling::least_normal, greatest_finite)
+                                                           : walked();
 }
 
 auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

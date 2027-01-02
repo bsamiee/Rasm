@@ -266,7 +266,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
             => from made in IO.lift(() => Conversions.Required(look.Material.Appearance.Simulated(scratch).Last, subject: look.Material.Name)).Flatten()
                let wanted = BakedContent.Of(made)
                from kept in Carried(PriorMaterials, look.Material.Name, wanted, (row, edited) => Fate(Edited, edited, row.Wanted == wanted), Target.MaterialContent,
-                   held => BakeTarget.Filed(file, look.Material.Name, made, held, Staging))
+                   _ => BakeTarget.Filed(file, look.Material.Name, made, Staging))
                from index in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(kept.Id), subject: kept.Name).Map(static live => live.Index))
                select state.Wearing(look, (kept.Id, index), Some(kept));
     }
@@ -367,13 +367,17 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
                 return held.Integer(channel).Id(mapping?.Id ?? Guid.Empty);
             })).Id;
 
-    internal static Guid Of(ManifestTable rows, File3dmObject owner)
-        => ContentKeys.Of(nameof(RhinoObject), hash => hash.Id(Of(owner.Geometry)).Id(Of(rows, owner.Attributes))).Id;
+    internal static Guid Of(File3dm file, File3dmObject owner) {
+        Seq<(ComponentIndex Face, int Channel)> faces = ComponentContent.FaceChannels(owner.Geometry);
+        using Material? palette = faces.IsEmpty ? null : file.AllMaterials.FindFromAttributes(owner.Attributes);
+        return ContentKeys.Of(nameof(RhinoObject), hash => faces.Fold(hash.Id(Of(owner.Geometry)).Id(Of(file.Manifest, owner.Attributes)),
+            (held, row) => held.Integer(row.Face.Index).Integer(row.Channel).Id(palette?.MaterialChannelIdFromIndex(row.Channel) ?? Guid.Empty))).Id;
+    }
 
     internal static Guid Of(ManifestTable rows, InstanceDefinition definition) => Of(Conversions.Rows(definition.GetObjects()).Map(member => Of(rows, member)));
 
     internal static Guid Of(File3dm file, InstanceDefinitionGeometry definition)
-        => Of(toSeq(definition.GetObjectIds()).Choose(id => Optional(file.Objects.FindId(id))).Map(member => Of(file.Manifest, member)));
+        => Of(toSeq(definition.GetObjectIds()).Choose(id => Optional(file.Objects.FindId(id))).Map(member => Of(file, member)));
 
     private static Guid Of(Seq<Guid> members) => ContentKeys.Of(nameof(InstanceDefinition), hash => hash.Rows(members.Strict(), static (held, member) => held.Id(member))).Id;
 

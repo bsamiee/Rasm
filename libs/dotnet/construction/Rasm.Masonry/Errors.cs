@@ -62,6 +62,7 @@ public sealed partial class MasonryReason : IFaultReason {
     // --- [STABILITY]
 
     public static readonly MasonryReason GravityOutsideSection = new("The arch lies flat, so its weight pulls across it");
+    public static readonly MasonryReason SeatLost = new("The pier cuts away the springer's bearing");
     public static readonly MasonryReason WallGravityOutsideSection = new("The arch hangs down, so no wall can rest on it");
     public static readonly MasonryReason LoadBroken = new("The wall above has no height or thickness");
     public static readonly MasonryReason Unstable = new("No line of thrust fits in the ring, so it cannot stand");

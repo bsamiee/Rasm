@@ -44,6 +44,9 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
            where method.Name is "FindOrAdd" or "FindOrMaybeAdd" or "TryAdd"
            select method,
         .. host.Members(
+            "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetValue",
+            "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.GetOrAdd",
+            "O:System.Runtime.CompilerServices.ConditionalWeakTable`2.TryAdd",
             $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.GetOrAdd)}",
             $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.TryAdd)}",
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.GetOrAdd)}",
@@ -190,6 +193,10 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     // --- [RETRIES]
 
     internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
+    internal bool IsStoredArgument(IParameterSymbol? parameter)
+        => parameter?.OriginalDefinition is { Type.TypeKind: not TypeKind.Delegate, ContainingSymbol: IMethodSymbol method }
+        && (_insertions.Contains(method) || _updates.Contains(method));
+
     internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsOneOf(type, _lazy);
 
     internal static bool TakesDelegate(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);

@@ -211,11 +211,11 @@ internal static class RadianceFiles {
                     Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))))
                 .Flatten().Map(static line => $"{line}\n"))))
             from body in use(() => {
-                int remaining = Signature.Length;
+                bool header = true;
                 return Stream.CreateWritable((bytes, destination) => {
-                    int skipped = int.Min(bytes.Length, remaining);
-                    remaining -= skipped;
-                    destination.Write(bytes[skipped..]);
+                    int end = header ? bytes.IndexOf((byte)'\n') : -1;
+                    header = header && end < 0;
+                    if (!header) destination.Write(bytes[(end + 1)..]);
                 }, stream, static destination => destination.Flush(), static (destination, token) => destination.FlushAsync(token));
             })
             from written in RasterFiles.Written(file, FileMetadata.Empty, body)

@@ -141,12 +141,12 @@ public sealed partial class WallCourses {
         double Index(double level) {
             double position = (level - datum) / pitch;
             double nearest = double.Round(position, MidpointRounding.ToEven);
-            return position.AlmostEqualRelative(nearest) ? nearest : position;
+            return position.AlmostEqualRelative(nearest) || level.AlmostEqualNumbersBetween(double.FusedMultiplyAdd(nearest, pitch, datum), 1) ? nearest : position;
         }
     }
 
     public Seq<double> Levels(double first, double pitch)
-        => first.Cons(toSeq(Range(1, Count)).Map(index => double.FusedMultiplyAdd(index, pitch, first)));
+        => toSeq(Enumerable.Sequence(0, Count, 1)).Map(index => double.FusedMultiplyAdd(index, pitch, first));
 }
 
 public sealed record MasonryOpening(ArcPolygon Outline) {

@@ -48,14 +48,14 @@ public closed record FrameArrangement {
             Distribute { Ids: var ids } => ids,
         };
 
-    public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
+    public Fin<Seq<(Guid Id, Vector3d Offset)>> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
         => this switch {
             Grid { Rows: var rows, Across: var across, Down: var down, Gutter: var gutter } => Cells(region, rows, gutter)
-                .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
-            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } =>
-                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: Along(axis, alignment.Shift(frame, region))))),
-            Distribute { Ids: var ids, Axis: var axis } => Spaced(Along(axis, region.Diagonal), ids.Choose(id => frames.Find(id)
-                .Map(frame => (Id: id, Origin: Along(axis, region.Min - frame.Min), Width: Along(axis, frame.Diagonal)))).Strict()),
+                .Map(cells => cells.Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down))))),
+            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } => Region(region).Map(_ =>
+                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: Along(axis, alignment.Shift(frame, region)))))),
+            Distribute { Ids: var ids, Axis: var axis } => Region(region).Map(_ => Spaced(Along(axis, region.Diagonal), ids.Choose(id => frames.Find(id)
+                .Map(frame => (Id: id, Origin: Along(axis, region.Min - frame.Min), Width: Along(axis, frame.Diagonal)))).Strict())),
         };
 
     public static BoundingBox Field(SheetBounds field, LengthUnit page)
@@ -71,24 +71,22 @@ public closed record FrameArrangement {
             _ => field,
         };
 
-    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default)
-        => rows.Map((row, y) => row.Map((item, x) => {
-            double dx = (region.Diagonal.X + gutter.X) / row.Count;
-            double dy = (region.Diagonal.Y + gutter.Y) / rows.Count;
-            double left = region.Min.X + x * dx;
-            double top = region.Max.Y - y * dy;
-            return (Item: item, Cell: new BoundingBox(left, top - dy + gutter.Y, region.Min.Z, left + dx - gutter.X, top, region.Max.Z));
-        })).Flatten();
+    public static Fin<Seq<(TItem Item, BoundingBox Cell)>> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default)
+        => from valid in Region(region)
+           from spaced in Fault.Unless(gutter.IsValid && gutter.X >= 0d && gutter.Y >= 0d && (rows.Count - 1d) * gutter.Y < region.Diagonal.Y
+               && rows.ForAll(row => (row.Count - 1d) * gutter.X < region.Diagonal.X), RhinoReason.OutOfRange, gutter)
+           let dy = (region.Diagonal.Y + gutter.Y) / rows.Count
+           select rows.Map((row, y) => {
+               double dx = (region.Diagonal.X + gutter.X) / row.Count;
+               double top = region.Max.Y - y * dy;
+               return row.Map((item, x) => {
+                   double left = region.Min.X + x * dx;
+                   return (Item: item, Cell: new BoundingBox(left, top - dy + gutter.Y, region.Min.Z, left + dx - gutter.X, top, region.Max.Z));
+               });
+           }).Flatten();
 
-    internal Fin<Unit> Validate(BoundingBox region)
-        => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region)
-            .Bind(_ => this switch {
-                Grid { Rows: var rows, Gutter: var gutter } => Fault.Unless(
-                    gutter.IsValid && gutter.X >= 0d && gutter.Y >= 0d
-                    && (rows.Count - 1d) * gutter.Y < region.Diagonal.Y
-                    && rows.ForAll(row => (row.Count - 1d) * gutter.X < region.Diagonal.X), RhinoReason.OutOfRange, gutter),
-                Align or Distribute => unit,
-            });
+    private static Fin<Unit> Region(BoundingBox region)
+        => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region);
 
     private static Vector3d Along(PhysicalAxis axis, Vector3d offset) => axis.Map(horizontal: new Vector3d(offset.X, 0d, 0d), vertical: new Vector3d(0d, offset.Y, 0d));
 
@@ -251,8 +249,7 @@ public static class Details {
            select assigned;
 
     public static IO<Seq<Guid>> Arrange(RhinoDoc doc, BoundingBox region, FrameArrangement arrangement)
-        => (from valid in IO.lift(arrangement.Validate(region))
-            from ids in IO.lift(Conversions.Unique(arrangement.Members, identity))
+        => (from ids in IO.lift(Conversions.Unique(arrangement.Members, identity))
             from rows in ids.MapM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id))
             let pages = rows.Map(static row => row.Object.Attributes.ViewportId).Distinct()
             from local in IO.lift(Fault.Unless(pages.Count <= 1, RhinoReason.Mismatched, pages))
@@ -262,7 +259,8 @@ public static class Details {
             let bounds = found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))
             from measured in IO.lift(Fault.Unless(bounds.Values.All(static box => box.IsValid), RhinoReason.Invalid, ids))
             let frames = bounds.Map(box => new BoundingBox(box.Min / millimeters, box.Max / millimeters))
-            let offsets = arrangement.Offsets(region, frames).Filter(static row => !row.Offset.IsZero)
+            from placed in IO.lift(arrangement.Offsets(region, frames))
+            let offsets = placed.Filter(static row => !row.Offset.IsZero)
             from moved in offsets.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc,
                 offsets.MapM(row => Moved(found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters)), new Redraw.AllViews())
             select moved).OnMainThread;

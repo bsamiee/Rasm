@@ -92,17 +92,20 @@ static inline auto reflected(const Scene_picture& picture,
     const uint steps) -> float3 {
     constexpr uint most_steps = 128U;
     constexpr uint halvings = 5U;
-    constexpr float reach = 200.0F;
     const auto placed = [&](const float travelled) { return camera_pixel(picture.seen, float4(point + heading * travelled, 1.0F)); };
-    const float first = metal::max(2.0F * footprint, 0.01F);
-    const float growth = metal::powr(reach / first, 1.0F / float(steps));
+    const shading_camera_pose camera = picture.seen.camera;
+    const float from_eye = metal::length(camera_space(camera, float4(point, 1.0F)));
+    const float first = metal::max(2.0F * footprint, FLT_EPSILON * from_eye);
+    const auto across = [&] { return safe_div(metal::length(float2(camera.lens.size)), metal::length(camera_space(camera, float4(heading, 0.0F)).xy), depth_background_limit); };
+    const float reach = camera.lens.kind == shading_camera_projection_orthographic ? across() : safe_div(from_eye, spread.y, depth_background_limit);
+    const float growth = metal::powr(metal::max(metal::min(reach, depth_background_limit) / first, 1.0F), 1.0F / float(metal::max(steps, 2U) - 1U));
     const auto before = [&](const float travelled, const float) {
         const Projected reached = placed(travelled);
         const float2 place = picture.place(reached);
         const auto gap = [&] {
             const float behind = reached.depth - picture.standing(place);
             const float stride = travelled > first ? travelled * (1.0F - 1.0F / growth) : travelled;
-            return behind < metal::max(1.5F * stride, 0.05F) ? -behind : INFINITY;
+            return behind < metal::max(1.5F * stride, footprint) ? -behind : INFINITY;
         };
         return Scene_picture::holds(place) ? gap() : NAN;
     };
@@ -120,7 +123,7 @@ static inline auto reflected(const Scene_picture& picture,
         const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
         const bool open = Scene_picture::holds(place) && (metal::is_null_texture(picture.beyond) || !metal::isfinite(picture.standing(place)));
         const auto past = [&] {
-            constexpr float unknown = 32.0F;
+            const float unknown = metal::length(extent_of(camera.lens)) / float(steps);
             return metal::is_null_texture(around.radiance) ? picture.shown(present(place) ? place : float2(0.5F, 0.0F), metal::max(cone, unknown * spread.y), spread.y).rgb
                                                            : graphics::shading::Environment{around}.radiance(heading, M_PI_F * cone * cone);
         };

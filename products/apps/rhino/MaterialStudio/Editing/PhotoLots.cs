@@ -48,7 +48,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
                     ? WallMatch.Rows(blend).Under<PhotoLots>(static held => held.Wall, static (held, wall) => held with { Wall = Some(wall) })
                     : new Group<PhotoLots>(Row.Show<PhotoLots>("Wall dimensions", static _ => new View.Text("For a repair match, mark a known length and include several complete courses and upright joints.") { Role = TypeRole.Note }))) { Accept = lots.Wall.IsSome ? "Match the Wall" : "Make These Lots" },
                 chosen => blend.Matched(state, chosen))),
-            None: () => StockDialog.File("Photo of the Bricks", new FileRules(FileChoice.Open), state.Document).Bind(file => MaterialGallery.Looking(state, file)));
+            None: () => StockDialog.File("Photo of the Bricks", new FileRules(FileChoice.Open), state.Document).Bind(file => MaterialGallery.Looking(state, file.To())));
 
     private static PhotoLots Of(Seq<PaletteColor> found, double joints, Option<WallMatch> wall)
         => new(found, found.Count > 1

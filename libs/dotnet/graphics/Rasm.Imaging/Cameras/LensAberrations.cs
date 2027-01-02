@@ -25,7 +25,7 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
 
     public Sampler Sampler { get; init; } = Sampler.Clamped;
 
-    public bool Idle => this is { Dispersion: 0d, Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d } };
+    public bool Idle => this is { Dispersion: 0d, Squeeze: 1f, Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d } };
 
     private protected override Fin<Warp> Moving(EffectContext context)
         => context.WholeView.ToOption().Bind(static camera => camera.Rectilinear)

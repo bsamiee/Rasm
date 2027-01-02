@@ -12,25 +12,32 @@ namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AnnotationsTests {
-    [Fact]
-    public Task ALeaderDrawsItsSplineUntilTheDisplayScopeEndsAndKeepsItsOwnCurve()
-        => RhinoHost.RunAsync(RhinoHost.Headless(Spline));
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ALeaderDrawsItsSplineUntilTheDisplayScopeEndsAndKeepsItsOwnCurve(bool overridden)
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => Spline(doc, overridden, degree: 1)));
 
-    private static IO<Unit> Spline(RhinoDoc doc)
+    private static IO<Unit> Spline(RhinoDoc doc, bool overridden, int degree)
         => from style in use(() => doc.DimStyles.Current.Duplicate())
-           from configured in IO.lift(() => { style.LeaderCurveType = DimensionStyle.LeaderCurveStyle.Spline; })
            from leader in use(() => Leader.Create("Slope", Plane.WorldXY, style,
                [Point3d.Origin, new Point3d(3, 8, 0), new Point3d(7, -2, 0), new Point3d(11, 3, 0)]))
+           from configured in IO.lift(() => {
+               _ = overridden ? leader.LeaderCurveStyle = DimensionStyle.LeaderCurveStyle.Spline : style.LeaderCurveType = DimensionStyle.LeaderCurveStyle.Spline;
+           })
            from original in Scopes.Acquired(Calls.Of(() => leader.Curve))
            from drawn in Annotations.Display(leader, style, 1d).Map(display => {
                NurbsCurve curve = Assert.Single(display.Spline.ToSeq());
                Assert.NotSame(original, curve);
                Assert.True(curve.IsValidWithLog(out string log), log);
-               RhinoHost.PointsClose(original.PointAtNormalizedLength(0.5d), curve.PointAtNormalizedLength(0.5d), RhinoMath.SqrtEpsilon);
+               Assert.Equal(degree, curve.Degree);
+               Assert.Equal(leader.Points3D.Length, curve.Points.Count);
+               Assert.All(leader.Points3D.Zip(curve.Points), static pair => RhinoHost.PointsClose(pair.First, pair.Second.Location, RhinoMath.SqrtEpsilon));
                return curve;
            }).Bracket()
            from released in IO.lift(() => {
                Assert.True(drawn.Disposed);
+               Assert.Equal(overridden, leader.IsPropertyOverridden(DimensionStyle.Field.LeaderCurveType));
                Assert.True(original.IsValidWithLog(out string log), log);
            })
            select unit;
@@ -48,11 +55,13 @@ public sealed class AnnotationsTests {
     }
 
 #if !WINDOWS
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
-    public Task ALeaderKeepsItsCurveWhenTheNativeDisplaySplineIsReleased()
-        => RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(Spline)));
+    public Task ALeaderKeepsItsCurveWhenTheNativeDisplaySplineIsReleased(bool overridden)
+        => RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc => Spline(doc, overridden, degree: 3))));
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

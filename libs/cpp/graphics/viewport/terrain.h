@@ -63,13 +63,14 @@ typedef struct viewport_terrain {
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_terrain_role : uint32_t {
     viewport_terrain_role_positions MEANING("Point of the ground at each pixel in meters. A surface supplied here stands on the ground and takes its shadow") = viewport_surface_role_positions,
-    viewport_terrain_role_normals MEANING("Unit directions the ground faces"),
-    viewport_terrain_role_identities MEANING("Name of the ground, as viewport_identity_packed holds it"),
-    viewport_terrain_role_heights MEANING("Heights in units of the rise, not a number or infinite where none is known"),
-    viewport_terrain_role_ceilings MEANING("Greatest height of each block of cells, on every level"),
-    viewport_terrain_role_before MEANING("Light that earlier frames added up, its share that arrived in red and all that was sent in green"),
-    viewport_terrain_role_total MEANING("That sum with the light of this frame"),
-    viewport_terrain_role_exposure MEANING("The number the exposure reads from the sum, with coverage")
+    viewport_terrain_role_normals MEANING("Unit directions the ground faces") = viewport_surface_role_normals,
+    viewport_terrain_role_identities MEANING("Name of the ground, as viewport_identity_packed holds it") = viewport_surface_role_identities,
+    viewport_terrain_role_depths MEANING("Camera-coded depths of a supplied surface in place of its positions") = viewport_surface_role_depths,
+    viewport_terrain_role_heights MEANING("Heights in units of the rise, not a number or infinite where none is known") = viewport_surface_roles,
+    viewport_terrain_role_ceilings MEANING("Greatest height of each block of cells, on every level") = viewport_terrain_role_heights + 1U,
+    viewport_terrain_role_before MEANING("Light that earlier frames added up, its share that arrived in red and all that was sent in green") = viewport_terrain_role_ceilings + 1U,
+    viewport_terrain_role_total MEANING("That sum with the light of this frame") = viewport_terrain_role_before + 1U,
+    viewport_terrain_role_exposure MEANING("The number the exposure reads from the sum, with coverage") = viewport_terrain_role_total + 1U
 } viewport_terrain_role;
 
 #ifndef __METAL_VERSION__

@@ -125,7 +125,9 @@ public sealed class RingSection {
             _ when !ring.Orders.Exists(static order => order.Bears) => Fault.Of(MasonryReason.NothingBears, ring.Orders.Count),
             { Joint: not >= 0d } => Fault.Of(MasonryReason.JointClosed, ring.Joint),
             { CourseHeight: not (>= 0d and < double.PositiveInfinity) } => Fault.Of(MasonryReason.BrickUnmeasured, ring.CourseHeight),
-            _ when !ring.Orders.ForAll(static order => double.IsFinite(order.Proud) && order.Toothed is >= 0d and < 1d && order.Returns is >= 0d and < double.PositiveInfinity && order.Length.ForAll(static length => length > 0d))
+            _ when !ring.Orders.ForAll(static order => double.IsFinite(order.Proud) && order.Toothed is >= 0d and < 1d
+                && order.Returns is >= 0d and < double.PositiveInfinity && order.Thickness is > 0d and < double.PositiveInfinity
+                && order.Length.ForAll(static length => length is > 0d and < double.PositiveInfinity))
                 => Fault.Of(MasonryReason.BrickUnmeasured, ring.Orders),
             _ when !ring.Screen.ForAll(static screen => Seq(screen.Length, screen.Height, screen.Depth).ForAll(static length => length is > 0d and < double.PositiveInfinity) && screen.Back is >= 0d and < double.PositiveInfinity)
                 => Fault.Of(MasonryReason.BrickUnmeasured, ring.Screen),
@@ -167,9 +169,18 @@ public sealed class RingSection {
     public Joint Across(double along) => _lines.Across(RingDistance.Soffit, _back, along);
     public double Raised(int stone) => Ring.KeyProjection * Keyed(stone);
 
-    internal Joint Through(int stone, double along) {
+    internal Seq<Joint> Through(int stone) {
+        (double from, double to) = Spans[stone];
         (RingDistance low, RingDistance high) = Bearing(stone);
-        return _lines.Across(low, high, along);
+        Seq<Joint> beds = Stones[stone].Beds;
+        Seq<Joint> cuts = beds[0].Cons(ProfileLine.Sampling(from, to, Profile.Bedding).Tail.Init
+            .Map(at => _lines.Across(low, high, at))).Add(beds[1]);
+        (double left, double right) = Limits(Gap(Stones[stone].Address));
+        return cuts.Map(cut => {
+            double edge = double.Clamp(cut.Extrados.Real, left, right);
+            return edge == cut.Extrados.Real || cut.Span.Real is 0d ? cut
+                : new Joint(cut.Intrados, cut.Intrados + cut.Span * ((edge - cut.Intrados.Real) / cut.Span.Real));
+        }).Strict();
     }
 
     private double Keyed(int stone) => Ring.Keystone ? Middle.Map(middle => double.Max(0d, 1d - int.Abs(stone - middle) / (_steps + 1d))).IfNone(0d) : 0d;
@@ -304,6 +315,12 @@ public sealed class RingSection {
         => BetweenPiers(_courses.Bind(course => Returns(course, -1, 0d) + Returns(course, 1, 0d)).Fold(Spanned(joint, tolerance, Profile.Line.Floor(floor)),
             (held, brick) => held.Union(brick.Inflated(joint), tolerance).Head.IfNone(held)), tolerance);
 
+    private (double Left, double Right) Limits(double gap)
+        => (ArchProfile.Foot.Real - Ends.Left.IfNone(double.PositiveInfinity) + gap, -ArchProfile.Foot.Real + Ends.Right.IfNone(double.PositiveInfinity) - gap);
+
+    private double Gap(UnitAddress address)
+        => Ends.Shared && (AtFoot(address, left: true) || AtFoot(address, left: false)) ? 0d : Ring.Joint / 2d;
+
     private Seq<ArcPolygon> Cuts(ArcPolygon face, double gap)
         => Ends.Left.IsNone && Ends.Right.IsNone ? [] : Cuts(face.Bounds, gap);
 
@@ -311,22 +328,19 @@ public sealed class RingSection {
         double margin = double.Max(1d, double.Max(box.Size.X, box.Size.Y));
         double low = box.Min.Y - margin;
         double high = box.Max.Y + margin;
-        return (Ends.Left.Map(line => ArchProfile.Foot.Real - line + gap).Filter(edge => edge > box.Min.X)
-            .Map(edge => ArcPolygon.Rectangle(box.Min.X - margin, low, edge, high)).ToSeq()
-            + Ends.Right.Map(line => -ArchProfile.Foot.Real + line - gap).Filter(edge => edge < box.Max.X)
-                .Map(edge => ArcPolygon.Rectangle(edge, low, box.Max.X + margin, high)).ToSeq()).Strict();
+        (double left, double right) = Limits(gap);
+        return [.. left > box.Min.X ? Seq(ArcPolygon.Rectangle(box.Min.X - margin, low, left, high)) : [],
+            .. right < box.Max.X ? Seq(ArcPolygon.Rectangle(right, low, box.Max.X + margin, high)) : []];
     }
 
     private ArcPolygon BetweenPiers(ArcPolygon face, double tolerance)
         => Optional(Cuts(face, 0d).Fold(Seq(face), (held, cut) => held.Bind(part => part.Difference(cut, tolerance)).Strict())
             .MaxBy(static part => part.Area)).IfNone(face);
 
-    private Seq<MasonryUnit> Ended(MasonryUnit unit, double tolerance) {
-        bool shared = Ends.Shared && (AtFoot(unit.Address, left: true) || AtFoot(unit.Address, left: false));
-        return Optional(Cuts(unit.Face, shared ? 0d : Ring.Joint / 2d)
+    private Seq<MasonryUnit> Ended(MasonryUnit unit, double tolerance)
+        => Optional(Cuts(unit.Face, Gap(unit.Address))
             .Fold(Seq(unit), (held, cut) => held.Bind(part => part.Less(cut, tolerance)).Strict()).MaxBy(static part => part.Face.Area))
             .Filter(part => part.Face.Area > Sliver * unit.Face.Area).ToSeq();
-    }
 
     private ArcPolygon Spanned(double joint, double tolerance, double floor) {
         ArcVertex Sill(bool left) {
@@ -473,31 +487,42 @@ public sealed class RingSection {
 
     // --- [STABILITY]
 
-    public Fin<RigidBlockRing> Loaded(Option<WallLoad> wall = default, Option<Complex> gravity = default) {
+    public Fin<RigidBlockRing> Loaded(Option<WallLoad> wall = default, Option<Complex> gravity = default, Option<double> friction = default) {
         Complex pull = gravity.IfNone(new Complex(0d, -1d));
         return from projected in Fault.Unless(Complex.Abs(pull) > ArchProfile.Tolerance && Complex.IsFinite(pull), MasonryReason.GravityOutsideSection, pull)
                from toward in Fault.Unless(wall.IsNone || -pull.Imaginary > ArchProfile.Tolerance * Complex.Abs(pull), MasonryReason.WallGravityOutsideSection, pull)
-               from above in wall.Map(load => load.Over(this, pull).MapFail(static error => Fault.Of(MasonryReason.LoadBroken, subject: null, inner: error))).IfNone(Seq<Seq<Load>>())
-               from ring in RigidBlockRing.Of(Stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face)).Strict(),
-                   1d, ArchProfile.Tolerance, above, pull)
+               from weighted in Fault.Unless(wall.ForAll(static load => load.DensityRatio is > 0d and < double.PositiveInfinity), MasonryReason.LoadBroken, wall)
+               let stones = Stones.Bind(stone => Ended(stone, Drawn)).Strict()
+               from bearing in Fault.Unless(stones.Count == Ring.Count && stones.ForAll(static stone => stone.IntradosSides > 0)
+                   && Ends.Left.ForAll(line => line > Gap(Stones[0].Address)) && Ends.Right.ForAll(line => line > Gap(Stones[^1].Address)), MasonryReason.SeatLost, Ends)
+               from above in wall.Map(load => load.Over(stones, pull).MapFail(static error => Fault.Of(MasonryReason.LoadBroken, subject: null, inner: error))).IfNone(Seq<Seq<Load>>())
+               from ring in RigidBlockRing.Of(stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face)).Strict(),
+                   1d, ArchProfile.Tolerance, above, pull, friction)
                select ring;
     }
 
-    public Fin<RingStability> Assess(Option<WallLoad> wall = default, Option<Complex> gravity = default, CancellationToken token = default)
-        => Loaded(wall, gravity).Bind(ring => ring.Assess(RingStability.Bands, token: token)
+    public Fin<RingStability> Assess(Option<WallLoad> wall = default, Option<Complex> gravity = default, Option<double> friction = default, CancellationToken token = default)
+        => Loaded(wall, gravity, friction).Bind(ring => ring.Assess(RingStability.Bands, token: token)
             .Map(assessment => new RingStability(assessment, ring, this, wall, gravity.Map(Complex.Abs).IfNone(1d))))
             .MapFail(static error => error.HasReason(StaticsReason.Unstable) ? Fault.Of(MasonryReason.Unstable, subject: null, inner: error) : error);
 
     public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, ParameterSpan crowns,
-        Option<WallLoad> wall = default, Option<Complex> gravity = default, CancellationToken token = default) {
-        double least = shape.Type.HasSkewback ? double.Max(crowns.Start, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : crowns.Start;
+        Option<WallLoad> wall = default, Option<Complex> gravity = default, Option<double> friction = default,
+        Func<double, RingEnds>? ends = null, double accuracy = 1e-5, CancellationToken token = default) {
         double most = double.Min(crowns.End, shape.Profile.Thickest / double.Max(1d, ring.Taper));
-        Seq<ArchOrder> merged = ring.Merged;
-        Func<double, Fin<RigidBlockRing>> loaded = memoUnsafe((double crown) => Of(shape, ring with { Crown = crown, Orders = merged }).Bind(section => section.Loaded(wall, gravity)));
-        Option<double> standing = Least(least, ThrustBand.Ring);
+        Func<double, Fin<RigidBlockRing>> loaded = memoUnsafe((double crown) => Of(shape, ring with { Crown = crown }, ends: Optional(ends?.Invoke(crown)))
+            .Bind(section => section.Loaded(wall, gravity, friction)));
+        Option<double> standing = Least(loaded(crowns.Start).IsSucc ? crowns.Start : Built(crowns.Start, most), ThrustBand.Ring);
         return (standing, standing.Bind(low => Least(low, ThrustBand.MiddleThird)));
 
+        double Built(double unbuilt, double built)
+            => double.Lerp(unbuilt, built, 0.5d) switch {
+                var middle when !(built - unbuilt > accuracy) || middle <= unbuilt || middle >= built => built,
+                var middle when loaded(middle).IsSucc => Built(unbuilt, middle),
+                var middle => Built(middle, built),
+            };
+
         Option<double> Least(double from, ThrustBand band)
-            => ParameterSpan.Validated(from, most).Bind(span => RigidBlockRing.Critical(loaded, span, band, 1e-5, token)).ToOption();
+            => ParameterSpan.Validated(from, most).Bind(span => RigidBlockRing.Critical(loaded, span, band, accuracy, token)).ToOption();
     }
 }

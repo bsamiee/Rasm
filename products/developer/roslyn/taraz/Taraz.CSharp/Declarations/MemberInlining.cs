@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 using Taraz.CSharp.LanguageExt;
 using Taraz.CSharp.Semantics;
 
@@ -51,11 +52,70 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             ImmutableHashSet<ISymbol> candidates = [
                 with(DeclarationComparer.s_shared), .. owner.GetMembers().Where(member => member.DeclaredAccessibility is Accessibility.Private && IsFoldable(member)),
             ];
-            return candidates.IsEmpty ? null : new MemberReferences<SymbolAnalysisContext>(candidates.Contains, (uses, end) => (
-                from member in uses.Members
-                let read = uses.OnlyRead(member)
-                where read is not null && !uses.IsCyclic(member)
-                select Fold(Descriptors.SingleReader, member, read, static _ => false, end.CancellationToken, member.Name, ReaderName(read.Reader))).OfType<Diagnostic>());
+            IEnumerable<Diagnostic> FindPrivate(MemberUses uses, SymbolAnalysisContext end) {
+                CancellationToken token = end.CancellationToken;
+                ImmutableHashSet<Location> conditional = [
+                    .. from part in owner.DeclaringSyntaxReferences
+                       let declaration = part.GetSyntax(token)
+                       where declaration.ContainsDirectives
+                       from location in ConditionalReads(declaration, uses.Singles.Select(static pair => pair.Member.Name), token)
+                       select location,
+                ];
+                return uses.Singles.Where(pair => !conditional.Contains(pair.Member.Locations[0]) && !uses.IsCyclic(pair.Member))
+                    .Select(pair => Fold(Descriptors.SingleReader, pair.Member, pair.Read, static _ => false, token, pair.Member.Name, ReaderName(pair.Read.Reader))).OfType<Diagnostic>();
+            }
+
+            return candidates.IsEmpty ? null : new MemberReferences<SymbolAnalysisContext>(candidates.Contains, FindPrivate);
+        }
+
+        private IEnumerable<Location> ConditionalReads(SyntaxNode declaration, IEnumerable<string> candidates, CancellationToken token) {
+            SyntaxTree source = declaration.SyntaxTree;
+            ImmutableHashSet<string> names = [with(StringComparer.Ordinal), .. candidates];
+            if (names.IsEmpty) return [];
+
+            bool MayRead(SyntaxTrivia region) {
+                token.ThrowIfCancellationRequested();
+                return SyntaxFactory.ParseTokens(region.ToString(), options: (CSharpParseOptions)source.Options)
+                    .Any(item => item.IsKind(SyntaxKind.InterpolatedStringToken) || (item.IsKind(SyntaxKind.IdentifierToken) && names.Contains(item.ValueText)));
+            }
+
+            ImmutableArray<SyntaxTrivia> trivia = [
+                .. declaration.DescendantTrivia(static node => node.ContainsDirectives).Where(static item => item.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.DisabledTextTrivia),
+            ];
+            ImmutableArray<TextSpan> disabled = [.. trivia.Where(item => item.IsKind(SyntaxKind.DisabledTextTrivia) && MayRead(item)).Select(static item => item.Span)];
+            if (disabled.IsEmpty) return [];
+
+            static TextChange Blank(TextSpan span) => new(span, new string(' ', span.Length));
+            static bool Fixed(DirectiveTriviaSyntax directive, bool value)
+                => directive is ConditionalDirectiveTriviaSyntax condition && condition.ConditionValue == value
+                && !condition.Condition.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any();
+
+            ImmutableArray<(TextSpan Body, TextSpan Before, TextSpan After)> branches = [
+                .. from opening in trivia.Select(static item => item.GetStructure()).OfType<IfDirectiveTriviaSyntax>()
+                   let directives = opening.GetRelatedDirectives()
+                   where directives[^1] is EndIfDirectiveTriviaSyntax
+                   let last = directives.Find(static item => Fixed(item, value: true))
+                   from pair in directives.Zip(directives.Skip(1), static (start, end) => (Start: start, End: end))
+                   where pair.Start is BranchingDirectiveTriviaSyntax { BranchTaken: false }
+                       && (last is null || pair.Start.SpanStart <= last.SpanStart) && !Fixed(pair.Start, value: false)
+                   select (TextSpan.FromBounds(pair.Start.FullSpan.End, pair.End.SpanStart),
+                       TextSpan.FromBounds(opening.SpanStart, pair.Start.Span.End), TextSpan.FromBounds(pair.End.SpanStart, directives[^1].Span.End)),
+            ];
+            return from span in disabled
+                   let body = branches.LastOrDefault(branch => branch.Body.Contains(span)).Body
+                   where !body.IsEmpty
+                   group span by body into regions
+                   let changes = branches.Where(branch => branch.Body.Contains(regions.Key)).SelectMany(static branch => new[] { Blank(branch.Before), Blank(branch.After) })
+                   let alternate = source.WithChangedText(source.GetText(token).WithChanges(changes))
+                   let root = alternate.GetRoot(token)
+                   let model = new Lazy<SemanticModel>(() => host.Compilation.ReplaceSyntaxTree(source, alternate).GetSemanticModel(alternate))
+                   from region in regions
+                   from name in root.DescendantNodes(region).OfType<SimpleNameSyntax>()
+                   where region.Contains(name.Identifier.Span) && names.Contains(name.Identifier.ValueText)
+                   from target in ReferencedSymbols(model.Value.GetSymbolInfo(name, token))
+                   from location in OriginalDeclaration(target).Locations
+                   where location.IsInSource
+                   select location.SourceTree == alternate ? Location.Create(source, location.SourceSpan) : location;
         }
 
         internal bool IsCandidate(ISymbol member)
@@ -357,6 +417,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             .ToImmutableDictionary(static group => group.Key, static group => group.Select(static reference => reference.Read).OfType<MemberRead>().ToImmutableArray(), DeclarationComparer.s_shared);
 
         internal IEnumerable<ISymbol> Members => _reads.Where(static entry => !entry.Value.Any(static read => read.IsPinned)).Select(static entry => entry.Key);
+        internal IEnumerable<(ISymbol Member, MemberRead Read)> Singles => _reads.Where(static entry => entry.Value is [{ IsPinned: false }]).Select(static entry => (entry.Key, entry.Value[0]));
 
         internal ImmutableArray<MemberRead> this[ISymbol member] => _reads.GetValueOrDefault(member, []);
 
@@ -380,10 +441,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
         protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(IOperation operation, OperationAnalysisContext analysis)
             => operation is INameOfOperation { SemanticModel: { } model, Argument.Syntax: var name }
-                ? (model.GetSymbolInfo(name, analysis.CancellationToken) switch {
-                    { Symbol: { } symbol } => [symbol],
-                    { CandidateSymbols: var candidates } => candidates,
-                }).Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
+                ? ReferencedSymbols(model.GetSymbolInfo(name, analysis.CancellationToken)).Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
                     .Select((ISymbol, MemberRead?) (member) => (member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)),
                         IsPinned: true)))
                 : TargetSymbol(operation) is { } target && AssociatedMember(OriginalDeclaration(target)) is var member && isCandidate(member)
@@ -404,6 +462,8 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     }
 
     private static string ReaderName(ISymbol reader) => reader is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ? reader.ContainingType.Name : reader.Name;
+
+    private static ImmutableArray<ISymbol> ReferencedSymbols(SymbolInfo info) => info.Symbol is { } symbol ? [symbol] : info.CandidateSymbols;
 
     private static IEnumerable<string> DeclaredNames(SyntaxNode node, SemanticModel model, CancellationToken token)
         => from identifier in node.DescendantTokens()

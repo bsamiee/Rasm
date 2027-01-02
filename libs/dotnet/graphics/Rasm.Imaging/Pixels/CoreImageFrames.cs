@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Pixels;
 
 [SupportedOSPlatform("macos26.0")]
 public static class CoreImageFrames {
-    private static readonly Lazy<Fin<CIContext>> s_context = new(static () => Optional(CIContext.Create()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIContext))));
+    private static readonly Lazy<CIContext> s_context = new(static () => new CIContext(new CIContextOptions { WorkingFormatField = CIFormat.Rgbaf }));
 
     private static readonly Lazy<Fin<NSString>> s_colorSpace = new(static () => {
         const string Symbol = "kCIImageColorSpace";
@@ -31,22 +31,25 @@ public static class CoreImageFrames {
         public IO<CIImage> ToCoreImage()
             => from space in AppleColorSpaces.Of(frame.Content.Encoding.IfNone(ColorEncoding.LinearSrgb))
                from data in use(IO.lift(() => frame.Read(AlphaConvention.Associated, Copied)))
-               from image in use(() => CIImage.FromData(data, RowBytes(frame.Extent), new CGSize(frame.Extent.Width, frame.Extent.Height), CIFormat.Rgbaf, space))
+               from image in use(IO.lift(() => Optional(CIImage.FromData(data, RowBytes(frame.Extent), new CGSize(frame.Extent.Width, frame.Extent.Height), CIFormat.Rgbaf, space))
+                   .ToFin(Fault.Of(ImagingReason.Unreadable, frame.Extent))))
                select image;
     }
 
     extension(CIImage image) {
         public IO<PixelFrame> ToFrame(PixelContent content, CGColorSpace? space, Option<Rectangle> region = default)
-            => from context in IO.lift(static () => s_context.Value)
-               from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
-               let window = region.IfNone(new Rectangle(0, 0, extent.Width, extent.Height))
+            => from bounds in IO.lift(() => image.Extent)
+               let bounded = (double)bounds.Width is > 0d and <= int.MaxValue && (double)bounds.Height is > 0d and <= int.MaxValue
+               from window in IO.lift(region.Match<Fin<Rectangle>>(Some: static held => held,
+                   None: () => bounded ? new Rectangle(0, 0, (int)bounds.Width, (int)bounds.Height) : Fault.Of(ImagingReason.Oversize, bounds)))
                from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))
+               from extent in IO.lift(bounded ? PixelExtent.Validated((int)bounds.Width, (int)bounds.Height) : size)
+               let area = new CGRect((bounded ? bounds.X : 0d) + window.Left, (bounded ? bounds.Y + extent.Height : 0d) - window.Top - size.Height, size.Width, size.Height)
                from format in IO.lift(Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgbaf)))
-               from frame in IO.lift(() => new PixelFrame(window.Location, size, extent, content, block => {
+               from frame in IO.lift(() => new PixelFrame(bounded ? window.Location : default, size, extent, content, block => {
                    unsafe {
                        fixed (float* data = block)
-                           context.RenderToBitmap(image, (nint)data, RowBytes(size),
-                               new CGRect(image.Extent.X + window.Left, image.Extent.Y + extent.Height - window.Bottom, size.Width, size.Height), format, space);
+                           s_context.Value.RenderToBitmap(image, (nint)data, RowBytes(size), area, format, space);
                    }
                }))
                select frame;

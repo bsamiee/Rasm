@@ -51,7 +51,7 @@ public sealed record PostgresConnections(PostgresSource Direct, Option<PostgresS
     public Schedule Reconnect { get; init; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
 
     internal Fin<string> Subscriber(string application)
-        => (Replication || Direct switch { string connection => Some(connection), NpgsqlDataSource => Option<string>.None })
+        => (Replication || Direct switch { string connection => Some(connection), NpgsqlDataSource or null => Option<string>.None })
             .ToFin(Fault.Of(StorageReason.Invalid, (Member: nameof(Replication), Direct: typeof(NpgsqlDataSource))))
             .Bind(connection => Try.lift(() => new NpgsqlConnectionStringBuilder(connection) { ApplicationName = application }).Run()
                 .MapFail(error => Fault.Of(StorageReason.Invalid, nameof(Replication), inner: error)))
@@ -67,6 +67,12 @@ public sealed record PostgresLimits {
     public NodaTime.Duration Transaction { get; init; } = NodaTime.Duration.FromMinutes(1);
     public long MinimumMaintenanceBytes { get; init; } = 1 << 20;
     public int MaximumWastePercent { get; init; } = 50;
+    public int HotFillFactor { get; init; } = 70;
+    public int HotVacuumThreshold { get; init; } = 1000;
+    public int AppendVacuumThreshold { get; init; } = 100_000;
+    public Option<int> HnswSearchCandidates { get; init; }
+    public bool StrictHnswOrder { get; init; }
+    public Option<int> IvfProbes { get; init; }
 }
 
 public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress, IHostedStoreAddress {
@@ -79,6 +85,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public Option<string> ApplicationRole { get; init; }
     public PostgresLimits Limits { get; init; } = new();
     public Option<JsonSerializerOptions> JsonOptions { get; init; }
+    public Option<Action<NpgsqlDataSourceBuilder, SqlAccess>> ConfigureDataSource { get; init; }
     public Option<TimeProvider> Clock { get; init; }
     public bool ServerClock { get; init; } = true;
     internal Option<ILoggerFactory> Loggers { get; init; }
@@ -109,17 +116,15 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         };
         NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}") { Name = name };
         _ = builder.UseVector();
-        return Loggers
-            .Fold(
-                JsonOptions.Fold(
-                    builder.UseNodaTime().UsePhysicalConnectionInitializer(
-                        static opened => _ = ValidateServerVersion(opened.PostgreSqlVersion).ThrowIfFail(),
-                        static opened => ValidateServerVersion(opened.PostgreSqlVersion).Match(
-                            Succ: static _ => Task.CompletedTask,
-                            Fail: static error => Task.FromException(error.ToException()))),
-                    static (held, options) => held.ConfigureJsonOptions(options)),
-                static (held, loggers) => held.UseLoggerFactory(loggers))
-            .Build();
+        _ = builder.UseNodaTime().UsePhysicalConnectionInitializer(
+            static opened => _ = ValidateServerVersion(opened.PostgreSqlVersion).ThrowIfFail(),
+            static opened => ValidateServerVersion(opened.PostgreSqlVersion).Match(
+                Succ: static _ => Task.CompletedTask,
+                Fail: static error => Task.FromException(error.ToException())));
+        _ = JsonOptions.Iter(options => builder.ConfigureJsonOptions(options));
+        _ = Loggers.Iter(loggers => builder.UseLoggerFactory(loggers));
+        _ = ConfigureDataSource.Iter(configure => configure(builder, access));
+        return builder.Build();
     }
 
     public static Fin<Unit> ValidateServerVersion(Version actual)
@@ -152,7 +157,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         => Operation.For<PostgresInterpreter, Option<StreamReceipt>>(Replay.Atomic, (postgres, scope) => postgres.Evented(
             SqlAccess.Write,
             (_, session, at) => Decided(session, target, decide, at),
-            target switch { StreamKey stream => Some(stream), EventTagQuery => None },
+            target switch { StreamKey stream => Some(stream), EventTagQuery or null => None },
             scope));
 
     public static Operation<Unit> WaitForProjections(long highWaterSequence, NodaTime.Duration timeout)
@@ -190,6 +195,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             EventTagQuery query => IO
                 .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
                 .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static boundary => (Optional(boundary.Aggregate), boundary.AppendMany)),
+            null => IO.fail<(Option<TState> State, Action<IEnumerable<object>> Append)>(Fault.Of(StorageReason.Invalid, nameof(target))),
         }
            from decided in IO.lift(decide(read.State))
            from built in IO.lift(() => PostgresInterpreter.Built(session, decided, [], at))

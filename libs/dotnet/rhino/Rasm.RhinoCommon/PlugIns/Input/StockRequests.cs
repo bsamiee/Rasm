@@ -296,16 +296,25 @@ public static class StockRequest {
     public static Request<NurbsSurface> Ellipsoid(Action<GetEllipsoid>? configure = null)
         => Of(configure, static getter => Acquired(getter.Get(out NurbsSurface ellipsoid), ellipsoid, identity));
 
-    public static Request<(Mesh Shape, MeshDensity Density)> Ellipsoid(MeshDensity density, Option<bool> quadCaps = default, Action<GetEllipsoid>? configure = null)
-        => Meshed(density, configure, getter => quadCaps.Match<MeshGetter<Mesh>>(
-            Some: quads => (ref vertical, ref around, out shape) => getter.GetMesh(ref vertical, ref around, ref quads, out shape),
-            None: () => getter.GetMesh));
+    public static Request<(Mesh Shape, (int Vertical, int Around) Density, Option<bool> QuadCaps)> Ellipsoid(
+        (int Vertical, int Around) density, Option<bool> quadCaps = default, Action<GetEllipsoid>? configure = null)
+        => Of(configure, getter => {
+            (int vertical, int around) = density;
+            bool quads = quadCaps.IfNone(noneValue: false);
+            Result result = quadCaps.IsSome
+                ? getter.GetMesh(ref vertical, ref around, ref quads, out Mesh shape)
+                : getter.GetMesh(ref vertical, ref around, out shape);
+            return Acquired(result, shape, held => (Shape: held, Density: (Vertical: vertical, Around: around), QuadCaps: quadCaps.Map(_ => quads)));
+        });
 
     public static Request<Torus> Torus(Action<GetTorus>? configure = null)
         => Of(configure, static getter => Acquired(getter.Get(out Torus torus), torus, identity));
 
-    public static Request<(Torus Shape, MeshDensity Density)> Torus(MeshDensity density, Action<GetTorus>? configure = null)
-        => Meshed<GetTorus, Torus>(density, configure, static getter => getter.GetMesh);
+    public static Request<(Torus Shape, (int Vertical, int Around) Density)> Torus((int Vertical, int Around) density, Action<GetTorus>? configure = null)
+        => Of(configure, getter => {
+            (int vertical, int around) = density;
+            return Acquired(getter.GetMesh(ref vertical, ref around, out Torus shape), shape, held => (Shape: held, Density: (Vertical: vertical, Around: around)));
+        });
 
     public static Request<Cone> Cone(Action<GetCone>? configure = null)
         => Of(configure, static getter => Acquired(getter.Get(out Cone cone), cone, identity));
@@ -331,7 +340,7 @@ public static class StockRequest {
     // --- [DOCUMENT]
 
     public static Request<(System.Drawing.Rectangle Area, ViewFrame View)> Window(bool solidPen = false)
-        => Of(_ => Acquired(RhinoGet.Get2dRectangle(solidPen, out System.Drawing.Rectangle area, out RhinoView view), view, held => (Area: area, View: ViewFrame.Of(held.MainViewport))));
+        => Of(_ => Acquired(RhinoGet.Get2dRectangle(solidPen, out System.Drawing.Rectangle area, out RhinoView view), view, held => (Area: area, View: ViewFrame.Of(held.ActiveViewport))));
 
     public static Request<Plane> Frame(ObjectRequest objects, Option<string> objectPrompt = default) => new FrameRequest(objects, objectPrompt);
 
@@ -386,11 +395,11 @@ public static class StockRequest {
         })).Bracket());
 
     private static Request<(TMesh Shape, MeshDensity Density)> Meshed<TGetter, TMesh>(
-        MeshDensity density, Action<TGetter>? configure, Func<TGetter, MeshGetter<TMesh>> meshed, Func<TGetter, CappedMeshGetter<TMesh>>? capped = null)
+        MeshDensity density, Action<TGetter>? configure, Func<TGetter, MeshGetter<TMesh>> meshed, Func<TGetter, CappedMeshGetter<TMesh>> capped)
         where TGetter : class, IDisposable, new()
         => Of(configure, getter => {
             (int vertical, int around, int cap) = (density.Vertical, density.Around, density.CapStyle.IfNone(noneValue: 0));
-            Result result = capped is not null && density.CapStyle.IsSome
+            Result result = density.CapStyle.IsSome
                 ? capped(getter)(ref vertical, ref around, ref cap, out TMesh shape)
                 : meshed(getter)(ref vertical, ref around, out shape);
             return Acquired(result, shape, held => (Shape: held, Density: new MeshDensity(vertical, around) { CapStyle = density.CapStyle.Map(_ => cap) }));

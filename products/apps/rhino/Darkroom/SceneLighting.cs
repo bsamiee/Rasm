@@ -88,15 +88,12 @@ internal static class SceneLighting {
 
     internal static IO<Unit> Focus(RhinoDoc doc, Option<Guid> light) => Workspace.Write(doc, view => view with { SceneLight = light });
 
-    internal static bool InModel(RhinoDoc doc)
-        => Optional(doc.Views.ActiveView?.ActiveViewport).Exists(static port => Viewports.SpaceIn(Some(port)) == Space.Model);
-
     internal static bool HasOlderPicture(Workspace workspace)
         => workspace.Picture.Frame.IsSome && workspace.Picture.Active.IsNone && (workspace.Picture.Changes.Scene &
             (SceneInvalidation.Light | SceneInvalidation.Environment | SceneInvalidation.Sun | SceneInvalidation.Skylight)) is not SceneInvalidation.None;
 
     private static Fin<Workspace> Edited(Workspace workspace, Seq<LightState> lights) => Editable(workspace).Map(_ => workspace with { SceneLights = lights });
-    private static bool CanEdit(Workspace workspace) => workspace.CanRender && !workspace.Run.Paused && InModel(workspace.Document);
+    private static bool CanEdit(Workspace workspace) => workspace.CanRender && !workspace.Run.Paused && workspace.Picture.Model.IsSome;
 
     private static Fin<Unit> Editable(Workspace workspace)
         => Fault.Unless(CanEdit(workspace), RhinoReason.Unavailable, workspace.Document.RuntimeSerialNumber);
@@ -238,13 +235,12 @@ internal static class SceneLighting {
     // --- [CONTROLS]
 
     internal static Widget Handles(WidgetState<Workspace> state)
-        => (from viewport in Optional(state.Document.Views.ActiveView?.ActiveViewport)
-            from facing in Conversions.Present(viewport.GetCameraFrame(out Plane view) && view.IsValid, view)
+        => (from camera in state.Value.Picture.LiveCamera
             where CanEdit(state.Value)
             select state.Value.SceneLights.Filter(static light => light.Editable).Choose(light => state.Under(Item.KeyOf(light.Id),
                     workspace => workspace.SceneLights.Find(row => row.Id == light.Id),
                     static (workspace, next) => Edited(workspace, workspace.SceneLights.Map(row => row.Id == next.Id ? next : row).Strict()))
-                .Map(held => held.Grips(facing, sized: state.Value.View.SceneLight == Some(light.Id))))
+                .Map(held => held.Grips(camera.Frame, sized: state.Value.View.SceneLight == Some(light.Id))))
                 .Fold(Widget.Empty, static (all, light) => all + light)).IfNone(Widget.Empty);
 
     internal static Group<Workspace> Rows { get; } = new(
@@ -270,14 +266,10 @@ internal static class SceneLighting {
             Face = Face,
         },
         Note("Empty", static workspace => workspace.SceneLights.IsEmpty),
-        Note("ModelOnly", static workspace => !InModel(workspace.Document)),
+        Note("ModelOnly", static workspace => workspace.Picture.Model.IsNone),
         Row.Run<Workspace>(Word("RenderedPreview"), static workspace =>
             DisplayModes.Of(workspace.Document, ViewportTarget.Active).Write(DisplayModeDescription.RenderedId)) with {
-            Shown = static workspace => {
-                using DisplayModeDescription? mode = workspace.Document.Views.ActiveView?.ActiveViewport.DisplayMode;
-                return CanEdit(workspace) && Focused(workspace).IsSome && (mode is null || (mode.Id != DisplayModeDescription.RaytracedId
-                    && mode.DisplayAttributes.LightingScheme is not DisplayPipelineAttributes.LightingSchema.SceneLighting));
-            },
+            Shown = static workspace => CanEdit(workspace) && Focused(workspace).IsSome && !workspace.Picture.Model.Exists(static model => model.SceneLights),
         }) {
         Name = Word("Title"),
         Actions = [
@@ -339,11 +331,12 @@ internal static class SceneLighting {
     private static Option<(Line Ray, DocumentStamp Stamp, LengthUnit Unit)> Sample(Workspace workspace)
         => from frame in workspace.Picture.Frame
            from stamp in frame.Stamp
-           where !workspace.Walking && InModel(workspace.Document) && frame.Camera.Unit == workspace.Document.ModelUnits
+           from tolerance in workspace.Picture.Tolerance
+           where !workspace.Walking && workspace.Picture.Model.Exists(model => frame.Camera.Unit == model.Unit)
            from target in frame.SurfaceAt(workspace.View.Spot)
            from sight in frame.Camera.Project(target).Bind(at => frame.Camera.Sight(at.Normalized)).ToOption()
            let ray = new Line(sight.From, target)
-           where ray.IsValid && Aligned(workspace.Picture.Changes, ray, workspace.Document.ModelAbsoluteTolerance)
+           where ray.IsValid && Aligned(workspace.Picture.Changes, ray, tolerance.Absolute)
            select (ray, stamp, frame.Camera.Unit);
 
     private static bool Aligned(DocumentChanges changes, Line ray, double tolerance)

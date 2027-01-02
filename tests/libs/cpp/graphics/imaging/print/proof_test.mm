@@ -16,6 +16,7 @@
 #include "graphics/imaging/print/copying.h"
 #include "graphics/imaging/print/proof.h"
 #include "metal/operation.hxx"
+#include "metal/refusals.hxx"
 
 namespace imaging {
 
@@ -49,6 +50,20 @@ auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proo
 // --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [PLATES]
+
+TEST_CASE("A curl needs a bend line and a print head needs both axes", "[print]") {
+    const auto& plate = *imaging_print_proof_dry_brush.plates.first;
+    auto proof = proof_of(std::span{&plate, 1UZ});
+    SECTION("The endpoints coincide") {
+        const imaging_paper_curl curl{.radius = {pitch, pitch}, .turn = 1.0F};
+        proof.sheet.curls = {.first = &curl, .count = 1U};
+        test::metal::refuses(imaging_print_plan, proof, "sheet.curls.to");
+    }
+    SECTION("The print head has no row pitch") {
+        proof.head.marks.resolution = {300.0F, 0.0F};
+        test::metal::refuses(imaging_print_plan, proof, "head.marks.resolution.y");
+    }
+}
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     test::metal::with_stage(side, side, [](const Operation_stage& stage) static {

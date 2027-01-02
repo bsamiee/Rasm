@@ -141,7 +141,9 @@ public static partial class ProcessEntry {
         using Terminations terminations = new(logger, [sdk.LoggerProvider.Shutdown, sdk.TracerProvider.Shutdown, sdk.MeterProvider.Shutdown], options.Telemetry.ShutdownTimeout);
         terminations.Start();
         ProcessContext context = new(name, settings, loggers, logger, activities, time, exporters.Propagator);
-        return await IO.liftVAsync(() => ProcessEnvironment.Inherited(None, parent => IO.liftVAsync(async environment => {
+        PropagationContext incoming = (ProcessEnvironment.Read(Some(name), propagator: context.Propagator) || ProcessEnvironment.Read(propagator: context.Propagator))
+            .IfNone(static () => ProcessEnvironment.Current);
+        return await IO.liftVAsync(() => ProcessEnvironment.Inherited(incoming, parent => IO.liftVAsync(async environment => {
             using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, parent.IfNone(default(ActivityContext)));
             using EnvIO operation = environment.LocalResources;
             using EnvIO reporting = EnvIO.New(operation.Resources, CancellationToken.None, operation.Source, operation.SyncContext);

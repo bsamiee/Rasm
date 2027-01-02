@@ -19,6 +19,7 @@ import imagecodecs
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenEXR
 import OpenImageIO
 import PyOpenColorIO
 
@@ -339,17 +340,23 @@ class BandFile(msgspec.Struct, frozen=True, eq=False):
         """Writes a band whose first row is `top`."""
         return _answered(self.path, self.output, done=self.output.write_scanlines(top, top + len(pixels), 0, self.storage.stored(pixels, straight=True)))
 
-    def publish(self, blank: str = "", text: str = "", /) -> Outcome[pathlib.Path]:
-        """Closes the file and puts it at its path, `text` in place of an equally long `blank` its header held until the pixels were known."""
+    def publish(self, *, exr_fields: Mapping[str, str] = MappingProxyType({})) -> Outcome[pathlib.Path]:
+        """Publishes the finished image, including empty strings and fields learned while writing an OpenEXR file."""
+        blanks = {field.name: "" for field in self.output.spec().extra_attribs if field.type == OpenImageIO.TypeString and not field.value} if self.output.format_name() == "openexr" else {}
+        fields = blanks | dict(exr_fields)
 
-        def restated(target: pathlib.Path, /) -> None:
-            if blank:
-                with self.stage.open("r+b") as stream, mmap(stream.fileno(), 0) as content:
-                    start = content.find(blank.encode())
-                    content[start : start + len(blank)] = text.encode()
-            self.stage.replace(target)
+        def restated(target: pathlib.Path, /) -> Outcome[object]:
+            def written(file: OpenEXR.File) -> Outcome[None]:
+                file.header().update(fields)
+                try:
+                    file.write(str(target))
+                except (RuntimeError, ValueError) as error:
+                    return Error(Fault.of(Reason.UNWRITABLE, self.path, error))
+                return Ok(None)
 
-        return _answered(self.path, self.output, done=self.output.close()).bind(lambda _: atomic_write(self.path, lambda target: Ok(restated(target))))
+            return opened_exr(self.stage, written, header_only=True) if fields else Ok(self.stage.replace(target))
+
+        return _answered(self.path, self.output, done=self.output.close()).bind(lambda _: atomic_write(self.path, restated))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -531,6 +538,16 @@ def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy
                 return Ok(NOTHING)
 
     return opened(path, decoded, straight=True)
+
+
+def opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]], *, header_only: bool = False) -> Outcome[T]:
+    """Opens an OpenEXR file for the duration of `use`, retaining native attributes and optionally leaving the compressed pixels in place."""
+    try:
+        source = OpenEXR.File(str(path), separate_channels=True, header_only=header_only)
+    except (OSError, RuntimeError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
+    with source:
+        return use(source)
 
 
 def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, straight: bool = False) -> Outcome[T]:
@@ -808,4 +825,4 @@ OpenImageIO.attribute("limits:imagesize_MB", 0)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BandFile", "DisplayPart", "ImageFile", "Subimage", "emitted", "headers", "opened", "profile", "read_channels", "read_codes", "read_file", "write_codes"]
+__all__ = ["BandFile", "DisplayPart", "ImageFile", "Subimage", "emitted", "headers", "opened", "opened_exr", "profile", "read_channels", "read_codes", "read_file", "write_codes"]

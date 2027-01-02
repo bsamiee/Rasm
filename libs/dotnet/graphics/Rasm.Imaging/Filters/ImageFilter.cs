@@ -96,13 +96,16 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
 
     public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => Filter(context, new Picture.Frame()) is { Radius: > 0 } filter ? context.Reach(filter) : new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Radius.Pixels(context.Canvas) switch {
-            < 0.5d => Option<EffectResult>.None,
-            var pixels =>
-                from imported in Guide.Traverse(context.Image).As()
-                let guide = imported.Map(frame => Picture.Of(frame, context.Encoding)).IfNone(input)
-                let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
-                select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Guided(guide, radius, EdgeTolerance, context.Working) { Downsample = Downsample, Color = Color })),
+        => Filter(context, input) is { Radius: > 0 } filter
+            ? Guide.Traverse(context.Fitted).As().Map(guide => Some<EffectResult>(new Picture.Filtered(input, filter with { Guide = guide.IfNone(input) })))
+            : Option<EffectResult>.None;
+
+    private ImageFilter.Guided Filter(EffectContext context, Picture guide)
+        => new(guide, int.CreateSaturating(double.Round(Radius.Pixels(context.Canvas), MidpointRounding.AwayFromZero)), EdgeTolerance, context.Working) {
+            Downsample = Downsample, Color = Color,
         };
 }

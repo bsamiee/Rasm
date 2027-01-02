@@ -80,7 +80,11 @@ public sealed record MaterialPreset {
 
     internal string Record => MaterialLibrary.Text(Origin.Map(static held => held.Record));
 
-    public Option<T> Read<TRecord, T>(MaterialMember<TRecord, T> member) where TRecord : unmanaged where T : unmanaged => Value<TRecord>().Map(record => member(ref record));
+    public Option<T> Read<TRecord, T>(MaterialMember<TRecord, T> member) where TRecord : unmanaged where T : unmanaged {
+        Option<T> value = Value<TRecord>().Map(record => member(ref record));
+        GC.KeepAlive(this);
+        return value;
+    }
 
     internal Option<TRecord> Value<TRecord>() where TRecord : unmanaged
         => Origin.Filter(static held => string.Equals(held.Record, typeof(TRecord).Name, StringComparison.Ordinal)).Bind(held => held.Listing.Value<TRecord>(Name));
@@ -315,7 +319,7 @@ public sealed record MaterialListing {
     private static readonly FrozenDictionary<string, TexelChannel> s_exchanged = Current.Channels.DistinctBy(static channel => channel.Exchange, StringComparer.Ordinal)
         .ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
 
-    private static readonly ConcurrentBag<byte[]> s_rows = [];
+    private readonly ConcurrentBag<byte[]> _rows = [];
     private readonly Func<(string Record, string Preset), Option<byte[]>> _values = static _ => None;
     private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
@@ -495,6 +499,6 @@ public sealed record MaterialListing {
         byte[] list = GC.AllocateArray<byte>(checked(entries.Count * row.Size), pinned: true);
         entries.AsIterable().Iter((entry, index) => Write(row, entry, list.AsMemory(index * row.Size, row.Size)));
         MemoryMarshal.Write(slot, new field_knot_rows { first = (field_knot*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(list)), count = (uint)entries.Count });
-        s_rows.Add(list);
+        _rows.Add(list);
     }
 }

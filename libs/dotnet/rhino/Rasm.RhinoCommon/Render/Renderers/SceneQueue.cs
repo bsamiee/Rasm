@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -213,7 +214,8 @@ public sealed class SceneQueue : ChangeQueue {
 
     protected override void ApplyGroundPlaneChanges(Rhino.Render.ChangeQueue.GroundPlane gp)
         => Collect(IO.lift(() => new SceneChanges {
-            Ground = Some(new SceneGround(gp.Enabled, gp.Altitude, gp.IsShadowOnly, gp.ShowUnderside, Conversions.Present(gp.MaterialId), gp.TextureScale, gp.TextureOffset, gp.TextureRotation)),
+            Ground = Some(new SceneGround(gp.Enabled, gp.Altitude, gp.IsShadowOnly, gp.ShowUnderside, Conversions.Present(gp.MaterialId),
+                gp.TextureScale, gp.TextureOffset, UnitsNet.Angle.FromDegrees(Quantities.Exact(gp.TextureRotation)))),
         }));
 
     protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<ClippingPlane> addedOrModified) => Collect(Clipped(deleted, addedOrModified, Shown));

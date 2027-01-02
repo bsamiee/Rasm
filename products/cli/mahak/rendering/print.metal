@@ -23,7 +23,7 @@
     const uint3 pixel = grid_index();
     const uint2 position = pixel.xy;
     const float4 color = unpremultiply(reflectance.read(position));
-    const float4 light = emission.read(position);
+    const float4 light = metal::is_null_texture(emission) ? float4(0.0F) : emission.read(position);
     const float4 shape = relief.read(position);
     const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall, &shading_surface_properties::thickness>(
         printed_surface(color.rgb, specular.read(position), transmission.read(position), float4(safe_div(light.rgb, float3(color.a)), light.a)), color.a, 1.0F, caliper);

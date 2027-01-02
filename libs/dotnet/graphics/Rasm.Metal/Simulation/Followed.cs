@@ -53,22 +53,19 @@ internal sealed unsafe record FollowingRecord(uint Type, Seq<FieldPart.Following
         => new((uint)type, stated.Follows, (_, pins) => (nint)pins.Of<T>(stated.Record));
 }
 
-internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource Source, MTLTextureType Type), IMTLTexture> Bound, Seq<FollowedRow> Rows) {
+internal sealed unsafe record BoundFields(Seq<Field> Fields, HashMap<(KernelResource Source, MTLTextureType Type), TextureLease> Bound, Seq<FollowedRow> Rows) {
     internal Func<Field, uint> Number { get; } = Fields.Numbered();
     internal uint Passing { get; } = toSeq(Bound.Keys).Exists(static key => key.Source is KernelVolume.Held { Resource.Version.IsNone: true }).Flag;
 
     internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowedRow> rows, params Seq<Option<KernelResource>> volumes) {
         Seq<Field> fields = Field.Ordered(shapes.Choose(static shape => shape.Cut) + rows.Bind(static row => row.Numbers.Map(static number => number.Field)));
-        return (Pictures(fields).Map(static held => (Source: held, Type: MTLTextureType.k2D)) + volumes.Somes().Map(static held => (Source: held, Type: MTLTextureType.k3D))).Distinct().Strict()
+        return (Field.Resources(fields).Map(static held => (Source: held, Type: MTLTextureType.k2D)) + volumes.Somes().Map(static held => (Source: held, Type: MTLTextureType.k3D))).Distinct().Strict()
             .MapM(key => Textured(renderer, key.Source, key.Type).Map(texture => (key, texture))).Map(bound => new BoundFields(fields, toHashMap(bound), rows.Strict()));
     }
 
-    internal static Seq<KernelResource> Pictures(Seq<Field> fields)
-        => fields.Bind(static field => field.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Resource : None));
-
     // --- [TEXTURES]
 
-    internal static unsafe IO<BoundScene<T>> Sheet<T>(MetalRenderer renderer, Seq<SimulationBody> bodies, FieldMember<T, simulation_body_rows> list,
+    internal static IO<BoundScene<T>> Sheet<T>(MetalRenderer renderer, Seq<SimulationBody> bodies, FieldMember<T, simulation_body_rows> list,
         Func<BoundFields, simulation_body_rows, PinnedMemory, T> scene, Seq<Option<KernelResource>> volumes, Seq<SimulationShape> shapes = default, Seq<FollowedRow> rows = default) where T : unmanaged {
         Seq<(simulation_body Record, Seq<FieldPart.Following> Follows)> walls = bodies.Map(static body => body.Stated()).Strict();
         return from fields in Of(renderer, shapes + bodies.Map(static body => body.Shape), rows + FollowedRow.Of(Field.Offset(list), walls), volumes)
@@ -76,7 +73,7 @@ internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource So
                select new BoundScene<T>((_, pins) => scene(fields, new simulation_body_rows { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length }, pins));
     }
 
-    internal static unsafe IO<BoundScene<T>> Flow<T>(MetalRenderer renderer, AmbientFluid medium, Seq<FluidSource> sources, Seq<SimulationBody> bodies,
+    internal static IO<BoundScene<T>> Flow<T>(MetalRenderer renderer, AmbientFluid medium, Seq<FluidSource> sources, Seq<SimulationBody> bodies,
         FieldMember<T, simulation_fluid_source_rows> feeds, FieldMember<T, simulation_body_rows> walls, Func<BoundFields, simulation_fluid_source_rows, simulation_body_rows, PinnedMemory, T> scene,
         Seq<FieldPart.Following> follows = default, Seq<Option<KernelResource>> volumes = default) where T : unmanaged {
         Seq<(simulation_fluid_source Record, Seq<FieldPart.Following> Follows)> stated = sources.Map(source => source.Stated(medium)).Strict();
@@ -86,25 +83,25 @@ internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource So
         }, volumes, sources.Map(static source => source.Shape), new FollowedRow(0, 0, follows).Cons(FollowedRow.Of(Field.Offset(feeds), stated)));
     }
 
-    internal void* Volume(Option<KernelResource> source) => (void*)source.Map(held => (nint)Bound[(held, MTLTextureType.k3D)].Handle).IfNone(0);
+    internal void* Volume(Option<KernelResource> source) => (void*)source.Map(held => (nint)Bound[(held, MTLTextureType.k3D)].Detached().Handle).IfNone(0);
 
-    private static IO<IMTLTexture> Textured(MetalRenderer renderer, KernelResource shown, MTLTextureType type)
+    private static IO<TextureLease> Textured(MetalRenderer renderer, KernelResource shown, MTLTextureType type)
         => shown switch {
             Picture image => renderer.Rendered(image).Bind(frame => Uploaded(renderer, frame, type)),
             KernelVolume.Held { Resource: TextureLease lease }
                 => from held in use(IO.lift(() => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape))))
                    from deep in IO.lift(Fault.Unless(held.Texture.TextureType is MTLTextureType.k3D, MetalReason.Unsupported, shown))
-                   select held.Detached(),
-            _ => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, shown)),
+                   select held,
+            _ => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, shown)),
         };
 
-    private static IO<IMTLTexture> Uploaded(MetalRenderer renderer, PixelFrame frame, MTLTextureType type) {
+    private static IO<TextureLease> Uploaded(MetalRenderer renderer, PixelFrame frame, MTLTextureType type) {
         bool deep = type is MTLTextureType.k3D;
         (int width, int height) = (frame.Extent.Width, frame.Extent.Height);
         return from lease in use(IO.lift(Created))
                from written in IO.lift(() => Written(lease.Texture))
                from reduced in when(lease.Texture.MipmapLevelCount > 1, renderer.Finished(WorkPace.Frame, stream => stream.Blit(blit => blit.GenerateMipmapsForTexture(lease.UsedBy(new GpuCommands(stream)))))).As()
-               select lease.Detached();
+               select lease;
 
         Fin<TextureLease> Created() {
             using NSAutoreleasePool pool = new();
@@ -127,7 +124,7 @@ internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource So
 
     // --- [NODES]
 
-    internal unsafe simulation_fields Stated(PinnedMemory pins) {
+    internal simulation_fields Stated(PinnedMemory pins) {
         field_node[] nodes = Nodes(pins);
         field_control[] controls = [.. Rows.Bind(row => row.Numbers.Map(part => pins.Control(part, Number) with { rows = (uint)row.List, row = (uint)row.Row }))];
         return new simulation_fields {
@@ -136,7 +133,7 @@ internal sealed record BoundFields(Seq<Field> Fields, HashMap<(KernelResource So
     }
 
     internal field_node[] Nodes(PinnedMemory pins)
-        => pins.Nodes(Fields, Number, shown => Bound.Find((shown, MTLTextureType.k2D)).Map(static texture => (nint)texture.Handle).IfNone(0));
+        => pins.Nodes(Fields, Number, shown => Bound.Find((shown, MTLTextureType.k2D)).Map(static texture => (nint)texture.Detached().Handle).IfNone(0));
 
     internal field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins)
         => [.. records.Map(record => pins.Node(record.Type, record.Record(this, pins), record.Follows, Number))];

@@ -80,8 +80,8 @@ static_assert(__builtin_offsetof(imaging_repair, donor) == 16U && __builtin_offs
 
 typedef struct SUBJECT(quality) imaging_patch_search {
     packed_float2 along MEANING("Unit direction of the courses a hole is filled from, right and down");
-    float aside MEANING("Pixels a patch may lie beside its own course. As much as the reach to search everywhere");
-    float reach MEANING("Pixels a patch may lie away");
+    float aside PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels a patch may lie beside its own course. As much as the reach to search everywhere");
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels a patch may lie away");
     uint32_t radius PARAMETER(parameter_unit_one, 1, imaging_repair_most_radius, "Texels from the middle of a patch to its side") USUAL(2, 4);
     float faith PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Say of a texel already filled beside a recorded one where patches are compared") USUAL(0.05F, 0.4F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Mismatch above that of the best patch, as a share of it, at which another keeps 1 / e of its say") USUAL(0.2F, 1.0F);

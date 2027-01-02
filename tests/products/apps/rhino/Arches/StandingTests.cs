@@ -52,6 +52,43 @@ public sealed class StandingTests {
     }
 
     [Fact]
+    public async Task AFixedPierGivesTheSameMinimumCrownFromEitherSideOfTheFirstSpringerCut() {
+        Arch neighbor = Semicircle with { Ring = new ArchRing(0.75, 2d) };
+        Arcade row = new(2) { Piers = [1d], Own = [None, Some(neighbor)] };
+        ArchState thin = Placed(0.2);
+        ArchState thick = Placed(1d);
+        Assert.True(thin.Arch.Stood[0].Ends.Right.IsNone);
+        Assert.True(thick.Arch.Stood[0].Ends.Right.IsSome);
+        Detent before = await MarkedAsync(thin, "Thinnest that stands");
+        Detent after = await MarkedAsync(thick, "Thinnest that stands");
+        Assert.Equal(before.At, after.At, 10);
+
+        ArchState Placed(double crown) => Springings.InMetres((Semicircle with { Ring = new ArchRing(crown, 2d) }).Rowed(row).ThrowIfFail());
+    }
+
+    [Fact]
+    public async Task OnlyEditingEveryArchIncludesTheBaysBesideAMovedPier() {
+        Arch arch = Semicircle with { Ring = new ArchRing(1d, 2d) };
+        Arch row = arch.Rowed(new Arcade(3)).Bind(static arches => arches.Shifted(0, arches.Length / 4d)).ThrowIfFail();
+        ArchState state = Springings.InMetres(row);
+        Detent standard = await MarkedAsync(state, "Thinnest that stands");
+        Arch edited = ArchParameters.Ring.Written(state, standard.At).ThrowIfFail().Arch;
+        Assert.Equal(row.Row.Own, edited.Row.Own);
+        Assert.Equal(standard.At, edited.Stood[2].Ring.ToFin().ThrowIfFail().Crown);
+
+        StateSource<ArchState> source = StateSource.Held(state);
+        StateSource<ArchState> every = ArchState.EveryBay(source);
+        Detent mark = await MarkedAsync(Assert.Single(await every.Read.RunTestAsync()), "Thinnest that stands");
+        Assert.Equal(standard.At / row.Length, mark.At / row.Stood[0].Length, 10);
+        await every.Write(new Commit<ArchState>(nameof(ArchParameters.Ring), held => ArchParameters.Ring.Written(held, mark.At))).RunTestAsync();
+        Arch changed = Assert.Single(await source.Read.RunTestAsync()).Arch;
+        Assert.All(changed.Stood, (bay, index) => {
+            Assert.Equal(row.Stood[index].Length, bay.Length, 10);
+            Assert.Equal(mark.At, bay.Ring.ToFin().ThrowIfFail().Crown);
+        });
+    }
+
+    [Fact]
     public async Task TheMiddleThirdMarkCarriesTheActualKeyAndTaperInsideEveryBedsCentralThird() {
         ArchState state = Springings.InMetres(Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, Keystone = true, Projection = 0.5 },

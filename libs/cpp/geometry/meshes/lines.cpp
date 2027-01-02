@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -274,7 +275,9 @@ extern "C" mesh_status mesh_lines_find(
             return search->kind == mesh_edge_kind_contact ? contacts(*scene->held, *search, progress.part(0.9))
                                                           : body.shape->connect(progress.part(0.9)).transform([&] { return edges_found(body, *search); });
         };
-        return require(search->body < scene->held->bodies.size() && search->kind <= mesh_edge_kind_contact && search->crease >= 0.0F && search->gap >= 0.0F, mesh_status_invalid)
+        return require(search->body < scene->held->bodies.size() && search->kind <= mesh_edge_kind_contact && search->crease >= 0.0F
+                           && search->crease <= std::numbers::pi_v<float> && search->gap >= 0.0F && std::isfinite(search->gap),
+            mesh_status_invalid)
             .and_then(find)
             .and_then([&](const std::vector<Piece>& pieces) { return strung(pieces, progress.part(0.1)); })
             .transform([&](std::unique_ptr<mesh_lines> made) { *found = made.release(); });
@@ -297,12 +300,12 @@ extern "C" mesh_status mesh_lines_measure(const mesh_lines* lines,
     packed_float4* _Nullable strokes,
     uint32_t* _Nullable numbers) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
+        const Eigen::Vector3f above = vector_of(up).stableNormalized();
         const auto measure = [&](const Places& held) {
             const auto lengths = borrowed(distances, held.count);
             const auto rises = borrowed(heights, held.count);
             const auto marks = lanes<4>(strokes, held.count);
             const auto names = borrowed(numbers, held.count);
-            const Eigen::Vector3f above = vector_of(up).stableNormalized();
             oneapi::tbb::enumerable_thread_specific<std::uint32_t> last{absent};
             const auto run = [&] {
                 return each_place(held, progress, [&](std::size_t index, const Place& at) {
@@ -320,7 +323,7 @@ extern "C" mesh_status mesh_lines_measure(const mesh_lines* lines,
             };
             return require(lengths.empty() && rises.empty() && marks.empty() && names.empty(), run);
         };
-        return require(reach >= 0.0F, mesh_status_invalid).and_then([&] { return places_of(*places, true); }).and_then(measure);
+        return require(reach >= 0.0F && (heights == nullptr || (above.allFinite() && !above.isZero())), mesh_status_invalid).and_then([&] { return places_of(*places, true); }).and_then(measure);
     });
 }
 

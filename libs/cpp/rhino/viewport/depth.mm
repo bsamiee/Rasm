@@ -415,7 +415,8 @@ auto project_visibility(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPo
         });
     };
     const ON_Xform model = pipeline.ModelTransform();
-    const auto camera = require(!places.empty() && !pipeline.RequiresCompleteDraw(), values::Rhino_error::declined).and_then([&] { return buffer_projection(pipeline.VP()); });
+    const auto port = screen_port_of(pipeline.VP());
+    const auto camera = require(!places.empty() && !pipeline.RequiresCompleteDraw() && port, values::Rhino_error::declined).and_then([&] { return buffer_projection(pipeline.VP(), *port); });
     const auto screen = camera.and_then([](const ON_Viewport& view) static { return projection_of(view, ON::world_cs, ON::screen_cs); });
     const auto world = camera.and_then([](const ON_Viewport& view) static { return projection_of(view, ON::screen_cs, ON::world_cs); });
     const auto probe = [&](std::size_t place) -> std::optional<Probe> {
@@ -423,8 +424,10 @@ auto project_visibility(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPo
         shown[place] = placed.IsValid() && pipeline.IsVisible(places[place]) && !clipped(placed);
         const auto projected = [&] {
             const ON_3dPoint at = *screen * placed;
-            return at.x >= 0.0 && at.x < frame.cx && at.y >= 0.0 && at.y < frame.cy ? std::optional{Probe{.place = place, .at = placed, .pixel = {static_cast<int>(at.x), static_cast<int>(at.y)}}}
-                                                                                    : std::nullopt;
+            const auto inside = [](double value, int first, int last, int limit) static { return value >= std::max(0, std::min(first, last)) && value < std::min(limit, std::max(first, last)); };
+            return inside(at.x, port->left, port->right, frame.cx) && inside(at.y, port->top, port->bottom, frame.cy)
+                       ? std::optional{Probe{.place = place, .at = placed, .pixel = {static_cast<int>(at.x), static_cast<int>(at.y)}}}
+                       : std::nullopt;
         };
         return shown[place] && screen && world ? projected() : std::nullopt;
     };

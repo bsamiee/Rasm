@@ -126,22 +126,41 @@ public sealed record LayoutZone(
     }
 
     public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
-        (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
-        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Soffit).Bind(line => line.Placed(origin, x)).Map(line => this with {
-            Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
-            Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
-            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width), Corbel = Sized(ring.Corbel) }).Strict(),
-            Aim = Sized(Aim),
-            AimAlong = AimAlong.Map(length => length * (mirrored && !line.IsClosed ? -scale : scale)),
-            Vault = Sized(Vault),
-            Inside = Inside.Map<LayoutFilling>(filling => filling switch {
-                LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
-                LayoutFilling.Panel { Turn: var turn } => new LayoutFilling.Panel(UnitsNet.Angle.FromRadians(x.Phase) + (mirrored ? -turn : turn)),
-            }),
-            Copies = Copies.Map(copies => copies with { Along = copies.Along * scale, Up = copies.Up * scale }),
+        return Soffit.Placed(origin, x, Some(y)).Map(line => {
+            double determinant = x.Cross(y);
+            bool reverse = determinant < 0d && !line.IsClosed;
+            Complex chord = Soffit.IsClosed ? Complex.One : Soffit.End - Soffit.Start;
+            Complex axis = chord / Complex.Abs(chord);
+            Complex along = Vector(axis);
+            double span = Complex.Abs(along);
+            double rise = double.Abs(determinant) / span;
+            double lean = Vector(Complex.ImaginaryOne * axis).Dot(along) / span;
+            double crown = Thickness(0.5d);
+            double foot = Thickness(reverse ? 1d : 0d);
+            return this with {
+                Soffit = reverse ? line.Reversed() : line,
+                Limits = Limits.Map(limit => new LayoutLimit(origin + Vector(limit.Point), -Complex.ImaginaryOne * Vector(Complex.ImaginaryOne * limit.Normal) / determinant)).Strict(),
+                Rings = Rings.Map(ring => ring with {
+                    Crown = ring.Crown.Map(length => length * crown),
+                    Springing = (ring.Springing || ring.Crown.Filter(_ => crown != foot)).Map(length => length * foot),
+                    Width = ring.Width.Map(length => length * (line.Length / Soffit.Length)),
+                    Corbel = ring.Corbel.Map(length => length * rise),
+                }).Strict(),
+                Aim = Aim.Map(depth => depth * rise),
+                AimAlong = (AimAlong || Aim.Filter(_ => lean is not 0d).Map(static _ => UnitsNet.Length.Zero))
+                    .Map(shift => (shift * span - Aim.IfNone(UnitsNet.Length.Zero) * lean) * (reverse ? -1d : 1d)),
+                Vault = Vault.Map(radius => radius * (radius < UnitsNet.Length.Zero ? rise : span)),
+                Inside = Inside.Map<LayoutFilling>(filling => filling switch {
+                    LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * rise),
+                    LayoutFilling.Panel { Turn: var turn } => new LayoutFilling.Panel(UnitsNet.Angle.FromRadians(Vector(Complex.FromPolarCoordinates(1d, turn.Radians.ToDouble())).Phase)),
+                }),
+                Copies = Copies.Map(copies => copies with { Along = copies.Along * Complex.Abs(x), Up = copies.Up * Complex.Abs(y) }),
+            };
+
+            double Thickness(double station) => double.Abs(determinant) / Complex.Abs(Vector(Soffit.Locate(station).Tangent));
         });
 
-        Option<UnitsNet.Length> Sized(Option<UnitsNet.Length> length) => length.Map(held => held * scale);
+        Complex Vector(Complex at) => at.Real * x + at.Imaginary * y;
     }
 
     internal unsafe material_zone Parameters(PinnedMemory pins) {

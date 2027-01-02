@@ -45,7 +45,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     // --- [FACES]
 
     private static readonly TextStyle s_semiBold = new() { Weight = (int)SKFontStyleWeight.SemiBold };
-    private static readonly TextStyle s_italic = new() { Italic = true };
+    private static readonly TextStyle s_italic = new() { Slant = SKFontStyleSlant.Italic };
 
     // --- [STYLES]
 

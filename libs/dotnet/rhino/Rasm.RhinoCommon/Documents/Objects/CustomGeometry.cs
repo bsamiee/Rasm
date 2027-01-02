@@ -4,6 +4,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
 using Rhino.Input.Custom;
+using static Rhino.DocObjects.Custom.UserData;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
@@ -67,7 +68,11 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject, IDefinedOb
 public abstract class DefinedPointObject<TSelf, T> : CustomPointObject, IDefinedObject
     where TSelf : DefinedPointObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedPointObject() { }
-    protected DefinedPointObject(Point point) : base(point) { }
+    protected DefinedPointObject(Point point) : base(point) {
+        if (!point.HasUserData || PointGeometry.HasUserData) return;
+        using GeometryBase copy = point.Duplicate();
+        MoveUserDataTo(PointGeometry, MoveUserDataFrom(copy), append: false);
+    }
 
     Fin<RhinoObject> IDefinedObject.Renewed(GeometryBase geometry) => TSelf.Definition.Shell(geometry);
     protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);

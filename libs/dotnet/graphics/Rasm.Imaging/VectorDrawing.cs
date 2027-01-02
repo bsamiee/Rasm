@@ -68,7 +68,12 @@ public closed record VectorPaint {
         public ColourSpace Space { get; init; } = ColourSpace.Oklab;
     }
 
-    public sealed record Pattern(VectorDrawing Cell, Complex Across, Complex Down) : VectorPaint;
+    public sealed record Pattern(VectorDrawing Cell, Complex Across, Complex Down) : VectorPaint {
+        public Seq<(Matrix3x2 Transform, Unicolour Tint)> Placements { get; init; }
+        public Matrix3x2 Step { get; init; } = Matrix3x2.Identity;
+        public uint Copies { get; init; }
+        public Fraction RowShift { get; init; }
+    }
 
     public sealed record Image(Picture Picture) : VectorPaint {
         public WrapMode Across { get; init; } = WrapMode.TransparentBlack;
@@ -86,6 +91,8 @@ public closed record VectorPaint {
 public sealed record VectorMask(VectorDrawing Drawing) {
     public MaskKey Key { get; init; } = MaskKey.Alpha;
     public bool Inverted { get; init; }
+    public bool Luminosity { get; init; }
+    public Unicolour Backdrop { get; init; } = Css.Black;
 
     public static VectorMask Clip(VectorPath outline, VectorFillRule rule = VectorFillRule.Nonzero) => new(new VectorDrawing.Shape(outline, Css.Black) { Rule = rule });
 }
@@ -93,11 +100,14 @@ public sealed record VectorMask(VectorDrawing Drawing) {
 public closed record VectorDrawing {
     public sealed record Shape(VectorPath Path, params Seq<VectorInk> Inks) : VectorDrawing {
         public VectorFillRule Rule { get; init; }
+        public VectorPaintSpace PaintSpace { get; init; }
         public Option<uint> Number { get; init; }
     }
 
     public sealed record Group(params Seq<VectorDrawing> Drawings) : VectorDrawing {
         public bool Isolated { get; init; }
+        public VectorKnockout Knockout { get; init; }
+        public bool OpacityIsShape { get; init; }
     }
 
     private const double Corner = double.Pi / 8d;
@@ -206,7 +216,8 @@ public closed record VectorDrawing {
 
     // --- [WAYPOINTS]
 
-    public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false) {
+    public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false,
+        Option<(UnitsNet.Length Width, UnitsNet.Length Height)> viewport = default, double viewScale = 1d) {
         double error = (double)tolerance.Meters;
         return Lying(Lines).Traverse(identity).As().Map(static groups => groups.Flatten().Strict())
             .Bind(lines => Fault.Unless(!lines.IsEmpty, ImagingReason.Missing, fills ? nameof(VectorPaint) : nameof(VectorStroke)).Map(_ => lines
@@ -224,8 +235,21 @@ public closed record VectorDrawing {
 
         Fin<Seq<Seq<field_waypoint>>> Along(Shape shape, Seq<Seq<Complex>> lines, UnitsNet.Length unit, double scale)
             => shape.Inks.Choose(static ink => ink is VectorStroke stroke ? Some(stroke) : None).Bind(stroke => lines.Map(line => (Stroke: stroke, Line: line)))
-                .Traverse(row => Stroked(row.Stroke, row.Line, error, row.Stroke.Unit is VectorUnit.User
-                    ? length => (length / unit).ToDouble() * scale : static length => (double)length.Meters)).As().Map(static held => held.Flatten().Strict());
+                .Traverse(row => Factor(row.Stroke, unit, scale).Bind(factor => Stroked(row.Stroke, row.Line, error, length => (double)length.Meters * factor)))
+                .As().Map(static held => held.Flatten().Strict());
+
+        Fin<double> Factor(VectorStroke stroke, UnitsNet.Length unit, double scale)
+            => stroke.Unit switch {
+                VectorUnit.User => scale / (double)unit.Meters,
+                VectorUnit.Drawing => 1d,
+                VectorUnit.Pixels => 1d / viewScale,
+                _ => viewport.Map(size => stroke.Unit switch {
+                    VectorUnit.ViewportWidth => (double)size.Width.Meters,
+                    VectorUnit.ViewportHeight => (double)size.Height.Meters,
+                    VectorUnit.ViewportMin => double.Min((double)size.Width.Meters, (double)size.Height.Meters),
+                    _ => double.Max((double)size.Width.Meters, (double)size.Height.Meters),
+                } / ((double)stroke.ViewportSpan.Meters * viewScale)).ToFin(Fault.Of(ImagingReason.Missing, stroke.Unit)),
+            };
     }
 
     private static Fin<Seq<Complex>> Sampled(VectorSubpath subpath, double tolerance)
@@ -359,10 +383,14 @@ public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : Pic
     public ColorEncoding Encoding { get; init; } = ColorEncoding.Srgb;
     public VectorProcess Process { get; init; }
     public byte SpotInks { get; init; }
+    public Option<Unicolour> Background { get; init; }
+    public uint Regions { get; init; } = 16;
     public float Flatness { get; init; }
     public float Dither { get; init; }
     public float Reach { get; init; }
-    public VectorReading Reading { get; private init; }
+    public Seq<VectorReading> Readings { get; private init; } = [VectorReading.Ink];
+    public int Output { get; private init; }
+    public VectorReading Reading => Readings[Output];
 
     public int InkCount => (int)Process + SpotInks;
 
@@ -373,8 +401,15 @@ public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : Pic
         => new Matrix4x4(Matrix3x2.CreateScale((float)((VectorDrawing.UserUnit / Pixel).ToDouble() * Scale))
             * Matrix3x2.CreateTranslation((float)(Origin.X / Pixel).ToDouble(), (float)(Origin.Y / Pixel).ToDouble())) * Projection;
 
-    public Picture Picture(VectorReading reading = VectorReading.Ink) {
-        Picture shown = new Picture.Generated(Extent, this with { Reading = reading });
-        return reading is VectorReading.Ink && InkCount is 0 ? shown.Converted(Page, Encoding) : shown;
+    public Picture Picture(VectorReading reading = VectorReading.Ink) => (this with { Readings = [reading], Output = 0 }).Image();
+
+    public HashMap<VectorReading, Picture> Pictures(params Seq<VectorReading> readings) {
+        Seq<VectorReading> chosen = readings.Distinct().Strict();
+        return toHashMap(chosen.Map((reading, index) => (reading, (this with { Readings = chosen, Output = index }).Image())));
+    }
+
+    private Picture Image() {
+        Picture shown = new Picture.Generated(Extent, this);
+        return Reading is VectorReading.Ink && InkCount is 0 ? shown.Converted(Page, Encoding) : shown;
     }
 }

@@ -66,6 +66,7 @@ public readonly union NoticeChannel<T>(string, ColumnRef<T>) where T : class {
         => this switch {
             ColumnRef<T> column => read(column),
             string name => named(name),
+            null => throw Fault.Of(StorageReason.Invalid, typeof(NoticeChannel<T>)).ToErrorException(),
         };
 }
 

@@ -20,7 +20,11 @@ public sealed partial class Resolution {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
         => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);
 
-    public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit unit)
+    public static Fin<Resolution> Validated(DistanceDisplayMode display, int precision, LengthUnit unit)
+        => (Conversions.Known(display), Fault.Unless(precision is >= 0 and <= FinestPrecision, RhinoReason.OutOfRange, precision))
+            .Apply((known, _) => Of(known, precision, unit)).As();
+
+    internal static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit unit)
         => new(display switch {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), unit),
             DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches =>
@@ -66,6 +70,13 @@ public sealed partial class Space {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Quantities {
+    extension(LengthUnit unit) {
+        public Option<bool> IsCustomary => unit.IsKnownUnitSystem(out Rhino.UnitSystem system) && system is not Rhino.UnitSystem.None
+            ? Some(system is Rhino.UnitSystem.Microinches or Rhino.UnitSystem.Mils or Rhino.UnitSystem.Inches or Rhino.UnitSystem.Feet
+                or Rhino.UnitSystem.Yards or Rhino.UnitSystem.Miles or Rhino.UnitSystem.PrinterPoints or Rhino.UnitSystem.PrinterPicas)
+            : None;
+    }
+
     public static Fin<QuantityValue> TryExact(double value)
         => double.IsFinite(value) && QuantityValue.TryParse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out QuantityValue exact)
             ? exact
@@ -73,7 +84,8 @@ public static class Quantities {
 
     public static QuantityValue Exact(double value) => TryExact(value).ThrowIfFail();
 
-    public static UnitsNet.Length From(double value, LengthUnit unit) => From(Exact(value), unit);
+    public static Fin<UnitsNet.Length> TryFrom(double value, LengthUnit unit) => TryExact(value).Map(exact => From(exact, unit));
+    public static UnitsNet.Length From(double value, LengthUnit unit) => TryFrom(value, unit).ThrowIfFail();
     public static UnitsNet.Length From(QuantityValue value, LengthUnit unit) => UnitsNet.Length.FromMeters(value * Meters(unit));
     public static double As(UnitsNet.Length length, LengthUnit unit) => (length.Meters / Meters(unit)).ToDouble();
     private static QuantityValue Meters(LengthUnit unit) => LengthUnit.Scale(in unit, in LengthUnit.Meters);

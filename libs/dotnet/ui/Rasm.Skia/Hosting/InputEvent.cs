@@ -36,6 +36,7 @@ public closed record InputEvent {
         public Vector2 Delta { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Delta);
         public bool Coasting { get; init; }
         public bool Precise { get; init; }
+        public Option<int> LinesPerNotch { get; init; } = Some(1);
         public bool IsDirectionInvertedFromDevice { get; init; }
 
         internal EditPhase EffectivePhase => Phase == EditPhase.Step && Coasting ? EditPhase.Preview : Phase;

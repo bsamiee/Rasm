@@ -71,8 +71,8 @@ extension TerrainLines {
         reading: [viewport_terrain_role: any MTLTexture], writing: [viewport_terrain_role: any MTLTexture], making: Set<viewport_terrain_role> = []
     ) throws(RenderingError) -> (camera: ViewportCamera, plan: Pass.Plan) {
         let wanted = making.union(writing.keys)
-        try RenderingError.require(!wanted.isEmpty && !wanted.contains(.heights) && !wanted.contains(.before), .parameters)
-        try RenderingError.require(reading.keys.allSatisfy { role in role == .positions || role == .normals || role == .ceilings || role == .before }, .parameters)
+        try RenderingError.require(!wanted.isEmpty && wanted.isDisjoint(with: [.heights, .before, .depths]), .parameters)
+        try RenderingError.require(Set(reading.keys).isSubset(of: [.positions, .normals, .identities, .depths, .ceilings, .before]), .parameters)
         try RenderingError.require(wanted.isDisjoint(with: reading.keys) && making.isDisjoint(with: writing.keys), .parameters)
         let extent = heights.extent
         try RenderingError.require(extent.max() <= Int(shading_grid_longest_side) && rise.isFinite && rise >= 0 && (1...viewport_terrain_most_steps).contains(steps), .parameters)
@@ -96,6 +96,7 @@ extension TerrainLines {
             case .positions: try texture.requireFormat(.rgba32Float)
             case .normals: try texture.requireFormat(.rgba16Float)
             case .identities: try texture.requireFormat(.rg32Uint)
+            case .depths: try texture.requireFormat(.r32Float, .depth32Float)
             case .before, .total, .exposure: try texture.requireFormat(.rg32Float)
             case .ceilings:
                 try texture.requireFormat(.r32Float)

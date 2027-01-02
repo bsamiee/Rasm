@@ -27,6 +27,8 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<T> where T : n
     public Option<T> Default { get; init; }
     public bool Literal { get; init; }
     public Option<GetFileNameMode> FileMode { get; init; }
+    public Option<Point3d> AngleBasePoint { get; init; }
+    public Option<Point3d> AngleReferencePoint { get; init; }
 
     public override IO<TOut> Ask<TOut>(RhinoDoc doc, Prompt<TOut> prompt, Func<T, IO<TOut>> answered)
         => (Allowed, this, answered) switch {
@@ -38,7 +40,7 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<T> where T : n
                        distance => Numbered(doc, space, scale.Notation.Based(distance, units.Length)).Bind(answered)))),
             (Domain<T>.Measured { Scale.Notation: Notation.Angle }, _, _) when prompt.Bare
                 => ActiveSpace(doc).Bind(space => prompt.Run(doc,
-                       text => IO.lift(() => (RhinoGet.GetAngle(text, Point3d.Unset, Point3d.Unset,
+                       text => IO.lift(() => (RhinoGet.GetAngle(text, Conversions.Unset(AngleBasePoint), Conversions.Unset(AngleReferencePoint),
                            Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
                        radians => Numbered(doc, space, radians).Bind(answered))),
             (Domain<T>.Measured { Scale: var scale }, _, _) => Counted(doc, prompt, scale, answered),

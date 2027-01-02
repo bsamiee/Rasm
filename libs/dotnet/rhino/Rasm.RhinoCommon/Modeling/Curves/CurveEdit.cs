@@ -244,8 +244,8 @@ public closed record KnotChange {
 
     internal static bool Fits(int degree, int points, int limit = int.MaxValue) => degree is >= 1 and <= MaximumDegree && PointCounts(degree, limit).IncludesParameter(points);
 
-    private static IO<Unit> Removed(Interval span, IEnumerable<double> knots, Func<int, int, bool> remove, [CallerArgumentExpression(nameof(remove))] string expression = "")
-        => IO.lift(() => toSeq(knots).Map((knot, index) => span.IncludesParameter(knot) ? Some(index) : None).Somes().Strict())
+    private static IO<Unit> Removed(Interval span, Interval domain, IEnumerable<double> knots, Func<int, int, bool> remove, [CallerArgumentExpression(nameof(remove))] string expression = "")
+        => IO.lift(() => toSeq(knots.Index().Where(row => domain.IncludesParameter(row.Item, strict: true) && span.IncludesParameter(row.Item)).Select(static row => row.Index)).Strict())
             .Bind(inside => inside.IsEmpty ? IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, span)) : Calls.Accepted(() => remove(inside[0], inside[^1] + 1), expression));
 
     internal IO<Curve> Applied(Tolerances tolerances, Curve curve) {
@@ -256,7 +256,7 @@ public closed record KnotChange {
             Like like => Calls.OnGeometry([like.Template], Calls.Of<Curve>(() => like.Template.MatchToCurve(
                 curve, like.EndDistance.IfNone(tolerances.Absolute), like.InteriorDistance.IfNone(tolerances.Absolute), like.Accuracy.IfNone(tolerances.Absolute), like.Refinements))),
             RemoveNearest nearest => Changed(nurbs => nurbs.Knots.RemoveKnotAt(nearest.Parameter)),
-            Remove { Span: var span } => curve.Nurbs.Bind(nurbs => Removed(span, nurbs.Knots, nurbs.Knots.RemoveKnots).Map(Curve (_) => nurbs)).BracketFail(),
+            Remove { Span: var span } => curve.Nurbs.Bind(nurbs => Removed(span, nurbs.Domain, nurbs.Knots, nurbs.Knots.RemoveKnots).Map(Curve (_) => nurbs)).BracketFail(),
             RemoveMultiple multiple => Changed(nurbs => nurbs.Knots.RemoveMultipleKnots(multiple.Minimum, multiple.Maximum, multiple.Tolerance) > 0),
             Degree degree => Changed(nurbs => nurbs.IncreaseDegree(degree.Value)),
             Insert insert => Changed(nurbs => insert.At.ForAll(at => nurbs.Knots.InsertKnot(at, insert.Multiplicity))),
@@ -271,7 +271,7 @@ public closed record KnotChange {
     internal IO<Unit> Applied(NurbsSurface surface, SurfaceDirection direction) {
         NurbsSurfaceKnotList knots = direction.Knots(surface);
         return this switch {
-            Remove { Span: var span } => Removed(span, knots, knots.RemoveKnots),
+            Remove { Span: var span } => Removed(span, surface.Domain(direction.Index), knots, knots.RemoveKnots),
             Degree degree => Calls.Accepted(() => direction.IncreaseDegree(surface, degree.Value)),
             Insert insert => Calls.Accepted(() => insert.At.ForAll(at => knots.InsertKnot(at, insert.Multiplicity))),
             Plain => Calls.Accepted(() => surface.MakeUniform(direction.Index)),

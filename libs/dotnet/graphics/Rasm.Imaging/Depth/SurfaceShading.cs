@@ -101,6 +101,8 @@ public sealed record RelightLamp(LampPlace Place) {
 
     [Range(0d, double.Pi / 2d)] public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
 
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Radius { get; init; } = UnitsNet.Length.FromCentimeters(5);
+
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length ShadowDistance { get; init; } = UnitsNet.Length.Zero;
 
     [Range(0f, 1f)] public float Rim { get; init; }
@@ -293,7 +295,10 @@ public sealed record SurfaceTones(
 
 public sealed record TriplanarTexture(
     Picture Picture,
-    UnitsNet.Length Tile) {
+    UnitsNet.Length Width,
+    UnitsNet.Length Height) {
+    public TriplanarTexture(Picture picture, UnitsNet.Length tile) : this(picture, tile, tile) { }
+
     public ScenePlane Plane { get; init; } = ScenePlane.Level;
     public Angle Turn { get; init; } = Angle.Zero;
     public Option<float> Relief { get; init; }

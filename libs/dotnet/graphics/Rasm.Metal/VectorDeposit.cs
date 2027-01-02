@@ -9,6 +9,10 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum DepositLayer {
+    Picture = (int)vector_deposit_role.picture, Deposit = (int)vector_deposit_role.deposits, Contact = (int)vector_deposit_role.contacts,
+}
+
 public sealed record VectorDeposit(VectorMedium Medium, VectorPage Page, Picture Coverage, PixelExtent Extent) {
     public Option<Picture> Places { get; init; }
     public Option<Picture> Earlier { get; init; }
@@ -18,12 +22,13 @@ public sealed record VectorDeposit(VectorMedium Medium, VectorPage Page, Picture
     public float Length { get; init; } = float.PositiveInfinity;
     public uint Stroke { get; init; }
 
-    public (Picture Picture, Picture Deposit, Picture Contact) Drawn(Vector4 color) {
+    public HashMap<DepositLayer, Picture> Drawn(Vector4 color, params Seq<DepositLayer> layers) {
+        Seq<DepositLayer> written = layers.IsEmpty ? [DepositLayer.Picture, DepositLayer.Deposit, DepositLayer.Contact] : layers.Distinct().Strict();
         KernelRun run = PlannedOperation.Of(nameof(NativeMethods.vector_deposit_plan), pins => Stated(pins, color),
-            Seq(vector_deposit_role.picture, vector_deposit_role.deposits, vector_deposit_role.contacts),
+            written.Map(static layer => (vector_deposit_role)layer),
             [(vector_deposit_role.strokes, Coverage), (vector_deposit_role.places, Places), (vector_deposit_role.earlier, Earlier), (vector_deposit_role.heights, Heights)])
-            .Run(Extent, None, new KernelOutput.Picture(), new KernelOutput.Picture(), new KernelOutput.Picture());
-        return (run.Picture(), run.Values(1), run.Values(2));
+            .Run(Extent, None, written.Map(static KernelOutput (_) => new KernelOutput.Picture()));
+        return toHashMap(written.Map((layer, index) => (layer, layer is DepositLayer.Picture ? run.Picture(index) : run.Values(index))));
     }
 
     private unsafe vector_deposit Stated(PinnedMemory pins, Vector4 color) => new() {

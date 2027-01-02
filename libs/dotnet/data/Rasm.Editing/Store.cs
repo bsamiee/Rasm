@@ -6,7 +6,7 @@ namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class Store<T> : IDisposable where T : notnull {
+public sealed class Store<T> : IAsyncDisposable where T : notnull {
     private sealed record SourceState(Seq<T> Values, Option<HashSet<Key>> Selection);
 
     private sealed class Staged(Store<T> owner, SourceState source, Property<T> property, Edit<T> edit) : StagedEdit(property.Key, edit.Phase) {
@@ -130,13 +130,9 @@ public sealed class Store<T> : IDisposable where T : notnull {
                         | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).Map(static done => Reduced.Continue(done)))
                     .Fork()
                     .Bind(following => IO.lift(() => Volatile.Write(ref store._cancelFollowing, following.Cancel)).Uninterrupted)
-                select store,
-            static store => store.Close());
+                select store);
 
     public IO<Unit> Flush() => _edits.Run(Drain(closing: false));
-
-    private IO<Unit> Closing => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, value: null) ?? unitIO).Flatten()
-        .Ensuring(_edits.Queued(Drain(closing: true))).Uninterrupted;
 
     private IO<Unit> Drain(bool closing) {
         static Held Closed(Held held) => held with { Closed = true, Draft = None, Locked = [] };
@@ -145,10 +141,10 @@ public sealed class Store<T> : IDisposable where T : notnull {
             : held.Draft.Exists(static draft => !draft.Steps.IsEmpty)
                 ? (from live in Read(_source)
                    from locked in _source.Locked
-                   from posted in Ended(held.Updated(live).WithLocks(locked))
+                   from posted in Ended(held.Updated(live).WithLocks(locked), closing)
                        .Bind(ended => Posted(closing ? Closed(ended.State) : ended.State)).Uninterrupted
                    select unit)
-                  | @catch(_ => closing, error => Posted(Closed(held.Draft.Fold(held, (state, draft) => state.Rejected(draft.Fields, error)))))
+                  | @catch(_ => closing, error => Posted(Closed(held.Draft.Fold(held, (state, draft) => state.Rejected(draft.Fields, error)))) >> IO.fail<Unit>(error))
                 : closing || held.Draft.IsSome ? Posted(closing ? Closed(held) : held with { Draft = None }) : unitIO);
         return closing ? drain.Ensuring(IO.lift(_changes.Complete)) : drain;
     }
@@ -227,13 +223,13 @@ public sealed class Store<T> : IDisposable where T : notnull {
                 Fail: error => IO.pure(held.Rejected(fields, error)));
     }
 
-    private IO<(Held State, bool Applied)> Ended(Held held)
+    private IO<(Held State, bool Applied)> Ended(Held held, bool closing = false)
         => held.Draft.Match(
             Some: draft => draft.Steps.IsEmpty ? IO.pure((State: held with { Draft = None }, Applied: true))
                 : (from writable in IO.lift(Unlocked(draft.Fields, held.Locked, draft.Property.Key))
                    from written in Saved(held.Cleared(draft.Fields) with { Draft = None }, draft.Property, draft.Stepped, draft.Accumulated)
                    select (State: written, Applied: true))
-                  | @catch(static error => !error.Is(Errors.Cancelled), error => IO.pure((State: held.Rejected(draft.Fields, error), Applied: false))),
+                  | @catch(error => !closing && !error.IsCancellation, error => IO.pure((State: held.Rejected(draft.Fields, error), Applied: false))),
             None: () => IO.pure((State: held, Applied: true)));
 
     private IO<Held> Saved(Held settled, Property<T> property, Seq<T> candidate, Func<T, Fin<T>> change, bool exact = false)
@@ -299,6 +295,8 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [CLEANUP]
 
-    public IO<Unit> Close() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? IO.lift(Dispose) : Closing);
-    public void Dispose() => _ = Closing.RunSafeAsync().AsTask();
+    public IO<Unit> Close() => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, value: null) ?? unitIO).Flatten()
+        .Ensuring(_edits.Finish(Drain(closing: true))).Uninterrupted;
+
+    public async ValueTask DisposeAsync() => _ = await Close().RunAsync().ConfigureAwait(false);
 }

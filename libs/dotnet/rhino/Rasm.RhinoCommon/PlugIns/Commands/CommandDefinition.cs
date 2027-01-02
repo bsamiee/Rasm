@@ -315,11 +315,10 @@ internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> 
     private readonly Atom<LanguageExt.HashSet<uint>> _allowed = Atom(LanguageExt.HashSet<uint>.Empty);
 
     internal IO<Unit> Beginning
-        => (RhinoCommands.Began.WithHeadless().Choose(args => args.CommandId == Id ? Some((Event: args, Begin: true)) : None)
-            + RhinoCommands.Ended.WithHeadless().Choose(args => args.CommandId == Id ? Some((Event: args, Begin: false)) : None))
+        => (RhinoCommands.Began.WithHeadless() + RhinoCommands.Ended.WithHeadless()).Choose(args => Conversions.Present(args.CommandId == Id, args))
             .Subscribe(row => {
-                uint serial = row.Event.DocumentRuntimeSerialNumber;
-                bool allowed = row.Begin && row.Event.Document.Exists(body.Allows);
+                uint serial = row.DocumentRuntimeSerialNumber;
+                bool allowed = row.CommandResult.IsNone && row.Document.Exists(body.Allows);
                 ignore(_allowed.Swap(documents => allowed ? documents.Add(serial) : documents.Remove(serial)));
             });
 

@@ -14,6 +14,7 @@
 constexpr constant float daylight_photons = 10821.0F;
 constexpr constant float heat_rate = 1438.777F;
 constexpr constant float heat_reference = 300.0F;
+constant bool local_columns [[function_constant(imaging_sensor_constant_local_columns)]];
 constexpr constant uint window_side = 2U * uint(imaging_sensor_radius) + 1U;
 constexpr constant metal::array<float, window_side> window_weights{{1.0F, 4.0F, 6.0F, 4.0F, 1.0F}};
 
@@ -122,7 +123,14 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
         const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, center / pixels_of(capture.whole));
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * average(lamp).rgb;
-        const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(sensel.x * columns.get_width() / capture.whole.x, 0U)).rgb;
+        const auto smear = [&] {
+            const bool window = is_function_constant_defined(local_columns) && local_columns;
+            const uint width = window ? pixels[1].x : columns.get_width();
+            const uint index = uint(ulong(sensel.x) * width / capture.whole.x);
+            const uint local = window ? metal::subsat(index, pixels[0].x) : index;
+            return sensor.smear * columns.read(uint2(metal::min(local, columns.get_width() - 1U), 0U)).rgb;
+        };
+        const float3 smeared = metal::is_null_texture(columns) ? steady : steady + smear();
         const float3 rgb = gamut_conversion(capture.working, shading_color_gamut_rec709) * smeared;
         const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.assumed_infrared), rgb), 0.0F) : average(infrared).r);
         return light * sensor_response(sensor);

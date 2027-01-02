@@ -1,5 +1,3 @@
-using Darkroom.Looks;
-using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using NodaTime;
 using Rasm.Processes;
@@ -11,6 +9,7 @@ using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage.Files;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
@@ -44,13 +43,10 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, ViewFrames Kept) {
     internal HashMap<int, KeptGeneration> Committed
         => toHashMap(Job.Rendered.Choose(shot => Kept.Frames.Find(shot.Number.To()).Map(frame => (shot.Number.To(), frame))));
 
-    internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
-
-    internal bool Renders(DocumentStamp model, OutputCapture output)
-        => Work.Grade.IsSome && (Work with { Output = Work.Output.Delivers || output.Delivers ? output : Work.Output }).Key(model).Exists(key => Job.Key == Some(key));
+    internal bool CanResume(Option<string> key) => Unfinished && key.IsSome && Job.Key == key;
 
     internal Option<NodaTime.Duration> Time(QueuedRender entry)
-        => Renders(entry with { Look = Entry.Look, Grade = Entry.Grade })
+        => (entry.RenderIdentity() with { Name = Entry.Name, Active = Entry.Active, Look = Entry.Look, Grade = Entry.Grade }) == Entry.RenderIdentity()
             ? Job.Left.Map(left => Job.Spent + left) || Measured.Map(spent => FullyRendered ? spent : spent / Job.Saved * Job.Frames)
             : None;
 }
@@ -62,6 +58,7 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
     internal Option<ViewJob> Active { get; } = Jobs.Find(static job => job.Active);
 
     internal Seq<QueuedRender> Entries => Jobs.Map(static job => job.Entry);
+    internal Option<EncodedBytes> Grade => Jobs.Choose(static job => job.Work.Grade).Head;
     internal bool Ended => Jobs.ForAll(static job => job.Job.Ended);
     internal bool Finished => Ended && !Jobs.Exists(static job => job.Job.State is JobState.Cancelled);
     internal Option<Instant> EndedAt => Ended ? Latest(Jobs.Choose(static job => job.EndedAt)) : None;
@@ -75,8 +72,8 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
         => Jobs.Filter(static job => !job.Job.Ended).Traverse(static job => job.Job.Finishes).As().Bind(Latest);
 
     internal static Seq<ViewRun> Of(Seq<QueuedJob> jobs)
-        => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job,
-                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.IfNone(ViewFrames.Empty))))
+        => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held =>
+                new ViewJob(job, held.Work.Frozen(held.Kept), held.Kept.IfNone(ViewFrames.Empty))))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 
@@ -100,19 +97,16 @@ internal sealed partial class ViewRendering(RenderQueue source) {
 
     // --- [SUBMISSION]
 
-    internal static IO<Unit> Submit(RhinoDoc doc, RenderQueue queue, Seq<(ViewWork Work, double Weight)> views, int priority, Option<NodaTime.Duration> delay)
-        => from stamp in DocumentStamp.Of(doc)
-           from jobs in IO.lift(views.Traverse(view => from key in view.Work.Key(stamp)
-                                                       from job in Program.Job(view.Work.Entry.Label, view.Work.Entry.Frames, view.Work)
-                                                       select job with {
-                                                           Weight = view.Weight,
-                                                           Priority = priority,
-                                                           Key = Some(key),
-                                                           Delay = delay.IfNone(NodaTime.Duration.Zero),
-                                                       }).As())
-           from submitted in queue.Submit(doc, jobs)
-           from told in Signal
-           select unit;
+    internal static IO<Unit> Submit(RhinoDoc doc, RenderQueue queue, Seq<(ViewWork Work, double Weight, Option<string> Key)> views,
+        int priority, Option<NodaTime.Duration> delay, Option<ViewRun> retry)
+        => views.Map(view => (View: view, Prior: retry.Bind(run => run.Find(view.Work.Entry.Id)).Filter(job => job.CanResume(view.Key))))
+            .Partition(static row => row.Prior.IsSome).Map((continuing, fresh) =>
+                from jobs in IO.lift(fresh.Map(static row => row.View).Traverse(view => Program.Job(view.Work.Entry.Label, view.Work.Entry.Frames, view.Work)
+                    .Map(job => job with { Weight = view.Weight, Priority = priority, Key = view.Key, Delay = delay.IfNone(NodaTime.Duration.Zero) })).As())
+                from submitted in unless(jobs.IsEmpty, queue.Submit(doc, jobs).Map(unit)).As()
+                from resumed in continuing.Choose(static row => row.Prior).IterM(job => queue.Resume(job.Job.Id).Map(unit))
+                from told in Signal
+                select unit);
 
     internal static IO<Unit> Resume(Seq<ViewJob> jobs)
         => from settings in QueueSettings.Read
@@ -158,25 +152,25 @@ internal sealed partial class ViewRendering(RenderQueue source) {
     private static IO<JobPlan> Opened(RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
         => from settings in QueueSettings.Read
            from stamp in DocumentStamp.Of(doc)
+           from work in turn.Kept.Map(turn.Work.Frozen)
            let saved = toHashSet(turn.Job.Rendered.Map(static frame => frame.Number))
-           let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, saved)) }
+           let view = work.Alone with { Saved = HashMap((work.Entry.Id, saved)) }
            from draft in QueuePlan.Inspect(doc, view, settings, new QueuePlan.Retention(turn.Job.Id, stamp,
                frame => unless(saved.Contains(frame.Moment), turn.Keep(held => held.IfNone(ViewFrames.Empty).With(frame))).As(),
                (frame, error) => turn.Keep(held => held.IfNone(ViewFrames.Empty).Without(frame, error.Message))))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
            from accepted in IO.lift(RenderFinding.Accepted(found))
-           from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
-           from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(ViewFrames.Empty) with { Grade = Some(planned.FrozenGrade) })).As()
+           from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, work.Entry.Id)))
+           from graded in when(work.Grade.IsNone, turn.Keep(held => held.IfNone(ViewFrames.Empty) with { Grade = Some(planned.FrozenGrade) })).As()
            select planned.Job;
 
     private IO<Unit> Finished(RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn, Seq<QueuedJob> jobs)
         => Run(jobs, turn.Job).Filter(static run => run.Finished).Traverse(run =>
-            Delivered(doc, turn.Work) >> QueueSettings.Read.Bind(settings => Pictured(doc, settings, run.Jobs))).As().Map(unit);
+            Delivered(doc, turn.Work with { Grade = run.Grade }) >> QueueSettings.Read.Bind(settings => Pictured(doc, settings, run.Jobs))).As().Map(unit);
 
     private static IO<Unit> Delivered(RhinoDoc doc, ViewWork work)
         => when(work.Output.Delivers && work.Output.ExportLut,
-            from current in LookLibrary.ReadWithGrade(doc)
-            from request in DeliveryRequest.Of(doc, work.Output with { Targets = [], ExportStMap = false, Proof = None }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, [], date: work.Date, document: work.Document)
+            from request in DeliveryRequest.Table(doc, work)
             from plan in DeliveryPlan.Of(request)
             from published in DeliveryReading.Publish(doc, plan)
             select unit).As();

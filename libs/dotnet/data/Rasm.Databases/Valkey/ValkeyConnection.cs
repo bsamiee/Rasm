@@ -15,7 +15,6 @@ namespace Rasm.Databases.Valkey;
 
 internal sealed class ValkeyConnection : IAsyncDisposable {
     private readonly Option<IDisposable> _traced;
-    private readonly ConfigurationOptions _parsedOptions;
     private readonly string _keyPrefix;
     private readonly string? _channelPrefix;
     private long _connectionEpoch;
@@ -33,7 +32,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         string keyPrefix,
         ValkeyPubSubMode pubSub) {
         Multiplexer = multiplexer;
-        _parsedOptions = parsedOptions;
+        ConnectionOptions = parsedOptions;
         _keyPrefix = NormalizeKeyPrefix(keyPrefix);
         Database = multiplexer.GetDatabase().WithKeyPrefix(_keyPrefix);
         _traced = traced;
@@ -42,7 +41,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         Multiplexer.ConnectionRestored += OnConnectionRestored;
     }
 
-    internal ConfigurationOptions ConnectionOptions => _parsedOptions.Clone();
+    internal ConfigurationOptions ConnectionOptions => field.Clone();
     internal long ConnectionEpoch => Volatile.Read(ref _connectionEpoch);
 
     // --- [LIFECYCLE]
@@ -96,7 +95,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         });
 
     private IO<Unit> VerifyEviction(bool expectEvicting, bool allowUnknown, ValkeyEvictionCheck check, ValkeyMode mode)
-        => ProbeEvictionPolicies().Bind(results => {
+        => EvictionPolicies().Bind(results => {
             Seq<(string Policy, bool Evicts)> known = results.Somes().Strict();
             bool mismatched = known.Exists(policy => policy.Evicts != expectEvicting);
             bool missing = results.IsEmpty || results.Exists(static item => item.IsNone);
@@ -106,19 +105,20 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 (Mode: mode, Check: check, Observed: known, UnknownPrimaries: results.Count - known.Count)));
         });
 
-    private IO<Seq<Option<(string Policy, bool Evicts)>>> ProbeEvictionPolicies() {
-        if (_parsedOptions.AllowAdmin)
-            return ConnectedPrimaries(Multiplexer).Traverse(ReadEvictionPolicy).As();
+    private IO<Seq<Option<(string Policy, bool Evicts)>>> EvictionPolicies() {
+        ConfigurationOptions options = ConnectionOptions;
+        if (options.AllowAdmin) return Read(Multiplexer);
+        options.AllowAdmin = true;
+        return IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options)).Using(Read)
+            | @catch(PolicyUnavailable, static _ => IO.pure(Seq<Option<(string Policy, bool Evicts)>>()));
 
-        ConfigurationOptions probeOptions = _parsedOptions.Clone();
-        probeOptions.AllowAdmin = true;
-        return IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(probeOptions))
-            .Using(static probe => ConnectedPrimaries(probe).Traverse(ReadEvictionPolicy).As())
-            | @catch(
-                static error => error.Exception.Exists(static thrown =>
-                    new FaultContext(thrown).ErrorKind is RedisErrorKind.NoPermission or RedisErrorKind.UnknownCommand or RedisErrorKind.NotPermitted),
-                static _ => IO.pure(Seq<Option<(string Policy, bool Evicts)>>()));
+        static IO<Seq<Option<(string Policy, bool Evicts)>>> Read(ConnectionMultiplexer connection)
+            => ConnectedPrimaries(connection).Traverse(ReadEvictionPolicy).As();
     }
+
+    private static bool PolicyUnavailable(Error error)
+        => error.Exception.Exists(static thrown =>
+            new FaultContext(thrown).ErrorKind is RedisErrorKind.NoPermission or RedisErrorKind.UnknownCommand or RedisErrorKind.NotPermitted);
 
     private static Seq<IServer> ConnectedPrimaries(ConnectionMultiplexer multiplexer)
         => toSeq(multiplexer.GetServers()).Filter(static server => server is { IsConnected: true, IsReplica: false }).Strict();
@@ -128,10 +128,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             .Map(static sections => toSeq(sections.SelectMany(static section => section))
                 .Find(static entry => entry.Key is "maxmemory_policy")
                 .Map(static entry => (Policy: entry.Value, Evicts: entry.Value is not "noeviction")))
-        | @catch(
-            static error => error.Exception.Exists(static thrown =>
-                new FaultContext(thrown).ErrorKind is RedisErrorKind.NoPermission or RedisErrorKind.UnknownCommand or RedisErrorKind.NotPermitted),
-            static _ => IO.pure(Option<(string Policy, bool Evicts)>.None));
+        | @catch(PolicyUnavailable, static _ => IO.pure(Option<(string Policy, bool Evicts)>.None));
 
     // --- [COMMANDS]
 

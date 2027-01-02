@@ -73,9 +73,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
         INamedTypeSymbol? plugin = host.Type("T:Grasshopper2.Framework.Plugin");
         INamedTypeSymbol? contract = host.Type("T:Grasshopper2.Types.Assistant.ITypeAssistant");
         INamedTypeSymbol? assistant = host.Type("T:Grasshopper2.Types.Assistant.TypeAssistant`1");
-        INamedTypeSymbol? identity = host.Type(typeof(System.Runtime.InteropServices.GuidAttribute));
-        bool hasAssemblyId = host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, identity)
-            && attribute.ConstructorArguments is [{ Value: string text }] && Guid.TryParse(text, out Guid id) && id != Guid.Empty);
+        bool missingId = host.PlugInRole is not RhinoPlugInRole.Entry && host.Table(static start => new RhinoCommonSymbols(start)).AssemblyId is null;
         ImmutableArray<(IMethodSymbol First, IMethodSymbol Second, IPropertySymbol Support, bool IsStorage, string Consequence)> pairs = [
             .. from row in new[] {
                    (First: "Format", Second: "Parse", Support: "ZupportsRoundTripping", IsStorage: false, Consequence: "treats the type as having no text form"),
@@ -89,7 +87,7 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
 
         return new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, _) => symbol switch {
             not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } => [],
-            INamedTypeSymbol type when plugin is not null && !hasAssemblyId && InheritsFrom(type, plugin) && RhinoCommonSymbols.IsDiscovered(type)
+            INamedTypeSymbol type when plugin is not null && missingId && InheritsFrom(type, plugin) && RhinoCommonSymbols.IsDiscovered(type)
                 => [Registrations.Rejected(type, "is declared in an assembly without a `Guid` attribute", "refuses to load the plug-in")],
             INamedTypeSymbol type when !type.AllInterfaces.Any(implemented => IsSame(implemented, contract)) => [],
             INamedTypeSymbol type when BaseTypesAndSelf(type).OfType<INamedTypeSymbol>().FirstOrDefault(ancestor => IsSame(ancestor, assistant)) is { TypeArguments: [var assisted] }
@@ -140,13 +138,28 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
                select $"O:Grasshopper2.Components.{id}",
         ]);
         ImmutableArray<ISymbol> removals = host.Members([.. s_directions.Select(static direction => $"O:Grasshopper2.Components.ComponentParameters.Remove{direction}")]);
+        ImmutableArray<(ImmutableArray<ISymbol> Add, ImmutableArray<ISymbol> Remove)> sides = [
+            .. s_directions.Select(direction => (host.Members($"O:Grasshopper2.Components.ComponentParameters.Add{direction}"),
+                host.Members($"O:Grasshopper2.Components.ComponentParameters.Remove{direction}"))),
+        ];
+
+        ImmutableArray<ISymbol> owners = host.Members("P:Grasshopper2.Components.Component.Parameters");
+
+        bool Attached(ImmutableArray<IOperation> candidates, IOperation use, DataFlow flow)
+            => flow.Before(use, step => candidates.Contains(step) || (step is IInvocationOperation removal && IsOneOf(removal.TargetMethod, removals)
+                && candidates.Any(prior => sides.Any(side => IsOneOf(TargetSymbol(prior), side.Add) && IsOneOf(removal.TargetMethod, side.Remove))
+                    && flow.SameOrigin(CallGraph.Instance(prior), removal.Instance, property => IsOneOf(property, owners))
+                    && (Argument(removal, 0)?.Type?.SpecialType is SpecialType.System_Int32
+                        || flow.SameOrigin(Parameter(prior), Parameter(removal), static _ => false)))))
+                is ( { IsEmpty: false } nearest, false) && nearest.All(candidates.Contains);
+
         return Rule(additions, (operation, analysis) => Parameter(operation) switch {
             { } parameter when IsNullConstant(SkipConversions(parameter)) => (parameter, "receives a null parameter", "throws `ArgumentNullException`"),
             { } parameter when host.Flow(analysis) is var flow
                 && flow.ReachingDefinitions(parameter) is [not (IPropertyReferenceOperation or IInvocationOperation)]
-                && flow.Before(operation, earlier => earlier.Syntax != operation.Syntax && Parameter(earlier) is { } prior
+                && flow.Before(operation, earlier => earlier.Syntax != operation.Syntax && IsOneOf(TargetSymbol(earlier), additions) && Parameter(earlier) is { } prior
                     && flow.SameOrigin(parameter, prior, static _ => false)) is ( { IsEmpty: false } nearest, false)
-                && nearest.All(earlier => IsOneOf(TargetSymbol(earlier), additions))
+                && Attached(nearest, operation, flow)
                 => (parameter, "receives a parameter an earlier call already added", "throws `ArgumentException`"),
             _ => null,
         });
@@ -205,6 +218,11 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             && flow.ReachingDefinitions(argument) is { IsEmpty: false } origins
             && origins.All(origin => origin is IPropertyReferenceOperation { Property: var cursor, Instance: { } owner }
                 && IsOneOf(cursor, opposite) && flow.SameOrigin(history, owner, property => IsOneOf(property, histories)))
+            && origins.All(origin => ContainingBody(origin) == ContainingBody(call))
+            && flow.Before(call, step => origins.Contains(step) || step is IInvocationOperation or IAwaitOperation
+                or ISimpleAssignmentOperation { Target: IMemberReferenceOperation }
+                || (step is IPropertyReferenceOperation read && IsOneOf(read.Property, IsOneOf(call.TargetMethod, undo) ? firstUndo : firstRedo)))
+                is ( { IsEmpty: false } nearest, false) && nearest.All(origins.Contains)
             && origins[0] is IPropertyReferenceOperation { Property: var target }
                 ? (argument, $"targets the opposite cursor `{target.Name}`", "cannot move the undo history in that direction")
                 : null);

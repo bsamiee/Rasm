@@ -148,21 +148,22 @@ public static unsafe class ObjectEdits {
     public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes, bool preserveGrips = false)
         => (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
             from editable in IO.lift(() => Fault.Unless(!found.IsReference && modes.Admits(doc, found), RhinoReason.Declined, id))
-            let swapped = Calls.Accepted(() => Swapped(doc, id, geometry, modes.Ignores))
+            let swapped = Calls.Accepted(() => Swapped(doc, id, geometry, modes.Ignores)).Map(_ => id)
+            let native = IO.lift(() => SetGeometry(doc, id, id, geometry, preserveGrips: preserveGrips, ignoresModes: modes.Ignores))
             from written in geometry switch {
                 Light light => IO.lift(() => Conversions.Cast<LightObject>(found, id)).Bind(row => Lights.Modified(doc, row, light)).Map(_ => id),
-                _ => (preserveGrips && Native.Available
-                        ? IO.lift(() => SetGeometry(doc, id, id, geometry, ignoresModes: modes.Ignores)).Map(unit)
-                            | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped)
+                _ when Native.Available && found.ObjectType is ObjectType.MorphControl or ObjectType.Cage => native,
+                _ => (Native.Available && geometry is not DetailView && (preserveGrips || modes.Ignores)
+                        ? native | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped)
                         : swapped)
-                    .Map(_ => id)
                     | @catch(static error => error.Only(RhinoReason.Declined), _ => Readded(doc, found, geometry, modes)),
             }
             select written).OnMainThread;
 
-    internal static Fin<Guid> SetGeometry(RhinoDoc doc, object subject, Guid id, GeometryBase geometry, Option<ObjectAttributes> attributes = default, bool ignoresModes = false)
+    internal static Fin<Guid> SetGeometry(RhinoDoc doc, object subject, Guid id, GeometryBase geometry, Option<ObjectAttributes> attributes = default,
+        bool preserveGrips = false, bool ignoresModes = false)
         => Native.Value<Guid>(subject, held => NativeMethods.rhino_object_geometry_set(Native.Address(doc, id), (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
-            (ON_3dmObjectAttributes*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), ignoresModes, keep_grips: true, held), geometry, attributes);
+            (ON_3dmObjectAttributes*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), ignoresModes, preserveGrips, held), geometry, attributes);
 
     internal static bool Swapped(RhinoDoc doc, Guid id, GeometryBase geometry, bool ignoreModes) {
         return geometry switch {

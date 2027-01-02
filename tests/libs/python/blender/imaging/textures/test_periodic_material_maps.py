@@ -64,10 +64,12 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
 @pytest.mark.parametrize("chart", [None, "", "Stone"], ids=["tile", "unnamed chart", "named chart"])
 def test_a_window_reads_metalness_from_the_embedded_conductor_layout(listing: Listing, tmp_path: Path, chart: str | None) -> None:
     """Read samples inside holes but keep the limits of covered texels across the whole sheet."""
-    height = numpy.array([[-4, -3, -2, -1], [0, 1, 2, 3]], numpy.float32) / 1024
+    height = numpy.divide([[-4, -3, -2, -1], [0, 1, 2, 3]], 1024, dtype=numpy.float32)
     covered = numpy.array([[1, 0, 0.375, 1], [1, 0.625, 1, 0]], numpy.float32)
     metal = numpy.array([[0, 0.125, 0.25, 0.375], [0.5, 0.625, 0.75, 1]], numpy.float32)
-    planes = {"height": height[..., None], COVERAGE: covered[..., None], "conductor": numpy.dstack((covered, 1 - covered, 1 - metal, metal)), "wear": 1 - metal[..., None]}
+    wear = numpy.subtract(1, metal, dtype=numpy.float32)
+    conductor = numpy.stack((covered, 1 - covered, wear, metal), axis=-1, dtype=numpy.float32)
+    planes = {"height": height[..., None], COVERAGE: covered[..., None], "conductor": conductor, "wear": wear[..., None]}
     source = MaterialMaps.of(listing, planes.items(), pitch=0.002, uv_map=chart)
     file = settled(source.write(tmp_path / "stone.exr").bind(MaterialFile.read))
     part = settled(file.maps(("height", COVERAGE, "base_metalness"), window=Window(1, 0, 3, 2)))

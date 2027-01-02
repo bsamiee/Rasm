@@ -217,6 +217,7 @@ public closed record Figure : IInterpolated<Figure> {
 
     public sealed record Label(Figure Along, Seq<Span> Spans) : Figure {
         public float Offset { get; init; }
+        public float Normal { get; init; }
 
         public override DataExtent Extent(PhysicalAxis along) => Along.Extent(along);
     }
@@ -435,7 +436,7 @@ public closed record Figure : IInterpolated<Figure> {
             Curve curve => (curve.Domain, curve.Samples),
             Region or Points or Box or Field or Label or Path or Grid => None,
         };
-    private Option<(Samples Values, Option<Axis> Scale)> Colors
+    public Option<(Samples Values, Option<Axis> Scale)> Colors
         => this switch {
             Points points => points.Values.Map(values => (values, points.Intensity)),
             Field grid => (grid.Values, grid.Intensity),
