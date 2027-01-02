@@ -74,7 +74,7 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                              |
 | :-----: | :------------------------------- | :-------------------------------------------------------------------------------------- |
 |  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of the newest major and the ASP.NET Core runtime of Rhino's major             |
-|  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                           |
+|  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `magick`                               |
 |  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-{dump,counters,stack,trace}`, `ilspycmd` |
 |  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                        |
 |  [05]   | Environment `cpp`                | `clang++` binding targets probe                                                         |
@@ -85,9 +85,8 @@ Sources of each tool and variable:
 |  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
-- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDK, runtimes of Rhino's major, ClangSharp, CMake, LLVM, Node, pnpm, resvg, svg_to_ico and uv
-- Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
-- CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
+- `legacyPackages.<system>.windows-toolchain` states the versions Windows builds need of .NET, ClangSharp, Node, pnpm and resvg
+- Entries of `windows-toolchain.folders` take the names of the environment variables that hold their paths on Windows
 - Shell `default` requires every environment above, and shell `release` requires `dotnet`
 - `libSkiaSharp.so` links fontconfig, which the Linux `dotnet` host finds on its library path and app hosts on the path of the NixOS loader
 - Shell `rhino` adds `dotnet-diagnostics` and `cpp` to `dotnet`
@@ -97,7 +96,7 @@ Shells and workloads:
 - The macOS workload sets the target platform version and `MicrosoftmacOSPackageVersion` for AppKit and Metal hosts. `Directory.Packages.props` uses that version for `Microsoft.macOS`, and `xcode.xcconfig` sets the deployment target
 
 Nix and NuGet ownership:
-- Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`)
+- Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `magick`)
 - NuGet owns every package, the Roslyn compiler and analyzers included, through `Directory.Packages.props` and each `packages.lock.json`
 - Forge's `modules/packages/pins.json` row `dotnet-sdk` pins the daily SDK build, and `flake.lock` pins the Forge revision
 - SDK moves are a Forge input update in `flake.lock`, and `global.json` names no SDK, as the shell's `DOTNET_ROOT` decides on every machine
@@ -503,7 +502,7 @@ Rhino plug-ins:
 - Use `GrasshopperDefinition` alone to build a standalone `.gha`, or together with `PlugInDefinition` to add Grasshopper components to a Rhino plug-in
 - The shell loads the adjacent body DLL through its own `AssemblyLoadContext` and resolves dependencies from the SDK’s `.deps.json`. Only runtime delegates and host types cross that boundary
 - `icons/mark.svg` becomes the plug-in icon and package icon. Each command SVG embeds once per theme as `name.svg` and `name_darkmode.svg`, the pair Rhino resolves
-- `usvg`, `resvg` and `svg_to_ico` paint those SVG files
+- `usvg` colors those SVG files, `magick` draws the plug-in icon and `resvg` the package icon
 - Without a source SVG, `icons/mark.ico` and `icons/mark.png` supply the plug-in and package icons independently
 - Suites load the built shell. Yak packs the SDK publish folder
 - Bindings load the library beside their assembly or from `runtimes/<rid>/native/` below it, then from the component's runtime assets

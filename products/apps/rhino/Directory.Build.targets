@@ -18,7 +18,7 @@
 
     <ItemGroup Label="Icon Tools">
         <NxRuntimeInput Include="usvg --version" Condition="'@(RhinoIcon)' != ''" />
-        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="'@(RhinoIcon->WithMetadataValue('Filename', 'mark'))' != ''" />
+        <NxRuntimeInput Include="magick -version;resvg --version" Condition="'@(RhinoIcon->WithMetadataValue('Filename', 'mark'))' != ''" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

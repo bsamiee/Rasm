@@ -34,7 +34,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Darbast`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `webIcons` (`@rasm/iconography/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
-- `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
+- `magick` draws a themed SVG once per ICO size. Prefix its path with `rsvg:`, as ImageMagick hands other SVG paths to an installed Inkscape
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
 Each host form, its build owner, and files it writes:
@@ -86,8 +86,8 @@ Rhino plug-ins draw on transparency in Rhino 9's toolbar language, Open Color gr
 - Plug-in `icons/` masters paint `<stem>.svg` and `<stem>_darkmode.svg` for Rhino assets and `.rui` writer
 - `IconResource.PlugIn` reads the `mark.svg` pair for license, splash, and toolbar art
 - Forms that cannot switch theme paint the mark in `RhinoPlugInIconColor`, a mid-tone clearing 3:1 on Settings backgrounds `#ffffff` and `#212121`
-- `PlugIn.ico` stores mid-tone mark PNG frames at 16, 24, 32, 48, and 256 px, matching every size `DescriptionType.Icon` snaps to
-- Rhino reads PNG frames at every size and requires the 256 px frame as a 32-bit PNG
+- `PlugIn.ico` stores mid-tone mark frames at 16, 24, 32, 48, and 256 px, matching every size `DescriptionType.Icon` snaps to
+- Rhino requires the 256 px frame as a 32-bit PNG. The others are 32-bit bitmaps
 - Yak icons are a 64 px `icon.png` of the mid-tone mark, as Package Manager draws one PNG on both themes
 - Plug-ins declaring toolbars write `<TargetName>.rui` beside the `.rhp`, every toolbar inside a toolbar group so it shows on first load
 - `.rui` icons embed the `_mac` or `_win` variant of a face for a plug-in supporting one platform, and the base face otherwise

@@ -218,8 +218,8 @@
           dotnet = { };
           packages = [
             pkgs.local.yak
-            pkgs.local.svg_to_ico
             pkgs.local.clangsharp
+            pkgs.imagemagick
             pkgs.resvg
           ];
           variables = rec {
@@ -628,14 +628,11 @@
       legacyPackages.windows-toolchain = {
         exact = {
           clangsharp = versions.ClangSharpPInvokeGenerator;
-          llvm = lib.getVersion llvmPackages.llvm;
           inherit (versions)
             dotnet
             node
             pnpm
             resvg
-            svg_to_ico
-            uv
             ;
         }
         // lib.genAttrs [ "dotnet-aspnetcore" "dotnet-desktop" ] (

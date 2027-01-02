@@ -112,6 +112,7 @@
     <ItemGroup Label="Plug-In Mark" Condition="'$(_Mark)' != ''">
         <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" />
         <_ThemedIcon Include="icons/mark.svg" Stylesheet="$(_IconDir)plugin.css" Painted="$(_Mark)" />
+        <_MarkSize Include="256;48;32;24;16" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -134,7 +135,7 @@
 
     <Target Name="RenderPlugInMark" AfterTargets="PaintIcons" Condition="'$(_Mark)' != '' and '$(DesignTimeBuild)' != 'true' and '$(RhinoShellProject)' == ''"
         Inputs="$(_Mark)" Outputs="$(_PlugInIcon);$(_PackageIcon)">
-        <Exec Command="svg_to_ico -i &quot;$(_Mark)&quot; -o &quot;$(_PlugInIcon)&quot; -s 256 -s 48 -s 32 -s 24 -s 16" />
+        <Exec Command="magick -background none @(_MarkSize->'-size %(Identity)x%(Identity) &quot;rsvg:$(_Mark)&quot;', ' ') -define icon:png-compression-size=256 &quot;$(_PlugInIcon)&quot;" />
         <Exec Command="resvg -w 64 &quot;$(_Mark)&quot; &quot;$(_PackageIcon)&quot;" />
         <ItemGroup>
             <FileWrites Include="$(_PlugInIcon);$(_PackageIcon)" />
