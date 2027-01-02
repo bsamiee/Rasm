@@ -131,7 +131,7 @@ Family toolchains:
 - Set `CMAKE_LINKER_TYPE` to choose another installed linker
 - Linux targets build with PIC and `-glldb`
 - Linux libraries need glibc 2.34 and load libc, libm, libdl and libpthread alone, read from a release `rasm-meshes`
-- The `win-arm64` and `win-x64` presets inherit `release` and build the libraries without their suites. In `flakenv exec --dev-shell windows -- nx build rasm-materials -c win-arm64`, the host compiler runs the generators and the cross-compiler writes the Windows DLLs
+- The `win-arm64` and `win-x64` presets inherit `release` and build the libraries without their suites. In `navgan run -- flakenv exec --dev-shell windows -- nx build rasm-materials -c win-arm64`, the host compiler runs the generators and the cross-compiler writes the Windows DLLs
 - The MinGW triplet builds Embree with its internal task system. On ARM64 the toolchain reads the Windows declarations before switching Embree's intrinsics to Clang vector indexing. Meshes use oneTBB directly
 - With `BUILD_TESTING=OFF`, CMake removes the suite and benchmark features from the manifest defaults. Unreal also omits the single-architecture Apple libraries and the picture encoder
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
