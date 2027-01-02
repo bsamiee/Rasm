@@ -131,7 +131,10 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
 
     public UnitRect Bounds(PixelExtent extent) {
-        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * new Vector2(Span, 1f) * extent.ShortSide / extent.Point(Vector2.One));
+        Vector2 center = Placement.Center.Vector;
+        Vector2 half = Half(extent) * new Vector2(Span, 1f);
+        (float sine, float cosine) = float.SinCos((float)Placement.Rotation.Radians);
+        Vector2 reach = (float.Abs(cosine) * half + float.Abs(sine) * new Vector2(half.Y, half.X)) * extent.ShortSide / extent.Point(Vector2.One);
         return new UnitRect(UnitPoint.Clamped(center - reach), UnitPoint.Clamped(center + reach));
     }
 
@@ -159,10 +162,11 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
     internal Fin<DistanceField.Shape> Sized(Vector2 half) {
         bool solid = Positive(half.X) && Positive(half.Y);
         bool finite = Vector3.AllWhereAllBitsSet(Vector3.IsFinite(new(Roundness, Inset, Apex)));
+        bool box = half.X >= 0f && half.Y >= 0f && finite;
         bool oval = solid && Positive(Exponent) && Taper is >= -1f and <= 1f && float.IsFinite(Bend);
         return Fault.Unless(
-                Kind.Map(ellipse: oval, box: true, polygon: Sides >= 3 && Positive(half.X) && finite, ring: oval,
-                    cross: true, heart: Positive(half.X), triangle: solid && finite),
+                Kind.Map(ellipse: oval, box: box, polygon: Sides >= 3 && Positive(half.X) && finite, ring: oval,
+                    cross: box && float.IsFinite(half.X) && float.IsFinite(half.Y), heart: Positive(half.X), triangle: solid && finite),
                 ImagingReason.Degenerate, (this, half))
             .Map(_ => new DistanceField.Shape(this, half));
 

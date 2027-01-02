@@ -641,7 +641,7 @@ static inline auto marks_edge(const imaging_print_raster raster, const float2 po
         const auto marked = [&] {
             const float2 drawn = raster.wander > 0.0F ? raster.wander * normal_draws(int4(at, 0, 0), raster.seed).xy : float2(0.0F);
             const uint passes = metal::max(raster.passes, 1U);
-            const uint row = uint(at.y) + uint(at.x) % passes * (raster.band / passes);
+            const uint row = uint(at.y) + uint(at.x) % passes * raster.band / passes;
             const float pass = raster.band > 0U ? raster.banding * float(row / raster.band & 1U) : 0.0F;
             const uint element = raster.band > 0U ? row % raster.band : uint(at.x);
             const bool works = raster.dropout == 0.0F || unit_draws(int4(int(element), 0, 1, 0), raster.seed).x >= raster.dropout;

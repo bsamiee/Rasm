@@ -14,6 +14,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/textures.h"
 
 #include "blur.hxx"
 #include "downsampling.hxx"
@@ -73,7 +74,7 @@ struct Moving {
 
 // --- [PICTURES]
 
-auto repeats(imaging_blur_edge edge) -> bool { return edge == imaging_blur_edge_periodic || edge == imaging_blur_edge_mirror; }
+auto repeats(imaging_blur_edge edge) -> bool { return sample_wrap(edge) != shading_texture_wrap_clamp; }
 
 auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_frame& frame, imaging_blur_edge edge, float steadiness, float highlights) -> Pictures {
     const auto any = plan.picture();
@@ -81,7 +82,7 @@ auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_
     const auto scene = plan.supplied(imaging_blur_role_scene, any);
     const Blur_pass pass{
         .extent = {frame.pixel * static_cast<float>(request.width), frame.pixel * static_cast<float>(request.height)},
-        .reads = std::clamp<std::uint32_t>(frame.reads, 1U, imaging_blur_most_reads),
+        .reads = frame.reads,
         .edge = edge,
         .steadiness = steadiness,
         .highlights = highlights,
@@ -91,7 +92,7 @@ auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_
     const auto weighed = [&] { return plan.run({.function = "imaging_blur_source"}, between, {.resources = {scene}, .records = {Record{pass}}, .reach = {Reach{}}}); };
     return {
         .scene = steadiness > 0.0F || highlights > 0.0F ? weighed() : scene,
-        .share = plan.supplied(imaging_blur_role_share, any),
+        .share = plan.supplied(imaging_blur_role_share, scheduling::any_size(any)),
         .layer = edge == imaging_blur_edge_layer ? scene : Resource::none,
         .between = between,
         .finished = any,
@@ -99,13 +100,19 @@ auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_
     };
 }
 
-auto carried(const imaging_blur_frame& frame, float softness, scheduling::Control_name control, double reach) -> std::expected<void, scheduling_refusal> {
-    return every(within("frame.pixel", frame.pixel, least_normal, greatest_finite), within("blur.softness", softness, least_normal, greatest_finite), within(control, reach, 0.0, greatest_finite));
+auto carried(const auto& work, const scheduling_request& request, scheduling::Control_name control, double reach) -> std::expected<void, scheduling_refusal> {
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_blur_role_scene, "scene"),
+        scheduling::within_limits(work, work.frame, work.blur.softness, work.blur.steadiness),
+        within("frame.pixel", work.frame.pixel, least_normal, greatest_finite),
+        within("blur.edge", work.blur.edge, imaging_blur_edge_transparent, imaging_blur_edge_mirror),
+        within(control, reach, 0.0, greatest_finite));
 }
 
 auto leveled(Plan& plan, const Pictures& held, float octave) -> Resource {
     const auto levels = static_cast<std::uint32_t>(std::ceil(octave)) + 1U;
-    return levels > 1U ? downsampled(plan, held.scene, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic ? 3U : 0U) : held.scene;
+    const auto wrap = sample_wrap(held.pass.edge);
+    return levels > 1U ? downsampled(plan, held.scene, held.between, levels, {.across = wrap, .down = wrap}) : held.scene;
 }
 
 // --- [LINES]
@@ -180,7 +187,7 @@ auto softened(Plan& plan, const Pictures& held, float octave, const packed_float
 }
 
 auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pixel) -> Resource {
-    const auto opening = blur.opening == imaging_blur_opening_picture ? plan.supplied(imaging_blur_role_opening, held.finished) : Resource::none;
+    const auto opening = blur.opening == imaging_blur_opening_picture ? plan.supplied(imaging_blur_role_opening, scheduling::standing_whole(scheduling::any_size(held.finished))) : Resource::none;
     const auto spread = imaging_blur_spread(blur);
     const auto covered = 1.2F * spread * spread * std::abs(blur.radius.x * blur.radius.y) / (pixel * pixel);
     const auto window = spread_of(double{spread * blur.radius.x / pixel}, double{spread * blur.radius.y / pixel}, double{blur.angle});
@@ -220,33 +227,38 @@ auto planned(const imaging_blur_work& work, const scheduling_request& request) -
     const auto& [blur, frame] = work;
     const auto wide = std::abs(double{blur.radius.x});
     const auto narrow = std::abs(double{blur.radius.y});
-    return carried(frame, blur.softness, "blur.radius", std::hypot(wide, narrow)).transform([&] {
-        Plan plan{request, imaging_blur_role_picture};
-        const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, blur.opening == imaging_blur_opening_even ? 0.0F : blur.highlights);
-        const auto lines = imaging_blur_lines(blur);
-        const auto separable = [&] {
-            auto final = held;
-            final.scene = lines > 1U ? along(plan, held.before(held.pass.reads), imaging_blur_line(blur, 0U), frame.pixel) : held.scene;
-            return along(plan, final, imaging_blur_line(blur, lines - 1U), frame.pixel);
-        };
-        const auto even = [&] {
-            const auto share = deviation(blur.softness);
-            const auto [shortest, longest] = std::minmax({share * wide / double{frame.pixel}, share * narrow / double{frame.pixel}});
-            const auto reads = reads_per_deviations * longest * std::max(shortest, narrowest_deviation);
-            const auto most = static_cast<double>(held.pass.reads);
-            const auto variance = shortest * shortest;
-            const bool at_once = shortest > 0.0 && reads <= most * std::max(variance / narrowest_variance, 1.0);
-            return at_once ? softened(plan,
-                                 held,
-                                 imaging_blur_octave(static_cast<float>(variance), static_cast<float>(reads), static_cast<float>(most)),
-                                 spread_of(share * wide, share * narrow, double{blur.angle}),
-                                 double{frame.pixel})
-                           : separable();
-        };
-        const auto linear = [&] { return lines == 1U || repeats(blur.edge) ? separable() : even(); };
-        plan.deliver(imaging_blur_role_picture, lines == 0U ? opened(plan, held, blur, frame.pixel) : linear());
-        return plan;
-    });
+    return every(carried(work, request, "blur.radius", std::hypot(wide, narrow)),
+        scheduling::within_limits(work, blur.radius, blur.highlights),
+        scheduling::finite("blur.angle", blur.angle),
+        within("blur.opening", blur.opening, imaging_blur_opening_even, imaging_blur_opening_picture),
+        scheduling::supplies(request, imaging_blur_role_opening, "opening", blur.opening == imaging_blur_opening_picture))
+        .transform([&] {
+            Plan plan{request, imaging_blur_role_picture};
+            const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, blur.highlights);
+            const auto lines = imaging_blur_lines(blur);
+            const auto separable = [&] {
+                auto final = held;
+                final.scene = lines > 1U ? along(plan, held.before(held.pass.reads), imaging_blur_line(blur, 0U), frame.pixel) : held.scene;
+                return along(plan, final, imaging_blur_line(blur, lines - 1U), frame.pixel);
+            };
+            const auto even = [&] {
+                const auto share = deviation(blur.softness);
+                const auto [shortest, longest] = std::minmax({share * wide / double{frame.pixel}, share * narrow / double{frame.pixel}});
+                const auto reads = reads_per_deviations * longest * std::max(shortest, narrowest_deviation);
+                const auto most = static_cast<double>(held.pass.reads);
+                const auto variance = shortest * shortest;
+                const bool at_once = shortest > 0.0 && reads <= most * std::max(variance / narrowest_variance, 1.0);
+                return at_once ? softened(plan,
+                                     held,
+                                     imaging_blur_octave(static_cast<float>(variance), static_cast<float>(reads), static_cast<float>(most)),
+                                     spread_of(share * wide, share * narrow, double{blur.angle}),
+                                     double{frame.pixel})
+                               : separable();
+            };
+            const auto linear = [&] { return lines == 1U || repeats(blur.edge) ? separable() : even(); };
+            plan.deliver(imaging_blur_role_picture, lines == 0U ? opened(plan, held, blur, frame.pixel) : linear());
+            return plan;
+        });
 }
 
 auto planned(const imaging_path_blur_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -254,16 +266,21 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
     const bool follows = blur.shutter.seconds > 0.0F && scheduling::includes(request.held, imaging_blur_role_motion);
     const auto diagonal = frame.pixel * std::hypot(static_cast<float>(request.width), static_cast<float>(request.height));
     const auto farthest = follows ? std::min(blur.reach, diagonal) : 0.0F;
-    return every(carried(frame, blur.softness, "blur.travel", double{imaging_path_blur_length(blur, farthest)}), motion_span(motion, follows)).transform([&] {
-        Plan plan{request, imaging_blur_role_picture};
-        const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, 0.0F);
-        auto path = blur;
-        path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;
-        path.reach = farthest;
-        const Moving moving{.picture = follows ? plan.supplied(imaging_blur_role_motion) : Resource::none, .field = motion};
-        plan.deliver(imaging_blur_role_picture, along(plan, held, path, frame.pixel, moving));
-        return plan;
-    });
+    return every(carried(work, request, "blur.travel", double{imaging_path_blur_length(blur, farthest)}),
+        scheduling::within_limits(work, blur.order, blur.roundness, blur.shutter, blur.dispersion),
+        scheduling::finite("blur.center", blur.center),
+        within("blur.reach", blur.reach, 0.0, std::numeric_limits<double>::infinity()),
+        motion_span(motion, follows))
+        .transform([&] {
+            Plan plan{request, imaging_blur_role_picture};
+            const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, 0.0F);
+            auto path = blur;
+            path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;
+            path.reach = farthest;
+            const Moving moving{.picture = follows ? plan.supplied(imaging_blur_role_motion, scheduling::any_size(plan.picture())) : Resource::none, .field = motion};
+            plan.deliver(imaging_blur_role_picture, along(plan, held, path, frame.pixel, moving));
+            return plan;
+        });
 }
 
 }

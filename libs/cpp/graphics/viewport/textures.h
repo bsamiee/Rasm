@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_texture_map : 
 typedef struct viewport_texture {
     shading_camera_view camera;
     viewport_plane frame MEANING("Plane the picture lies on and those square to it, each for the surfaces that face it. A plan works it out from the sheet");
-    float tile PARAMETER(parameter_unit_meter, 0x1p-20F, INFINITY, "Width and height of one repeat") USUAL(0.1F, 10.0F);
+    packed_float2 tile PARAMETER(parameter_unit_meter, 0x1p-20F, __FLT_MAX__, "Width and height of one repeat") LANES("width", "height") USUAL(0.1F, 10.0F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the picture on its plane") USUAL(-3.1415927F, 3.1415927F);
     float sharpness PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Power by which one plane gives way to the next on a turning surface") USUAL(1.0F, 16.0F);
     float shifting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a repeat by which copies move apart, so no repeat shows. 0 lays the plain tile");
@@ -78,7 +78,7 @@ typedef struct viewport_texturing {
 } viewport_texturing;
 #endif
 
-static_assert(sizeof(viewport_texture) == 236U && alignof(viewport_texture) == 4U);
-static_assert(__builtin_offsetof(viewport_texture, tile) == 196U && __builtin_offsetof(viewport_texture, material) == 224U);
+static_assert(sizeof(viewport_texture) == 240U && alignof(viewport_texture) == 4U);
+static_assert(__builtin_offsetof(viewport_texture, tile) == 196U && __builtin_offsetof(viewport_texture, material) == 228U);
 static_assert(sizeof(viewport_board) == 220U && alignof(viewport_board) == 4U && __builtin_offsetof(viewport_board, size) == 196U);
 static_assert(sizeof(viewport_texture_start) == 24U && alignof(viewport_texture_start) == 4U);

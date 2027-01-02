@@ -157,29 +157,12 @@ internal sealed class RowConverter : JsonConverterFactory {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class EffectChainJson {
-    private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_digests = [];
-    private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_names = [];
-
-    internal static UInt128 Digest(Effect effect) => s_digests.GetOrAdd(effect, Hashed).Value;
-
-    internal static UInt128 Named(Effect effect)
-        => s_names.GetOrAdd(effect, static held => Hashed(held with {
-            Mix = 1f,
-            Exposure = 0f,
-            Blend = BlendingMode.Normal,
-            Logarithmic = false,
-            Where = Coverage.Whole,
-        })).Value;
-
-    private static StrongBox<UInt128> Hashed(Effect effect) {
-        JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;
-        EffectEntry entry = EffectEntry.Of(effect, options) with { Id = Guid.Empty };
-        return new(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry, options)));
-    }
-
-    internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
-        => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
+internal sealed class EffectChainJson(EffectCatalog catalog) {
+    private readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> _digests = [];
+    private readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> _names = [];
+    private readonly ConditionalWeakTable<EffectChain, StrongBox<JsonElement>> _entries = [];
+    private readonly Lazy<JsonTypeInfo<EffectChain>> _info = new(() =>
+        (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver {
                 Modifiers = {
                     static info => toSeq(info.Properties).Filter(static property => property.Set is null
@@ -191,5 +174,24 @@ internal static class EffectChainJson {
             },
             AllowOutOfOrderMetadataProperties = true,
             Converters = { new ChainConverter(catalog), new VaryingConverter(), new RowConverter() },
-        }.WithCases().GetTypeInfo(typeof(EffectChain));
+        }.WithCases().GetTypeInfo(typeof(EffectChain)));
+
+    internal JsonTypeInfo<EffectChain> Info => _info.Value;
+    internal JsonElement Encoded(EffectChain chain) => _entries.GetOrAdd(chain, held => new(JsonSerializer.SerializeToElement(held, Info))).Value;
+    internal UInt128 Digest(Effect effect) => _digests.GetOrAdd(effect, Hashed).Value;
+
+    internal UInt128 Named(Effect effect)
+        => _names.GetOrAdd(effect, held => Hashed(held with {
+            Mix = 1f,
+            Exposure = 0f,
+            Blend = BlendingMode.Normal,
+            Logarithmic = false,
+            Where = Coverage.Whole,
+        })).Value;
+
+    private StrongBox<UInt128> Hashed(Effect effect) {
+        JsonSerializerOptions options = Info.Options;
+        EffectEntry entry = EffectEntry.Of(effect, options) with { Id = Guid.Empty };
+        return new(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry, options)));
+    }
 }

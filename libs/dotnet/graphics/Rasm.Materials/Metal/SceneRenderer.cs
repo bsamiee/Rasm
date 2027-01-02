@@ -97,35 +97,52 @@ public sealed class SceneFrame : IDisposable {
 public sealed class SceneRenderer : IDisposable {
     private const int LeastKept = 3;
 
-    private readonly IScopedCache<object, SceneStream> _streams;
-    private readonly IScopedCache<SceneLighting, NativeLighting> _lightings;
-    private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
-    private volatile bool _closed;
+    private sealed class Cache(int subjects, int lights) : IDisposable {
+        internal IScopedCache<object, SceneStream> Streams { get; } = new ConcurrentLruBuilder<object, SceneStream>()
+            .WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
+        internal IScopedCache<SceneLighting, NativeLighting> Lightings { get; } = new ConcurrentLruBuilder<SceneLighting, NativeLighting>()
+            .WithCapacity(int.Max(lights, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
 
-    public MetalMaterials Library { get; }
-    internal SceneRenderer? Shared { get; }
-    private MetalMaterials Source => Shared?.Library ?? Library;
-
-    public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null, int lightings = 4) {
-        (Library, _opened) = (library, opened ?? (static image => image.Open()));
-        _lightings = new ConcurrentLruBuilder<SceneLighting, NativeLighting>().WithCapacity(int.Max(lightings, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
-        _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
+        public void Dispose() {
+            Streams.Clear();
+            Lightings.Clear();
+        }
     }
 
-    internal SceneRenderer(MetalMaterials library, SceneRenderer shared)
-        => (Library, Shared, _opened, _streams, _lightings) = (library, shared, shared._opened, shared._streams, shared._lightings);
+    private readonly SingletonCache<(int Subjects, int Lights), Cache> _owners;
+    private readonly Lifetime<Cache> _held;
+    private readonly (int Subjects, int Lights) _capacity;
+    private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
+    private bool _closed;
 
-    public unsafe bool Supported => Library.Native.Retained(static address => MetalMaterials.Interface->scene_supported((material_library*)address));
+    public MetalMaterials Library { get; }
+
+    public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null, int lightings = 4)
+        : this(library, new(), (subjects, lightings), opened ?? (static image => image.Open())) { }
+
+    internal SceneRenderer(MetalMaterials library, SceneRenderer shared)
+        : this(library, shared._owners, shared._capacity, shared._opened) { }
+
+    private SceneRenderer(MetalMaterials library, SingletonCache<(int Subjects, int Lights), Cache> owners, (int Subjects, int Lights) capacity, Func<MaterialImage, IO<PixelFrame>> opened) {
+        (Library, _owners, _capacity, _opened) = (library, owners, capacity, opened);
+        _held = Acquire();
+    }
+
+    private Lifetime<Cache> Acquire() => _owners.Acquire(_capacity, static size => new Cache(size.Subjects, size.Lights));
+
+    private bool Closed => Volatile.Read(ref _closed) || Library.IsClosed;
+
+    public unsafe bool Supported => !Closed && Library.Native.Retained(static address => MetalMaterials.Interface->scene_supported((material_library*)address));
 
     // --- [DRAWING]
 
     public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, SceneSampling? sampling = null, WorkPace? pace = null, Func<SceneFrame, IO<Unit>>? shown = null)
-        => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Source, _opened))
+        => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Library, _opened))
             .Bind(stream => stream.Follow(new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting), Shown = shown }, stream.Ask())).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
     public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null, int steps = int.MaxValue)
-        => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Source, _opened))))
+        => (from stream in use(IO.lift(() => Kept(static cache => cache.Streams, subject, _ => new SceneStream(Library, _opened))))
             from asked in IO.lift(stream.Value.Ask)
             from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown, Steps = steps }, asked)))
             select frame).Bracket();
@@ -139,25 +156,22 @@ public sealed class SceneRenderer : IDisposable {
 
     private IO<T> Lit<T>(SceneLighting light, Func<MetalRenderer, NativeLighting, IO<T>> body)
         => (from renderer in Library.Renderer
-            from lighting in use(IO.lift(() => Kept(_lightings, light, rig => NativeLighting.Of(Source, renderer, rig).RunSafe())))
+            from lighting in use(IO.lift(() => Kept(static cache => cache.Lightings, light, rig => NativeLighting.Of(Library, renderer, rig).RunSafe())))
             from value in body(renderer, lighting.Value)
             select value).Bracket();
 
-    private Fin<Lifetime<T>> Kept<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> open) where TKey : notnull where T : IDisposable
-        => _closed ? Error.New(new ObjectDisposedException(nameof(SceneRenderer)))
-            : Try.lift(() => cache.ScopedGetOrAdd(key, static (missing, make) => new Scoped<T>(make(missing).ThrowIfFail()), open)).Run().Map(held => {
-                ignore(_closed && Shared is null ? fun(cache.Clear)() : unit);
-                return held;
-            });
+    private Fin<Lifetime<T>> Kept<TKey, T>(Func<Cache, IScopedCache<TKey, T>> cache, TKey key, Func<TKey, Fin<T>> open) where TKey : notnull where T : IDisposable
+        => Try.lift(() => {
+            using Lifetime<Cache> held = Acquire();
+            ObjectDisposedException.ThrowIf(Closed, this);
+            return cache(held.Value).ScopedGetOrAdd(key, static (missing, make) => new Scoped<T>(make(missing).ThrowIfFail()), open);
+        }).Run();
 
     // --- [CLEANUP]
 
     public void Dispose() {
-        _closed = true;
-        if (Shared is null) {
-            _streams.Clear();
-            _lightings.Clear();
-        }
+        if (!Interlocked.Exchange(ref _closed, value: true))
+            _held.Dispose();
     }
 }
 
@@ -169,7 +183,7 @@ internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene,
 }
 
 [SupportedOSPlatform("macos27.0")]
-internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
+internal sealed class SceneStream(MetalMaterials owner, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
     private sealed record Standing(NativeScene Native, MaterialScene Scene, HashMap<SceneShape.Contents, ulong> Contents, Seq<MaterialProgram> Used,
         HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes, HashMap<SceneForm.Positions, TextureLease> Sheets) {
         internal HashMap<MaterialDesign, MaterialProgram> Current => Programs.Filter(static (design, program) => program.Shows(design));
@@ -195,6 +209,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
 
     private sealed record Progress(SceneFrame Frame, Option<(Func<SceneFrame, IO<Unit>> Shown, IO<Progress> Next)> Later);
 
+    private readonly MetalMaterials _library = new(owner, shared: false);
     private readonly AsyncSemaphore _turn = new(1);
     private Option<Standing> _standing;
     private Option<NativeLighting> _lighting;
@@ -235,7 +250,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     private IO<NativeLighting> Lit(MetalRenderer renderer, SceneLighting light)
         => _lighting.Match(
             Some: held => held.Edited(light).Map(_ => held),
-            None: () => NativeLighting.Of(library, renderer, light).Map(made => {
+            None: () => NativeLighting.Of(_library, renderer, light).Map(made => {
                 _lighting = Some(made);
                 return made;
             }));
@@ -244,7 +259,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
 
     private IO<Standing> Formed(MetalRenderer renderer, MaterialScene scene)
         => (from known in IO.lift(() => _standing.Map(static held => toSeq(held.Programs.Values).Map(static program => program.Pictures).Strict()).IfNone([]))
-            from programs in Kept(_standing.Map(static held => held.Current), scene.Designs, design => MaterialProgram.Compiled(library, design, opened, known))
+            from programs in Kept(_standing.Map(static held => held.Current), scene.Designs, design => MaterialProgram.Compiled(_library, design, opened, known))
             from meshes in Kept(_standing.Map(static held => held.Meshes), scene.Meshes, static body => IO.lift(body.Pin))
             from sheets in Kept(_standing.Map(static held => held.Sheets), scene.Sheets, sheet => NativeLighting.Leased(renderer, sheet.Meters, positions: true))
             from standing in IO.lift(environment => Stated(scene, programs, meshes, sheets, environment.Token))
@@ -265,7 +280,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             _revision += count;
             HashMap<SceneShape.Contents, ulong> contents = toHashMap(kept.Choose(shape => before.Find(shape).Map(number => (shape, number)))
                 + added.Map((shape, at) => (shape, number: last + (ulong)at + 1UL)));
-            return NativeScene.Stated(library, _standing.Map(static standing => standing.Native), used,
+            return NativeScene.Stated(_library, _standing.Map(static standing => standing.Native), used,
                 pins => scene.Shapes.Zip(held).Traverse(row => contents.Find(row.Second).ToFin(Fault.Of(MetalReason.Missing, row.Second))
                     .Bind(number => row.First.Parameters(pins, programs, meshes, sheets, scene.Offset(row.First), number))).As(), cancellation)
                 .MapFail(error => {
@@ -385,6 +400,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         ignore(_gathering.Iter(static held => held.Dispose()));
         _latest.Dispose();
         _turn.Dispose();
+        _library.Dispose();
     }
 }
 

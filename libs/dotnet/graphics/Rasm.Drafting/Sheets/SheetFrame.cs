@@ -152,6 +152,10 @@ public enum LabelAnchor {
 
 public sealed record DrawingLabel(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) {
     public Option<TitleField> Field { get; init; }
+    public Angle Angle { get; init; } = Angle.Zero;
+    public Option<UnitsNet.Length> Width { get; init; }
+
+    internal UnitsNet.Length Advance => Width.Filter(SheetBounds.Positive).IfNone(() => Height * (TextBoundaries.Graphemes(Text).Count - 1) * 0.7m);
 }
 
 public sealed record DrawingMarks(
@@ -161,7 +165,7 @@ public sealed record DrawingMarks(
     Seq<(string Name, DrawingMarks Sample)> Key = default) : Monoid<DrawingMarks> {
     public static DrawingMarks Empty { get; } = new();
 
-    public Option<SheetBounds> Bounds => Measured(static label => label.Height * (TextBoundaries.Graphemes(label.Text).Count - 1) * 0.7m);
+    public Option<SheetBounds> Bounds => Measured(static label => label.Advance);
 
     public DrawingMarks Ruled(Option<LineWidth> fallback = default) => this with {
         Strokes = Strokes + Fills.Bind(area => area.Fill is HatchFill.Lined { Pen: var pen } lined
@@ -173,8 +177,11 @@ public sealed record DrawingMarks(
     public Option<SheetBounds> Measured(Func<DrawingLabel, UnitsNet.Length> advance) {
         Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points = Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outlines.Flatten()) + Labels.Bind(label => {
             UnitsNet.Length width = advance(label);
-            UnitsNet.Length left = label.At.X - label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => width / 2, LabelAnchor.Right => width };
-            return Seq((X: left, Y: label.At.Y - label.Height / 2), (X: left + width, Y: label.At.Y + label.Height / 2));
+            UnitsNet.Length left = label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => -width / 2, LabelAnchor.Right => -width };
+            (double sine, double cosine) = double.SinCosPi(label.Angle.Degrees.ToDouble() / 180d);
+            return from x in Seq(left, left + width)
+                   from y in Seq(-label.Height / 2, label.Height / 2)
+                   select (X: label.At.X + x * cosine - y * sine, Y: label.At.Y + x * sine + y * cosine);
         });
         return points.Head.Map(first => points.Tail.Fold((Left: first.X, Bottom: first.Y, Right: first.X, Top: first.Y), static (box, at) =>
             (UnitMath.Min(box.Left, at.X), UnitMath.Min(box.Bottom, at.Y), UnitMath.Max(box.Right, at.X), UnitMath.Max(box.Top, at.Y))))
@@ -186,7 +193,7 @@ public sealed record DrawingMarks(
 
     private DrawingMarks Placed(Func<(UnitsNet.Length X, UnitsNet.Length Y), (UnitsNet.Length X, UnitsNet.Length Y)> place, Func<UnitsNet.Length, UnitsNet.Length> size) => this with {
         Strokes = Strokes.Map(stroke => (stroke.Style, stroke.Points.Map(place).Strict())).Strict(),
-        Labels = Labels.Map(label => label with { At = place(label.At), Height = size(label.Height) }).Strict(),
+        Labels = Labels.Map(label => label with { At = place(label.At), Height = size(label.Height), Width = label.Width.Map(size) }).Strict(),
         Fills = Fills.Map(area => (area.Fill, area.Outlines.Map(line => line.Map(place).Strict()).Strict())).Strict(),
     };
 

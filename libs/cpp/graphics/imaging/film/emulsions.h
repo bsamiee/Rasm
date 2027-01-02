@@ -90,7 +90,7 @@ typedef struct SUBJECT(tone) imaging_film_process {
 // --- [PASSES]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_constant : uint32_t {
-    imaging_film_constant_moved MEANING("1 where the exposure reads a spectrum at the places of a frame, which then follows its settings")
+    imaging_film_constant_moved MEANING("1 where the exposure reads a spectrum through the camera gate that follows its settings")
 } imaging_film_constant;
 
 typedef struct imaging_film_spread {

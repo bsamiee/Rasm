@@ -93,7 +93,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                    int.CreateSaturating(column * double.Max(1d, double.Round(context.Extent.Width * (double)lines / (context.Extent.Height * column), MidpointRounding.ToEven))), lines)).As()
                let size = stated.IfNone(context.Extent)
                from shown in Saves.Match(
-                   Some: saves => Sent(light => Saved(new Picture.Transformed(light, encoding.Encode), saves, context.Extent, size).Straight),
+                   Some: saves => Sent(light => Saved(new Picture.Transformed(light, encoding.Encode) { Encoding = encoding }, saves, context.Extent, size).Straight),
                    None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
                        ? Frame(number, size, context).Bind(frame => Sent(_ => new Picture.Generated(size, frame).Scaled(size, context.Extent)))
                        : Option<Picture>.None)
@@ -128,7 +128,8 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
         Fin<(CodedVideo State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
                 (CodedVideo)held.State,
-                new Picture.Transformed((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode).Scaled(held.Context.Extent, size),
+                new Picture.Transformed((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode) { Encoding = held.Context.Codes }
+                    .Scaled(held.Context.Extent, size),
                 held.Context));
     }
 }

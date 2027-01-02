@@ -261,7 +261,7 @@ struct Surrounding_maps {
 
 struct Placed_rig {
     explicit Placed_rig(const shading_light_rig& rig)
-        : lights_(rig.lamps.count + shading_light_rig_added_lamps),
+        : lights_(rig.lamps.count + shading_light_rig_added_lamps + rig.cards.count),
           emitters_(lights_.size()),
           cards_(rig.cards.count),
           placed_{shading_rig_place(&rig, &shading_light_daylight_measured, standing, lights_.data(), emitters_.data(), cards_.data())} {}
@@ -501,7 +501,7 @@ struct material_scene {
 
     struct Seen_plane {
         __weak id<MTLTexture> _Nullable texture;
-        bool given;
+        bool given{};
 
         static auto of(id<MTLTexture> _Nullable plane) -> Seen_plane { return {.texture = plane, .given = plane != nil}; }
 
@@ -762,7 +762,7 @@ auto domain_of(const material_program& program, const material_surface& surface,
     const auto longest = static_cast<double>(std::max(extent.x, extent.y));
     const auto count = [&](float side) { return std::max(1U, static_cast<std::uint32_t>(std::rint(static_cast<double>(side) / longest * texels))); };
     auto domain = material_program_domain_read(&program, extent.x, count(extent.x), count(extent.y));
-    domain.placement.origin = {.x = surface.corner.x, .y = surface.corner.y, .z = 0.0F};
+    domain.placement.origin = surface.corner;
     const auto alone = [&] {
         domain.across = domain.down = shading_texture_wrap_clamp;
         domain.overlap = domain.feather = domain.stretch = 0.0F;
@@ -2673,7 +2673,8 @@ auto light_key(const Drawing& drawing, const material_shot& shot) -> Value_key {
     return Value_key{Value_key{}.add(sized(shot.view, drawing.size), sampling, shot.centered, shot.focus.f_number > 0.0F ? shot.focus : imaging_lens_focus{})};
 }
 
-auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, std::size_t index, std::optional<material_scene::Drawn_shot> held, const Formed_picture& formed)
+auto draw_shot(
+    Drawing& drawing, Schedule& schedule, const material_shot& shot, std::size_t index, std::optional<const material_scene::Drawn_shot&> held, const Formed_picture& formed, bool same_output)
     -> std::expected<Drawn_part, Failure> {
     const auto& shapes = *drawing.shapes;
     const auto& library = *shapes.library;
@@ -2684,9 +2685,9 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
     const auto asked = light_key(drawing, shot);
     const bool denoised = sampling.method == material_method_denoised;
     const bool surfaces = sampling.method == material_method_surfaces;
-    auto known = shot.restarts == 0U ? std::move(held) : std::nullopt;
+    const auto known = shot.restarts == 0U ? held : std::nullopt;
     const bool stands = known && known->asked == asked && known->edit == shapes.edit && known->reflected.shows(reflected) && known->lighting.lock() == drawing.lighting;
-    const auto start = stands && !denoised ? known->samples : 0U;
+    const auto start = same_output && stands && !denoised ? known->samples : 0U;
     const auto view_at = [&](MTLSize extent) {
         return material_path_view{
             .environment = drawing.lighting->environment,
@@ -2737,7 +2738,7 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
 
     const bool guided = std::ranges::any_of(drawing.guides(), [](id<MTLTexture> plane) static { return plane != nil; });
     const auto shows = [](const material_scene::Seen_plane& seen, id<MTLTexture> plane) static { return seen.shows(plane); };
-    const bool stays = stands && std::ranges::equal(known->guides, drawing.guides(), shows) && (!denoised || known->rested > 0U);
+    const bool stays = same_output && stands && std::ranges::equal(known->guides, drawing.guides(), shows) && (!denoised || known->rested > 0U);
     const auto guide = [&] {
         auto view = view_at(size);
         view.centered = 1U;
@@ -2759,7 +2760,7 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
         const auto rendered = reconstruction_render_size(
             device, {.width = static_cast<std::uint32_t>(size.width), .height = static_cast<std::uint32_t>(size.height)}, sampling.scale > 0.0F ? 1.0F / sampling.scale : 1.0F);
         const auto traced = MTLSizeMake(rendered.width, rendered.height, 1U);
-        auto prior = known.and_then([](material_scene::Drawn_shot& before) static { return std::exchange(before.denoiser, std::nullopt); });
+        auto prior = known.and_then(&material_scene::Drawn_shot::denoiser);
         const bool serves = prior && prior->filters == filtered;
         const bool fits = serves && same(prior->shown, size) && same(prior->traced, traced);
         const bool follows = fits || (serves && !same(known->size, size));
@@ -2822,14 +2823,6 @@ auto render(material_scene& scene,
             std::vector<Formed_picture> formed{};
         };
 
-        const auto carried = [&] {
-            auto prior = std::exchange(source.shots, {});
-            std::ranges::for_each(prior | std::views::take(&source != &target ? std::ssize(prior) : 0), [](material_scene::Drawn_shot& shot) static {
-                shot.samples = 0U;
-                shot.guides.clear();
-            });
-            return prior;
-        };
         const auto lit = [&](Lamps lamps) {
             return lined(material_method_traced).and_then([&](std::optional<Pass> traced_pass) {
                 return lined(material_method_shaded).transform([&](std::optional<Pass> shaded_pass) {
@@ -2859,36 +2852,33 @@ auto render(material_scene& scene,
                 return std::move(ready);
             });
         };
-        const auto passed_on = [&](Failure cause) -> std::expected<Readied, Failure> {
-            target.shots = carried();
-            return std::unexpected{std::move(cause)};
-        };
         const auto painted = [&](Readied ready) {
-            auto prior = carried();
-            prior.resize(prior.size() == shots.size() ? prior.size() : 0UZ);
-            target.shots.clear();
-            source.paths = nil;
-            target.paths = nil;
+            const bool same_output = &source == &target;
+            const auto completed = [](bool done) static { return valid({{.holds = done, .cause = Cause::cancelled, .reason = "the caller stopped the picture"}}); };
             const auto paint = [&](Schedule& schedule) {
-                return traverse(slots, [&](std::size_t at) {
-                    auto before = prior.empty() ? std::nullopt : std::optional{std::move(prior[at])};
-                    const auto left = [&] { return Drawn_part{.shown = std::move(before).value_or(material_scene::Drawn_shot{}), .whole = false}; };
-                    return stopped(borrowed(progress.cancelled)) ? std::expected<Drawn_part, Failure>{left()} : draw_shot(ready.drawing, schedule, shots[at], at, std::move(before), ready.formed[at]);
+                return traverse(slots, [&](std::size_t at) -> std::expected<Drawn_part, Failure> {
+                    const auto before = source.shots.size() == shots.size() ? std::optional<const material_scene::Drawn_shot&>{source.shots[at]} : std::nullopt;
+                    const auto interrupted = [&] {
+                        auto left = before.value_or(material_scene::Drawn_shot{});
+                        left.samples = same_output ? left.samples : 0U;
+                        left.guides.resize(same_output ? left.guides.size() : 0UZ);
+                        return Drawn_part{.shown = std::move(left), .whole = false};
+                    };
+                    return stopped(borrowed(progress.cancelled)) ? completed(at > 0U).transform(interrupted) : draw_shot(ready.drawing, schedule, shots[at], at, before, ready.formed[at], same_output);
                 });
             };
             const auto kept = [&](std::vector<Drawn_part> parts) -> std::expected<void, Failure> {
+                auto finished = parts | std::views::transform([](Drawn_part& part) static { return std::move(part.shown); }) | std::ranges::to<std::vector>();
+                source.shots.clear();
+                source.paths = nil;
+                target.shots = std::move(finished);
                 target.paths = ready.drawing.paths;
-                target.shots.assign_range(parts | std::views::transform([](Drawn_part& part) static { return std::move(part.shown); }));
-                return std::ranges::all_of(parts, &Drawn_part::whole) ? std::expected<void, Failure>{} : failure(Cause::cancelled, "the caller stopped the picture");
+                return completed(std::ranges::all_of(parts, &Drawn_part::whole));
             };
             const auto owners = ready.drawing.owners();
             return library.queue->submit(paint, {.pace = pace.command > 0.0F || traced ? pace : scheduling_pace_frame, .retained = owners}).and_then(kept);
         };
-        return lamps_of(*lighting, shapes->bounds, library.queue->memory())
-            .and_then(lit)
-            .and_then(formed)
-            .or_else([&](Failure cause) { return cause.cause == Cause::cancelled ? passed_on(std::move(cause)) : std::expected<Readied, Failure>{std::unexpect, std::move(cause)}; })
-            .and_then(painted);
+        return lamps_of(*lighting, shapes->bounds, library.queue->memory()).and_then(lit).and_then(formed).and_then(painted);
     };
     const auto reached = [](const auto& geometry [[clang::lifetimebound]]) static { return geometry ? std::span{geometry->reached} : std::span<const id<MTLAllocation>>{}; };
     const auto& rig = lighting->rig;
@@ -2974,7 +2964,7 @@ auto material_scene_edit(material_scene* scene, const material_shape* shapes, si
 auto material_scene_bounds_read(const material_scene* scene) noexcept -> material_bounds { return scene->standing()->bounds; }
 
 auto material_scene_shot_read(const material_scene* scene, material_view view, float aspect) noexcept -> material_shot {
-    return {.view = framed(scene->standing()->bounds, view, aspect), .sampling = material_sampling_quick};
+    return {.view = aspect > 0.0F && std::isfinite(aspect) ? framed(scene->standing()->bounds, view, aspect) : shading_camera_view{}, .sampling = material_sampling_quick};
 }
 
 auto material_scene_render(material_scene* scene,

@@ -91,15 +91,15 @@ public sealed record SectionMaterial {
 
     public static readonly SectionMaterial NcsConcrete = OfNcs("concrete, cast in place", "03 30 00", 100, Motif(80,
         (12, 12, 20, 14), (20, 14, 14, 20), (14, 20, 12, 12), (52, 30, 60, 28), (60, 28, 57, 37), (57, 37, 52, 30), (28, 60, 35, 64), (35, 64, 27, 68), (27, 68, 28, 60))
-        .Combine(Stippled(80, (4, 4), (30, 8), (62, 10), (74, 20), (40, 22), (22, 34), (5, 40), (76, 40), (36, 46), (18, 50), (66, 50), (48, 54), (58, 64), (70, 66), (10, 70), (44, 72))));
+        .Combine(Stippled(80, (4, 4), (30, 8), (62, 10), (74, 20), (40, 22), (22, 34), (5, 40), (76, 40), (36, 46), (18, 50), (66, 50), (48, 54), (58, 64), (70, 66), (10, 70), (44, 72))).ThrowIfFail());
 
     public static readonly SectionMaterial NcsLightweightConcrete = OfNcs("concrete, lightweight", "03 50 00", 100, Motif(48,
         (8, 8, 13, 9), (13, 9, 9, 13), (9, 13, 8, 8), (32, 28, 37, 27), (37, 27, 35, 32), (35, 32, 32, 28))
-        .Combine(Stippled(48, (3, 20), (6, 36), (14, 26), (18, 4), (20, 42), (22, 15), (26, 34), (29, 7), (31, 45), (38, 16), (42, 38), (45, 6), (46, 25))));
+        .Combine(Stippled(48, (3, 20), (6, 36), (14, 26), (18, 4), (20, 42), (22, 15), (26, 34), (29, 7), (31, 45), (38, 16), (42, 38), (45, 6), (46, 25))).ThrowIfFail());
 
     public static readonly SectionMaterial NcsGrout = OfNcs("grout", "04 05 00", 50, Stippled(40, (3, 6), (9, 17), (14, 3), (16, 28), (22, 12), (25, 36), (31, 22), (34, 5), (37, 31), (6, 34)));
     public static readonly SectionMaterial NcsBrick = OfNcs("brick, common/face", "04 21 00", 100, Ruled(45, 10, (0, [])));
-    public static readonly SectionMaterial NcsConcreteMasonryUnit = OfNcs("concrete masonry unit", "04 22 00", 100, Ruled(45, 12, (0, [])).Combine(Ruled(135, 12, (0, []))));
+    public static readonly SectionMaterial NcsConcreteMasonryUnit = OfNcs("concrete masonry unit", "04 22 00", 100, Ruled(45, 12, (0, [])).Combine(Ruled(135, 12, (0, []))).ThrowIfFail());
     public static readonly SectionMaterial NcsRammedEarth = OfNcs("adobe rammed earth", "04 24 00", 100, Ruled(45, 14, (0, []), (7, [0, -9])));
     public static readonly SectionMaterial NcsAshlarStone = OfNcs("stone, ashlar", "04 40 00", 100, Ruled(45, 14, (0, []), (7, [12, -4])));
     public static readonly SectionMaterial NcsRubbleStone = OfNcs("stone, rubble", "04 40 00", 100, Ruled(45, 18, (0, []), (9, [2, -14])));
@@ -111,7 +111,7 @@ public sealed record SectionMaterial {
     public static readonly SectionMaterial NcsWoodFraming = OfNcs("wood framing, continuous", "06 10 00", 50, new HatchFill.Spanning([[(0d, 0d), (1d, 1d)], [(0d, 1d), (1d, 0d)]]));
 
     public static readonly SectionMaterial NcsBlanketInsulation = OfNcs("insulation, loose fill or blanket", "07 21 00", 50, HatchFill.Spanning.Quilt);
-    public static readonly SectionMaterial NcsBoardInsulation = OfNcs("insulation, rigid board", "07 21 00", 50, Ruled(0, 5, (0, [])).Combine(Ruled(90, 5, (0, []))));
+    public static readonly SectionMaterial NcsBoardInsulation = OfNcs("insulation, rigid board", "07 21 00", 50, Ruled(0, 5, (0, [])).Combine(Ruled(90, 5, (0, []))).ThrowIfFail());
 
     public static readonly SectionMaterial NcsUndisturbedEarth = OfNcs("earth, undisturbed", "31 20 00", 100, Motif(24,
         (0, 0, 12, 12), (4, 0, 12, 8), (0, 4, 8, 12), (12, 12, 24, 0), (16, 12, 24, 4), (12, 8, 20, 0),
@@ -133,7 +133,7 @@ public sealed record SectionMaterial {
 
     public static readonly SectionMaterial DinGeneral = OfDin("U", "Schnittfläche, allgemein", Ruled(45, 10, (0, [])));
     public static readonly SectionMaterial DinNatural = OfDin("SN", "Naturstoffe", Ruled(0, 10, (0, [])));
-    public static readonly SectionMaterial DinPlastic = OfDin("SP", "Kunststoffe", Ruled(45, 12, (0, [])).Combine(Ruled(135, 12, (0, []))));
+    public static readonly SectionMaterial DinPlastic = OfDin("SP", "Kunststoffe", Ruled(45, 12, (0, [])).Combine(Ruled(135, 12, (0, []))).ThrowIfFail());
 
     public static readonly SectionMaterial DinAlloySteel = OfDin("SM1", "Stahl, legiert", Ruled(45, 28, (0, []), (4, [14, -4]), (8, [])));
     public static readonly SectionMaterial DinCastIron = OfDin("SM3", "Gusseisen", Ruled(45, 28, (0, []), (4, []), (8, []), (18, [14, -4])));

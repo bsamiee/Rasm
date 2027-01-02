@@ -114,7 +114,7 @@ auto playable(const imaging_video& video) -> std::expected<void, scheduling_refu
     const auto& path = video.path;
     const auto& raster = path.standard.raster;
     const auto fields = imaging_raster_fields(raster.active);
-    return every(within_limits(video, path.samples, path.standard.carrier, raster),
+    return every(within_limits(video, path.samples, path.standard.carrier, raster, path.standard.gamma, path.receiver.gamma),
         within("path.standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max()),
         within("path.samples", samples_in_line(path), imaging_video_lanes, imaging_video_sample_limit),
         within("path.standard.raster.lines", raster.lines, fields, imaging_video_line_limit),
@@ -126,18 +126,27 @@ auto playable(const imaging_video& video) -> std::expected<void, scheduling_refu
         }));
 }
 
-auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
+auto viewable(const imaging_video& video, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& screen = video.display.screen;
+    const auto& cells = video.display.cells;
+    const bool panel = video.display.beam.lines.count == 0U;
+    const bool tiled = includes(request.held, imaging_video_role_tile);
+    const bool openings = screen.layout.count > 0U && !tiled;
+    const bool pitched = tiled || openings || (panel && (cells.dither > 0.0F || cells.stuck > 0.0F || cells.capsule > 0.0F));
+    const auto accepted = std::expected<void, scheduling_refusal>{};
     return every(within("display.screen.face.size.x", screen.face.size.x, least_normal, greatest_finite),
         within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
         within("display.screen.layout.count", screen.layout.count, 0.0, imaging_display_aperture_capacity),
+        pitched ? every(within_limits(video, screen.layout.aspect), within("display.screen.pitch", screen.pitch, least_normal, greatest_finite)) : accepted,
+        panel && cells.levels > 1.0F ? within_limits(video, cells.gamma) : accepted,
+        panel && openings && cells.core.x > 0.0F ? within("display.cells.core.y", cells.core.y, least_normal, greatest_finite) : accepted,
         within("display.beam.lines.count", video.display.beam.lines.count, 0.0, double{imaging_display_line_limit} / imaging_display_pictures(screen.wall).y),
         within_limits(video, video.view.distance, video.view.zoom));
 }
 
-auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
+auto accepted(const imaging_video& video, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto path = transmits(video) ? playable(video) : std::expected<void, scheduling_refusal>{};
-    return path.and_then([&] { return displays(video) || !transmits(video) ? viewable(video) : std::expected<void, scheduling_refusal>{}; });
+    return path.and_then([&] { return displays(video) || !transmits(video) ? viewable(video, request) : std::expected<void, scheduling_refusal>{}; });
 }
 
 // --- [STAGES]
@@ -396,7 +405,7 @@ auto shown(Plan& plan, const imaging_video& video, const Sent& sent) -> void {
 
 auto planned(const imaging_video& source, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto video = resolved(source, request);
-    return every(scheduling::sized(request), scheduling::inside_whole(video, request), accepted(video)).transform([&] {
+    return every(scheduling::sized(request), scheduling::inside_whole(video, request), accepted(video, request)).transform([&] {
         Plan plan{request, imaging_video_role_seen};
         const auto given = [&] {
             const auto image = transmits(video) ? studio_of(video).picture : standing_whole(plane(scheduling_format_any, video.width, video.height));

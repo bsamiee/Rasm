@@ -70,7 +70,9 @@ public sealed record FlatFire : IEffect<FlatFire> {
         Flame flame = burning.Flame;
         (float width, float height) = (Share(flame.Width), Share(flame.Height));
         Vector2 root = new Vector2(burning.Floor.X, burning.Floor.Z) / (float)Side.Meters;
-        return new(root + new Vector2(0f, 0.24f * height), root + 1.45f * height * new Vector2(flame.Lean.X, 1f), 0.36f * width, 0.72f * width);
+        Vector3 stem = Vector3.Transform(Vector3.UnitZ, burning.Turn);
+        Vector3 tip = Vector3.Transform(new Vector3(flame.Lean.X, -flame.Lean.Y, 1f), burning.Turn);
+        return new(root + 0.24f * height * new Vector2(stem.X, stem.Z), root + 1.45f * height * new Vector2(tip.X, tip.Z), 0.36f * width, 0.72f * width);
     }
 
     private Picture Painted(Volume flame, RampTable colors, Matrix3x2 frame, EffectContext context)

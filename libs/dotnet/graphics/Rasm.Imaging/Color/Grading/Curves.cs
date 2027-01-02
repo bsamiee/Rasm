@@ -98,5 +98,5 @@ public sealed record ColorCurves(ResponseCurve Red, ResponseCurve Green, Respons
         => Some<Func<Vector3, Fin<ColorCurves>>>(light => HueRange.Create(Vector3.Zero, new Vector3(1f / 6f), Vector3.Zero).Around(light)
             .Bind(around => toSeq(HueCurveKind.Items).Filter(static kind => kind.Period.IsSome).FoldM(this, (state, curve) => state.Pinned(curve, around)).As()));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Graded(GradingStyle.Linear, context.Working).Map(grade => EffectResult.Graded(input, grade));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Graded(context.Grading, context.Working).Map(grade => EffectResult.Graded(input, grade));
 }

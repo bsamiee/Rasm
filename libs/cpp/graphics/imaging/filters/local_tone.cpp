@@ -26,7 +26,6 @@ using scheduling::around;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::includes;
 using scheduling::inside_whole;
@@ -63,7 +62,7 @@ auto shapes(const imaging_local_tone& tone) -> bool {
 }
 
 auto reference_count(const imaging_local_tone& tone) -> std::uint32_t {
-    const auto apart = static_cast<std::uint32_t>(std::ceil((tone.brightest - tone.darkest) / tone.edge));
+    const auto apart = static_cast<std::uint32_t>(std::ceil((double{tone.brightest} - double{tone.darkest}) / double{tone.edge}));
     return std::clamp<std::uint32_t>(apart + 1U, 2U, imaging_local_tone_references);
 }
 
@@ -74,12 +73,14 @@ auto is_part(const imaging_tone_by_area& settings) -> bool { return settings.who
 auto carried(const imaging_tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& tone = settings.tone;
     const auto& areas = tone.equalization;
+    const auto& haze = tone.haze;
+    const bool measures_air = settings.measures_air != 0U && !includes(request.held, imaging_local_tone_role_air) && (clears(tone) || includes(request.wanted, imaging_local_tone_role_air));
     const auto gains = borrowed(settings.gains, settings.gain_count);
     const bool reads_scene = request.wanted != std::uint64_t{1} << imaging_local_tone_role_veil;
     const auto whole = whole_of(settings, request);
     const std::expected<void, scheduling_refusal> unread{};
     const auto wider = [gains](const imaging_detail_gain& gain, std::uint32_t row) {
-        return within("gains.width", gain.width, row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width, greatest_finite, row);
+        return every(scheduling::entry_within_limits<&imaging_tone_by_area::gains>(gain, row), within("gains.width", gain.width, row == 1U ? 0.0F : gains[row - 2U].width, 1.0, row));
     };
     return every(sized(request),
         inside_whole(settings, request),
@@ -91,7 +92,8 @@ auto carried(const imaging_tone_by_area& settings, const scheduling_request& req
             tone.brightest,
             std::nextafter(tone.darkest, std::numeric_limits<float>::max()),
             double{tone.darkest} + double{tone.edge} * static_cast<double>(imaging_local_tone_references - 1U)),
-        clears(tone) ? within_limits(settings, tone.haze.minimum_transmission, tone.haze.veil_power) : unread,
+        clears(tone) ? within_limits(settings, haze.minimum_transmission, haze.veil_power, haze.air_tolerance) : unread,
+        measures_air ? within_limits(settings, haze.spread, haze.selectivity, haze.smoothness, haze.clipping) : unread,
         each_row(gains, wider),
         equalizes(tone) || includes(request.wanted, imaging_local_tone_role_curves)
             ? every(within_limits(settings, areas), within("tone.equalization.columns", areas.columns, 1.0, whole.x), within("tone.equalization.rows", areas.rows, 1.0, whole.y))

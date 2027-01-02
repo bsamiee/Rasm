@@ -243,15 +243,13 @@ public sealed class MaterialEdit {
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
-    public static MaterialEdit Follow(string path, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false, Option<string> source = default)
-        => drawing.Waypoints(tolerance, fills).Match(
-            Succ: places => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
+    public static MaterialEdit Follow(string path, Seq<field_waypoint> places, bool fills = false, Option<string> source = default)
+        => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
                 [nameof(field_waypoint.position)] = new JsonArray(place.position.X, place.position.Y, place.position.Z), [nameof(field_waypoint.width)] = place.width,
                 [nameof(field_waypoint.facing)] = new JsonArray(place.facing.X, place.facing.Y, place.facing.Z), [nameof(field_waypoint.pressure)] = place.pressure,
                 [nameof(field_waypoint.from)] = place.from, [nameof(field_waypoint.smoothness)] = place.smoothness,
             })])) + Set($"{path}.{nameof(field_stroke.width)}", 1d) + Set($"{path}.{nameof(field_stroke.period)}", 0d, 0d) + Set($"{path}.{nameof(field_stroke.enclosed)}", fills ? 1d : 0d)
-                + Set($"{path}.source", MaterialLibrary.Text(source)),
-            Fail: Failed);
+                + Set($"{path}.source", MaterialLibrary.Text(source));
 
     public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));
 

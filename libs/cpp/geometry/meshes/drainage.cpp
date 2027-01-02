@@ -200,7 +200,10 @@ struct Drainage {
 
     auto splash_reach() const -> float { return 2.5F * rain.rebound; }
 
-    auto settings() const [[clang::lifetimebound]] -> std::span<const std::byte> { return std::as_bytes(std::span{&rain, 1UZ}); }
+    auto same_settings(const Drainage& other) const -> bool {
+        constexpr std::array controls{&mesh_rain::gusts, &mesh_rain::spacing, &mesh_rain::cling, &mesh_rain::absorption, &mesh_rain::splash, &mesh_rain::rebound};
+        return up == other.up && fall == other.fall && std::ranges::all_of(controls, [&](auto field) { return std::equal_to{}(rain.*field, other.rain.*field); });
+    }
 
     auto shape(std::uint32_t body) const -> const Shape& { return *scene->bodies[body].shape; }
 
@@ -944,19 +947,19 @@ struct Drainage {
         return own.area > 0.0F && !own.back ? read() : Flow{};
     }
 
-    auto differs(const Drainage& other, std::uint32_t body, std::uint32_t triangle) const -> bool {
+    auto differs(const Drainage& other, std::uint32_t body, std::uint32_t previous, std::uint32_t triangle) const -> bool {
         constexpr auto slight = 1.0e-3F;
         const auto apart = [](float one, float two) static { return std::abs(one - two) > slight * std::max({1.0F, std::abs(one), std::abs(two)}); };
         const auto first = first_of(body, triangle);
         const auto last = first_strip[courses[body].first_facet + triangle + 1U];
-        const auto offset = other.first_slot[other.first_of(body, triangle)];
+        const auto offset = other.first_slot[other.first_of(previous, triangle)];
         const auto own = std::ranges::any_of(std::views::iota(first_slot[first], first_slot[last]), [&](std::uint32_t slot) {
             const auto same = offset + (slot - first_slot[first]);
             return apart(runoff[slot], other.runoff[same]) || apart(arriving[slot], other.arriving[same]);
         });
         return own || std::ranges::any_of(shape(body).edges().sides[triangle], [&](std::uint32_t edge) {
             const auto strip = courses[body].channels[edge];
-            const auto then = other.courses[body].channels[edge];
+            const auto then = other.courses[previous].channels[edge];
             return strip != absent && then != absent && std::ranges::any_of(std::views::indices(rows(strip) + 1U), [&](std::uint32_t slot) {
                 return apart(runoff[first_slot[strip] + slot], other.runoff[other.first_slot[then] + slot]);
             });
@@ -1021,9 +1024,7 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
         made->courses.push_back({.channels = {}, .exits = {}, .up = made->up, .first_facet = facets});
     };
     const auto expose = [&] {
-        const auto alike = [&](const mesh_drainage& held [[clang::lifetimebound]]) {
-            return std::ranges::equal(held.settings(), made->settings()) ? std::optional<const Drainage&>{held} : std::nullopt;
-        };
+        const auto alike = [&](const mesh_drainage& held [[clang::lifetimebound]]) { return held.same_settings(*made) ? std::optional<const Drainage&>{held} : std::nullopt; };
         return made->expose(before.and_then(alike), progress.part(0.4));
     };
     return data::outcomes::each(scene->bodies, connect)
@@ -1036,10 +1037,11 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
         .transform([&] { return std::move(made); });
 }
 
-auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body, const Progress& progress) -> std::expected<std::vector<mesh_window>, mesh_status> {
-    const auto& now = after.scene->bodies[body];
-    const auto& then = before.scene->bodies[body];
-    const bool alike = std::ranges::equal(before.settings(), after.settings()) && now.stands_as(then) && now.shelters == then.shelters;
+auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t before_body, std::uint32_t after_body, const Progress& progress)
+    -> std::expected<std::vector<mesh_window>, mesh_status> {
+    const auto& now = after.scene->bodies[after_body];
+    const auto& then = before.scene->bodies[before_body];
+    const bool alike = before.same_settings(after) && now.stands_as(then) && now.shelters == then.shelters;
     const float size = after.voxel_size();
     const auto diff_sources = [&] {
         std::vector<Source> diff;
@@ -1052,7 +1054,7 @@ auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& af
         const float radius = 0.5F * cell.bounds.sizes().norm() + after.splash_reach() + size;
         return std::ranges::any_of(thrown, [&](const Source& source) { return (Drainage::voxel_center(source.key, size) - center).norm() < radius; });
     };
-    const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };
+    const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, after_body, before_body, triangle); };
     return changed_windows(
         atlas, [&](std::span<const std::uint32_t> triangles, const Cell_reach& cell) { return !alike || (!now.shelters && std::ranges::any_of(triangles, wetter)) || beside(cell); }, progress);
 }
@@ -1123,22 +1125,23 @@ extern "C" mesh_status mesh_drainage_measure(const mesh_drainage* drainage,
             };
             return require(!flowing && bare.empty(), [&] { return each_place(held, progress.part(0.3), read); }).and_then([&] { return require(thrown.empty(), splashes); });
         };
-        return require(error > 0.0F, mesh_status_invalid).and_then([&] { return places_of(*places, true, *drainage->scene); }).and_then(measure);
+        return require(splash == nullptr || (error > 0.0F && std::isfinite(error)), mesh_status_invalid).and_then([&] { return places_of(*places, true, *drainage->scene); }).and_then(measure);
     });
 }
 
 extern "C" mesh_status mesh_drainage_changes_find(const mesh_atlas* atlas,
     const mesh_drainage* before,
     const mesh_drainage* after,
-    uint32_t body,
+    uint32_t before_body,
+    uint32_t after_body,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     mesh_window* _Nullable windows,
     size_t capacity,
     size_t* count) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
-        return require(lies_on(*atlas, *before->scene, body) && lies_on(*atlas, *after->scene, body), mesh_status_invalid)
-            .and_then([&] { return changed(*atlas, *before, *after, body, progress); })
+        return require(lies_on(*atlas, *before->scene, before_body) && lies_on(*atlas, *after->scene, after_body), mesh_status_invalid)
+            .and_then([&] { return changed(*atlas, *before, *after, before_body, after_body, progress); })
             .transform([&](const std::vector<mesh_window>& found) { list<mesh_window>(found, borrowed(windows, capacity), *count); });
     });
 }

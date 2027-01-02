@@ -78,7 +78,9 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
     const bool tabled = extremum.shape == imaging_extremum_shape_table;
     const auto fewest = tabled ? 1.0 : 0.0;
     const auto longest = static_cast<double>(std::max(request.width, request.height));
-    return every(within("radius", std::abs(extremum.radius), tabled ? least_normal : 0.0, tabled ? greatest_finite : longest),
+    return every(scheduling::sized(request),
+        supplies(request, imaging_extremum_role_picture, "picture"),
+        within("radius", std::abs(extremum.radius), tabled ? least_normal : 0.0, tabled ? greatest_finite : longest),
         within("columns", extremum.columns, fewest, shading_grid_longest_side),
         within("rows", extremum.rows, fewest, shading_grid_longest_side),
         supplies(request, imaging_extremum_role_table, "table", tabled))

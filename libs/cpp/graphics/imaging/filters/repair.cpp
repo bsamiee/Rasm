@@ -68,15 +68,20 @@ auto carried(const imaging_picture_repair& settings, const scheduling_request& r
     const auto stated = static_cast<double>(imaging_repair_most_donors) - settings.searches;
     const auto movement = [&](const imaging_repair_donor& donor, std::uint32_t row) {
         const auto role = row == 1U ? imaging_repair_role_first_motion : imaging_repair_role_second_motion;
-        return motion_span(donor.motion, row <= settings.repair.donors && scheduling::includes(request.held, role), "repair.donor.motion.span", row);
+        return every(supplies(request, row == 1U ? imaging_repair_role_first : imaging_repair_role_second, "repair.donor", true, row),
+            motion_span(donor.motion, scheduling::includes(request.held, role), "repair.donor.motion.span", row),
+            scheduling::finite("repair.donor.seconds", donor.seconds),
+            scheduling::finite("repair.donor.offset", donor.offset));
     };
-    return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
-        return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius, settings.grain),
-            within("searches", settings.searches, 0.0, 1.0),
-            within("repair.donors", settings.repair.donors, 0.0, stated),
-            scheduling::each_row(settings.repair.donor, movement),
-            within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
-    });
+    return every(sized(request),
+        supplies(request, imaging_repair_role_picture, "picture"),
+        supplies(request, imaging_repair_role_holes, "holes"),
+        within_limits(settings, settings.repair.black, settings.widest, settings.grain),
+        within("searches", settings.searches, 0.0, 1.0),
+        within("repair.donors", settings.repair.donors, 0.0, stated),
+        scheduling::each_row(settings.repair.donor | std::views::take(settings.repair.donors), movement),
+        settings.searches != 0U ? every(within_limits(settings, settings.rounds, search), within("search.along", std::hypot(search.along.x, search.along.y), 0.999, 1.001))
+                                : std::expected<void, scheduling_refusal>{});
 }
 
 // --- [PATCHES]
@@ -93,7 +98,7 @@ auto found_places(Plan& plan, const imaging_picture_repair& settings, Resource s
     constexpr auto stride = static_cast<std::uint32_t>(steps.size()) + 1U;
     const auto& search = settings.search;
     const auto levels = halvings(content, settings.widest);
-    const auto allowed = plan.supplied(imaging_repair_role_allowed);
+    const auto allowed = plan.supplied(imaging_repair_role_allowed, scheduling::any_size(plan.picture()));
     const float side = 2.0F * static_cast<float>(search.radius) + 1.0F;
     const auto fits = [&](const scheduling_resource& level) { return static_cast<float>(std::min(level.extent[0], level.extent[1])) >= 4.0F * side; };
     const auto fitting = static_cast<std::uint32_t>(std::ranges::count_if(levels, fits));
@@ -178,7 +183,10 @@ auto planned(const imaging_picture_repair& settings, const scheduling_request& r
         const auto first = offered(imaging_repair_role_first_motion, settings.repair.donor[0]);
         const auto second = offered(imaging_repair_role_second_motion, settings.repair.donor[1]);
         const std::array images{
-            plan.supplied(imaging_repair_role_first), plan.supplied(imaging_repair_role_second), plan.supplied(imaging_repair_role_first_motion), plan.supplied(imaging_repair_role_second_motion)
+            plan.supplied(imaging_repair_role_first),
+            plan.supplied(imaging_repair_role_second),
+            plan.supplied(imaging_repair_role_first_motion, scheduling::any_size(plan.picture())),
+            plan.supplied(imaging_repair_role_second_motion, scheduling::any_size(plan.picture()))
         };
         const auto searched = [&] {
             const imaging_repair_donor beside{.motion = shading_motion_field_displacement(1.0F), .seconds = 1.0F, .offset = {0.0F, 0.0F}, .evidence = imaging_repair_evidence_copied};

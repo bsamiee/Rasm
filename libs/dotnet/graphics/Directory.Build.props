@@ -95,12 +95,14 @@
         <RecordEnumeration Include="Rasm.Imaging.VectorDriver" Declaration="vector_driver" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorKnockout" Declaration="vector_knockout" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkCrossing" Declaration="vector_mark_crossing" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkFit" Declaration="vector_mark_fit" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkForm" Declaration="vector_mark_form" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkOrigin" Declaration="vector_mark_origin" />
         <RecordEnumeration Include="Rasm.Imaging.VectorMarkSite" Declaration="vector_mark_site" />
         <RecordEnumeration Include="Rasm.Imaging.VectorPageSpace" Declaration="vector_page_space" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorPaintSpace" Declaration="vector_paint_space" />
         <RecordEnumeration Include="Rasm.Imaging.VectorProcess" Declaration="vector_process" />
         <RecordEnumeration Include="Rasm.Imaging.VectorScrollOrder" Declaration="vector_scroll_order" />
         <RecordEnumeration Include="Rasm.Imaging.VectorTarget" Declaration="vector_target" />

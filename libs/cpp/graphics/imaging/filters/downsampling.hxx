@@ -12,6 +12,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/textures.h"
 
 #include "downsampling.h"
 #endif
@@ -72,19 +73,26 @@ inline auto spread_light(scheduling::Plan& plan, scheduling::Resource first, con
     return spread_light(plan, first, halvings(content, widest), [](std::uint32_t, scheduling::Resource, scheduling::Resource light, scheduling::Resource) static { return light; });
 }
 
-inline auto downsampled(
-    scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, std::uint32_t restrained = 0U, float restraint = 1.0F, std::uint32_t repeats = 0U)
-    -> scheduling::Resource {
+inline auto downsampled(scheduling::Plan& plan,
+    scheduling::Resource picture,
+    scheduling_resource content,
+    std::uint32_t levels,
+    imaging_downsample sampling = {.restraint = 1.0F, .across = shading_texture_wrap_mirror, .down = shading_texture_wrap_mirror},
+    std::uint32_t restrained = 0U) -> scheduling::Resource {
     constexpr std::uint16_t farthest_tap = 3U;
     content.levels = std::clamp(levels, 1U, most_levels(content));
     const auto held = plan.scratch(content);
     std::ranges::for_each(std::views::indices(content.levels), [&](std::uint32_t level) {
         const auto extent = level_of(content, level);
         auto source = scheduling::texture(1U, level == 0U ? picture : held, scheduling_access_read, level);
-        std::ranges::fill(source.reach, std::uint16_t{farthest_tap + 1U});
+        const auto reach = [](shading_texture_wrap wrap) static { return wrap == shading_texture_wrap_periodic ? std::uint16_t{} : std::uint16_t{farthest_tap + 1U}; };
+        source.reach[0] = reach(sampling.across);
+        source.reach[1] = reach(sampling.down);
+        auto settings = sampling;
+        settings.restraint = level < restrained ? sampling.restraint : 0.0F;
         plan.add(scheduling::Plan::spread_over({.function = "imaging_downsample"}, extent),
             {scheduling::texture(0U, held, scheduling_access_written, level + 1U), source},
-            {.records = {scheduling::Record{imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats}}}});
+            {.records = {scheduling::Record{settings}}});
     });
     return held;
 }

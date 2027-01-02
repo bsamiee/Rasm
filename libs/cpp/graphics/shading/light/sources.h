@@ -149,6 +149,62 @@ shading_light_facing(const shading_light_shape shape, const packed_float3 center
 }
 #endif
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+
+namespace graphics::shading {
+
+// --- [ENVIRONMENT]
+
+CONSTANT packed_float2 sky_rise = {-0.75F, 0.75F};
+CONSTANT packed_float2 softbox_rise = {-0.45F, 0.3F};
+
+template <typename Vector>
+static inline auto studio_diffuse(const shading_light_studio held, const Vector facing) -> Vector {
+    const auto moments = [](const float center, const float width) {
+        const auto part = [&](const float extent) {
+            const float depth = SCALAR(fmin)(extent / SCALAR(fmax)(width, __FLT_MIN__), 64.0F);
+            const float left = SCALAR(exp)(-depth);
+            return Vector{1.0F - left, 1.0F - left * (1.0F + depth), 2.0F - left * (2.0F + depth * (2.0F + depth))};
+        };
+        const Vector first = part(1.0F - center);
+        const Vector last = part(1.0F + center);
+        const float whole = width * (first.x + last.x);
+        const float leaning = width * width * (first.y - last.y);
+        const float spread = width * width * width * (first.z + last.z);
+        return 0.5F * Vector{whole, center * whole + leaning, center * (center * whole + 2.0F * leaning) + spread};
+    };
+    const auto gathered = [](const float mean, const float along, const float squared) { return SCALAR(fmax)(mean + 2.0F * along + 0.625F * (3.0F * squared - mean), 0.0F); };
+    const auto level = [&](const Vector band) {
+        const float squared = facing.z * facing.z;
+        return gathered(band.x, band.y * facing.z, band.z * squared + 0.5F * (band.x - band.z) * (1.0F - squared));
+    };
+    const auto sky = [&] {
+        const Vector above{0.5F, 0.25F, 1.0F / 6.0F};
+        const Vector overhead{0.261851F, 0.1793F, 0.134393F};
+        const float rise = 0.5F * (sky_rise.y - sky_rise.x);
+        const float lit = SCALAR(fmin)(SCALAR(fmax)(0.5F + (0.5F - 0.1F * rise * rise) * facing.z, 0.0F), 1.0F);
+        return held.gradation > 0.0F ? level(overhead + (above - overhead) * held.gradation + held.ground * above * Vector{1.0F, -1.0F, 1.0F}) : held.ground + (1.0F - held.ground) * lit;
+    };
+    const auto softbox = [&] {
+        const float middle = 0.5F * (softbox_rise.x + softbox_rise.y);
+        const float square = middle * middle + (softbox_rise.y - softbox_rise.x) * (softbox_rise.y - softbox_rise.x) / 20.0F;
+        const Vector band = moments(held.softbox_side, held.softbox_width);
+        const float radius = SCALAR(fmax)(SCALAR(sqrt)(SCALAR(fmax)(1.0F - held.softbox_side * held.softbox_side, 0.0F)), -softbox_rise.x);
+        const float shown = 0.5F - (2.0F / math_tau) * middle / radius;
+        const float raised = (2.0F / math_tau) * radius * band.x * (1.0F - 0.5F * square / (radius * radius));
+        const float around = band.x - band.z;
+        const float squared =
+            shown * band.z * facing.x * facing.x + around * (0.25F * facing.z * facing.z + (shown - 0.25F) * facing.y * facing.y) + 2.0F * held.softbox_side * raised * facing.x * facing.z;
+        return gathered(shown * band.x, shown * band.y * facing.x + raised * facing.z, squared);
+    };
+    const auto color = [](const packed_float3 light) { return Vector{light.x, light.y, light.z}; };
+    return sky() * color(held.sky) + level(moments(held.horizon_height, held.horizon_width)) * color(held.horizon) + softbox() * color(held.softbox);
+}
+
+}
+
+#endif
+
 #ifdef __METAL_VERSION__
 
 namespace graphics::shading {
@@ -195,51 +251,7 @@ struct Studio {
 
     auto arriving(const Mirror_lobe lobe) const -> float3 { return lobe.diffuse ? M_1_PI_F * irradiance(lobe.axis) : radiance(lobe.axis, M_PI_F * lobe.slope() * lobe.slope()); }
 
-    auto irradiance(const float3 normal) const -> float3 {
-        const float3 facing = rotated(turn, normal);
-        const auto gathered = [](const float mean, const float along, const float squared) { return metal::max(mean + 2.0F * along + 0.625F * (3.0F * squared - mean), 0.0F); };
-        const auto level = [&](const float3 band) {
-            const float squared = facing.z * facing.z;
-            return gathered(band.x, band.y * facing.z, band.z * squared + 0.5F * (band.x - band.z) * (1.0F - squared));
-        };
-        const auto sky = [&] {
-            constexpr float rise = 0.5F * (sky_rise.y - sky_rise.x);
-            return held.gradation > 0.0F ? level(metal::mix(overhead, above, held.gradation) + held.ground * above * float3(1.0F, -1.0F, 1.0F))
-                                         : metal::mix(held.ground, 1.0F, metal::saturate(0.5F + (0.5F - 0.1F * rise * rise) * facing.z));
-        };
-        const auto horizon = [&] { return level(band_moments(held.horizon_height, held.horizon_width)); };
-        const auto softbox = [&] {
-            constexpr float middle = 0.5F * (softbox_rise.x + softbox_rise.y);
-            constexpr float square = middle * middle + (softbox_rise.y - softbox_rise.x) * (softbox_rise.y - softbox_rise.x) / 20.0F;
-            const float3 band = band_moments(held.softbox_side, held.softbox_width);
-            const float radius = metal::max(metal::sqrt(metal::max(1.0F - held.softbox_side * held.softbox_side, 0.0F)), -softbox_rise.x);
-            const float shown = 0.5F - M_1_PI_F * middle / radius;
-            const float raised = M_1_PI_F * radius * band.x * (1.0F - 0.5F * square / (radius * radius));
-            const float around = band.x - band.z;
-            const float squared =
-                shown * band.z * facing.x * facing.x + around * (0.25F * facing.z * facing.z + (shown - 0.25F) * facing.y * facing.y) + 2.0F * held.softbox_side * raised * facing.x * facing.z;
-            return gathered(shown * band.x, shown * band.y * facing.x + raised * facing.z, squared);
-        };
-        return M_PI_F * (sky() * float3(held.sky) + horizon() * float3(held.horizon) + softbox() * float3(held.softbox));
-    }
-
-private:
-    static constexpr constant float2 sky_rise = float2(-0.75F, 0.75F);
-    static constexpr constant float2 softbox_rise = float2(-0.45F, 0.3F);
-    static constexpr constant float3 above = float3(0.5F, 0.25F, 1.0F / 6.0F);
-    static constexpr constant float3 overhead = float3(0.261851F, 0.1793F, 0.134393F);
-
-    static auto band_moments(const float center, const float width) -> float3 {
-        constexpr float farthest = 64.0F;
-        const float2 depth = metal::min(float2(1.0F - center, 1.0F + center) / metal::max(width, FLT_MIN), farthest);
-        const float2 left = metal::exp(-depth);
-        const float2 first = 1.0F - left * (1.0F + depth);
-        const float2 second = 2.0F - left * (2.0F + depth * (2.0F + depth));
-        const float whole = width * (2.0F - left.x - left.y);
-        const float leaning = width * width * (first.x - first.y);
-        const float spread = width * width * width * (second.x + second.y);
-        return 0.5F * float3(whole, center * whole + leaning, center * (center * whole + 2.0F * leaning) + spread);
-    }
+    auto irradiance(const float3 normal) const -> float3 { return M_PI_F * studio_diffuse(held, rotated(turn, normal)); }
 };
 
 struct Environment {
@@ -402,7 +414,9 @@ private:
         const float narrowing = metal::length(up) / metal::length(across);
         const float2 width = metal::sqrt(share * float2(narrowing, 1.0F / narrowing));
         const float2 texels = width * (metal::is_null_texture(mask.picture) ? float2(8.0F) : float2(texture_extent(mask.picture)));
-        return {axis, dual, float2(0.5F, -0.5F) * ((reach * offset - middle) * dual) + 0.5F, width, metal::max(texels.x, texels.y), reach > 0.0F && (endless || reach < 1.0F)};
+        const float error = FLT_EPSILON * metal::dot(metal::abs(axis), metal::abs(offset) + metal::abs(middle));
+        const bool between = reach > 0.0F && (endless || (reach < 1.0F && metal::abs(metal::dot(offset - middle, axis)) > error));
+        return {axis, dual, float2(0.5F, -0.5F) * ((reach * offset - middle) * dual) + 0.5F, width, metal::max(texels.x, texels.y), between};
     }
 };
 

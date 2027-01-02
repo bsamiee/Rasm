@@ -10,7 +10,9 @@ namespace Rasm.Imaging.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ReferencePicture(LightingSetup Lighting) : PictureGenerator;
+public sealed record ReferencePicture(LightingSetup Lighting) : PictureGenerator {
+    public LightDaylight Daylight { get; init; } = LightDaylight.Measured;
+}
 
 public sealed partial record LightRigDistribution {
     public LightingSetup Drawn(uint seed) {
@@ -98,7 +100,8 @@ internal sealed class LightFit {
 
         Matrix<double> Cells(Func<Vector4, double> read) => Matrix<double>.Build.Dense(rows, columns, (row, column) => read(swatch[row * columns + column]));
 
-        static Vector3 Light(Vector4 cell) => Vector3.MinNumber(Vector3.MaxNumber(cell.AsVector3(), Vector3.Zero), new Vector3((float)Half.MaxValue));
+        static Vector3 Light(Vector4 cell) => Vector3.ConditionalSelect(Vector3.IsPositiveInfinity(cell.AsVector3()),
+            new Vector3((float)Half.MaxValue), Vector3.MaxNumber(cell.AsVector3(), Vector3.Zero));
 
         static Matrix<double> Falling(double[] places, double sharpness)
             => Matrix<double>.Build.Dense(places.Length, places.Length, (at, center) => double.Exp(-sharpness * (places[at] - places[center]) * (places[at] - places[center])));

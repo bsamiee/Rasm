@@ -89,7 +89,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_waves MEANING("Two planes for each band, as simulation_ocean_role_waves holds them. Without them the water is level"),
     effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
     effect_water_role_sunlight MEANING("Share of the light of the distant lamps, the sun or the moon, that reaches each pixel, as effect_sky_role_sunlight holds it"),
-    effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it. A photographic studio without it"),
+    effect_water_role_surroundings MEANING("Light past the picture as shading_light_environment.radiance holds it, in place of the backdrop"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
     effect_water_role_ripples
@@ -125,8 +125,10 @@ typedef struct SUBJECT(light) effect_water_scene {
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
 #ifdef __METAL_VERSION__
     constant shading_light* lamps;
+    constant shading_light_studio* backdrop;
 #else
     const shading_light* _Nullable COUNTED_BY(lamp_count) lamps MEANING("Sun, moon and lamps. Their pictures, profiles and masks are bound by resource ID and address, and none has a spectrum");
+    const shading_light_studio* _Nullable backdrop MEANING("Studio reflected without an environment map, photographic when omitted");
 #endif
     uint32_t lamp_count COUNTS("lamps");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");

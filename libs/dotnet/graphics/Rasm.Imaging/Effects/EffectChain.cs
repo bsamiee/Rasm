@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.IO.Hashing;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Editing;
@@ -26,8 +25,6 @@ public closed record EffectEdit {
 
 [JsonConverter(typeof(StandardChainJson))]
 public sealed record EffectChain {
-    private static readonly ConditionalWeakTable<EffectChain, StrongBox<JsonElement>> s_encoded = [];
-
     public static EffectChain Empty { get; } = new([], []);
 
     public Seq<Effect> Effects { get; }
@@ -57,9 +54,10 @@ public sealed record EffectChain {
 
     public Option<Effect> Find(Guid effect) => Effects.Find(held => held.Id == effect);
 
-    public bool Equivalent(EffectChain other) => this == other || JsonElement.DeepEquals(Encoded, other.Encoded);
-
-    private JsonElement Encoded => s_encoded.GetOrAdd(this, static chain => new(JsonSerializer.SerializeToElement(chain, EffectCatalog.Standard.Info))).Value;
+    public bool Equivalent(EffectChain other, EffectCatalog? catalog = null) {
+        EffectChainJson json = (catalog ?? EffectCatalog.Standard).Json;
+        return this == other || JsonElement.DeepEquals(json.Encoded(this), json.Encoded(other));
+    }
 
     public EffectChain Through(EffectStage stage) => new(Effects.TakeWhile(effect => effect.Kind.Stage <= stage).Strict(), Unread);
 

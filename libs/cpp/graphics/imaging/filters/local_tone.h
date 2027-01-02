@@ -38,12 +38,12 @@ typedef struct imaging_haze {
     packed_float3 air MEANING("Light of the air, where none is measured");
     float strength PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the haze removed, where negative values add haze") USUAL(0.0F, 1.0F);
     float minimum_transmission PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Least share of a surface's light that counts as seen, which holds noise back") USUAL(0.05F, 0.3F);
-    float air_tolerance MEANING("Difference from the air below which a texel is sky and keeps its light");
+    float air_tolerance PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Difference from the air below which a texel is sky and keeps its light");
     float veil_power PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Exponent of the mean that finds the clearest texel, where 1 is the plain mean") USUAL(1.0F, 16.0F);
-    float spread MEANING("Share of the short side over which measured air keeps its color");
-    float selectivity MEANING("How strongly the brightest, clearest air sets the color");
-    float smoothness MEANING("Stops of texture at which a cell counts as a surface and not as air");
-    float clipping MEANING("Light at which a channel stops recording");
+    float spread PARAMETER(parameter_unit_short_side, 0x1p-63F, __FLT_MAX__, "Share of the short side over which measured air keeps its color");
+    float selectivity PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "How strongly the brightest, clearest air sets the color");
+    float smoothness PARAMETER(parameter_unit_stop, 0x1p-63F, 0x1p63F, "Stops of texture at which a cell counts as a surface and not as air");
+    float clipping PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light at which a channel stops recording");
 } imaging_haze;
 
 typedef struct imaging_local_tone {

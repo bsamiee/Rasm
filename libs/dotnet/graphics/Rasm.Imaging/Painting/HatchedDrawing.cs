@@ -70,7 +70,7 @@ public sealed record HatchedDrawing(
                from lead in FormGuides.Led(Form, seen, light, 0.5f * closest, context)
                let drawn = new Picture.Filtered(seen, new HatchFilter(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
                    Hand = Hand, Lead = lead, Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
-                   Relief = map.Map(frame => (Relief, Picture.Of(frame), Bend)),
+                   Relief = map.Map(frame => (Relief, FormGuides.Laid(frame, context), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
     }

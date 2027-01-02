@@ -21,7 +21,7 @@ public sealed partial record ToneZones : IEffect<ToneZones> {
         => Contrast is 1f && Seq(Blacks, Shadows, Midtones, Highlights, Whites).ForAll(static zone => (zone.Red, zone.Green, zone.Blue, zone.Master) is (1f, 1f, 1f, 1f)) ? None
             : Some(ColorTransform.Of([new ColorTransform.Tone(style, this), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))]));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Graded(GradingStyle.Linear));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Graded(context.Grading));
 }
 
 public sealed partial record NightSight : IEffect<NightSight> {

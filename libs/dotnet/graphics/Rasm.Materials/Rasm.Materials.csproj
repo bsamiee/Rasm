@@ -86,13 +86,14 @@
         <ListingInput Include="$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeIncludeRoot)geometry/meshes/*.json;$(NativeIncludeRoot)geometry/meshes/*.jq" />
         <ListingInput Include="$(RecordPackage)/interface.cmake;$(InterfaceDigestScript);$(MSBuildProjectFullPath)" />
         <ListingDigest Include="$(_BindingOutputDir)NativeMethods.digest" Variable="INTERFACE_DIGEST" />
-        <ListingDigest Include="$(NativeGenerationDirectory)materials.digest" Variable="LISTING_DIGEST" />
+        <_MaterialDigest Include="$(NativeGenerationDirectory)materials.digest" />
+        <ListingDigest Include="@(_MaterialDigest)" Variable="LISTING_DIGEST" />
         <RecordListing Include="$(NativeGenerationDirectory)materials.json" Package="$(RecordPackage)" />
         <EmbeddedResource Include="@(RecordListing)" LogicalName="materials.json" WithCulture="false" />
         <_MaterialPresets Include="$(NativeGenerationDirectory)MaterialPresets.g.cs" />
         <Compile Include="@(_MaterialPresets)" />
         <NxOutput Include="@(_MaterialPresets)" />
-        <FileWrites Include="$(NativeGenerationDirectory)materials.digest;@(_MaterialPresets)" />
+        <FileWrites Include="@(_MaterialDigest);@(_MaterialPresets)" />
     </ItemGroup>
 
     <ItemGroup Label="Measured Looks">
@@ -114,16 +115,16 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="DigestMaterials" BeforeTargets="ListRecords" DependsOnTargets="ListRecordHeaders;WriteInterfaceDigest" Condition="'$(NativeGenerationDirectory)' != ''"
-        Inputs="@(ListingInput->WithoutMetadataValue('Extension', '.json')->WithoutMetadataValue('Extension', '.jq'));$(ListingManifest)" Outputs="$(NativeGenerationDirectory)materials.digest">
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="cmake &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; &quot;-Ddigest_script:FILEPATH=$(InterfaceDigestScript)&quot; &quot;-Dlisting_inputs:FILEPATH=$(ListingManifest)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RecordPackage)/interface.cmake&quot;" WorkingDirectory="$(NativeGenerationDirectory)" />
-        <Touch Files="$(NativeGenerationDirectory)materials.digest" />
+        Inputs="@(ListingInput->WithoutMetadataValue('Extension', '.json')->WithoutMetadataValue('Extension', '.jq'));$(ListingManifest)" Outputs="@(_MaterialDigest)">
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="cmake &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; &quot;-Ddigest_script:FILEPATH=$(InterfaceDigestScript)&quot; &quot;-Dlisting_inputs:FILEPATH=$(ListingManifest)&quot; &quot;-Dinterface_output:STRING=@(_MaterialDigest)&quot; -Dinterface_content:STRING=@digest@ -P &quot;$(RecordPackage)/interface.cmake&quot;" />
+        <Touch Files="@(_MaterialDigest)" />
     </Target>
 
     <Target Name="GenerateMaterialPresets" AfterTargets="ListRecords" Condition="'$(NativeGenerationDirectory)' != ''" Inputs="@(RecordListing);presets.jq;$(MSBuildProjectFullPath)" Outputs="@(_MaterialPresets)">
         <PropertyGroup>
             <_MaterialScratch>$(NativeGenerationDirectory)$([System.IO.Path]::GetRandomFileName())</_MaterialScratch>
         </PropertyGroup>
-        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output --from-file presets.jq &quot;@(RecordListing)&quot; &gt; &quot;$(_MaterialScratch)&quot;" />
+        <Exec EnvironmentVariables="$(NativeGeneratorEnvironment)" Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &quot;@(RecordListing)&quot; &gt; &quot;$(_MaterialScratch)&quot;" />
         <Move SourceFiles="$(_MaterialScratch)" DestinationFiles="@(_MaterialPresets)" />
     </Target>
 </Project>

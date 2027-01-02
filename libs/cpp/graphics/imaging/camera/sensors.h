@@ -23,6 +23,8 @@ extern "C" {
 
 enum { imaging_sensor_radius = 2 };
 
+enum { imaging_sensor_constant_local_columns MEANING("True where the sensor draws its column means from this window") };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_role : uint32_t {

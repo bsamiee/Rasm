@@ -25,8 +25,10 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 
+#include "associations.hxx"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin
@@ -295,15 +297,15 @@ Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<
 
 // --- [LIFECYCLE]
 
-Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture)
-    : compiler_{compiler},
+Pipelines::Pipelines(id<MTLDevice> device, const Opening& opening, MTL4PipelineDataSetSerializerConfiguration capture)
+    : device_{device},
       validation_{opening.validation ? MTLShaderValidationEnabled : MTLShaderValidationDefault},
       folder_{opening.archives},
       script_{opening.script},
       layout_{opening.layout},
       compilation_{std::make_shared<Compilation>(capture)} {
     const auto load = [&](const std::filesystem::path& path, bool owned) {
-        return filled(scheduling_archive_readable(path.c_str()) ? [compiler.device newArchiveWithURL:file_url(path) error:nil] : nil).transform([&](id<MTL4Archive> stored) {
+        return filled(scheduling_archive_readable(path.c_str()) ? [device newArchiveWithURL:file_url(path) error:nil] : nil).transform([&](id<MTL4Archive> stored) {
             return Archive{.stored = stored, .owned = owned ? std::optional{path} : std::nullopt};
         });
     };
@@ -322,19 +324,26 @@ Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, MTL4Pipe
 
 auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
-        MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
         const bool binaries = !opening.archives.empty() && (!opening.validation || !opening.script.empty());
-        captured.configuration = (binaries ? MTL4PipelineDataSetSerializerConfigurationCaptureBinaries : NSUInteger{0U})
-                                 | (opening.script.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors);
-        MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
-        descriptor.pipelineDataSetSerializer = captured.configuration == 0U ? nil : [device newPipelineDataSetSerializerWithDescriptor:captured];
-        NSError* error = nil;
-        const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
-        return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) {
-            return std::unique_ptr<Pipelines>{new Pipelines{compiler, opening, captured.configuration}};
-        });
+        const auto capture = (binaries ? MTL4PipelineDataSetSerializerConfigurationCaptureBinaries : NSUInteger{0U})
+                             | (opening.script.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors);
+        std::unique_ptr<Pipelines> pipelines{new Pipelines{device, opening, capture}};
+        return data::outcomes::require(opening.shaders.empty() && opening.libraries.empty(), [&] { return pipelines->open_compiler(); }).transform([&] { return std::move(pipelines); });
     };
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
+}
+
+auto Pipelines::open_compiler() -> std::expected<void, Failure> {
+    const std::unique_lock held{lock_};
+    return data::outcomes::require(compiler_ != nil, [&] {
+        MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
+        captured.configuration = compilation_->capture;
+        MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
+        descriptor.pipelineDataSetSerializer = captured.configuration == 0U ? nil : [device_ newPipelineDataSetSerializerWithDescriptor:captured];
+        NSError* error = nil;
+        compiler_ = [device_ newCompilerWithDescriptor:descriptor error:&error];
+        return compiler_ != nil ? std::expected<void, Failure>{} : failure(error, "no Metal 4 compiler");
+    });
 }
 
 // --- [STORAGE]
@@ -485,7 +494,22 @@ auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString*
             made.constantValues = values_of(constants);
             return made;
         };
-        return constants.empty() && [held newFunctionWithName:symbol].functionConstantsDictionary.count == 0U ? found : specialize();
+        const auto parameterized = [&] {
+            NSMutableDictionary<NSString*, NSNumber*>* const reflection = scheduling_associated(held, @selector(schedulingFunctionConstants), ^{
+                return [NSMutableDictionary new];
+            });
+            @synchronized(reflection) {
+                NSNumber* const prior = reflection[symbol];
+                const auto inspect = [&] {
+                    const id<MTLFunction> shader = [held newFunctionWithName:symbol];
+                    const bool present = shader.functionConstantsDictionary.count != 0U;
+                    reflection[symbol] = shader != nil ? @(present) : nil;
+                    return present;
+                };
+                return prior != nil ? prior.boolValue != NO : inspect();
+            }
+        };
+        return !constants.empty() || parameterized() ? specialize() : found;
     });
 }
 
@@ -601,10 +625,11 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             const auto settled = [settle, rendered](id<MTLRenderPipelineState> _Nullable made, MTLRenderPipelineReflection* _Nullable reflection, NSError* _Nullable error) {
                 settle(contain([&] { return rendered(made, reflection, error); }));
             };
-            [compiler_.device newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
+            [device_ newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
         };
         const bool earlier = kernel.raster && kernel.raster->earlier;
-        return earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier) : describe_pipeline(kernel).transform(build);
+        return earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier)
+                       : describe_pipeline(kernel).and_then([&](MTL4PipelineDescriptor* descriptor) { return open_compiler().transform([&] { build(descriptor); }); });
     };
     const auto launch = [&](const Kernel& kernel) {
         std::ignore = contain([&] { return start(kernel); }).or_else([&](Failure failure) -> std::expected<void, Failure> {

@@ -38,7 +38,7 @@ typedef struct material_print_job {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Print a sheet and its bare paper on the processor into six four-channel planes") scheduling_status material_print_sheet(
-    const material_print_job* job, void* _Nullable* _Nullable error);
+    const material_print_job* _Nullable job, void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

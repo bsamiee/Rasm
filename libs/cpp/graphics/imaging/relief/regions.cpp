@@ -45,10 +45,15 @@ using scheduling::within_limits;
 auto accepted(const imaging_region_search& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto longest = double{std::numeric_limits<std::int16_t>::max()};
     const bool measures = includes(request.wanted, imaging_region_role_distances);
+    const bool distances_only = request.wanted == scheduling::role_mask(imaging_region_role_distances);
+    const auto& rule = asked.rule;
     return every(sized(request, measures ? longest : double{imaging_relief_side}),
         within_limits(asked),
         measures ? within("rule.low", asked.rule.low, least_normal, 1.0) : std::expected<void, scheduling_refusal>{},
-        supplies(request, imaging_region_role_positions, "positions", asked.continuations > 0U));
+        distances_only ? std::expected<void, scheduling_refusal>{}
+                       : every(within("rule.low", rule.low, -std::numeric_limits<double>::infinity(), rule.high), within("rule.step", rule.step, 0.0, std::numeric_limits<double>::infinity())),
+        supplies(request, imaging_region_role_positions, "positions", asked.continuations > 0U),
+        supplies(request, imaging_region_role_continuations, "continuations", asked.continuations > 0U));
 }
 
 auto planned(const imaging_region_search& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

@@ -106,6 +106,7 @@ struct Earlier {
     id<MTLCommandEncoder> _Nullable encoder{};
     id<MTLCounterSampleBuffer> _Nullable samples{};
     bool begun{};
+    bool continued{};
 };
 
 struct Commands : std::variant<Latest, Earlier> {

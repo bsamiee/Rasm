@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)][property: Usual(0.5d, 2d)] float Zoom = 1f) : WarpEffect, IEffect<AffineTransform> {
-    public static AffineTransform Default { get; } = new() { Rotation = Angle.FromDegrees(3), Stretch = new Vector2(1.08f) };
+    public static AffineTransform Default { get; } = new(1.08f) { Rotation = Angle.FromDegrees(3) };
     public static AffineTransform CameraShake { get; } = new() { Shake = new Shake { Amplitude = new Vector2(0.001f), Rotation = Angle.FromDegrees(0.05) } };
 
     [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
@@ -30,6 +30,8 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     [Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; } = Vector2.Zero;
 
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)][Usual(0.5d, 2d)] public float ZoomTravel { get; init; } = 1f;
+
     public Angle Turn { get; init; } = Angle.Zero;
     public Shake Shake { get; init; } = Shake.Default;
     public Shutter Shutter { get; init; } = Shutter.Instant;
@@ -41,10 +43,10 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
         PixelExtent extent = context.Canvas;
         double start = Shake.Clock.At(context).Held.TotalSeconds;
         double open = Shutter.Seconds.TotalSeconds + Shutter.Read;
-        bool swept = (Travel, Turn, Zoom) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
-        Matrix4x4 rest = Back(Offset, (float)Rotation.Radians, Stretch, new Vector2((float)SkewX.Radians, (float)SkewY.Radians));
+        bool swept = (Travel, Turn, ZoomTravel) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
+        Matrix4x4 rest = Back(Offset, (float)Rotation.Radians, Stretch * Zoom, new Vector2((float)SkewX.Radians, (float)SkewY.Radians));
         return Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
-            Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
+            Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(ZoomTravel, (float)share)), Vector2.Zero)
                 * (Shake.Still ? rest : Shake.At(start + seconds, context.Seeded(Shake.Seed), extent) * rest);
             return moved.IsIdentity ? [] : [new WarpMap.Homography(moved)];
         }) with { Sampler = Sampler };
@@ -58,7 +60,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     private int Moments(PixelExtent extent, double seconds) {
         double radius = extent.Point(Vector2.Max(Pivot.Vector, Vector2.One - Pivot.Vector)).Length();
-        double bends = (double.Abs((double)Turn.Radians) + double.Abs(double.Log(Zoom))) * double.Sqrt(radius / 2d);
+        double bends = (double.Abs((double)Turn.Radians) + double.Abs(double.Log(ZoomTravel))) * double.Sqrt(radius / 2d);
         double strays = Shake.Amplitude.Length() * extent.ShortSide + radius * (double.Abs((double)Shake.Rotation.Radians) + double.Abs(double.Log(Shake.Zoom)));
         double turns = double.Tau * float.Max(Shake.Sway, Shake.Tremor is 0f ? 0f : Shake.Rate) * seconds;
         return int.Clamp(2 + int.CreateSaturating(double.Ceiling(bends + turns * double.Sqrt(strays / 2d))), 2, 32);

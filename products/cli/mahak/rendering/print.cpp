@@ -14,22 +14,24 @@
 #include <initializer_list>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/raster.hxx"
-#include "graphics/emulation/surface.h"
 #include "graphics/imaging/print/proof.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "graphics/materials/texel.h"
@@ -38,8 +40,11 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/processor/plans.hxx"
 
+#include "surface.h"
+
 using data::outcomes::borrowed;
 using data::outcomes::each;
+using data::outcomes::require;
 using data::outcomes::traverse;
 using graphics::emulation::Bindings;
 using graphics::emulation::Image;
@@ -103,8 +108,9 @@ namespace {
 
 // --- [SHEETS]
 
-auto transfer(const std::filesystem::path& file, const Image& image, const std::string& mode, auto operation) -> bool {
-    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> stream{std::fopen(file.string().c_str(), mode.c_str())};
+auto open_image(const std::filesystem::path& path, const char* mode) { return std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>{std::fopen(path.string().c_str(), mode)}; }
+
+auto transfer(auto stream, const Image& image, auto operation) -> bool {
     const auto transferred = [&](const auto& level) { return operation(level.first, 1UZ, level.bytes(), stream.get()) == level.bytes(); };
     return stream && std::ranges::all_of(borrowed(image.level, image.levels), transferred) && std::fclose(stream.release()) == 0;
 }
@@ -120,8 +126,8 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> s
         const auto extent = [&](float length) { return detail > 0.0F ? static_cast<std::uint32_t>(std::ceil(detail * length / std::min(sheet.size.x, sheet.size.y))) : 1U; };
         return std::pair{extent(sheet.size.x), extent(sheet.size.y)};
     };
-    const auto first = borrowed(sheet.pictures.begin(), sheet.pictures.end());
-    std::tie(proof.columns, proof.rows) = first ? std::pair{first->columns, first->rows} : stroke_extent();
+    const auto primary = data::outcomes::at(std::span{sheet.pictures}, sheet.primary);
+    std::tie(proof.columns, proof.rows) = primary ? std::pair{primary->columns, primary->rows} : stroke_extent();
     proof.process.size = sheet.size;
     proof.process.place = sheet.place;
     std::ranges::for_each(face, [&](const printing::Sheet& base) { proof.process.stock = base.proof.process.stock; });
@@ -131,16 +137,29 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> s
     Image_set pictures{};
     const auto load_input = [&](const printing::Picture& picture) -> std::expected<void, Failure> {
         const auto& image = pictures.allocate(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
-        return transfer(folder / picture.file, image, "rb", std::fread) ? std::expected<void, Failure>{}
-                                                                        : failure(Cause::invalid, std::format("could not read {} by {} pixels from {}", picture.columns, picture.rows, picture.file));
+        return transfer(open_image(folder / picture.file, "rb"), image, std::fread)
+                   ? std::expected<void, Failure>{}
+                   : failure(Cause::invalid, std::format("could not read {} by {} pixels from {}", picture.columns, picture.rows, picture.file));
     };
     const auto load_or_cache = [&](const scheduling_plan& plan, std::span<const Supplied> images) {
         auto tables = images | std::views::filter([&](const Supplied& table) { return includes(wanted, table.role); });
         const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
-        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return transfer(file(table), *table.image, "rb", std::fread); });
-        const auto save = [&](const Supplied& table) -> std::expected<void, Failure> {
+        const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return transfer(open_image(file(table), "rb"), *table.image, std::fread); });
+        const auto save = [&](const Supplied& table) {
             const auto path = file(table);
-            return transfer(path, *table.image, "wb", std::fwrite) ? std::expected<void, Failure>{} : failure(Cause::failed, std::format("could not write print table {}", path.string()));
+            const std::filesystem::path staged{std::format("{}.{}.tmp", path.string(), std::random_device{}())};
+            auto stream = open_image(staged, "wbx");
+            return require(stream != nullptr, [&] { return failure(Cause::failed, std::format("could not create print table {}", staged.string())); }).and_then([&] {
+                std::error_code refused;
+                const auto replaced = [&] {
+                    std::filesystem::rename(staged, path, refused);
+                    return !refused;
+                };
+                return require(transfer(std::move(stream), *table.image, std::fwrite) && replaced(), [&] {
+                    std::filesystem::remove(staged, refused);
+                    return failure(Cause::failed, std::format("could not write print table {}", path.string()));
+                });
+            });
         };
         return cached ? std::expected<void, Failure>{} : run(plan, images).and_then([&] { return each(tables, save); });
     };
@@ -208,9 +227,11 @@ auto handle_call(std::span<char> reason, auto work) noexcept -> std::uint32_t {
 
 extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) noexcept -> std::uint32_t {
     return handle_call(borrowed(reason, capacity), [&] {
-        return traverse(std::views::indices(std::size(sheets)), [&](std::size_t at) { return load_sheet_tables(at, folder); }).transform([&](std::vector<Prepared_sheet> given) {
-            *opened = std::make_unique<surface>(std::move(given)).release();
-        });
+        return require(!sheets.empty(), [] static {
+            return failure(Cause::invalid, "the print has no sheets");
+        }).and_then([&] {
+              return traverse(std::views::indices(sheets.size()), [&](std::size_t at) { return load_sheet_tables(at, folder); });
+          }).transform([&](std::vector<Prepared_sheet> given) { *opened = std::make_unique<surface>(std::move(given)).release(); });
     });
 }
 
@@ -218,19 +239,23 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
     -> std::uint32_t {
     constexpr std::array planes{imaging_print_role_reflectance, imaging_print_role_surface, imaging_print_role_specular, imaging_print_role_transmission, imaging_print_role_emission};
     return handle_call(borrowed(reason, capacity), [&] {
+        const auto requested = borrowed(lanes, count);
+        const bool lit =
+            std::ranges::any_of(requested, [](std::uint32_t lane) static { return lane < sizeof(material_texel::surface) / sizeof(float) || lane >= sizeof(material_texel) / sizeof(float); });
+        const auto active = std::span{planes}.first(planes.size() - std::size_t{!lit});
         const auto top = held->given.size() - 1U;
         const auto& proof = held->given[top].proof;
         const auto& paper = proof.sheet.paper;
         const auto middle = [window](double first, std::uint32_t texels, float length) { return static_cast<float>(first + (0.5 * ((texels * window->texel) - double{length}))); };
         const packed_float2 center{middle(window->x, window->columns, paper.size.x), middle(window->y, window->rows, paper.size.y)};
-        return evaluate_sheet(held->given, top, *window, center, role_mask(planes)).and_then([&](const Image_set& images) -> std::expected<void, Failure> {
+        return evaluate_sheet(held->given, top, *window, center, role_mask(active)).and_then([&](const Image_set& images) -> std::expected<void, Failure> {
             float caliper = proof.process.stock.grade.weight / proof.process.stock.grade.density;
-            std::vector asked(std::from_range, borrowed(lanes, count));
+            std::vector asked(std::from_range, requested);
             constexpr auto width = material_property_capacity();
             const auto batches = count / width + std::uint32_t{count % width != 0U};
             Bindings bindings{.buffers = {&caliper, &count, asked.data(), values}, .grid = {window->columns, window->rows, batches}};
             const auto bind = [&](std::size_t index) { return images[planes[index]].transform([&](const Supplied& plane) { bindings.textures[index] = plane.image; }); };
-            return each(std::views::indices(planes.size()), bind).and_then([&] {
+            return each(std::views::indices(active.size()), bind).and_then([&] {
                 const auto kernel = graphics::emulation::kernel_named("print_texels");
                 return kernel
                            ? graphics::emulation::dispatch(*kernel, bindings).transform_error([](std::string message) static { return Failure{.cause = Cause::failed, .message = std::move(message)}; })

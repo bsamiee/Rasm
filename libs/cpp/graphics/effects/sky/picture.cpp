@@ -330,8 +330,15 @@ auto bodied(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected<v
         return within("decks.streaks.path.count", streaks.path.count, streaks.path.count == 0U ? 0U : 2U, streaks.path.first != nullptr ? std::uint32_t{effect_cloud_most_stations} : 0U, row)
             .and_then([&] { return entry_within_limits<&effect_cloud_deck::streaks>(streaks, row, streaks.spacing, streaks.radius, streaks.roll, streaks.strand); });
     case effect_cloud_body_volume:
-        return entry_within_limits<&effect_cloud_deck::volume>(
-            volume, row, volume.size, volume.lane, volume.scale, volume.z_up, volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
+        return entry_within_limits<&effect_cloud_deck::volume>(volume,
+            row,
+            volume.size,
+            volume.reading.first,
+            volume.reading.weight,
+            volume.reading.extent,
+            volume.reading.scale,
+            volume.reading.offset,
+            volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
     case effect_cloud_body_noise:
         return entry_within_limits<&effect_cloud_deck::noise>(deck.noise, row, deck.noise.scale, deck.noise.softness);
     }
@@ -601,8 +608,22 @@ auto cloud_row(const Seen_sky& sky, std::size_t index) -> Cloud_row {
         };
         return points.size() > 1U ? lined() : formation(stood(0.0F, trail.radius), trail.spacing, scattered(trail.radius * trail.radius * trail.roll, trail.spacing));
     }
-    case effect_cloud_body_volume:
-        return formation(stood(), 0.25F * std::max(deck.volume.size.x, deck.volume.size.y));
+    case effect_cloud_body_volume: {
+        const auto& grid = deck.volume.reading;
+        const auto& size = grid.extent;
+        const auto placed = [&] {
+            const auto& turn = grid.place.turn;
+            constexpr simd_float3 normal{0.0F, 0.0F, 1.0F};
+            const auto tilt = simd_quaternion(turn.y, simd_make_float3(1.0F, 0.0F, 0.0F));
+            const auto attitude = simd_mul(simd_quaternion(turn.x, normal), simd_mul(tilt, simd_quaternion(turn.z, normal)));
+            const auto up = simd_act(simd_inverse(attitude), simd_make_float3(0.0F, 1.0F, 0.0F));
+            const auto sides = simd_make_float3(size.x, size.y, size.z);
+            const auto middle = grid.place.origin.y + 0.5F * simd_dot(up, sides);
+            const auto radius = 0.5F * simd_dot(simd_abs(up), sides);
+            return formation(packed_float2{middle - radius - rain, middle + radius + reach}, 0.25F * simd_reduce_max(sides));
+        };
+        return std::min({size.x, size.y, size.z}) > 0.0F ? placed() : formation(stood(), 0.25F * std::max(deck.volume.size.x, deck.volume.size.y));
+    }
     case effect_cloud_body_noise:
         return formation(stood(), deck.noise.scale);
     }
@@ -1048,7 +1069,7 @@ auto daylight(double elevation) -> double {
     return std::pow(10.0, std::ranges::fold_right(span->powers, 0.0, [share = held / 90.0](double next, double sum) { return std::fma(sum, share, next); }));
 }
 
-auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> float {
+auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze, std::span<const shading_haze> stations) -> float {
     const auto near = [&](const shading_haze& site) {
         const auto squared = [](float angle) static {
             const auto half = std::sin(0.5F * angle);
@@ -1056,9 +1077,12 @@ auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> fl
         };
         return std::pair{squared(place.latitude - site.latitude) + std::cos(place.latitude) * std::cos(site.latitude) * squared(place.longitude - site.longitude), &site};
     };
-    std::array sites{near(shading_haze_london), near(shading_haze_rome), near(shading_haze_hamburg), near(shading_haze_tehran)};
-    std::ranges::sort(sites, {}, &decltype(sites)::value_type::first);
-    const auto share = 1.0F - sites[0].first / sites[1].first;
+    const std::array measured{shading_haze_london, shading_haze_rome, shading_haze_hamburg, shading_haze_tehran};
+    const auto readings = stations.empty() ? std::span<const shading_haze>{measured} : stations;
+    std::array<std::pair<float, const shading_haze*>, 2> sites{};
+    constexpr auto distance = &decltype(sites)::value_type::first;
+    std::ranges::partial_sort_copy(readings | std::views::transform(near), sites, {}, distance, distance);
+    const auto share = sites[1].first > 0.0F ? 1.0F - sites[0].first / sites[1].first : 1.0F;
     const std::chrono::sys_time<std::chrono::duration<double>> instant{std::chrono::duration<double>{place.time}};
     const std::chrono::year_month_day today{std::chrono::floor<std::chrono::days>(instant)};
     const auto month = today.year() / today.month();
@@ -1072,7 +1096,7 @@ auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> fl
     return std::lerp(haze.extinction, effect_sky_haze_extinction(haze, daily), share * share);
 }
 
-auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) -> effect_sky_scene {
+auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen, std::span<const shading_haze> stations) -> effect_sky_scene {
     constexpr auto shown = 1.6;
     constexpr auto starlight = 2.0e-3;
     const auto lit = [](const effect_sky_body& body) static { return double{body.light.y} * daylight(std::asin(std::clamp(double{body.direction.y}, -1.0, 1.0)) * 180.0 / std::numbers::pi); };
@@ -1080,7 +1104,7 @@ auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) ->
     scene.air = effect_sky_air_earth;
     scene.air.elevation = place.elevation;
     auto ground = std::span{scene.air.matter}.first(scene.air.count) | std::views::filter([](const effect_sky_matter& matter) static { return matter.datum == effect_sky_datum_ground; });
-    std::ranges::for_each(ground, [&](effect_sky_matter& haze) { haze.extinction = place.haze > 0.0F ? effect_sky_haze_extinction(haze, place.haze) : haze_of(place, haze); });
+    std::ranges::for_each(ground, [&](effect_sky_matter& haze) { haze.extinction = place.haze > 0.0F ? effect_sky_haze_extinction(haze, place.haze) : haze_of(place, haze, stations); });
     scene.bodies[0] = seen.sun;
     scene.bodies[1] = seen.moon;
     scene.count = 2U;
@@ -1104,9 +1128,10 @@ extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_li
         .value_or(0U);
 }
 
-extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene {
+extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night, const shading_haze* stations, std::size_t count) noexcept -> effect_sky_scene {
     const auto seen = effect_sky_bodies_read(place);
-    auto scene = seen.sun.angular_radius > 0.0F && std::isfinite(seen.sun.direction.y) && std::isfinite(seen.moon.direction.y) ? scene_over(*place, seen) : effect_sky_scene{};
+    auto scene =
+        seen.sun.angular_radius > 0.0F && std::isfinite(seen.sun.direction.y) && std::isfinite(seen.moon.direction.y) ? scene_over(*place, seen, borrowed(stations, count)) : effect_sky_scene{};
     std::ranges::for_each(borrowed(night, 1UZ), [&](effect_sky_night& held) {
         held.turn = seen.stars;
         scene.night = &held;

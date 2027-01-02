@@ -3,7 +3,6 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 using Wacton.Unicolour;
@@ -41,8 +40,8 @@ public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, ID
         => EffectReach.Widest(Seq(Core, Holdout).Somes(), place => place.Reach(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        return from plate in Plate.Traverse(Image).As()
-               from ground in Ground.Traverse(Image).As()
+        return from plate in Plate.Traverse(context.Fitted).As()
+               from ground in Ground.Traverse(context.Fitted).As()
                from core in Core.Traverse(place => place.Share(input, context)).As()
                from holdout in Holdout.Traverse(place => place.Share(input, context)).As()
                select Some<EffectResult>(new Picture.Positional(input, new ChromaKey(plate.IsSome ? [] : Backings.Map(Linear)) {
@@ -50,10 +49,5 @@ public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, ID
                }));
 
         Vector3 Linear(Unicolour color) => context.Working.Linear(color).AsVector3();
-
-        Fin<Picture> Image(string path) => context.Image(path).Map(frame => {
-            Picture light = Picture.Of(frame, context.Encoding);
-            return context.Window.IsNone ? light : new Picture.Filtered(light, new ImageFilter.Scale(context.Extent, Resampling.Linear) { Window = context.Window });
-        });
     }
 }

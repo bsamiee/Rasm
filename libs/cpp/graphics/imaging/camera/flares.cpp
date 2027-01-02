@@ -78,16 +78,19 @@ auto focal_length(const imaging_lens_prescription& glass, float stated) -> float
 
 auto accepted(const imaging_flare_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto element = [](const imaging_flare_element& stated, std::uint32_t row) static {
-        return entry_within_limits<&imaging_flare_scene::elements>(stated, row, stated.copies, stated.spacing).and_then([&] {
-            return within("elements.color_count", stated.color_count, 0.0, imaging_flare_color_limit, row);
-        });
+        return every(entry_within_limits<&imaging_flare_scene::elements>(stated, row, stated.copies, stated.spacing),
+            within("elements.shape", std::to_underlying(stated.shape), 0U, imaging_flare_shape_opening, row),
+            within("elements.color_count", stated.color_count, 0.0, imaging_flare_color_limit, row));
     };
     const auto traced = [&] {
         const auto& focus = scene.flare.lens.focus;
         return every(within("glass.count", scene.glass.count, 2.0, imaging_lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
     };
     const auto shaded = [&] { return every(within_limits(scene, scene.shafts.samples, scene.shafts.falloff), within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp)); };
-    return every(within("lamps.count", scene.lamps.count, scene.ghosts.count > 0U || casts(scene.shafts) ? 0.0 : 1.0, imaging_lamp_limit),
+    const bool samples = scene.ghosts.count > 0U || casts(scene.shafts);
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_flare_role_scene, "scene", samples && !scheduling::includes(request.held, imaging_flare_role_source)),
+        within("lamps.count", scene.lamps.count, samples ? 0.0 : 1.0, imaging_lamp_limit),
         within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit),
         within("halvings", scene.halvings, 0.0, imaging_glare_halving_limit),
         inside_whole(scene, request),

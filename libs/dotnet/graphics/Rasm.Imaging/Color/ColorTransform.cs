@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
@@ -320,6 +321,7 @@ public sealed record InkFamilies(Seq<(float Center, InkChange Change)> Hues) {
     public InkChange Whites { get; init; }
     public InkChange Neutrals { get; init; }
     public InkChange Blacks { get; init; }
+    public Fraction Relative { get; init; }
     public float Reach { get; init; } = 3f;
 }
 

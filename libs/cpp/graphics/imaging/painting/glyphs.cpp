@@ -104,8 +104,9 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request, 
         within("count", page.count, 1.0, shading_grid_longest_side),
         within("weights", page.weights, 0.0, page.count),
         within("letters", page.letters, reads ? 1.0 : 0.0, double{shading_grid_longest_side} * double{shading_grid_longest_side}),
-        within_limits(page, page.size, page.aspect, page.areas),
-        !stood && (on_rows || page.rows.stagger != 0.0F || page.rows.turn != 0.0F) ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
+        within("coloring", page.coloring, imaging_glyph_coloring_input, imaging_glyph_coloring_per_cell),
+        within_limits(page, page.size, page.aspect, page.areas, page.inking, page.covering, page.saturation, page.jitter, page.shaping, page.evenness, page.follow, page.course),
+        stood || on_rows || page.rows.stagger != 0.0F || page.rows.turn != 0.0F ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
 }
 
 auto planned(const imaging_glyph_page& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

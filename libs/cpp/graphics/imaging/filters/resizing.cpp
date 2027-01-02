@@ -91,6 +91,7 @@ auto planned(const imaging_resizing& resizing, const scheduling_request& request
     };
     const auto lies = [](std::uint32_t whole, std::uint32_t drawn) { return whole != 0U ? static_cast<double>(whole) - drawn : 0.0; };
     return every(sized(request, longest),
+        scheduling::supplies(request, imaging_resizing_role_picture, "picture"),
         within("columns", resizing.columns, 1.0, longest),
         within("rows", resizing.rows, 1.0, longest),
         within("region.right", region.right, region.left + 1.0, farthest),
@@ -125,6 +126,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
         const bool last = axis.upright != 0U || !down;
         const auto breadth = static_cast<float>(axis.texels) / static_cast<float>(axis.whole);
         const auto reach = resampling_reach(axis.shape, breadth) + 1.0F;
+        const bool wraps = axis.beyond == shading_texture_wrap_periodic || axis.beyond == shading_texture_wrap_mirror;
         const auto pixels = texels(reach / breadth * static_cast<float>(std::max(output.step, 1U)));
         return plan.run({.function = "imaging_resize", .weight = 2.0F * reach},
             last ? output : between,
@@ -134,7 +136,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
                     {constant(resizing_constant_filter, axis.shape.filter),
                         constant(resizing_constant_reads_color, colored && held == picture),
                         constant(resizing_constant_writes_color, colored && last)},
-                .reach = axis.mirrored + axis.transposed != 0U ? std::vector<Reach>{} : std::vector{axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
+                .reach = wraps || axis.mirrored + axis.transposed != 0U ? std::vector<Reach>{} : std::vector{axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
     };
     const auto first = across || copy ? resized_along(picture, axes[0]) : picture;
     return down ? resized_along(first, axes[1]) : first;

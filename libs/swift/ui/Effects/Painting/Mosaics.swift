@@ -139,7 +139,8 @@ public import SwiftUI
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let (source, sheet) = try (textures.content(), sheet(over: frame))
+        let source = try textures.content()
+        let sheet = try sheet(over: frame, limit: source.device.maximumTexture2DExtent)
         let working = frame.context.working(for: source)
         let held = try textures.session.resources(of: Sheet.self, for: .init(sheet), in: graph) {
             allocator throws(RenderingError) -> (characters: any MTLTexture, text: [imaging_glyph_role: any MTLTexture]) in
@@ -174,10 +175,9 @@ public import SwiftUI
 
     private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
 
-    private func sheet(over frame: EffectFrame) throws(RenderingError) -> Sheet {
-        let (characters, faces, _) = glyphs.layout
-        let limit = Int(shading_grid_longest_side)
-        try RenderingError.require(characters > 0 && faces <= limit / characters, .requiredInput)
+    private func sheet(over frame: EffectFrame, limit: Int = Int(shading_grid_common_side)) throws(RenderingError) -> Sheet {
+        let (characters, faces, reading) = glyphs.layout
+        try RenderingError.require(characters > 0 && faces <= limit / characters && reading.count <= limit * limit, .requiredInput)
         let columns = Int(Double(characters * faces).squareRoot().rounded(.up))
         let aspect = page.held.aspect
         let pixels = size(over: frame) * max(1, aspect) / frame.pixelShare
@@ -244,8 +244,7 @@ extension GlyphMosaic.Glyphs {
 extension GlyphMosaic.Sheet {
     private func draw() throws(RenderingError) -> Drawn {
         let (characters, faces, reading) = glyphs.layout
-        let limit = Int(shading_grid_longest_side)
-        try RenderingError.require(reading.count <= limit * limit && reading.allSatisfy((0..<characters).contains), .requiredInput)
+        try RenderingError.require(reading.allSatisfy((0..<characters).contains), .requiredInput)
         let height = side * ((characters * faces + columns - 1) / columns)
         let space = try RenderingError.require(PixelColorSpace.sRGB.cgColorSpace, or: .unavailable(.colorSpace(CGColorSpace.sRGB as String)))
         let canvas = try BitmapLayout.rgba8.context(width: columns * side, height: height, in: space)

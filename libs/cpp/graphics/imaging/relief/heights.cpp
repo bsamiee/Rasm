@@ -120,14 +120,21 @@ auto planned(const imaging_relief& asked, const scheduling_request& request) -> 
     const bool integrates = plan.holds(imaging_relief_role_normals) && !plan.holds(imaging_relief_role_levels) && wanted(imaging_relief_role_heights, gathers.has_value());
     const auto region = region_of(asked.region, request.width, request.height);
     const auto accepted = every(sized(request, imaging_relief_side),
-        within_limits(asked, asked.domain, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
+        within_limits(asked, asked.domain, asked.channel, asked.sky_view, asked.curvature, asked.downslope),
+        scheduling::finite("downslope.drift", asked.downslope.drift),
+        scheduling::supplies(request, imaging_relief_role_continuations, "continuations", integrates && asked.continuations > 0U),
+        scheduling::supplies(request, imaging_relief_role_mesh_charts, "mesh_charts", integrates && asked.continuations > 0U),
         within("cycles", asked.cycles, 0U, integrates && std::max(request.width, request.height) > shading_grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
         within("continuations", asked.continuations, 0U, request.width * request.height),
         within("region.left", region.left, 0.0, region.right - 1.0),
         within("region.top", region.top, 0.0, region.bottom - 1.0),
         within("region.right", region.right, 1.0, request.width),
         within("region.bottom", region.bottom, 1.0, request.height),
-        within("transport.steps", asked.transport.steps, transport ? 1.0 : 0.0, imaging_relief_steps));
+        transport ? every(within_limits(asked, asked.transport),
+                        scheduling::finite("transport.angle", asked.transport.angle),
+                        within("transport.carried", asked.transport.carried, imaging_transport_average, imaging_transport_lowest),
+                        scheduling::supplies(request, imaging_relief_role_planes, "planes"))
+                  : std::expected<void, scheduling_refusal>{});
     return accepted.transform([&] {
         const auto entire = region_of({}, request.width, request.height);
         const bool partial = region_extent(region) != region_extent(entire);

@@ -23,7 +23,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_mosaic_margin = 4 };
+enum { imaging_mosaic_wander = 4, imaging_mosaic_margin = imaging_mosaic_wander + 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_arrangem
 typedef struct SUBJECT(pattern) imaging_mosaic_cuts {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which the site of a piece lies away from the middle, 0 for a regular grid");
     float exponent PARAMETER(parameter_unit_one, 0.25F, INFINITY, "Exponent of the distance that divides the ground between two sites, 2 for straight cuts") USUAL(1.0F, 4.0F);
-    float wander PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far a cut strays from its course, in pieces") USUAL(0.0F, 0.3F);
+    float wander PARAMETER(parameter_unit_one, 0.0F, imaging_mosaic_wander, "How far a cut strays from its course, in pieces") USUAL(0.0F, 0.3F);
     shading_random_seed seed;
 } imaging_mosaic_cuts;
 

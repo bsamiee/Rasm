@@ -29,7 +29,6 @@ public sealed record ViewSurface(Camera Camera, Picture Points) {
     public uint Frame { get; init; }
     public uint Stream { get; init; }
 
-    internal Picture Positions => Located ? Points : new Picture.Positional(Points, new PositionalOperation.WorldPosition(Camera, Matrix4x4.Identity));
     internal Picture Distances => Located ? new ViewSurface(Camera, Points) { Located = true }.Read(new SurfaceReading.Distance()) : Points;
 
     public Picture Drawn(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
@@ -41,7 +40,6 @@ public sealed record ViewSurface(Camera Camera, Picture Points) {
             AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
             AmbientOcclusion or SunShadow => Field(work, scene),
             SurfaceReading.Openness or SurfaceReading.Bounce => Gathered(work),
-            SurfaceReading.Exposure => (this with { Points = Positions, Located = true, Frame = 0u }).Field(work),
             ModelLayers layers => (this with { Frame = 0u }).Field(layers with { Nearest = layers.Nearest || Some(Distances) }, scene),
             SurfaceBoard { Picture.Content: PixelContent.Colors { Alpha: var alpha } } board when alpha == AlphaConvention.Straight =>
                 Drawn(board with { Picture = new Picture.Positional(board.Picture, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)) }, scene),
@@ -79,7 +77,10 @@ public closed record SurfaceReading {
 
     public sealed record Distance : SurfaceReading;
 
-    public sealed record Hidden(Picture Scene, UnitsNet.Length Tolerance) : SurfaceReading;
+    public sealed record Visibility(UnitsNet.Length Tolerance, bool Hidden) : SurfaceReading {
+        public Option<Picture> Positions { get; init; }
+        public Option<Picture> Depths { get; init; }
+    }
 
     public sealed record Bend(UnitsNet.Length Reach) : SurfaceReading;
 
@@ -100,6 +101,10 @@ public closed record SurfaceReading {
         int Samples = 32) : SurfaceReading;
 
     public sealed record Exposure(Terrain Ground) : SurfaceReading {
+        public Option<Picture> Before { get; init; }
+        public uint Sequence { get; init; }
+        public float Whole { get; init; }
+        public bool Total { get; init; }
         public Seq<(Vector3 Toward, float Light)> Suns { get; init; }
         public ExposureShare Share { get; init; }
         public Vector3 Up { get; init; } = Vector3.UnitZ;

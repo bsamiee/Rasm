@@ -2,6 +2,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -84,21 +85,25 @@ constexpr constant float facing_lobe = 60.0F;
 
 [[kernel]] void imaging_light_facings(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    metal::texture2d<float, metal::access::read> normals [[texture(2)]]) {
-    const uint2 position = grid_position();
+    metal::texture2d<float, metal::access::read> normals [[texture(2)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    const uint2 position = grid_group(group, size);
     const uint2 extent = texture_extent(picture);
     const float2 place = graphics::shading::clip_to_ndc(graphics::shading::sample_position(position), float2(texture_extent(output)));
     const float squared = metal::length_squared(place);
     const float3 way = float3(2.0F * place, 1.0F - squared) / (1.0F + squared);
-    const Steps<uint(imaging_light_longest_side) * uint(imaging_light_longest_side)> pixels(extent.x * extent.y);
+    constexpr uint most = uint(imaging_light_longest_side) * uint(imaging_light_longest_side);
+    const uint pixels = extent.x * extent.y;
     const auto gathered = [&] {
-        const float4 sum = fold(pixels, float4(0.0F), [&](const uint index, const float4 held) {
+        const float4 sum = metal::simd_sum(fold_share<most>(pixels, Worker::active(), float4(0.0F), [&](const uint index, const float4 held) {
             const uint2 at(index % extent.x, index / extent.x);
             const float4 facing = normals.read(at);
             const float share = facing.w * metal::exp(facing_lobe * (metal::dot(facing.xyz, way) - 1.0F));
             return share > 0.0F ? held + share * float4(unpremultiply(picture.read(at)).rgb, 1.0F) : held;
-        });
-        return sum.a > 1e-6F * float(pixels.count) ? float4(sum.rgb / sum.a, sum.a / float(pixels.count)) : float4(0.0F);
+        }));
+        return sum.a > 1e-6F * float(pixels) ? float4(sum.rgb / sum.a, sum.a / float(pixels)) : float4(0.0F);
     };
-    output.write(squared <= 1.0F ? gathered() : float4(0.0F), position);
+    const float4 facing = squared <= 1.0F ? gathered() : float4(0.0F);
+    metal::simd_is_first() ? output.write(facing, position) : void();
 }

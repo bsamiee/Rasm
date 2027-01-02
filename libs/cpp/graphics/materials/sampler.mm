@@ -348,8 +348,8 @@ auto Sampler::accepted(const Request& wanted) const -> std::expected<void, Failu
     const auto numbers = wanted.points.objects | std::views::transform(&material_sampled_object::slot);
     const auto pages = std::uint64_t{relief_.levels.table.count} * wanted.points.objects.size();
     return scheduling::valid(
-        {{.holds = read(places, MTLDataTypeFloat) && places.pixelFormat == MTLPixelFormatRGBA32Float && std::max(places.width, places.height) <= shading_grid_longest_side,
-             .reason = "the places of the points are an RGBA32Float texture of up to 16,384 texels a side, readable on this device"},
+        {{.holds = read(places, MTLDataTypeFloat) && places.pixelFormat == MTLPixelFormatRGBA32Float && std::max(places.width, places.height) <= longest_side(library()),
+             .reason = "the places of the points are an RGBA32Float texture readable on this device"},
             {.holds = read(steps, MTLDataTypeFloat) && (steps.pixelFormat == MTLPixelFormatRGBA16Float || steps.pixelFormat == MTLPixelFormatRGBA32Float),
                 .reason = "the steps of the points are an RGBA16Float or RGBA32Float texture of the size of the places"},
             {.holds = slots == nil || (read(slots, MTLDataTypeUInt) && slots.pixelFormat == MTLPixelFormatR32Uint),
@@ -368,7 +368,7 @@ auto Sampler::fitting_slots() const -> std::optional<std::size_t> {
     const auto each = relief_.slot_bytes();
     const auto tile = static_cast<double>(stages.tile_texels()) * static_cast<double>(stages.tile_bytes() + sizeof(material_texel) + sizeof(material_point));
     const auto room = static_cast<std::size_t>(std::max(budget_ - tile - beside(), 0.0)) / std::max(each, 1UZ);
-    const auto highest = std::size_t{shading_grid_longest_side} / material_page_slot * columns;
+    const auto highest = std::size_t{longest_side(library())} / material_page_slot * columns;
     const auto slots = each > 0U ? std::min({pieces(relief_.levels.table.count * known_.size(), columns) * columns, room / columns * columns, highest}) : 0UZ;
     return slots != relief_.count() ? std::optional{slots} : std::nullopt;
 }

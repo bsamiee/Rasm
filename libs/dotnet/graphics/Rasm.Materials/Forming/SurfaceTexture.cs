@@ -48,10 +48,16 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
 
     // --- [CREATION]
 
+    private static ulong Packed(shading_texture_memory texels) => (ulong)texels.width * texels.lanes * (ulong)Bytes(texels.scalar);
+
     public static Fin<MemoryTexture> Lent(shading_texture_memory texels)
-        => from placed in Fault.Unless(texels.first is not null && texels.lanes is >= 1u and <= 4u, MaterialReason.Invalid, nameof(shading_texture_memory))
-           from extent in PixelExtent.Validated(checked((int)texels.width), checked((int)texels.height))
-           select new MemoryTexture(extent, texels with { row = texels.row > 0 ? texels.row : (ulong)texels.width * texels.lanes * (ulong)Bytes(texels.scalar) }, own: null);
+        => from placed in Fault.Unless(texels.first is not null && texels.lanes is >= 1u and <= 4u && texels.width <= int.MaxValue && texels.height <= int.MaxValue,
+               MaterialReason.Invalid, nameof(shading_texture_memory))
+           from extent in PixelExtent.Validated((int)texels.width, (int)texels.height)
+           let packed = Packed(texels)
+           let stride = texels.row is 0 ? packed : texels.row
+           from fits in Fault.Unless(stride >= packed && stride % (ulong)Bytes(texels.scalar) is 0, MaterialReason.Invalid, (packed, stride))
+           select new MemoryTexture(extent, texels with { row = stride }, own: null);
 
     internal static long RowBytes(int width, int lanes, TextureScalar scalar)
         => ((long)width * lanes * Bytes(scalar) + sizeof(Vector4) - 1) / sizeof(Vector4) * sizeof(Vector4);
@@ -73,8 +79,10 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
     // --- [TEXELS]
 
     public override Span2D<T> Texels<T>() {
-        int width = int.CreateChecked(Extent.Width * Memory.lanes * Bytes(Memory.scalar) / sizeof(T));
-        int pitch = int.CreateChecked(Memory.row / (ulong)sizeof(T)) - width;
+        (ulong packed, ulong size) = (Packed(Memory), (ulong)sizeof(T));
+        int width = packed % size is 0 && Memory.row % size is 0 ? int.CreateChecked(packed / size)
+            : throw Fault.Of(MaterialReason.Invalid, (packed, Memory.row, typeof(T))).ToErrorException();
+        int pitch = int.CreateChecked(Memory.row / size) - width;
         return _own is null ? new(Memory.first, Extent.Height, width, pitch)
             : Span2D<T>.DangerousCreate(ref Unsafe.As<Vector4, T>(ref MemoryMarshal.GetArrayDataReference(_own)), Extent.Height, width, pitch);
     }

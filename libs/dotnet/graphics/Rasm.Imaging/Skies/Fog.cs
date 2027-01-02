@@ -34,7 +34,7 @@ public closed record Fog : IEffect<Fog> {
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public Option<UnitsNet.Length> ScaleHeight { get; init; }
 
-        public Vector3 Sun { get; init; } = Vector3.UnitZ;
+        public Option<Vector3> Sun { get; init; }
 
         [Range(0d, double.PositiveInfinity)] public float SunGlow { get; init; }
 
@@ -107,8 +107,9 @@ public closed record Fog : IEffect<Fog> {
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 
     private Fin<FogLayer> Lying(Depth depth, Picture input, EffectContext context)
-        => from sky in Fault.Unless(depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f, ImagingReason.Range, depth.Sun)
-           from camera in context.View
+        => from camera in context.View
+           let sun = (depth.Sun || context.Sun).IfNone(Vector3.UnitZ)
+           from sky in Fault.Unless(depth.SunGlow is 0f || sun.LengthSquared() is > 0f and < float.PositiveInfinity, ImagingReason.Range, sun)
            from guide in context.Required(PlaneRole.Depth)
            from density in context.Varied(input, depth.Density)
            from ramp in context.Ramp(depth.Colors)
@@ -117,7 +118,7 @@ public closed record Fog : IEffect<Fog> {
            select new FogLayer(
                camera, guide, colors, context.Encoding, depth.Noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),
                extinction, density, depth.ScaleHeight.Map(static value => (float)value.Meters),
-               depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(depth.Sun), depth.SunGlow, depth.Forward, depth.Samples);
+               depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(sun), depth.SunGlow, depth.Forward, depth.Samples);
 }
 
 public sealed record FogLayer(

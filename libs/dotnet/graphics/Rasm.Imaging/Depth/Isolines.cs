@@ -37,6 +37,9 @@ public sealed record Isolines(
     ];
 
     public Vector2 Light { get; init; }
+    public Vector3 Up { get; init; } = Vector3.UnitZ;
+    public Vector3 Datum { get; init; }
+    public Vector3 Sun { get; init; } = new(-1f, 1f, 1f);
     public ShortSideLength Gap { get; init; } = ShortSideLength.Create(0f);
 
     [Range(0f, 1f)] public float Minimum { get; init; } = 0.25f;
@@ -64,9 +67,9 @@ public sealed record Isolines(
             new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), ChannelSource.InputRed);
 
     private DrawnIsolines Elevation(ViewSurface surface)
-        => new(this, surface.Read(new SurfaceReading.Height(Vector3.UnitZ, Vector3.Zero)), ChannelSource.InputRed) {
+        => new(this, surface.Read(new SurfaceReading.Height(Up, Datum)), ChannelSource.InputRed) {
             Relief = Relief > 0f
-                ? Some((surface.Read(new SurfaceReading.Lit([new EffectLamp.Distant(new Vector3(-1f, 1f, 1f), Vector3.One)]) { Ground = Vector3.UnitZ }), new LevelRange(1f - Relief, 1f)))
+                ? Some((surface.Read(new SurfaceReading.Lit([new EffectLamp.Distant(Sun, Vector3.One)]) { Ground = Up }), new LevelRange(1f - Relief, 1f)))
                 : None,
         };
 }

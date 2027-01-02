@@ -25,18 +25,17 @@ using scheduling::within_limits;
 auto planned(const imaging_stripes& rows, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto motion = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_motion;
     Plan plan{request, imaging_stripes_role_stripes};
-    return every(scheduling::sized(request), within_limits(rows, rows.spacing, rows.pitch, rows.middle, rows.reach), motion_span(rows.course.motion, plan.holds(motion), "course.motion.span"))
-        .transform([&] {
-            const auto solved = stripes(plan,
-                rows,
-                Stripe_grid::over(request.width, request.height, rows),
-                led(plan, rows, imaging_stripes_role_guides, Resource::none, request.width, request.height),
-                plan.supplied(imaging_stripes_role_tone),
-                Stripe_pairs{.first = 0U, .stripes = imaging_stripes_role_stripes, .waves = imaging_stripes_role_waves});
-            plan.deliver(imaging_stripes_role_stripes, solved.stripes);
-            plan.deliver(imaging_stripes_role_waves, solved.waves);
-            return std::move(plan);
-        });
+    return every(scheduling::sized(request), within_limits(rows), motion_span(rows.course.motion, plan.holds(motion), "course.motion.span")).transform([&] {
+        const auto solved = stripes(plan,
+            rows,
+            Stripe_grid::over(request.width, request.height, rows),
+            led(plan, rows, imaging_stripes_role_guides, Resource::none, request.width, request.height),
+            plan.supplied(imaging_stripes_role_tone, scheduling::plane(scheduling_format_any, 0U, 0U)),
+            Stripe_pairs{.first = 0U, .stripes = imaging_stripes_role_stripes, .waves = imaging_stripes_role_waves});
+        plan.deliver(imaging_stripes_role_stripes, solved.stripes);
+        plan.deliver(imaging_stripes_role_waves, solved.waves);
+        return std::move(plan);
+    });
 }
 
 }

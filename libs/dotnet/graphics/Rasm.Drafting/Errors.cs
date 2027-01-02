@@ -10,6 +10,7 @@ public sealed partial class DraftingReason : IFaultReason {
     public static readonly DraftingReason Order = new("is out of order");
     public static readonly DraftingReason Repeated = new("appears more than once");
     public static readonly DraftingReason Uneven = new("differ in length");
+    public static readonly DraftingReason Incompatible = new("require different drawing scales or pens");
     public static readonly DraftingReason Unreadable = new("cannot be read");
 
     public static readonly DraftingReason Missing = new("is missing");

@@ -500,13 +500,12 @@ internal static class UsdPackage {
     private static IO<Unit> Sent(Stream stream, ReadOnlyMemory<byte> data) => IO.liftVAsync(env => stream.WriteAsync(data, env.Token).ToUnit());
 
     internal static IO<(ReadOnlyMemory<byte> Layer, Func<string, IO<byte[]>> Asset)> Read(byte[] data)
-        => Entries(() => new MemoryStream(data, writable: false), static _ => true).Bind(static files => IO.lift(() => {
-            (string root, byte[] layer) = files[0];
-            FrozenDictionary<string, byte[]> held = files.ToFrozenDictionary(static file => file.Name, static file => file.Data, StringComparer.Ordinal);
-            Uri folder = new($"file:///{root[..(root.LastIndexOf('/') + 1)]}");
-            return ((ReadOnlyMemory<byte>)layer, (Func<string, IO<byte[]>>)(asset =>
-                IO.lift(Optional(held.GetValueOrDefault(Uri.UnescapeDataString(new Uri(folder, asset).AbsolutePath)[1..])).ToFin(Fault.Of(ImagingReason.Missing, asset)))));
-        }));
+        => from files in Entries(() => new MemoryStream(data, writable: false), static _ => true)
+           from root in IO.lift(files.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(UsdPackage))))
+           let held = files.ToFrozenDictionary(static file => file.Name, static file => file.Data, StringComparer.Ordinal)
+           let folder = new Uri($"file:///{root.Name[..(root.Name.LastIndexOf('/') + 1)]}")
+           select ((ReadOnlyMemory<byte>)root.Data, (Func<string, IO<byte[]>>)(asset =>
+               IO.lift(Optional(held.GetValueOrDefault(Uri.UnescapeDataString(new Uri(folder, asset).AbsolutePath)[1..])).ToFin(Fault.Of(ImagingReason.Missing, asset)))));
 
     internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
         => IO.lift(open).Using(source => IO.liftAsync(env => ZipArchive.CreateAsync(source, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: null, env.Token))

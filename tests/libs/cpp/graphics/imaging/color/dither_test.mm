@@ -14,6 +14,18 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+TEST_CASE("A palette mixture can select a color beyond the threadgroup cache", "[gpu][color]") {
+    test::metal::with_stage(1U, 1U, [](const test::metal::Operation_stage& stage) static {
+        constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
+        constexpr imaging_dither dither{.rounding = {.amount = 1.0F, .mixture = 2U, .dither = {.source = imaging_threshold_white, .cell = 1.0F}}};
+        const auto palette = stage.plane({.width = imaging_dither_palette_limit_cached + 1U, .height = 1U},
+            [=](std::uint32_t x, std::uint32_t) { return x == imaging_dither_palette_limit_cached ? white : std::array{0.0F, 0.0F, 0.0F, 1.0F}; });
+        const auto shown = stage.picture(
+            imaging_dither_plan, dither, imaging_dither_role_picture, {{.role = imaging_dither_role_scene, .object = stage.solid(white)}, {.role = imaging_dither_role_palette, .object = palette}});
+        CHECK(shown.front() == white);
+    });
+}
+
 TEST_CASE("Passed-on errors keep a pale flat tone and never print it as one tile beside another", "[gpu][color]") {
     constexpr std::uint32_t width = 192;
     constexpr std::uint32_t height = 96;

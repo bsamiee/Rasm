@@ -336,7 +336,7 @@ template <typename Dyes, typename Show>
         const float soft = metal::smoothstep(0.5F * burn.support.softening, 1.5F * burn.support.softening, level);
         const auto buckled = [&](const uint stream) { return noise(0.9F * shards, stream) + 0.45F * noise(0.38F * shards, stream + 2U); };
         const float2 buckle(buckled(16U), buckled(17U));
-        const float settled = metal::saturate((level - 0.5F * burn.support.softening) / (burn.blisters.boiling - 0.5F * burn.support.softening));
+        const float settled = linearstep(0.5F * burn.support.softening, burn.blisters.boiling, level);
         const float focus = 4.0F * settled * (1.0F - settled) * burn.support.swelling * burn.support.defocus * (0.8F + 0.4F * noise(3.0F * shards, 20U));
         const float window = pixel + focus;
         const Hole hole = opened(burn.support, field, at, edge, window, grid, state);

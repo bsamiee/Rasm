@@ -307,6 +307,14 @@ auto windowed(const Shop& shop, const Sheet_view& view, float reach, float texel
 
 auto handled(const Shop& shop) -> std::expected<void, scheduling_refusal> {
     const auto& [paper, folds, curls, rips, points, fasteners, waves, marks] = shop.proof.sheet;
+    const auto& plate = paper.plate_mark;
+    const auto& rubbing = paper.rubbing;
+    const auto bent = [](const imaging_paper_curl& curl, std::uint32_t row) static {
+        return within("sheet.curls.to", std::hypot(curl.to.x - curl.from.x, curl.to.y - curl.from.y), least_normal, greatest_finite, row);
+    };
+    const auto raised = [](const imaging_paper_waves& wave, std::uint32_t row) static {
+        return within("sheet.waves.width", wave.width, wave.height > 0.0F ? least_normal : 0.0, greatest_finite, row);
+    };
     const auto drawn = [&] {
         return each_row(borrowed(rips), [&](const auto& rip, std::uint32_t row) {
             return every(within("sheet.rips.count", rip.count, 2.0, double{imaging_paper_limit_rip_points}, row),
@@ -321,9 +329,11 @@ auto handled(const Shop& shop) -> std::expected<void, scheduling_refusal> {
         within("sheet.waves", borrowed(waves).size(), 0.0, double{imaging_paper_limit_waves}),
         within("sheet.marks", borrowed(marks).size(), 0.0, double{imaging_paper_limit_marks}),
         within("sheet.paper.size", std::min(paper.size.x, paper.size.y), least_normal, greatest_finite),
+        within("sheet.paper.plate_mark.bevel", plate.bevel, plate.size.x > 0.0F && plate.depth > 0.0F ? least_normal : 0.0, greatest_finite),
+        within("sheet.paper.rubbing.swing", rubbing.swing, rubbing.pitch > 0.0F ? least_normal : 0.0, greatest_finite),
         within("process.stock.grade.density", shop.proof.process.stock.grade.density, least_normal, greatest_finite),
         within("process.stock.fiber", shop.proof.process.stock.fiber, least_normal, greatest_finite))
-        .and_then(drawn);
+        .and_then([&] { return every(each_row(borrowed(curls), bent), each_row(borrowed(waves), raised), drawn()); });
 }
 
 auto tiled(const imaging_print_screen& screen) -> bool { return screen.ruling > 0.0F && !(screen.drops.size > 0.0F); }
@@ -372,7 +382,11 @@ auto carried(const Shop& shop, const scheduling_request& request) -> std::expect
         motion_span(proof.motion, includes(request.held, imaging_print_role_motion)))
         .and_then([&] {
             const auto& head = proof.head;
-            return head.marks.resolution.x > 0.0F ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); }) : accepted;
+            return head.marks.resolution.x > 0.0F
+                       ? every(within("head.marks.resolution.y", head.marks.resolution.y, least_normal, greatest_finite), within_limits(proof, head.marks, head.errors, head.sizes)).and_then([&] {
+                             return passes_on(head.errors);
+                         })
+                       : accepted;
         })
         .and_then([&] { return printable(shop, std::max(shop.proof.process.size.x, shop.proof.process.size.y)); })
         .and_then([&] { return includes(request.wanted, imaging_print_role_bits) ? exposable(borrowed(proof.setter)) : accepted; });

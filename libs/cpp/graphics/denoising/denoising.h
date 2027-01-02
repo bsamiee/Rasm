@@ -84,8 +84,8 @@ static_assert(sizeof(denoising_reach) == 8U && alignof(denoising_reach) == 4U);
     denoising_filter* _Nullable* _Nonnull filter,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with "
-                         "another size, format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under "
+[[gnu::nothrow]] MEANING("Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. Reusing the filter waits for "
+                         "earlier work on its device. An answer other than done leaves nothing in use, names the field at fault under "
                          "SCHEDULING_ERROR_CONTROL_KEY, and finished is not called") scheduling_status
 denoising_filter_execute(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error);
 

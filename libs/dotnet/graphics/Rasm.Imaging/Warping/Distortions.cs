@@ -161,7 +161,8 @@ public sealed record LatticeWarp(
 
     public Sampler Sampler { get; init; } = Sampler.Clamped;
 
-    public bool Idle => Columns > 1 && Points.AsEnumerable().SequenceEqual(Grid(Columns, Points.Count / Columns));
+    private bool Complete => Columns >= 2 && Points.Count / Columns >= 2 && Points.Count % Columns is 0;
+    public bool Idle => Complete && Points.AsEnumerable().SequenceEqual(Grid(Columns, Points.Count / Columns));
 
     public static LatticeWarp Even(int columns, int rows) => new(columns, [.. Grid(columns, rows)]);
     public LatticeWarp Moved(int point, Vector2 way) => this with { Points = Points.Map((held, index) => index == point ? held + way : held).Strict() };
@@ -171,7 +172,8 @@ public sealed record LatticeWarp(
            from column in Enumerable.Range(0, columns)
            select new Vector2(column / (columns - 1f), row / (rows - 1f));
 
-    private protected override Fin<Warp> Moving(EffectContext context) => new Warp(new WarpMap.Lattice(Columns, Points)) { Sampler = Sampler };
+    private protected override Fin<Warp> Moving(EffectContext context)
+        => Complete ? new Warp(new WarpMap.Lattice(Columns, Points)) { Sampler = Sampler } : Fault.Of(ImagingReason.Degenerate, (Columns, Points.Count));
 }
 
 public sealed record Turbulence(int Seed = 0) : WarpEffect, IEffect<Turbulence> {

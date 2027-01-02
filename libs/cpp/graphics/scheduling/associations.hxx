@@ -12,6 +12,7 @@
 @property (nonatomic, readonly) NSMutableData* schedulingClock;
 @property (nonatomic, readonly) NSMutableArray<NSMutableData*>* schedulingCachesV3;
 @property (nonatomic, readonly) NSMutableData* schedulingCacheSweep;
+@property (nonatomic, readonly) NSMutableDictionary<NSString*, NSNumber*>* schedulingFunctionConstants;
 @end
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -3,13 +3,13 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/primitives.h"
 
 #include "measures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/textures.h"
@@ -213,6 +213,7 @@ typedef struct SUBJECT(color) imaging_selective_grade {
     uint32_t fields MEANING("1 where the chain of a selection follows this record, with the handles of its pictures. A picture without a slot is the color this step finds. 0 grades everything");
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
     imaging_light_weights light;
+    shading_color_gamut working MEANING("Primaries of the picture and tint");
     imaging_grading_settings style MEANING("How the picture is encoded, which the hexagonal space measures saturation by");
     float outside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the selection left out of it. A field this follows selects as well, by the picture before the first step");
 } imaging_selective_grade;
@@ -222,7 +223,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_color_moves_lim
 typedef struct imaging_color_move {
     packed_float3 from MEANING("Oklab color that moves");
     packed_float3 to MEANING("Oklab color it becomes. The same color as before holds it and what lies around it");
-    packed_float3 reach MEANING("Oklab distance at which the change has faded, in lightness, in chroma and across hue. Infinity takes all of an axis along");
+    packed_float3 reach PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Oklab distance at which the change has faded. Infinity takes all of an axis along") LANES("lightness", "chroma", "hue");
 
 #ifdef __METAL_VERSION__
     auto weight(const float3 place, const float3 center) const -> float {
@@ -294,7 +295,7 @@ static_assert(sizeof(imaging_tone) == 96U && alignof(imaging_tone) == 8U);
 static_assert(sizeof(imaging_rgb_curve) == 96U && alignof(imaging_rgb_curve) == 8U);
 static_assert(sizeof(imaging_hue_curve) == 104U && alignof(imaging_hue_curve) == 8U);
 static_assert(sizeof(imaging_hue_space) == 4U && sizeof(imaging_selective_view) == 4U && sizeof(imaging_color_moves_limit) == 4U);
-static_assert(sizeof(imaging_selective_grade) == 160U && alignof(imaging_selective_grade) == 4U);
+static_assert(sizeof(imaging_selective_grade) == 232U && alignof(imaging_selective_grade) == 4U);
 static_assert(sizeof(imaging_color_move) == 36U && alignof(imaging_color_move) == 4U && sizeof(imaging_color_moves) == 8U && alignof(imaging_color_moves) == 4U);
 static_assert(sizeof(imaging_ink_change) == 16U && alignof(imaging_ink_change) == 4U);
 static_assert(sizeof(imaging_selective_color) == 96U && alignof(imaging_selective_color) == 8U);
@@ -538,23 +539,29 @@ inline auto selective_grade_applied(const float4 color, const Step_site site, co
         return selected(payload.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
     };
     const float share = (1.0F - grade.outside) * (grade.fields != 0U ? picked() : 1.0F);
-    const float3 weights = grade.light.shares();
-    const auto recolored = [&]() -> float3 {
-        switch (grade.space) {
-        case imaging_hue_space_hexagonal: {
-            const float3 hsy = grade.style.to_hsy(color.rgb, weights);
-            return grade.style.from_hsy(float3(hsy.x + grade.turn, hsy.y * grade.chroma, hsy.z), weights);
-        }
-        case imaging_hue_space_perceived: {
-            const float3 lab = rgb_to_oklab(color.rgb);
-            return oklab_to_rgb(float3(lab.x, grade.chroma * (rotation(math_tau * grade.turn) * lab.yz)));
-        }
-        }
+    const auto hexagonal = [&] {
+        const float3 weights = grade.light.shares();
+        const float3 hsy = grade.style.to_hsy(color.rgb, weights);
+        return grade.style.from_hsy(float3(hsy.x + grade.turn, hsy.y * grade.chroma, hsy.z), weights);
     };
     const auto graded = [&]() {
+        const bool shifts = grade.turn != 0.0F || grade.chroma != 1.0F;
+        const bool perceived = shifts && grade.space == imaging_hue_space_perceived;
+        const float3 input = shifts && !perceived ? hexagonal() : color.rgb;
         const float4 tint(grade.tint);
-        const float3 moved = metal::exp2(grade.stops) * dyed(grade.turn == 0.0F && grade.chroma == 1.0F ? color.rgb : recolored(), grade.density);
-        return metal::mix(color.rgb, oklch_mix(float4(moved, 1.0F), float4(tint.rgb, 1.0F), tint.a).rgb, share);
+        const float gain = metal::exp2(grade.stops);
+        const auto colored = [&] {
+            const auto to_rgb = gamut_conversion(grade.working, shading_color_gamut_rec709);
+            const float3 rgb = to_rgb * input;
+            const auto turned = [&] {
+                const float3 lab = rgb_to_oklab(rgb);
+                return oklab_to_rgb(float3(lab.x, grade.chroma * (rotation(math_tau * grade.turn) * lab.yz)));
+            };
+            const float3 moved = gain * dyed(perceived ? turned() : rgb, grade.density);
+            const float4 mixed = oklch_mix(float4(moved, 1.0F), float4(to_rgb * tint.rgb, 1.0F), tint.a);
+            return gamut_conversion(shading_color_gamut_rec709, grade.working) * mixed.rgb;
+        };
+        return metal::mix(color.rgb, perceived || grade.density != 0.0F || tint.a != 0.0F ? colored() : gain * input, share);
     };
     const auto shown = [&]() -> float3 {
         switch (grade.shown) {

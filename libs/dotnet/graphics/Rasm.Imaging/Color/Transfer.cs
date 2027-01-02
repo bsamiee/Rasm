@@ -195,9 +195,6 @@ public closed partial record Transfer : IConvertible<string> {
 
     // --- [SIGNAL]
 
-    public ColorTransform Encode => Transform(decode: false, Gamut.Rec2020);
-    public ColorTransform Decode => Transform(decode: true, Gamut.Rec2020);
-
     internal ColorTransform Transform(bool decode, Gamut working)
         => this switch {
             Linear => ColorTransform.Of([]),

@@ -1,4 +1,6 @@
+using System.Numerics;
 using System.Text.Json;
+using Rasm.Imaging.Color;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -53,9 +55,12 @@ public sealed partial class PlaneRole {
         => string.IsNullOrWhiteSpace(name) ? Beauty : s_names.TryGetValue(Letters(name), out PlaneRole? role) ? role : Option<PlaneRole>.None;
 
     public Picture Measured(Picture plane, PixelExtent extent, Option<float> meters)
-        => this == Depth ? meters.Fold(plane, (distances, scale) => new Picture.Generated(extent, new DepthMeters(distances, scale)))
-            : this == Normal ? new Picture.Generated(extent, new UnitNormals(plane))
-            : plane;
+        => this == Normal ? new Picture.Generated(extent, new UnitNormals(plane))
+            : meters.Fold(plane, (source, scale) => this switch {
+                _ when this == Depth || this == SpecularHitDistance => new Picture.Generated(extent, new DepthMeters(source, scale)),
+                _ when this == InverseDepth || this == Position => new Picture.Transformed(source, new ColorTransform.Affine(Matrix4x4.CreateScale(this == Position ? scale : 1f / scale))),
+                _ => source,
+            });
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref string value)
         => (validationError, value) = JsonNamingPolicy.KebabCaseLower.ConvertName(value.Trim()) switch {

@@ -176,6 +176,7 @@ Workspace configuration and operations for Nx plugins.
 - Plugin and executor contexts hold `parallel`, the count of processes or workers their code starts at once
 - Nx interprets counts and percentages in `NX_PARALLEL` for both the scheduler and plugin workers. `--parallel` changes one run's scheduler slots
 - Without `--parallel`, CMake uses the caller's `CMAKE_BUILD_PARALLEL_LEVEL`, then the build preset's `jobs`, then Ninja's default
+- Material previews use `CMAKE_BUILD_PARALLEL_LEVEL` to set the processor share for each bake. Without a limit they use the scheduler’s shared pace
 - Nx weighs CMake builds by the job count or `context.cores`, whichever is smaller. A smaller compile pool lowers the weight
 - Batched Vitest suites share `parallel` workers, each suite running on as many as its weight
 - Batch executors return the text of a task in `terminalOutput`, which Nx prints and caches, and write to the console text belonging to no task alone

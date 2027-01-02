@@ -25,6 +25,7 @@ public sealed record UsdMaterials : MaterialFormat {
 
     public Option<MaterialShape> Shape { get; init; }
     public bool OpenPbr { get; init; } = true;
+    public bool ZUp { get; init; } = true;
 
     public override string Name => "USD";
     public override Seq<string> Extensions => [Package, Text, Either, Binary];
@@ -37,7 +38,7 @@ public sealed record UsdMaterials : MaterialFormat {
     public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
         => from allowed in IO.lift(Fault.Unless(!file.EndsWith(Binary, StringComparison.OrdinalIgnoreCase), ImagingReason.Unsupported, file))
            let stem = Path.GetFileNameWithoutExtension(file)
-           from asset in IO.lift(UsdAsset.Of(maps, stem, Shape, OpenPbr))
+           from asset in IO.lift(UsdAsset.Of(maps, stem, this))
            select file.EndsWith(Package, StringComparison.OrdinalIgnoreCase)
                ? Seq((file, (BlobSource)new BlobSource.Writer(stream => UsdPackage.Write(stream, asset.Files(stem + Text)))))
                : asset.Files(file);
@@ -54,7 +55,7 @@ public sealed record UsdMaterials : MaterialFormat {
            select read;
 }
 
-internal sealed class UsdAsset(string stem, string chart, MaterialMaps stored, Option<MeshBody> geometry, Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> document) {
+internal sealed class UsdAsset(string stem, string chart, bool zUp, MaterialMaps stored, Option<MeshBody> geometry, Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> document) {
     internal const string TextureId = "UsdUVTexture";
     internal const string CoordinatesId = "UsdPrimvarReader_float2";
     internal const string PrimaryChart = "st";
@@ -94,14 +95,14 @@ internal sealed class UsdAsset(string stem, string chart, MaterialMaps stored, O
 
     // --- [CREATION]
 
-    internal static Fin<UsdAsset> Of(MaterialMaps maps, string stem, Option<MaterialShape> shape, bool openPbr)
+    internal static Fin<UsdAsset> Of(MaterialMaps maps, string stem, UsdMaterials format)
         => from stored in maps.Stored
-           from geometry in MaterialShape.Geometry(shape, stored)
+           from geometry in MaterialShape.Geometry(format.Shape, stored)
            let chart = stored.Placement is MapPlacement.Unwrapped held ? held.UvMap.Map(Identifier).IfNone(PrimaryChart) : PrimaryChart
-           from graph in openPbr
+           from graph in format.OpenPbr
                ? new MaterialX { IncludeOcclusion = false }.Document(stored with { Placement = new MapPlacement.Unwrapped(chart, stored.Pitch) { Edges = stored.Placement.Edges } }, stem).Map(Some)
                : Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)>.None
-           select new UsdAsset(stem, chart, stored, geometry.Map(static item => item.Mesh), graph);
+           select new UsdAsset(stem, chart, format.ZUp, stored, geometry.Map(static item => item.Mesh), graph);
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         bool coated = maps.Reaches(MaterialProperty.Coat, 3);
@@ -122,7 +123,7 @@ internal sealed class UsdAsset(string stem, string chart, MaterialMaps stored, O
         get {
             string material = geometry.IsSome ? $"/{_name}/Materials/{_name}" : $"/{_name}";
             return new UsdLayer(
-                [("defaultPrim", new UsdValue.Text(_name)), ("metersPerUnit", new UsdValue.Number(1d)), ("upAxis", new UsdValue.Text("Y"))],
+                [("defaultPrim", new UsdValue.Text(_name)), ("metersPerUnit", new UsdValue.Number(1d)), ("upAxis", new UsdValue.Text(zUp ? nameof(Vector3.Z) : nameof(Vector3.Y)))],
                 [
                     .. geometry.IsSome ? Seq(new UsdPrim($"/{_name}", "Xform") { Metadata = [("kind", new UsdValue.Text("component"))] }, new UsdPrim($"/{_name}/Materials", "Scope")) : [],
                     .. Material(material),
@@ -162,7 +163,7 @@ internal sealed class UsdAsset(string stem, string chart, MaterialMaps stored, O
         return new UsdPrim(path, "Mesh") {
             Metadata = [(UsdPrim.SchemaKey, new UsdValue.List([new UsdValue.Text("MaterialBindingAPI")]))],
             Attributes = [
-                UsdAttribute.Of("bool", "doubleSided", new UsdValue.Number(1d)) with { Uniform = true },
+                UsdAttribute.Of("bool", "doubleSided", new UsdValue.Number(stored.IsSolid ? 0d : 1d)) with { Uniform = true },
                 UsdAttribute.Of("float3[]", "extent", Points([positions.Reduce(Vector3.Min), positions.Reduce(Vector3.Max)])),
                 UsdAttribute.Of("int[]", "faceVertexCounts", new UsdValue.List(toSeq(Enumerable.Repeat<UsdValue>(new UsdValue.Number(3d), mesh.Triangles.Length / 3)))),
                 UsdAttribute.Of("int[]", "faceVertexIndices", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Triangles)).Map<UsdValue>(static index => new UsdValue.Number(index)))),

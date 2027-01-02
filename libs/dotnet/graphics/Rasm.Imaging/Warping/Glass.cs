@@ -54,9 +54,29 @@ public sealed record Glass : IEffect<Glass> {
     [Usual(0d, 0.2d)]
     public ShortSideLength Corner { get; init; } = ShortSideLength.Create(0f);
 
+    [Range(0d, 1d)]
+    public float CornerSmoothness { get; init; } = 1f;
+
     [Usual(0d, 0.1d)]
     public ShortSideLength Bezel { get; init; } = ShortSideLength.Create(0f);
 
+    [Range(0.6d, 32d)]
+    [Usual(1d, 8d)]
+    public float Edge { get; init; } = 2f;
+
+    [Range(0d, 0.9d)]
+    [Usual(0d, 0.5d)]
+    public float Fillet { get; init; }
+
+    [Range(0.1d, 8d)]
+    [Usual(0.5d, 1d)]
+    public float Roundness { get; init; } = 0.5f;
+
+    [Range(1, 256)]
+    [Usual(8d, 64d)]
+    public int Samples { get; init; } = 64;
+
+    public UnitsNet.Luminance White { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(100d);
     public WrapMode Across { get; init; } = WrapMode.Mirror;
     public WrapMode Down { get; init; } = WrapMode.Mirror;
     public Seq<EffectLamp> Lamps { get; init; }

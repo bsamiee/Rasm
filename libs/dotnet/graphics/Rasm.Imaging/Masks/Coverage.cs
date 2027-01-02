@@ -130,6 +130,7 @@ public closed record CoverageSource {
     public sealed record Sky(
         UnitsNet.Length Beyond) : CoverageSource {
         public static Sky Default { get; } = new(UnitsNet.Length.FromKilometers(1));
+        public Fraction Softness { get; init; } = Fraction.Half;
     }
 
     public sealed record Distance(
@@ -142,10 +143,12 @@ public closed record CoverageSource {
         UnitsNet.Length Low,
         UnitsNet.Length High) : CoverageSource {
         public static Elevation Default { get; } = new(UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(10));
+        public Vector3 Axis { get; init; } = Vector3.UnitZ;
     }
 
     public sealed record Facing(Vector3 Toward, Angle Within) : CoverageSource {
         public static Facing Default { get; } = new(Vector3.UnitZ, Angle.FromDegrees(30));
+        public Fraction Softness { get; init; } = Fraction.Half;
     }
 
     public sealed record Objects(Seq<Guid> Ids = default) : CoverageSource;
@@ -241,27 +244,26 @@ public closed record CoverageSource {
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some(context.Generated(new PeakKey(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
             Dust dust => dust.Marked(input, context).Map(static marks => Some(marks)),
-            Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
+            Sky { Beyond: var beyond, Softness: var softness } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
-                    Some: depth => Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    Some: depth => Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)beyond.Meters * softness.Complement, (float)beyond.Meters)),
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
                 .Map(depth => Some<Picture>(Keyed(depth, MaskKey.Rising(PixelMeasure.Red, (float)near.Meters, (float)far.Meters)))),
-            Elevation { Low: var low, High: var high } =>
+            Elevation { Low: var low, High: var high, Axis: var axis } =>
+                from up in Direction(axis)
                 from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
                 select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Light, (float)low.Meters, (float)high.Meters) with { Axis = up }, None, Inverted: false),
                     new Mask(MaskOperation.Multiply, new MaskKey(PixelMeasure.Distance) { Levels = Some(new LevelRange(None, None)) }, Some(depth), Inverted: false),
                 ])),
-            Facing { Toward: var toward, Within: var within } =>
-                from valid in Fault.Unless(
-                    Vector3.AllWhereAllBitsSet(Vector3.IsFinite(toward)) && toward.LengthSquared() > 0f,
-                    ImagingReason.Range, toward)
+            Facing { Toward: var toward, Within: var within, Softness: var softness } =>
+                from direction in Direction(toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some<Picture>(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
+                select Some<Picture>(Keyed(normal, MaskKey.Rising(PixelMeasure.Facing, edge, float.Lerp(edge, 1f, softness)) with { Axis = direction })),
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
@@ -269,6 +271,9 @@ public closed record CoverageSource {
         };
 
     // --- [PLANES]
+
+    private static Fin<Vector3> Direction(Vector3 axis)
+        => axis.LengthSquared() is > 0f and < float.PositiveInfinity ? Vector3.Normalize(axis) : Fault.Of(ImagingReason.Range, axis);
 
     private static Picture Fitted(PixelFrame frame, PixelExtent canvas) {
         PixelExtent size = PixelExtent.Validated(int.Min(frame.Extent.Width, canvas.Width), int.Min(frame.Extent.Height, canvas.Height)).ThrowIfFail();

@@ -93,6 +93,7 @@ struct Tile {
     std::uint32_t height{};
     Texels lattice{.x = first.x, .y = first.y};
     std::shared_ptr<const Point_list> points MEANING("Where its texels lie, null where they lie side by side on the domain"){};
+    bool bare MEANING("Searches a seam before its relief has been measured"){};
 
     auto placed(scheduling::Pass pass) const -> scheduling::Pass;
 };
@@ -134,6 +135,8 @@ struct Domain {
     auto all() const -> Window { return {.size = extent}; }
 
     auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
+
+    auto finest_pitch() const -> float { return std::min(relief.texel_size.x, relief.texel_size.y); }
 
     auto at_pitch(float pitch) const -> Domain;
 

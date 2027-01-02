@@ -142,7 +142,7 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
     shading_shard shard ACTIVE_WHEN(basis, shading_noise_basis_shard) UNUSED_WHEN_ZERO;
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(const Field_site& at, const Read& read) const -> Field_sample;
+    auto operator()(const Field_site& at, const Read& read, uint variants = ~0U) const -> Field_sample;
     MEANING("Way of a level of one standard deviation from the middle of a share, 0 for a basis that answers from 0 to 1") auto swing() const -> float;
     MEANING("Level from 0 to 1 with its middle at one half, read at a place of its own outside a chain, for a noise another record holds") template <typename Select = void>
     auto share(const Field_site& at) const -> Dual<2>;
@@ -157,6 +157,8 @@ static_assert(sizeof(shading_shard) == 8U && alignof(shading_shard) == 4U);
 static_assert(sizeof(shading_magic) == 4U && alignof(shading_magic) == 4U);
 static_assert(sizeof(shading_wave_noise) == 16U && alignof(shading_wave_noise) == 4U);
 static_assert(sizeof(field_noise) == 196U && alignof(field_noise) == 4U && __builtin_offsetof(field_noise, clock) == 60U);
+
+static inline uint32_t field_noise_bit(shading_noise_basis basis, uint32_t rank) { return field_kind_bit(4U * STATIC_CAST(uint32_t, basis) + rank); }
 
 #ifdef __METAL_VERSION__
 
@@ -1151,7 +1153,7 @@ static inline auto noise_answer(const thread field_noise& noise, const thread Pl
 }
 
 template <typename Read>
-[[gnu::always_inline]] inline auto field_noise::operator()(const Field_site& at, const Read& read) const -> Field_sample {
+[[gnu::always_inline]] inline auto field_noise::operator()(const Field_site& at, const Read& read, const uint variants) const -> Field_sample {
     const field_noise own = *this;
     const Noise_place laid = Noise_place::of(own, at, read);
     const uint field = branch(own.seed, 0U);
@@ -1163,7 +1165,10 @@ template <typename Read>
             shading_noise_basis_magic,
             shading_noise_basis_wave,
             shading_noise_basis_shard,
-            shading_noise_basis_white>(own.basis, [&](const auto known) __attribute__((always_inline)) { return noise_answer<decltype(known)::value>(own, placed, branch(field, 1U)); });
+            shading_noise_basis_white>(own.basis, [&](const auto known) __attribute__((always_inline)) {
+            constexpr auto selected = decltype(known)::value;
+            return (variants & field_noise_bit(selected, decltype(rank)::value)) != 0U ? noise_answer<selected>(own, placed, branch(field, 1U)) : Field_sample();
+        });
     });
 }
 

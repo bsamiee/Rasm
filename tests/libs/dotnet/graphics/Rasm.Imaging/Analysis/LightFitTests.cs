@@ -13,21 +13,22 @@ public sealed class LightFitTests {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(240, 160).ThrowIfFail();
 
     [Theory]
-    [InlineData(4000f)]
-    [InlineData(float.PositiveInfinity)]
-    public void ASunIsALampAtItsPlaceAndTheRestOfThePhotographKeepsItsLight(float sun) {
+    [InlineData(4000f, 7f, 9f)]
+    [InlineData(400000f, 700f, 900f)]
+    [InlineData(float.PositiveInfinity, 7f, float.MaxValue)]
+    public void ASunIsALampAtItsPlaceAndTheRestOfThePhotographKeepsItsLight(float sun, float minimum, float maximum) {
         PixelFrame photograph = Photograph(at => new Vector3(
             Vector2.Distance(at, new(-0.5f, 0.6f)) < 0.05f ? sun : Vector2.Distance(at, new(0.7f, -0.6f)) < 0.01f ? float.NaN : 0.2f));
 
         LightingSetup found = LightingSetup.Of(photograph, PictureRegion.Whole(s_extent), lamps: 1).ThrowIfFail();
 
-        LightRigLamp lamp = found.Lamps[0];
+        LightRigLamp lamp = Assert.Single(found.Lamps);
         Vector3 toward = lamp.Toward;
         float wide = (float)lamp.Size.Radians / float.Pi;
         float sharpness = 1f / (8f / (float.Pi * float.Pi) + 0.5f * wide * wide) + float.Pi * float.Pi / 8f * lamp.Focus;
         Expect.Close(new Vector2(-0.5f, 0.6f), 2f * float.AcosPi(toward.Z) * Vector2.Normalize(new Vector2(toward.X, toward.Y)), 0.03);
         Assert.InRange(found.Sky.Level, 0.18f, 0.22f);
-        Assert.InRange(float.Exp2(lamp.Stops) * float.Pi / (4f * sharpness), 7f, float.IsFinite(sun) ? 9f : float.MaxValue);
+        Assert.InRange(float.Exp2(lamp.Stops) * float.Pi / (4f * sharpness), minimum, maximum);
     }
 
     private static PixelFrame Photograph(Func<Vector2, Vector3> light)

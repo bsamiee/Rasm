@@ -86,11 +86,11 @@ static inline auto textures_of(const thread Particle_fields& host) -> Field_text
     });
 }
 
-inline auto forced(const uint type, const thread Row_words& row, const Particle_flight& held, const thread Particle_surroundings& around) -> Particle_flight {
+[[gnu::always_inline]] inline auto forced(const uint type, const thread Row_words& row, const thread Particle_flight& held, const thread Particle_surroundings& around) -> Particle_flight {
     switch (simulation_particle_force(type)) {
 #define SIMULATION_PARTICLE_FORCED(name) \
     case simulation_particle_force_##name: \
-        return row.at<simulation_particle_##name>()(held, around);
+        return by_reference([&]() __attribute__((always_inline)) -> Particle_flight { return row.at<simulation_particle_##name>()(held, around); });
         SIMULATION_PARTICLE_FORCES(SIMULATION_PARTICLE_FORCED)
 #undef SIMULATION_PARTICLE_FORCED
     case simulation_particle_force_none:
@@ -104,9 +104,8 @@ inline auto forced(const uint type, const thread Row_words& row, const Particle_
     const Grid sides = around.flow.grid;
     const float flying = metal::clamp(particle.life - particle.age, 0.0F, interval);
     const Particle_flight start{.particle = particle, .acceleration = 0.0F, .air = 0.0F, .drag = 0.0F, .warming = 0.0F, .interval = flying};
-    const Particle_flight end = fold_chain<simulation_particle_row_limit>(rows.first, count, start, [&](const device uchar* const row, const Particle_flight held) {
-        const auto passed = [&]() { return forced(reinterpret_cast<const device simulation_row*>(row)->type, rows.taken(row, held.particle, home, rows.box).record, held, around); };
-        return held.done() ? held : passed();
+    const Particle_flight end = fold_chain<simulation_particle_row_limit>(rows.first, count, start, [&](const device uchar* const row, const Particle_flight held) __attribute__((always_inline)) {
+        return held.done() ? held : forced(reinterpret_cast<const device simulation_row*>(row)->type, rows.taken(row, held.particle, home, rows.box).record, held, around);
     });
     const float3 place = float3(end.particle.position) - sides.origin;
     const bool left = metal::any(((place < 0.0F) & sides.open_below) | ((place > around.size) & sides.open_above));

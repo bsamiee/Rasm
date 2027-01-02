@@ -280,6 +280,8 @@ struct Warp_chain {
     float time;
     bool posed = false;
 
+    [[gnu::always_inline]] static auto uses(const imaging_warp_map_kind kind, const imaging_warp_map_kind code) -> bool { return (Host::kinds() & (1U << uint(code))) != 0U && kind == code; }
+
     auto moved(const device uchar* record, imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, float2 at) const -> Warp_point;
 
     template <size_t Sites>
@@ -589,7 +591,6 @@ static inline auto warp_moved(const imaging_warp_rows rows, const device imaging
 template <typename Host>
 inline auto Warp_chain<Host>::moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const
     -> Warp_point {
-    const auto uses = [&](const imaging_warp_map_kind code) __attribute__((always_inline)) { return (Host::kinds() & (1U << uint(code))) != 0U && kind == code; };
     const auto by = [&]<typename Map>(const Map plain, const auto... given) __attribute__((always_inline)) {
         const auto stated = Host::follows() ? answers.stated(plain) : plain;
         const Warp_site site{at, extent, period};
@@ -599,10 +600,10 @@ inline auto Warp_chain<Host>::moved(const device uchar* const record, const imag
             return warp_moved(stated, given..., site);
         }
     };
-#define WARP_STATED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record)):
-#define WARP_PICTURED(name) uses(imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
+#define WARP_STATED(name) uses(kind, imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record)):
+#define WARP_PICTURED(name) uses(kind, imaging_warp_map_kind_##name) ? by(parameters_of<imaging_warp_##name>(record), host.plane(parameters_of<imaging_warp_##name>(record), record)):
 #define WARP_LISTED(name) \
-    uses(imaging_warp_map_kind_##name##s) ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device imaging_warp_##name*>(payload_after<imaging_warp_rows>(record))):
+    uses(kind, imaging_warp_map_kind_##name##s) ? by(parameters_of<imaging_warp_rows>(record), reinterpret_cast<const device imaging_warp_##name*>(payload_after<imaging_warp_rows>(record))):
     return WARP_MAPS(WARP_STATED, WARP_PICTURED, WARP_LISTED) Warp_point{at, 1.0F, 0.0F};
 #undef WARP_STATED
 #undef WARP_PICTURED
@@ -613,13 +614,14 @@ template <typename Host>
 template <size_t Sites>
 [[gnu::always_inline]] inline auto Warp_chain<Host>::passed(const device uchar* const record, const thread Warp_walk<Sites>& held) const -> Warp_walk<Sites> {
     const auto map = parameters_of<imaging_warp_map>(record);
-    const auto reads = [&](const imaging_warp_reading reading) { return map.kind == imaging_warp_map_kind_picture && parameters_of<imaging_warp_picture>(record).reading == reading; };
-    const bool closes = map.kind == imaging_warp_map_kind_lens || map.kind == imaging_warp_map_kind_polar || reads(imaging_warp_reading_places);
+    const auto reads = [&](const imaging_warp_reading reading) { return uses(map.kind, imaging_warp_map_kind_picture) && parameters_of<imaging_warp_picture>(record).reading == reading; };
+    const bool lens_map = uses(map.kind, imaging_warp_map_kind_lens);
+    const bool closes = lens_map || uses(map.kind, imaging_warp_map_kind_polar) || reads(imaging_warp_reading_places);
     const bool whole = reads(imaging_warp_reading_offsets) && parameters_of<imaging_warp_picture>(record).sampling == shading_texture_filter_nearest;
     const auto reached = fold(Steps<uint(Sites)>(), held.sites, [&](const uint index, metal::array<Warp_point, Sites> sites) {
         const Warp_point still = sites[index];
         const auto answers = Host::follows() && map.fields != 0U ? host.answers(record + sizeof(parameter_step), map, still.at, time) : Field_answers<imaging_warp_most_answers>{};
-        const float share = answers.stated(map).share;
+        const float share = Host::follows() ? answers.stated(map).share : map.share;
         const float2 beside = whole ? still.at - held.sites[0].at : float2(0.0F);
         const auto shifted = [&]() {
             const Warp_point landed = moved(record, map.kind, answers, still.at - beside);
@@ -644,7 +646,7 @@ template <size_t Sites>
         return sites;
     });
     if constexpr (Sites == 5U) {
-        const bool turns = posed && map.kind == imaging_warp_map_kind_lens && map.share == 1.0F && map.fields == 0U;
+        const bool turns = posed && lens_map && map.share == 1.0F && map.fields == 0U;
         const auto seen = [&]() __attribute__((always_inline)) {
             const auto lens = parameters_of<imaging_warp_lens>(record);
             return held.attitude.through(lens, held.sites[0].at * extent_of(lens.output) / extent, warp_place(held.sites, period), warp_place(kept, period));

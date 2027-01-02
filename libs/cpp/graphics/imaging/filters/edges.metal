@@ -284,10 +284,10 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     };
     const auto wandering = [&] {
         const imaging_contour_line here = followed(graphics::shading::sample_position(position), 0.0F);
-        const float2 site = (first + float2(position)) / here.spacing;
+        const float2 site = safe_div(first + float2(position), float2(here.spacing));
         return float2(position) + here.wobble * float2(perlin_noise(site, branch(here.seed, 0U)), perlin_noise(site, branch(here.seed, 1U)));
     };
-    const float2 at = plain.wobble > 0.0F ? wandering() : float2(position);
+    const float2 at = plain.wobble > 0.0F || fields_form != field_chain_form_none ? wandering() : float2(position);
     const auto inked = [&](const float4 label) {
         const int4 sites = labeled_sites(label);
         const float4 offsets = at.xyxy - float4(sites);
@@ -312,7 +312,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
                 const float feather = metal::min(1.0F / here.spacing, 0.25F);
                 return metal::smoothstep(here.breaks - feather, here.breaks + feather, shade);
             };
-            return (coverage > 0.0F && here.breaks > 0.0F ? coverage * unbroken() : coverage) * float4(here.color);
+            return (coverage > 0.0F && here.breaks > 0.0F && here.spacing > 0.0F ? coverage * unbroken() : coverage) * float4(here.color);
         };
         return metal::any(sites.xz >= 0) ? painted(behind ? sites.zw : sites.xy) : float4(0.0F);
     };

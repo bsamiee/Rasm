@@ -37,7 +37,10 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     // --- [OPENING]
 
-    internal override MetalMaterials Retained() => new(Native, _renderer, Sources, retained: true, Scenes.Shared);
+    internal MetalMaterials(MetalMaterials source, bool shared)
+        : this(source.Native, source._renderer, source.Sources, retained: true, shared ? source.Scenes : null) { }
+
+    internal override MetalMaterials Retained() => new(this, shared: true);
 
     public static new IO<MetalMaterials> Default
         => IO.liftAsync(static environment => {
@@ -45,7 +48,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
             return s_defaults.GetOrAdd(device.Map(static held => held.Handle), static (key, source) =>
                 new AsyncLazy<Fin<MetalMaterials>>(() => Open(source).MapFail(error => ignore(s_defaults.TryRemove(key, out _)).Return(error)).RunSafeAsync().AsTask(),
                     joinableTaskFactory: null), device).GetValueAsync(environment.Token);
-        }).Bind(IO.lift).Map(static root => new MetalMaterials(root.Native, root._renderer, root.Sources, retained: true, root.Scenes));
+        }).Bind(IO.lift).Map(static root => root.Retained());
 
     public static new IO<MetalMaterials> For(MaterialDesign design)
         => IO.lift(() => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Map(static library => library.Retained()))
@@ -88,7 +91,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     internal override Fin<SurfaceTexture> Taken(void* texture)
         => Optional(Runtime.GetINativeObject<IMTLTexture>((nint)texture, owns: false)).ToFin(Fault.Of(MaterialReason.Failed, nameof(IMTLTexture)))
-            .Map<SurfaceTexture>(static made => MetalTexture.Lent(made));
+            .Map<SurfaceTexture>(static made => new MetalTexture(TextureLease.Lent(made, owner: made)));
 
     internal override void* Address(SurfaceTexture texture, PinnedMemory pins)
         => texture is MetalTexture { Lease.Texture: var held } && Compatible(held.Device).IsSucc ? (void*)(nint)held.Handle : throw Foreign(texture);

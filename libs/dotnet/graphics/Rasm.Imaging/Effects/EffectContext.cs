@@ -1,11 +1,11 @@
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Files;
@@ -33,6 +33,7 @@ public sealed record EffectSupply {
 }
 
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
+    public EffectCatalog Catalog { get; init; } = EffectCatalog.Standard;
     public Transfer Signal { get; init; } = new Transfer.Linear();
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     public Option<(Picture Input, EffectContext Context)> Overview { get; init; }
@@ -68,6 +69,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
     public Option<Func<PictureStep, Fin<EffectReach>>> Reads { get; init; }
     public uint Stream { get; init; }
+    internal GradingStyle Grading => DisplayReferred ? GradingStyle.Video : GradingStyle.Linear;
     public bool DisplayReferred { get; init; }
     public float ReferenceWhite { get; init; } = 1f;
 
@@ -138,6 +140,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
+    internal Fin<Picture> Fitted(string path) => Image(path).Map(frame => Picture.Of(frame, Encoding).Scaled(frame.Extent, Extent, window: Window));
+
     public Fin<ColorTransform> Lut(string path) => Luts.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
     public Fin<PictureSequence> Clip(Clip clip)
@@ -186,9 +190,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         Display.Encoding.AppendDigest(written);
         return written
             .Rows(toSeq(Enumerable.OrderBy(Images.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
-            .Rows(toSeq(Enumerable.OrderBy(Luts.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
-            .Rows(toSeq(Enumerable.OrderBy(Clips.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
+            .Rows(toSeq(Enumerable.OrderBy(Luts.AsIterable(), static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(LutFormat.Digest(file.Value)));
     }
+
+    internal XxHash128 Timed(XxHash128 digest, int frame)
+        => digest.Integer(frame).Integer(Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero))
+            .Rows(toSeq(Enumerable.OrderBy(Clips.AsIterable(), static file => file.Key, StringComparer.Ordinal)), (held, file) => {
+                PictureSequence clip = file.Value;
+                int last = int.Max(0, clip.Count.IfNone(int.MaxValue) - 1);
+                int current = int.Clamp(clip.At(NodaTime.Duration.FromSeconds(frame / Rate)), 0, last);
+                return held.Text(file.Key).Number(clip.Rate).Integer(clip.Extent.Width).Integer(clip.Extent.Height)
+                    .Optional(clip.Count, static (hash, count) => hash.Integer(count))
+                    .Rows((Seq(0, current, current > 0 ? current - 1 : int.Min(last, 1)) + clip.Count.Map(_ => last).ToSeq()).Distinct(),
+                        (hash, index) => hash.Integer(index).Integer(clip.Key(index)));
+            });
 
     // --- [WHOLE_PICTURE]
 
@@ -212,7 +227,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
         int times = Enumerable.InfiniteSequence(1, 1).Select(static halves => 1 << halves).First(scale => {
             PixelExtent size = Canvas.Reduced(scale);
-            return size.Count <= WindowedPicture.DrawnPixels && int.Max(size.Width, size.Height) <= ShadingTypes.shading_grid_longest_side;
+            return size.Count <= WindowedPicture.DrawnPixels && int.Max(size.Width, size.Height) <= ShadingTypes.shading_grid_common_side;
         });
         return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
             Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
@@ -266,7 +281,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some((Canvas, Area.IfNone(UnitRect.Unit))), Seconds = seconds, Stated = new PixelContent.Values() };
 
     public Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
-        const int Longest = ShadingTypes.shading_grid_longest_side;
         (PixelExtent canvas, UnitRect part) = (Canvas, Area.IfNone(UnitRect.Unit));
         return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
 
@@ -275,7 +289,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             Vector2 whole = canvas.Point(Vector2.One);
             Vector2 margin = new Vector2((float)(1.3d * softness + 2d)) / whole;
             UnitRect around = new(UnitPoint.Clamped(part.Low.Vector - margin), UnitPoint.Clamped(part.High.Vector + margin));
-            Vector2 size = Vector2.Clamp((around.High.Vector - around.Low.Vector) * whole / (float)step, Vector2.One, new Vector2(Longest));
+            Vector2 size = Vector2.Clamp((around.High.Vector - around.Low.Vector) * whole / (float)step, Vector2.One, new Vector2(ShadingTypes.shading_grid_common_side));
             Picture drawn = new Picture.Pattern(PixelExtent.Validated((int)float.Ceiling(size.X), (int)float.Ceiling(size.Y)).ThrowIfFail(), colors) { Whole = Some((canvas, around)), Seconds = seconds };
             return Field.Of(new Picture.Filtered(drawn, new ImageFilter.Gaussian(double.Sqrt((softness * softness - step * step) / 12d) / step, WrapMode.Clamp)), Sampling.Cubic, area: around);
         }

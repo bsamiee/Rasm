@@ -25,6 +25,8 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
+using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
 using scheduling::Plan;
@@ -43,10 +45,12 @@ using scheduling::within_limits;
 auto carried(std::span<const imaging_match_region> regions, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto referred = [&](const imaging_match_region& region, std::uint32_t row) {
         const auto least = includes(request.held, imaging_match_role_changes + row - 1U) ? 0U : 1U;
-        return scheduling::every(
-            within("regions.references", region.references, least, imaging_match_references, row), within("regions.anchors", region.anchors, 0U, imaging_color_moves_limit_rows, row));
+        const auto& change = region.change;
+        return every(within("regions.references", region.references, least, imaging_match_references, row),
+            within("regions.anchors", region.anchors, 0U, imaging_color_moves_limit_rows, row),
+            entry_within_limits<&imaging_match::regions>(region, row, change.limit, change.neutral_reach, change.protected_reach));
     };
-    return scheduling::every(sized(request), supplies(request, imaging_match_role_scene, "scene"), within("region_count", regions.size(), 1.0, imaging_match_regions)).and_then([&] {
+    return every(sized(request), supplies(request, imaging_match_role_scene, "scene"), within("region_count", regions.size(), 1.0, imaging_match_regions)).and_then([&] {
         return each_row(regions, referred);
     });
 }
@@ -91,9 +95,19 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
         const auto first_reference = firsts(regions, &imaging_match_region::references);
         const auto first_anchor = firsts(regions, &imaging_match_region::anchors);
         const auto& fit = match.fit;
-        return scheduling::every(within("regions.references", first_reference[count], 0.0, imaging_match_references),
+        const auto references = [&](std::uint32_t region) { return std::views::iota(first_reference[region], first_reference[region + 1U]); };
+        return every(within("regions.references", first_reference[count], 0.0, imaging_match_references),
             within("anchor_count", supplied.size(), first_anchor[count], greatest_finite),
             within_limits(match, fit.rounds, fit.side, fit.smoothing, fit.span, fit.peak))
+            .and_then([&] {
+                return every(each_row(supplied.first(first_anchor[count]),
+                                 [](const imaging_color_move& anchor, std::uint32_t row) static { return entry_within_limits<&imaging_match::anchors>(anchor, row, anchor.reach); }),
+                    each_row(std::views::indices(count), [&](std::uint32_t region, std::uint32_t row) {
+                        const bool fitting = !includes(request.held, imaging_match_role_changes + region);
+                        return each_row(references(region),
+                            [&](std::uint32_t reference, std::uint32_t) { return supplies(request, imaging_match_role_references + reference, "regions.references", fitting, row); });
+                    }));
+            })
             .transform([&] {
                 Plan plan{request, imaging_match_role_picture};
                 const auto anchors = supplied.first(first_anchor[count]);
@@ -101,8 +115,7 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
                 const auto table = plane(scheduling_format_rgba16_float, fit.side * fit.side, fit.side);
                 std::array<Resource, imaging_match_regions> changes{};
                 std::ranges::transform(std::views::indices(count), changes.begin(), [&](std::uint32_t region) {
-                    const auto references = std::views::iota(first_reference[region], first_reference[region + 1U]);
-                    return plan.prepared(imaging_match_role_changes + region, table, [&](Plan& made) { return fitted(made, fit, region, references, table); });
+                    return plan.prepared(imaging_match_role_changes + region, table, [&](Plan& made) { return fitted(made, fit, region, references(region), table); });
                 });
                 const auto row = [](const imaging_match_region& region, std::uint32_t first) static {
                     return imaging_match_row{.change = region.change, .first_anchor = first, .anchors = region.anchors};

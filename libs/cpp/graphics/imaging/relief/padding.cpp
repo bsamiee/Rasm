@@ -37,13 +37,20 @@ using scheduling::within_limits;
 auto accepted(const imaging_padding& asked, const scheduling_request& request, const scheduling_resource& whole) -> std::expected<void, scheduling_refusal> {
     constexpr double longest = imaging_relief_side - 1U;
     const auto scaled = [](const imaging_carried_lane& lane, std::uint32_t row) static {
-        return within("lanes.scale", lane.turn < imaging_turn_vector_down ? 1.0 : std::abs(double{lane.scale}), least_normal, greatest_finite, row);
+        const bool turns = lane.turn >= imaging_turn_vector_down;
+        return every(within("lanes.turn", lane.turn, imaging_turn_none, imaging_turn_axis, row),
+            within("lanes.scale", turns ? std::abs(double{lane.scale}) : 1.0, least_normal, greatest_finite, row),
+            within("lanes.bias", turns ? lane.bias : 0.0F, -greatest_finite, greatest_finite, row));
     };
-    return every(within("width", whole.extent[0], std::max(request.width, 1U), longest),
+    return every(scheduling::sized(request, longest),
+        within("width", whole.extent[0], std::max(request.width, 1U), longest),
         within("height", whole.extent[1], std::max(request.height, 1U), longest),
         within("first.x", asked.first.x, 0.0, static_cast<double>(whole.extent[0]) - request.width),
         within("first.y", asked.first.y, 0.0, static_cast<double>(whole.extent[1]) - request.height),
-        within_limits(asked, asked.channel, asked.reach),
+        within_limits(asked),
+        scheduling::supplies(request, imaging_padding_role_mask, "mask"),
+        scheduling::supplies(request, imaging_padding_role_continuations, "continuations", asked.continuations > 0U),
+        scheduling::includes(request.held, imaging_padding_role_far_mask) ? scheduling::finite("beyond", asked.beyond) : std::expected<void, scheduling_refusal>{},
         within("numbers", asked.numbers, imaging_padding_numbers_real, imaging_padding_numbers_unsigned),
         each_row(asked.lanes, scaled));
 }

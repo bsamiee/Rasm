@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Properties;
@@ -77,15 +76,18 @@ public sealed record Palette {
 }
 
 file sealed class PaletteConverter : JsonConverter<Palette> {
-    public override Palette Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        Vector4[] rows = JsonSerializer.Deserialize<float[]>(ref reader, JsonSerializerOptions.Strict) is { Length: > 0 } lanes && lanes.Length % 4 is 0
-            ? MemoryMarshal.Cast<float, Vector4>(lanes).ToArray()
-            : throw new JsonException($"{nameof(Palette)} holds no rows of lightness, green to red, blue to yellow and share");
-        return new Palette(toSeq(rows).Map(static row => new PaletteColor(row.AsVector3(), row.W)));
-    }
+    public override Palette Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonSerializer.Deserialize<float[][]>(ref reader, JsonSerializerOptions.Strict) is { Length: > 0 } rows
+            ? new Palette(toSeq(rows).Map(static row => row switch {
+                [var l, var a, var b, var share] => new PaletteColor(new Vector3(l, a, b), share),
+                [var l, var a, var b, var share, var x, var y] => new PaletteColor(new Vector3(l, a, b), share) { Place = new Vector2(x, y) },
+                _ => throw new JsonException(nameof(PaletteColor)),
+            }))
+            : throw new JsonException(nameof(Palette));
 
     public override void Write(Utf8JsonWriter writer, Palette value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value.Colors.Bind(static color => Seq(color.Oklab.X, color.Oklab.Y, color.Oklab.Z, color.Share)).ToArray(), JsonSerializerOptions.Strict);
+        => JsonSerializer.Serialize(writer, value.Colors.Map(static float[] (color) =>
+            [color.Oklab.X, color.Oklab.Y, color.Oklab.Z, color.Share, .. color.Place.ToSeq().Bind(static point => Seq(point.X, point.Y))]).ToArray(), JsonSerializerOptions.Strict);
 }
 
 public sealed record PaletteClustering(int Count = QuantizerConstants.MaxColors) {

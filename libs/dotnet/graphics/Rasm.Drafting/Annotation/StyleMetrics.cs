@@ -65,6 +65,7 @@ public sealed record StyleMetrics {
     public UnitsNet.Length LineThickness { get; }
     public UnitsNet.Length BaselineSpacing { get; }
     public DimensionMetrics Dimensions { get; }
+    public CultureInfo Culture { get; init; } = CultureInfo.InvariantCulture;
 
     public StyleMetrics(SheetSize size, DrawingScale scale, Option<DraftingConvention> convention = default)
         : this(size, scale, convention.IfNone(() => DraftingConvention.Of(size)), None, None, None) { }
@@ -133,14 +134,14 @@ public sealed record StyleMetrics {
                 return new DrawingMarks(
                     [(Lines.Stroke(LineRole.Dimension), new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, step * divisions, height).Outline)],
                     toSeq(Enumerable.Range(0, divisions + 1)).Map(at => new DrawingLabel(
-                        string.Create(CultureInfo.InvariantCulture, $"{(each * at).Value}") + (at == divisions ? $" {UnitsNet.Length.GetAbbreviation(each.Unit, CultureInfo.InvariantCulture)}" : ""),
+                        string.Create(Culture, $"{(each * at).Value}") + (at == divisions ? $" {UnitsNet.Length.GetAbbreviation(each.Unit, Culture)}" : ""),
                         (step * at, height + Height), Height, LabelAnchor.Center)),
                     toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<Seq<(UnitsNet.Length X, UnitsNet.Length Y)>>)>(at => (
                         HatchFill.Tinted.Solid, [new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline])));
             }).As();
 
     internal DrawingLabel Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height, Option<LabelAnchor> anchor = default) {
-        LabelAnchor alignment = anchor.IfNone(() => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left);
+        LabelAnchor alignment = anchor.IfNone(() => new Bidi(text, Culture).ParagraphDirection(0) is TextDirection.RightToLeft ? LabelAnchor.Right : LabelAnchor.Left);
         return new(text, (alignment switch {
             LabelAnchor.Center => area.Center.X,
             LabelAnchor.Right => area.Right - LineThickness * 4,
@@ -148,36 +149,44 @@ public sealed record StyleMetrics {
         }, y), height, alignment);
     }
 
-    public DrawingMarks Dimension(
-        (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset, string text)
-        => Between(from, to, (start, end, along) => {
-            double distance = double.Abs(offset.Millimeters.ToDouble());
-            Complex away = Complex.ImaginaryOne * along * (offset < UnitsNet.Length.Zero ? -1d : 1d);
-            (bool outside, _, _, _, UnitsNet.Length tail) = PlaceDimension(
-                Scale.ToModel(UnitsNet.Length.FromMillimeters(Complex.Abs(end - start))), (UnitsNet.Length.Zero, Height), Angle.FromRadians(along.Phase), ReadingDirection.Unidirectional);
-            (Complex first, Complex last, Complex beyond) = (start + away * distance, end + away * distance, along * tail.Millimeters.ToDouble());
-            Complex inward = outside ? -along : along;
-            return new DrawingMarks(Seq((At: start, Line: first), (At: end, Line: last)).Map(row => Stroked(
-                    row.At + away * double.Min(distance, Dimensions.ExtensionOffset.Millimeters.ToDouble()), row.Line + away * Dimensions.ExtensionOverrun.Millimeters.ToDouble())))
-                + Lined(first - beyond, last + beyond, away, text)
-                + Ended(Dimensions.Start, first, inward) + Ended(Dimensions.End, last, -inward);
-        });
+    public DrawingMarks Dimension((UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset,
+        string text, Option<UnitsNet.Length> textWidth = default, Option<ReadingDirection> reading = default)
+        => Lined(from, to, offset, text, textWidth, reading);
 
-    public DrawingMarks Radius((UnitsNet.Length X, UnitsNet.Length Y) center, (UnitsNet.Length X, UnitsNet.Length Y) to, string text)
-        => Between(center, to, (start, end, along) => Lined(start, end, Complex.ImaginaryOne * along * double.CopySign(1d, along.Real), text) + Ended(Dimensions.End, end, -along));
+    public DrawingMarks Radius((UnitsNet.Length X, UnitsNet.Length Y) center, (UnitsNet.Length X, UnitsNet.Length Y) to, string text,
+        Option<UnitsNet.Length> textWidth = default, Option<ReadingDirection> reading = default)
+        => Lined(center, to, None, text, textWidth, reading);
 
-    private static DrawingMarks Between(
-        (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, Func<Complex, Complex, Complex, DrawingMarks> drawn) {
+    private DrawingMarks Lined((UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to,
+        Option<UnitsNet.Length> offset, string text, Option<UnitsNet.Length> width, Option<ReadingDirection> reading) {
         (Complex start, Complex end) = (SheetBounds.Millimeters(from), SheetBounds.Millimeters(to));
-        Complex delta = end - start;
-        return Complex.Abs(delta) is > 0d and var span ? drawn(start, end, delta / span) : DrawingMarks.Empty;
-    }
-
-    private DrawingMarks Lined(Complex from, Complex to, Complex away, string text) {
-        double gap = Dimensions.TextGap.Millimeters.ToDouble();
-        bool lies = double.Abs(away.Imaginary) >= double.Abs(away.Real);
-        Complex at = (from + to) / 2d + (lies ? away * double.Sign(away.Imaginary) * (Height.Millimeters.ToDouble() / 2d + gap) : away * 2d * gap);
-        return new([Stroked(from, to)], [new(text, SheetBounds.OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
+        double span = Complex.Abs(end - start);
+        if (!(span > 0d))
+            return DrawingMarks.Empty;
+        Complex along = (end - start) / span;
+        double distance = offset.IfNone(UnitsNet.Length.Zero).Millimeters.ToDouble();
+        Complex away = Complex.ImaginaryOne * along * double.CopySign(1d, distance);
+        Complex shift = away * double.Abs(distance);
+        (Complex first, Complex last) = (start + shift, end + shift);
+        DrawingLabel label = new(text, from, Height, LabelAnchor.Center) { Width = width };
+        UnitsNet.Length advance = label.Advance;
+        (bool outside, bool beyond, Angle angle, UnitsNet.Length lift, UnitsNet.Length extension) = PlaceDimension(
+            Scale.ToModel(UnitsNet.Length.FromMillimeters(span)), (advance, Height), Angle.FromDegrees(double.RadiansToDegrees(along.Phase)), reading, radial: offset.IsNone);
+        Complex tail = along * extension.Millimeters.ToDouble();
+        Complex begin = offset.IsSome ? first - tail : first;
+        Complex finish = last + tail;
+        Complex middle = (first + last) / 2d;
+        UnitsNet.Length reach = angle == Angle.Zero ? advance * double.Abs(along.Real) + Height * double.Abs(along.Imaginary) : advance;
+        Complex half = along * (reach / 2 + Dimensions.TextGap).Millimeters.ToDouble();
+        Complex at = (beyond ? finish + half : middle) + Complex.ImaginaryOne * Complex.FromPolarCoordinates(lift.Millimeters.ToDouble(), angle.Radians.ToDouble());
+        Complex inward = outside ? -along : along;
+        DrawingMarks ends = offset.IsNone ? DrawingMarks.Empty :
+            new DrawingMarks(Seq((At: start, Line: first), (At: end, Line: last)).Map(row => Stroked(
+                row.At + away * double.Min(double.Abs(distance), Dimensions.ExtensionOffset.Millimeters.ToDouble()), row.Line + away * Dimensions.ExtensionOverrun.Millimeters.ToDouble())))
+                + Ended(Dimensions.Start, first, inward);
+        return ends + Ended(Dimensions.End, last, -inward) + new DrawingMarks(
+            beyond || lift > UnitsNet.Length.Zero ? [Stroked(begin, finish)] : [Stroked(begin, middle - half), Stroked(middle + half, finish)],
+            [label with { At = SheetBounds.OnPaper(at), Angle = angle }]);
     }
 
     private DrawingMarks Ended(Terminator end, Complex at, Complex inward) {
@@ -195,28 +204,25 @@ public sealed record StyleMetrics {
     // --- [PLACEMENT]
 
     public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
-        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<ReadingDirection> reading = default) {
+        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<ReadingDirection> reading = default, bool radial = false) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
             : UnitsNet.Length.Zero;
         Angle axis = ReadableAngle(lineAngle);
         UnitsNet.Length width = SheetBounds.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
         UnitsNet.Length height = SheetBounds.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
+        (double sine, double cosine) = double.SinCosPi(axis.Degrees.ToDouble() / 180d);
         (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = reading.IfNone(Convention.Dimensions.Reading) switch {
             ReadingDirection.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
-            ReadingDirection.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
-                var degrees when degrees == QuantityValue.Zero => width,
-                var degrees when degrees == 90 => height,
-                _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
-            }),
+            ReadingDirection.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, width * double.Abs(cosine) + height * double.Abs(sine)),
         };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
-        UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
+        UnitsNet.Length arrows = Dimensions.ArrowLength * ((radial ? 0d : Dimensions.Start.Shape.InwardReach) + Dimensions.End.Shape.InwardReach);
         bool textOutside = span < label + gap;
         bool arrowsOutside = span < arrows + gap + (textOutside ? UnitsNet.Length.Zero : label);
         return (arrowsOutside, textOutside, textAngle, offset, arrowsOutside
             ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
-            : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
+            : (!radial && Dimensions.Start.HasLineExtension) || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }
 
     public static Angle ReadableAngle(Angle lineAngle)

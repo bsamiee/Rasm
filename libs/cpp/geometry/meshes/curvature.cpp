@@ -386,7 +386,8 @@ extern "C" mesh_status mesh_curvature_measure(const mesh_places* places,
                 };
                 return measured<2>(held, layers, progress.part(0.7), bent, write, level);
             };
-            const bool stated = std::ranges::all_of(sizes, [](float radius) static { return radius > 0.0F && std::isfinite(radius); }) && error > 0.0F && space <= mesh_space_raster;
+            const auto positive = [](float value) static { return value > 0.0F && std::isfinite(value); };
+            const bool stated = std::ranges::all_of(sizes, positive) && positive(error) && space <= mesh_space_raster;
             const auto run = [&] { return each_shape(held, progress.part(0.3), clustered).and_then([&] { return directions != nullptr ? with_directions() : convexities_only(); }); };
             return require(stated, mesh_status_invalid).and_then([&] { return require(values.empty() && ways.empty(), run); });
         };

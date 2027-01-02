@@ -28,9 +28,9 @@ public sealed record MaterialAtlas(
 
     internal Seq<SurfaceTexture> Textures => Positions.Cons(Charts.ToSeq() + Slots.Map(static slots => slots.Names).ToSeq());
 
-    public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach)
+    public static IO<MaterialAtlas> Of(MaterialLibrary library, MeshBody mesh, PixelExtent extent, uint padding = Reach, Option<uint> slot = default, Vector2 corner = default)
         => use(IO.lift(() => library.Active.Bind(_ => mesh.Pin()))).Bind(pinned => MaterialLibrary.Apart(_ => Laid(library, pinned.Body,
-            new mesh_raster { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
+            new mesh_raster { slot = slot.IfNone(uint.MaxValue), corner = corner, width = (uint)extent.Width, height = (uint)extent.Height, reach = padding }))).Bracket();
 
     private static unsafe Fin<MaterialAtlas> Laid(MaterialLibrary library, mesh_body body, mesh_raster raster)
         => library.Created<material_atlas, Fin<MaterialAtlas>>((native, made, error) => {

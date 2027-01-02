@@ -43,6 +43,7 @@ constexpr constant float gathered_steps = 0x1p16F;
 struct Water_room {
     Scene_picture picture;
     constant effect_water_scene* water;
+    constant shading_light_studio* backdrop;
     float3 point;
     float2 spread;
     float footprint;
@@ -50,7 +51,7 @@ struct Water_room {
     auto radiance(const float3 heading, const float slope) const -> float3 {
         const shading_light_environment around = water->surroundings;
         const float seen = M_PI_F * slope * slope;
-        return metal::is_null_texture(around.radiance) ? Studio{shading_light_studio_photographic}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
+        return metal::is_null_texture(around.radiance) ? Studio{*backdrop}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
     }
 
     [[gnu::noinline]] auto arriving(const Mirror_lobe lobe) const -> float3 {
@@ -294,7 +295,8 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
     metal::texture2d_array<float> gathered [[texture(9)]],
     constant effect_water_scene& water [[buffer(0)]],
     constant shading_light* const lamps [[buffer(1)]],
-    constant effect_water_beam& beam [[buffer(2)]]) {
+    constant effect_water_beam& beam [[buffer(2)]],
+    constant shading_light_studio& backdrop [[buffer(3)]]) {
     constexpr float grazing = 0.01F;
     const uint2 position = grid_position();
     const float2 at = sample_position(position);
@@ -312,7 +314,7 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
     const float3 point = sight.origin + distance * sight.direction;
     const float footprint = metal::fma(spread.y, distance, spread.x) * metal::rsqrt(metal::max3(metal::abs(sight.direction.y), beam.steepness, grazing));
     const float2 origin = point.xz - aside;
-    const Water_room room{picture, &water, point, spread, footprint};
+    const Water_room room{picture, &water, &backdrop, point, spread, footprint};
     const float4 own = sampled_or(scene, share, float4(0.0F));
     const auto behind = [&] { return own.rgb + (1.0F - own.a) * room.radiance(sight.direction, 0.0F); };
     const float above = sight.origin.y - water.level;

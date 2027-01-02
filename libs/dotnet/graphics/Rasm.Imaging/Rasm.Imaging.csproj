@@ -29,6 +29,7 @@
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
         <PackageReference Include="ShimSkiaSharp" />
+        <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Svg.Custom" />

@@ -258,10 +258,9 @@ static inline imaging_glare_spread imaging_glare_by_color(const packed_float3 sh
             {{0.0F, 0.0F, share.z}, scale * core.z, slope, 0.0F, scale * reach.z}},
         3U
     };
-    const float across = core.x + reach.x;
-    const float along = core.y + reach.y;
-    const float beyond = core.z + reach.z;
-    return across <= along && along <= beyond && beyond <= across ? even : colored;
+    const bool same_core = core.x <= core.y && core.y <= core.z && core.z <= core.x;
+    const bool same_reach = reach.x <= reach.y && reach.y <= reach.z && reach.z <= reach.x;
+    return same_core && same_reach ? even : colored;
 }
 
 MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so many, and whose middle holds so many for each radian") static inline imaging_glare_spread imaging_glare_caused(

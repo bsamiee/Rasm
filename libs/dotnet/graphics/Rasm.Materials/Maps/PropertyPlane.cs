@@ -13,11 +13,13 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Microsoft.Win32.SafeHandles;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Maps;
 
@@ -296,10 +298,21 @@ internal sealed unsafe class MappedLanes {
 
     internal Point DisplayOrigin { get; }
 
-    internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes) {
+    internal static Fin<MappedLanes> Opened(string path, Point displayOrigin, Map<string, string> fields, int width,
+        Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes) {
         Option<FileStamp> stamp = FileStamp.At(path);
         using MemoryMappedFile file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, mapName: null, capacity: 0L, MemoryMappedFileAccess.Read);
-        MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
+        using MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
+        return Try.lift(() => {
+            SafeMemoryMappedViewHandle buffer = view.SafeMemoryMappedViewHandle;
+            byte* pointer = null;
+            buffer.AcquirePointer(ref pointer);
+            return new NativeResource((nint)(pointer + view.PointerOffset), _ => buffer.ReleasePointer());
+        }).Run().Transferring(mapped => Fin.Succ(new MappedLanes(path, stamp, displayOrigin, fields, width, lanes, mapped, view.Capacity)));
+    }
+
+    private MappedLanes(string path, Option<FileStamp> stamp, Point displayOrigin, Map<string, string> fields, int width,
+        Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes, NativeResource mapped, long capacity) {
         (_path, _stamp, DisplayOrigin, _fields) = (path, stamp, displayOrigin, fields);
         long first = lanes.Min(static lane => lane.Starts.Min());
         _offset = header => first is > 0 and <= int.MaxValue ? Bytes(0, (int)first).IndexOf(header) : -1;
@@ -307,8 +320,8 @@ internal sealed unsafe class MappedLanes {
             (Func<int, ReadOnlySpan<float>>)(row => MemoryMarshal.Cast<byte, float>(Bytes(lane.Starts[row], checked(width * sizeof(float)))))));
 
         ReadOnlySpan<byte> Bytes(long start, int length)
-            => start >= 0 && start <= view.Capacity - length
-                ? new ReadOnlySpan<byte>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle() + view.PointerOffset + start, length)
+            => start >= 0 && start <= capacity - length
+                ? new ReadOnlySpan<byte>((byte*)mapped.DangerousGetHandle() + start, length)
                 : throw new InvalidDataException(path);
     }
 

@@ -313,9 +313,9 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
                     {.resources = {before, current.previous, release.previous}, .records = {record}},
                     scheduling_access_written);
                 const auto ordered = scheduling::indexed(plan, pairs, {.capacity = count, .buckets = frame.side * frame.side});
-                const auto contact = plan.kept(as_role(simulation_foam_role_contacts, volume));
-                run(plan, "simulation_foam_contacts", cells, {contact.next}, {.resources = {ordered.sorted, ordered.starts, parcels.next}, .records = {record}});
-                return contact.next;
+                const auto contact = plan.result(simulation_foam_role_contacts, volume);
+                run(plan, "simulation_foam_contacts", cells, {contact}, {.resources = {ordered.sorted, ordered.starts, parcels.next}, .records = {record}});
+                return contact;
             };
             const auto landed = foam.capacity > 0U ? contacts() : Resource::none;
             const auto [shallow, liquid] = inputs_of(plan, {1U, 1U, 1U}, simulation_foam_role_shallow, simulation_foam_role_liquid);

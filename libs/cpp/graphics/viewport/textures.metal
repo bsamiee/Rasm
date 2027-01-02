@@ -65,22 +65,24 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
     const float4 lower = read_or(under, pixel, float4(0.0F));
     const auto laid = [&] {
         const metal::float3x3 frame(float3(texture.frame.across), float3(texture.frame.up), texture.frame.normal());
-        const float3 point = surface.position * frame / texture.tile;
+        const float2 tile(texture.tile);
+        const float3 point = surface.position * frame;
         const metal::float2x3 steps = surfaces.view.steps(surface);
-        const float3 across = steps[0] * frame / texture.tile;
-        const float3 down = steps[1] * frame / texture.tile;
+        const float3 across = steps[0] * frame;
+        const float3 down = steps[1] * frame;
         const float3 normal = surface.normal * frame;
         const float4 mean = levels.sample(tiled, float2(0.5F), metal::level(float(levels.get_num_mip_levels() - 1U)));
         const auto facing = [&](const uint axis) {
             const metal::float3x3 plane = facing_plane(normal, axis);
             const auto on_plane = [&](const float3 way) { return (way * plane).xy; };
-            const float2 place = on_plane(point);
+            const float2 place = on_plane(point) / tile;
             const viewport_texture_start start = starts[2U * axis + uint(normal[axis] < 0.0F)];
             const auto copied = [&](const float4 draw, const float2 corner) {
                 constexpr float2 upward(1.0F, -1.0F);
                 const auto turn = rotation(texture.turn + texture.turning * math_tau * draw.x);
-                const float2 at = float2(start.turned) + corner * rotation(texture.turn) + (place - corner) * turn;
-                const metal::float2x2 step(on_plane(across) * turn * upward, on_plane(down) * turn * upward);
+                const float2 origin = corner * tile;
+                const float2 at = float2(start.turned) + (origin * rotation(texture.turn) + (on_plane(point) - origin) * turn) / tile;
+                const metal::float2x2 step(on_plane(across) * turn * upward / tile, on_plane(down) * turn * upward / tile);
                 const float4 found = levels.sample(tiled, at * upward + texture.shifting * draw.yz, metal::gradient2d(step[0], step[1]));
                 return raised ? float4(turn * found.xy, found.zw) : found;
             };
@@ -88,7 +90,7 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
             const bool plain = texture.shifting <= 0.0F && texture.turning <= 0.0F;
             const Tiling_start ahead{float2(start.ahead), int2(start.cell[0], start.cell[1])};
             const auto recolored = [&] {
-                const float2 size = float2(texture_extent(levels));
+                const float2 size = float2(texture_extent(levels)) / tile;
                 const auto turn = rotation(texture.turn);
                 const float2 axes = footprint_axes(metal::float2x2(on_plane(across) * turn * size, on_plane(down) * turn * size));
                 const float level = 0.5F * metal::log2(metal::max(axes.x * metal::max(axes.y, axes.x / float(most_taps)), 1.0F));

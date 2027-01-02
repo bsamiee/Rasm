@@ -280,7 +280,6 @@ public abstract record Effect(Guid Id) {
     internal abstract EffectVariation.Settings StateSettings { get; }
     private protected abstract Property<Effect> WholeState { get; }
     public abstract EffectKind Kind { get; }
-    internal UInt128 Named => EffectChainJson.Named(this);
     public abstract EffectNeeds Needs { get; }
 
     private protected abstract Effect Over(Effect held);
@@ -385,7 +384,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => held with {
             Stream = Of.Stream,
             Key = key,
-            Alone = (() => Named, time => Motions.FoldM(State, (state, motion) => motion.Moved(state, held with { Time = Some(time) })).As().Map(IEffect (moved) => moved)),
+            Alone = (() => held.Catalog.Json.Named(this), time => Motions.FoldM(State, (state, motion) => motion.Moved(state, held with { Time = Some(time) })).As().Map(IEffect (moved) => moved)),
             Ahead = (frame, size) =>
                 from found in ahead(frame, size)
                 from moved in Motions.FoldM(State, (state, motion) => motion.Moved(state, found.Context)).As()

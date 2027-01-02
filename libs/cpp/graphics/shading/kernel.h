@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+#include "graphics/shading/pixel_format.h"
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
@@ -10,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shading_grid_origin_slot = 30, shading_grid_longest_side = 16384 };
+enum { shading_grid_origin_slot = 30, shading_grid_common_side = 16384, shading_grid_longest_side = imaging_pixel_maximum_texture_side };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

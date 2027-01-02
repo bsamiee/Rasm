@@ -310,7 +310,8 @@ auto Bake::create(const material_program& program,
         auto replaced = displaced(*program.state, *stated, instance);
         return make(std::move(stated), Domain{.bounds = over, .owner = owner_of(instance)}, Environment{around}, memory, pace, std::move(replaced));
     };
-    return validate_program(*program.state, over)
+    return scheduling::valid({{.holds = std::isfinite(memory) && memory >= 0.0F, .reason = "requires a finite nonnegative share", .control = "memory"}})
+        .and_then([&] { return validate_program(*program.state, over); })
         .and_then([&] { return validate_domain(*program.state->library, over, around); })
         .and_then([&] { return instanced(program.state, instance); })
         .and_then(&Instanced::made)

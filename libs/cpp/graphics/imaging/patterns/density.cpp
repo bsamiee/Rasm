@@ -30,7 +30,8 @@ auto planned(const imaging_density& density, const scheduling_request& request) 
     const auto& [paint, cover, matter, frame, sun] = density.picture;
     return every(sized(request),
         supplies(request, imaging_density_role_colors, "colors"),
-        within_limits(density.picture, paint.absorbed, paint.lit, paint.risen, paint.lean, cover, matter.bend_reach, matter.vortex_radius, matter.contrast, matter.bank),
+        within_limits(density.picture, paint, cover, matter.bend_reach, matter.vortex_radius, matter.contrast, matter.bank),
+        matter.vortex_radius > 0.0F ? within_limits(density.picture, matter.vortex_arms) : std::expected<void, scheduling_refusal>{},
         fields.fits(imaging_density_role_followed))
         .transform([&] {
             Plan plan{request, imaging_density_role_shown};

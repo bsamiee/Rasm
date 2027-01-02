@@ -29,6 +29,7 @@ public sealed record MapDisplacement(
 
     public Option<string> Source { get; init; }
     public Option<Clip> Clip { get; init; }
+    public FlowSettings Flow { get; init; } = FlowSettings.Default;
     public NodaTime.Duration Span { get; init; } = NodaTime.Duration.FromMilliseconds(500);
     public Coverage Field { get; init; } = Coverage.Whole;
     public Vector2 Amount { get; init; }
@@ -110,7 +111,7 @@ public sealed record MapDisplacement(
         }
 
         Fin<Warp> Followed(PictureSequence held, int index, float pace) {
-            Picture motion = new Picture.Generated(held.Extent, new OpticalFlow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
+            Picture motion = new Picture.Generated(held.Extent, new OpticalFlow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), Flow));
             Picture trusted = new Picture.Positional(motion.WithAlpha(motion, ChannelSource.SourceBlue), new PositionalOperation.AlphaConversion(AlphaConvention.Associated)).Opaque;
             Picture smooth = trusted.Blurred(Softness.Pixels(held.Extent), WrapMode.Clamp);
             return new Warp(new WarpMap.Offsets(smooth, new Matrix4x4(gain * Matrix3x2.CreateScale(pace / held.Extent.ShortSide)) with { M33 = 0f }));

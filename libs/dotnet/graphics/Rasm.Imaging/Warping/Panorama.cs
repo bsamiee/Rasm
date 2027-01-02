@@ -22,15 +22,13 @@ public sealed record Panorama : WarpEffect, IEffect<Panorama> {
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     private protected override Fin<Warp> Moving(EffectContext context)
-        => (from camera in context.WholeView.ToOption()
-            from rendering in camera.Rectilinear
-            where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
-            select (Camera: camera, Rendering: rendering))
-            .Traverse(view => Output.Of(view.Rendering).Map(shown => {
-                Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(view.Camera.Orientation));
+        => context.WholeView.ToOption()
+            .Filter(camera => camera.Lens is not LensProjection.Rectilinear || Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero))
+            .Traverse(camera => Output.Of(camera.Lens, camera.Focus).Map(shown => {
+                Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(camera.Orientation));
                 Quaternion turn = new PanoramaView(Heading, Elevation, Roll).Rotation;
                 Quaternion level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y));
-                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler };
+                return new Warp(new WarpMap.Lens(shown, camera.Lens, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler };
             })).As().Map(static warp => warp.IfNone(Warp.Unmoved));
 }
 
@@ -60,10 +58,11 @@ public closed record PanoramaProjection {
         [Range(0d, double.Tau)] public Angle Field { get; init; } = Angle.FromDegrees(60);
     }
 
-    public Fin<LensProjection> Of(LensProjection.Rectilinear rendering) {
+    public Fin<LensProjection> Of(LensProjection rendering, Option<LensFocus> focus = default) {
         PixelExtent extent = rendering.Extent;
         return this switch {
-            Rectilinear => rendering,
+            Rectilinear when rendering is LensProjection.Rectilinear => rendering,
+            Rectilinear => focus.IfNone(LensFocus.Default).Projected(extent),
             Equirectangular => new LensProjection.Equirectangular(extent),
             Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, extent).Bind(window => window.Raised(cylindrical.Height))
                 .Map(LensProjection (window) => new LensProjection.Cylindrical(extent, window)),

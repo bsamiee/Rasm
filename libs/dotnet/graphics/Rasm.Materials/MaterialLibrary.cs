@@ -206,7 +206,8 @@ public abstract unsafe class MaterialLibrary : IDisposable {
 
     internal virtual Fin<long> Rows(int width, Seq<int> lanes, int share) {
         GCMemoryInfo memory = GC.GetGCMemoryInfo();
-        return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / lanes.Sum(count => MemoryTexture.RowBytes(width, Width(count), TextureScalar.Float32));
+        long bytes = lanes.Sum(count => MemoryTexture.RowBytes(width, Width(count), TextureScalar.Float32));
+        return long.Max(1L, (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / long.Max(1L, bytes));
     }
 
     // --- [CLEANUP]

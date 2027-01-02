@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -22,7 +21,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     public static CameraMotionBlur Default { get; } = new();
 
     public Shutter Shutter { get; init; } = Shutter.Cine;
-    public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / Clip.PicturesPerSecond);
+    public Option<NodaTime.Duration> Interval { get; init; }
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
 
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
@@ -31,12 +30,13 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public Angle Pan { get; init; } = Angle.FromDegrees(1.5);
     public Angle Tilt { get; init; } = Angle.Zero;
+    public Angle Roll { get; init; } = Angle.Zero;
     public Vector3 Travel { get; init; }
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Moving => (Shutter.Seconds != NodaTime.Duration.Zero || Shutter.Read > 0d) && Taps is not 1 && (float)MaximumRadius > 0f;
-    public EffectNeeds Needs => Moving ? Clock.Reseeding with { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => Moving ? Clock.Reseeding with { OptionalGuides = [PlaneRole.Depth], Shot = true } : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context)
         => Exposed(new Picture.Frame(), context).ToOption().Bind(blurred => blurred.Match(
@@ -51,7 +51,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
             : from camera in context.View
               from whole in context.WholeView
               let previous = context.PreviousCamera.IfNone(() => camera with {
-                  ViewToWorld = Matrix4x4.CreateFromYawPitchRoll((float)Pan.Radians, (float)Tilt.Radians, 0f)
+                  ViewToWorld = Matrix4x4.CreateFromYawPitchRoll((float)Pan.Radians, (float)Tilt.Radians, (float)Roll.Radians)
                       * Matrix4x4.CreateTranslation(Travel) * camera.ViewToWorld,
               })
               from valid in Fault.Unless(float.IsFinite(previous.ViewToWorld.GetDeterminant()), ImagingReason.Range, this)
@@ -60,7 +60,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               from depth in camera == unturned ? Option<Picture>.None : context.Required(PlaneRole.Depth).Map(static plane => Some(plane))
               select camera == previous
                   ? Option<MotionBlur>.None
-                  : new MotionBlur(input, Shutter, -Interval, MaximumRadius, Taps) {
+                  : new MotionBlur(input, Shutter, -Interval.IfNone(() => NodaTime.Duration.FromSeconds(1d / context.Rate)), MaximumRadius, Taps) {
                       Window = context.Window, Motion = depth.Map(plane => context.Generated(new CameraVelocity(plane, camera, unturned))), Turned = turned, Depth = depth,
                       Discontinuity = (float)Discontinuity.Meters, Seed = context.Seeded(Seed, Clock.At(context).Period),
                   };

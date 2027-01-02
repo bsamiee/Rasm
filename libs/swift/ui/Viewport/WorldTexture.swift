@@ -16,8 +16,8 @@ extension viewport_texture {
     }
 
     public static func repeated(
-        every tile: Float, as map: viewport_texture_map = .color, turn: Float = 0, sharpness: Float = 4, shifting: Float = 1, turning: Float = 1, blend: Float = 2, relief: Float = 1, seed: UInt32 = 0,
-        on material: UInt32 = viewport_every_surface
+        every tile: SIMD2<Float>, as map: viewport_texture_map = .color, turn: Float = 0, sharpness: Float = 4, shifting: Float = 1, turning: Float = 1, blend: Float = 2, relief: Float = 1,
+        seed: UInt32 = 0, on material: UInt32 = viewport_every_surface
     ) -> Self {
         Self(
             camera: .init(), frame: .init(), tile: tile, turn: turn, sharpness: sharpness, shifting: shifting, turning: turning, blend: blend, relief: relief, material: material, map: map, seed: seed)
@@ -32,7 +32,7 @@ extension ViewportSurfaces {
         try requireTargets([result], reading: [under], sampling: [picture])
         let record = try texture.held.with { record throws(RenderingError) in record.camera = try view }
         let origin = camera.origin
-        try RenderingError.require(record.tile.isFinite && record.turn.isFinite && ((origin - plane.origin) / Double(record.tile)).isFinite, .parameters)
+        try RenderingError.require(record.tile.isFinite && record.turn.isFinite && ((origin - plane.origin) / Double(record.tile.min())).isFinite, .parameters)
         let texturing = viewport_texturing(texture: record, sheet: plane.sheet, scene: (origin.x, origin.y, origin.z), columns: UInt32(picture.width), rows: UInt32(picture.height))
         var given = surfaceInputs
         given[.init(viewport_texture_role.picture)] = .texture(picture, version: version)

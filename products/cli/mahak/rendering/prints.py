@@ -29,6 +29,7 @@ from rasm.records.iterables import grouped
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _PROOF: Final = "imaging_print_proof"
+_PRINT_ROLES: Final = {role: index for index, role in enumerate(("picture", "artwork", "toner"))}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,11 +128,12 @@ class _Sheet(msgspec.Struct, frozen=True, kw_only=True):
     back: int
 
     def c_initializer(self, at: int, planes: tuple[NDArray[numpy.float16], ...], /) -> str:
-        size, place = self.pictures[0].placement(planes[0], self.size) if self.pictures else (self.size, (0.0, 0.0))
+        primary = min(range(len(self.pictures)), key=lambda i: _PRINT_ROLES.get(self.pictures[i].role, len(_PRINT_ROLES)), default=0)
+        size, place = self.pictures[primary].placement(planes[primary], self.size) if self.pictures else (self.size, (0.0, 0.0))
         pictures = ", ".join(f'{{imaging_print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
         strokes = ", ".join(f"imaging_warp_stroke_sheet{at}_stroke{index}" for index in range(len(self.strokes)))
         placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
-        return f"{{.proof = {_PROOF}_sheet{at}, .pictures = {{{pictures}}}, .strokes = {{{strokes}}}, {placed}}}"
+        return f"{{.proof = {_PROOF}_sheet{at}, .pictures = {{{pictures}}}, .primary = {primary}, .strokes = {{{strokes}}}, {placed}}}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

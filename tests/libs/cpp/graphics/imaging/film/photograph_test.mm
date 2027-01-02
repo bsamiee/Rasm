@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -46,6 +47,25 @@ auto metered(const imaging_film_gauge& gauge, const imaging_film_stock& stock = 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("The camera gate masks a spectrum before it exposes the layers", "[gpu][film]") {
+    constexpr auto side = 8UZ;
+    test::metal::with_stage(side, side, [](const Operation_stage& stage) static {
+        auto photograph = metered({.picture = {3200.0F, 3200.0F}, .pitch = 4000.0F, .rate = 24.0F});
+        photograph.exposure = {.light = imaging_film_light_reflectance, .shortest = 0.55F, .interval = 0.01F};
+        const imaging_film_gate gate{.opening = {0.5F, 0.5F}};
+        photograph.taking.gate = &gate;
+        MTLTextureDescriptor* const plate = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:side height:side mipmapped:NO];
+        plate.textureType = MTLTextureType2DArray;
+        plate.storageMode = MTLStorageModeShared;
+        const id<MTLTexture> spectrum = [stage.device newTextureWithDescriptor:plate];
+        const std::vector samples(side * side, 1.0F);
+        [spectrum replaceRegion:MTLRegionMake2D(0U, 0U, side, side) mipmapLevel:0U slice:0U withBytes:samples.data() bytesPerRow:side * sizeof(float) bytesPerImage:samples.size() * sizeof(float)];
+        const auto light = stage.picture(imaging_film_plan, photograph, imaging_film_role_light, {{.role = imaging_film_role_spectrum, .object = spectrum}});
+        CHECK(std::ranges::max(light[(side + 1U) * (side / 2U)]) > 0.0F);
+        CHECK((light.front() == std::array<float, 4>{}));
+    });
+}
 
 TEST_CASE("A metered gray card on a slide lets through about a tenth of the light", "[gpu][film]") {
     const auto stock = GENERATE(std::cref(imaging_film_stock_ektachrome_100d), std::cref(imaging_film_stock_kodachrome_64));

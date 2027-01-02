@@ -40,6 +40,15 @@ constexpr auto region_extent(const shading_sample_region& region) -> std::array<
     return {length(region.left, region.right), length(region.top, region.bottom)};
 }
 
+inline auto inside_picture(const shading_sample_region& region, const scheduling_request& request) {
+    const auto [left, top, right, bottom] = region;
+    return scheduling::every(scheduling::sized(request),
+        scheduling::within("region.left", left, 0.0, right - 1.0),
+        scheduling::within("region.top", top, 0.0, bottom - 1.0),
+        scheduling::within("region.right", right, 1.0, request.width),
+        scheduling::within("region.bottom", bottom, 1.0, request.height));
+}
+
 constexpr auto format_ceiling(scheduling_format format) -> float {
     constexpr std::array halves{scheduling_format_r16_float, scheduling_format_rg16_float, scheduling_format_rgba16_float};
     return std::ranges::contains(halves, format) ? 65504.0F : format == scheduling_format_rg11b10_float ? 64512.0F : 0.0F;
@@ -59,7 +68,8 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
     arguments.push_back({.kind = scheduling_argument_kind_texture, .slot = imaging_pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}});
     arguments.push_back(scheduling::storage(2U, plan.scratch(scheduling::buffer<std::uint32_t>(1U, true)), scheduling_access_updated));
     arguments.push_back(scheduling::storage(3U, plan.scratch(scheduling::buffer<packed_float4>(std::max(cells, std::uint64_t{1}))), scheduling_access_updated));
-    settings.ceiling = std::max(settings.ceiling, format_ceiling(content.format));
+    const float limit = format_ceiling(content.format);
+    settings.ceiling = settings.ceiling > 0.0F && limit > 0.0F ? std::min(settings.ceiling, limit) : std::max(settings.ceiling, limit);
     settings.region.right = settings.region.left + static_cast<std::int32_t>(content.extent[0]);
     settings.region.bottom = settings.region.top + static_cast<std::int32_t>(content.extent[1]);
     plan.add({.function = "imaging_pyramid",

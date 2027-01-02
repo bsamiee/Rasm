@@ -68,8 +68,10 @@ public sealed partial record FilmProcess {
 
     internal Fin<Unit> Loaded => Fault.Unless(!Camera.Stock.Layers.IsEmpty, ImagingReason.Missing, nameof(Camera));
 
-    public Fin<ViewTransform> Developed()
-        => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
+    public Fin<ViewTransform> Developed(Gamut working) {
+        ColorEncoding linear = ColorEncoding.Linear(working);
+        return Table(working).Map(table => new ViewTransform(linear, [new ColorTransform.Film(table)], linear));
+    }
 
     public Fin<Picture> Table(Gamut working)
         => from admitted in Domain.Admitted(this)
@@ -162,7 +164,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
                .Traverse(burn => burn.Laid(new Picture.Filtered(light, printed with { Wanted = FilmRole.Transmitted }), context)).As()
            select Some<EffectResult>(context.Encoded(new Picture.Filtered(light, printed with { Held = [.. printed.Held, .. passed.ToSeq().Map(static held => (FilmRole.Transmitted, held))] })));
 
-    public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
+    public EffectContext After(float mix, EffectContext context) => mix > 0f ? context with { DisplayReferred = true } : context;
 
     private Fin<(Picture Light, FilmFilter Film)> Exposed((Picture Input, EffectContext Context) scene, FilmFilter film)
         => from guide in Marked.Plane(scene.Input, scene.Context)

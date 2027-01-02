@@ -324,7 +324,6 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, pac
 
 auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing, float octave) -> Resource {
     const auto& encoding = drawing.encoding;
-    const auto repeats = (drawing.across == shading_texture_wrap_periodic ? 1U : 0U) | (drawing.down == shading_texture_wrap_periodic ? 2U : 0U);
     const auto light = plan.picture(scheduling_format_rgba16_float);
     const auto linear = shading_color_encoding{.primaries = encoding.primaries, .transfer = shading_color_transfer_linear};
     const auto decoded = [&] {
@@ -334,7 +333,7 @@ auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing, f
         return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}, .reach = {Reach{}}});
     };
     const auto levels = std::max(static_cast<std::uint32_t>(std::ceil(octave)) + 1U, 2U);
-    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, levels, 0U, 0.0F, repeats);
+    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, levels, {.across = drawing.across, .down = drawing.down});
 }
 
 // --- [REFUSALS]

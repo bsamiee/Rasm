@@ -116,8 +116,8 @@ auto Seams::find(std::uint32_t axis, shading_kernel_origin cut) -> void {
     settings.cut = cut;
     settings.feather = feather(axis);
     settings.margin = static_cast<std::uint32_t>(std::ceil(settings.feather / texel[axis]));
-    stages.bare = true;
-    std::ranges::for_each(tiles_in(Window{.size = strip}, strip, stages.side), [&](const Tile& tile) {
+    std::ranges::for_each(tiles_in(Window{.size = strip}, strip, stages.side), [&](Tile tile) {
+        tile.bare = true;
         const auto formed = stages.program->surfaces.graph.formed;
         const id<MTLBuffer> _Nullable own = across(tile, 0U, formed);
         const id<MTLBuffer> _Nullable continuation = axis == 0U ? stages.form(tile, {.x = 1U}, formed) : across(tile, 1U, formed);
@@ -125,20 +125,19 @@ auto Seams::find(std::uint32_t axis, shading_kernel_origin cut) -> void {
         placed.first = tile.first;
         stages.recorder.enqueue(Recorder::pass({.name = "material_difference"}, tile, {}, {{3U, own}, {4U, continuation}, {5U, costs}}, placed));
     });
-    stages.bare = false;
-    const auto stepped = [&](const char* kernel, std::uint32_t threads, id<MTLBuffer> held) {
+    const auto stepped = [&](const char* kernel, scheduling_unit unit, id<MTLBuffer> held) {
         std::ranges::for_each(std::views::indices((cut.y + material_cut_rows - 1U) / material_cut_rows), [&](std::uint32_t step) {
             auto window = settings;
             window.first.y = step * material_cut_rows;
             window.extent.y = std::min<std::uint32_t>(material_cut_rows, cut.y - window.first.y);
-            auto traced = Recorder::pass({.name = kernel}, {.width = threads, .height = 1U}, {}, {{0U, path}, {3U, held}, {4U, moves}, {5U, costs}}, window);
-            traced.group = traced.grid;
+            auto traced = Recorder::pass({.name = kernel}, {.width = 1U, .height = 1U}, {}, {{0U, path}, {3U, held}, {4U, moves}, {5U, costs}}, window);
+            traced.unit = unit;
             traced.cut = scheduling_axis_flags_none;
             stages.recorder.enqueue(std::move(traced));
         });
     };
-    stepped("material_cut", cut.x, storing.room<float>(2UZ * cut.x));
-    stepped("material_cut_traced", 1U, storing.room<std::uint32_t>(1U));
+    stepped("material_cut", scheduling_unit_groups, storing.room<float>(2UZ * cut.x));
+    stepped("material_cut_traced", scheduling_unit_threads, storing.room<std::uint32_t>(1U));
     cuts[axis] = {.path = path, .places = cut.y, .spacing = texel[1U - axis], .width = static_cast<float>(cut.x) * texel[axis], .feather = settings.feather};
 }
 

@@ -104,17 +104,19 @@ public:
           origin_{placed(stated.domain.origin)},
           size_{placed(stated.domain.size)},
           period_{-simd_float(repeating) * size_},
-          flat_{size_.z < step},
+          thin_{size_ < step},
           openness_{data::outcomes::borrowed(stated.openness, total())},
           opening_{data::outcomes::borrowed(stated.opening, total())} {}
 
     auto size() const -> simd_float3 { return size_; }
 
-    auto flat() const -> bool { return flat_; }
+    auto flat() const -> bool { return simd_any(thin_); }
+
+    auto normal() const -> simd_float3 { return -simd_float(thin_); }
 
     auto walled() const -> bool { return !openness_.empty(); }
 
-    auto laid(simd_float3 place) const -> simd_float3 { return flat_ ? simd_make_float3(place.x, place.y, 0.0F) : place; }
+    auto laid(simd_float3 place) const -> simd_float3 { return place * (1.0F - normal()); }
 
     auto within(packed_float3 place) const -> simd_float3 { return laid(placed(place) - origin_); }
 
@@ -148,10 +150,9 @@ public:
 private:
     static auto lattice_of(const simulation_growth_scene& stated, float step) -> Lattice {
         const auto size = placed(stated.domain.size);
-        const bool flat = size.z < step;
         const bool celled = stated.openness != nullptr || stated.opening != nullptr;
-        const auto count = [&](std::size_t axis) { return celled && (axis != 2U || !flat) ? static_cast<std::int32_t>(std::span{stated.cells}[axis]) : 1; };
-        const auto repeats = [&](std::size_t axis) { return std::span{stated.domain.lower}[axis] == simulation_side_periodic && (axis != 2U || !flat) ? -1 : 0; };
+        const auto count = [&](std::size_t axis) { return celled && size[axis] >= step ? static_cast<std::int32_t>(std::span{stated.cells}[axis]) : 1; };
+        const auto repeats = [&](std::size_t axis) { return std::span{stated.domain.lower}[axis] == simulation_side_periodic && size[axis] >= step ? -1 : 0; };
         const auto counts = simd_make_int3(count(0U), count(1U), count(2U));
         return {.side = size / simd_float(counts), .counts = counts, .repeating = simd_make_int3(repeats(0U), repeats(1U), repeats(2U))};
     }
@@ -163,7 +164,7 @@ private:
     simd_float3 origin_;
     simd_float3 size_;
     simd_float3 period_;
-    bool flat_;
+    simd_int3 thin_;
     std::span<const float> openness_;
     std::span<const float> opening_;
 };
@@ -362,7 +363,8 @@ private:
 
     auto turned(simd_float3 heading, std::uint32_t name, float angle) const -> simd_float3 {
         const auto around = math_tau * drawn(name, side_draw);
-        const field_branch_bends bends{.facing = {.x = 0.0F, .y = 0.0F, .z = ground_.flat() ? 1.0F : 0.0F}};
+        const auto normal = ground_.normal();
+        const field_branch_bends bends{.facing = {.x = normal.x, .y = normal.y, .z = normal.z}};
         return placed(field_branch_turned(&bends, {.x = heading.x, .y = heading.y, .z = heading.z}, angle, around));
     }
 
@@ -381,9 +383,10 @@ private:
             const auto met = [&] {
                 const auto along = grown_[piece].place - grown_[parent].place;
                 const auto start = ground_.nearest(grown_[piece].place - from) - along;
-                const auto area = (way.x * along.y) - (way.y * along.x);
-                const auto ours = ((start.x * along.y) - (start.y * along.x)) / area;
-                const auto theirs = ((start.x * way.y) - (start.y * way.x)) / area;
+                const auto signed_area = [&](simd_float3 left, simd_float3 right) { return simd_dot(simd_cross(left, right), ground_.normal()); };
+                const auto area = signed_area(way, along);
+                const auto ours = signed_area(start, along) / area;
+                const auto theirs = signed_area(start, way) / area;
                 return area != 0.0F && ours > 0.0F && ours <= 1.0F && theirs >= 0.0F && theirs <= 1.0F ? ours : unreached;
             };
             return other ? met() : unreached;
@@ -636,7 +639,9 @@ private:
         const auto height = ground_.flat() ? 0.0F : 1.0F - (2.0F * (place + lift) / count);
         const auto angle = math_tau * (ground_.flat() ? (place + turn) / count : (place / std::numbers::phi_v<float>)+turn);
         const auto across = std::sqrt(std::max(1.0F - (height * height), 0.0F));
-        return simd_make_float3(across * std::cos(angle), across * std::sin(angle), height);
+        const auto direction = simd_make_float3(across * std::cos(angle), across * std::sin(angle), height);
+        const auto normal = ground_.normal();
+        return normal.x != 0.0F ? direction.zxy : normal.y != 0.0F ? direction.yzx : direction;
     }
 
     auto directions() const -> std::uint32_t { return ground_.flat() ? 6U : 16U; }
@@ -771,19 +776,23 @@ auto sound(const simulation_growth_scene& scene, const auto& asked, std::uint32_
         within("parameters.girth.thickening", girth.thickening, 0.0, 1.0))
         .and_then([&] { return bounded(scene.domain); })
         .and_then([&] {
-            return scheduling::each_row(std::views::zip(dimensions(scene.domain), scene.cells), [&](const auto& axis, std::uint32_t row) {
+            const auto sizes = dimensions(scene.domain);
+            const auto shortest = std::ranges::min_element(sizes) - sizes.begin();
+            return scheduling::each_row(std::views::zip(sizes, scene.cells), [&](const auto& axis, std::uint32_t row) {
                 const auto& [size, cells] = axis;
-                return every(within("domain.size", size, row == 3U ? least_normal : double{asked.step}, greatest_finite, row), within("cells", celled ? cells : 1U, 1U, 1U << 14U, row));
+                return every(within("domain.size", size, row == static_cast<std::uint32_t>(shortest) + 1U ? least_normal : double{asked.step}, greatest_finite, row),
+                    within("cells", celled ? cells : 1U, 1U, 1U << 14U, row));
             });
         });
 }
 
 auto grown(const simulation_growth_scene& scene, const simulation_branch_parameters& asked) -> std::expected<Stations, scheduling_refusal> {
     const auto& size = scene.domain.size;
-    const auto share = double{size.x} * double{size.y} / most_places;
+    const auto shortest = std::ranges::min(dimensions(scene.domain));
+    const auto share = double{size.x} * double{size.y} * double{size.z} / most_places;
     return sound(scene, asked, 1U << 22U)
         .and_then([&] {
-            return every(within("parameters.spacing", asked.spacing, size.z < asked.step ? std::sqrt(share) : std::cbrt(share * double{size.z}), greatest_finite),
+            return every(within("parameters.spacing", asked.spacing, shortest < asked.step ? std::sqrt(share / double{shortest}) : std::cbrt(share), greatest_finite),
                 within("parameters.clearance", asked.clearance, asked.step / 2.0F, greatest_finite),
                 within("parameters.reach", asked.reach, asked.clearance, greatest_finite),
                 within("parameters.persistence", asked.persistence, 0.0, greatest_finite),

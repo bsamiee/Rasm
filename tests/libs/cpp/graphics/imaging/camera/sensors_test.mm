@@ -1,6 +1,9 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+#include <span>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -38,16 +41,26 @@ TEST_CASE("A part of a picture is exposed as it is in the whole one, bands and f
         .seed = {.seed = 7, .draw = 1U, .stream = 0U},
         .working = shading_color_gamut_rec709
     };
-    const auto taken = [&](std::uint32_t rows) {
-        return test::metal::with_stage(side, rows, [&](const test::metal::Operation_stage& stage) {
-            const auto card = stage.solid({0.18F, 0.18F, 0.18F, 1.0F});
+    const auto taken = [&](std::uint32_t columns, std::uint32_t rows) {
+        return test::metal::with_stage(columns, rows, [&](const test::metal::Operation_stage& stage) {
+            const auto card = stage.plane([&](std::uint32_t x, std::uint32_t) {
+                const float light = 0.18F + static_cast<float>(x + capture.origin.x) / side;
+                return std::array{light, light, light, 1.0F};
+            });
             return stage.picture<float>(imaging_sensor_plan, capture, imaging_sensor_role_raw, {{.role = imaging_sensor_role_scene, .object = card}});
         });
     };
-    const auto whole = taken(side);
+    const auto whole = taken(side, side);
     capture.whole = {.x = side, .y = side};
     capture.origin = {.y = half};
-    CHECK_THAT(taken(half), Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half), test::Tolerance{.absolute = 1e-6}));
+    CHECK_THAT(taken(side, half), Catch::Matchers::RangeEquals(whole | std::views::drop(std::size_t{side} * half), test::Tolerance{.absolute = 1e-6}));
+    capture.sensor.smear = 0.1F;
+    capture.origin = {};
+    const auto smeared = taken(side, side);
+    capture.origin = {.x = half};
+    const auto right =
+        std::views::indices(side) | std::views::transform([&](std::size_t row) { return std::span{smeared}.subspan(row * side + half, half); }) | std::views::join | std::ranges::to<std::vector>();
+    CHECK_THAT(taken(half, side), Catch::Matchers::RangeEquals(right, test::Tolerance{.absolute = 1e-6}));
 }
 
 }

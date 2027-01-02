@@ -28,7 +28,7 @@ constexpr field_type key_type{.name = "imaging_key", .size = sizeof(imaging_key)
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto chain = scheduling::fields_of(selection.fields);
-    return every(within_limits(selection, selection.canvas.shutter), chain.fits(imaging_selection_role_followed, "fields.pictures")).transform([&] {
+    return every(scheduling::sized(request), within_limits(selection), scheduling::finite("canvas", selection.canvas), chain.fits(imaging_selection_role_followed, "fields.pictures")).transform([&] {
         Plan plan{request, imaging_selection_role_matte};
         plan.output({.function = "imaging_selection_matte"},
             as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),

@@ -67,17 +67,19 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
 
         const auto sheltered = [&] {
             constexpr uint taps = 4U;
-            constexpr float farthest = 20.0F;
-            const graphics::shading::Depth_shade above{frame.shelter, shelter, 0.02F};
-            const shading_camera_depth coding = frame.shelter.depth;
+            const shading_camera_pose camera = frame.shelter.camera;
+            const metal::float4x4 axes = transform(camera.view_to_world);
             const Projected below = camera_pixel(frame.shelter, float4(point, 1.0F));
-            const float2 place = below.point / extent_of(frame.shelter.camera.lens);
-            const float fallen = Scene_picture::holds(place) ? below.depth - coding(shelter.read(Scene_picture::stored(shelter, place)).r) : 0.0F;
-            const float softness = 0.03F + metal::clamp(fallen, 0.0F, farthest) * frame.spread;
+            const float2 place = below.point / extent_of(camera.lens);
+            const float scale = camera.lens.kind == shading_camera_projection_orthographic ? 1.0F : metal::max(below.depth, 0.0F);
+            const float radius = 0.5F * scale * metal::length(float2(camera.lens.size) / float2(texture_extent(shelter)));
+            const graphics::shading::Depth_shade above{frame.shelter, shelter, radius};
+            const auto fallen = [&] { return metal::fdim(below.depth, above.view.depth(above.surfaces.read(Scene_picture::stored(above.surfaces, place)).r)); };
+            const float softness = radius + (Scene_picture::holds(place) ? fallen() * metal::abs(axes[2].y) * frame.spread : 0.0F);
             const float turn = unit_draws(int4(int2(position), 0, 0), frame.rings.seed).x;
             return fold(Steps<taps>(), 0.0F, [&](const uint index, const float held) {
                 const float2 aside = softness * fibonacci_point(index, taps, float2(turn, 0.5F)).disc();
-                return held + above(point + float3(aside.x, 0.0F, aside.y)) / float(taps);
+                return held + above(point + aside.x * axes[0].xyz + aside.y * axes[1].xyz) / float(taps);
             });
         };
         const float open = metal::is_null_texture(shelter) ? 1.0F : sheltered();

@@ -202,8 +202,8 @@ public closed class Picture : KernelResource {
     public Picture Converted(ColorEncoding source, ColorEncoding target)
         => source == target ? this : new Transformed(this, source.To(target)) { Encoding = target };
 
-    public Picture Scaled(PixelExtent source, PixelExtent target, Option<Resampling> sampling = default)
-        => source == target ? this : new Filtered(this, new ImageFilter.Scale(target, sampling.IfNone(Resampling.Linear)));
+    public Picture Scaled(PixelExtent source, PixelExtent target, Option<Resampling> sampling = default, Option<(PixelExtent Extent, Point Origin)> window = default)
+        => source == target && window.IsNone ? this : new Filtered(this, new ImageFilter.Scale(target, sampling.IfNone(Resampling.Linear)) { Window = window });
 
     internal Picture Blurred(double sigma, WrapMode border) => sigma > 0d ? new Filtered(this, new ImageFilter.Gaussian(sigma, border)) : this;
 
@@ -282,6 +282,7 @@ public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, 
         static Option<UInt128> Named(Picture picture)
             => picture switch {
                 Picture.Image { Source: PixelSource.Deferred read } => read.Key,
+                Picture.Image { Source: PixelSource.Frame frame } => frame.Data.Digest,
                 Picture.Transformed { Input: var input } => Named(input),
                 Imaging.Picture.Frame or Imaging.Picture.InputPass or Imaging.Picture.Guide or Imaging.Picture.Image
                     or Imaging.Picture.Generated or Imaging.Picture.Pattern or Imaging.Picture.Composited or Imaging.Picture.Kernel => None,

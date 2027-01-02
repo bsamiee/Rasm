@@ -169,13 +169,14 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
     };
     const auto measured = [&](const Field_evaluation& evaluation, std::uint32_t number) {
         const auto& field = surfaces.fields[number - 1U];
-        const auto stated = got<material_shelter>(field.made.record);
         const bool shelters = field.stage().name == glz::name_v<material_shelter>;
+        const auto requested = [](const auto& stated) static { return std::pair{stated.surface, stated.radius}; };
+        const auto [surface, radius] = shelters ? requested(got<material_shelter>(field.made.record)) : requested(got<material_curvature>(field.made.record));
         const bool finished = environment.finishes(shelters ? material_property_visibility : material_property_convexity);
         const bool once = std::ranges::contains(evaluation.once, number);
-        const auto relief = finished ? std::nullopt : measured_on(stated.surface != 0U ? stated.surface : evaluation.before, 0U, {.shelters = shelters, .radius = stated.radius});
+        const auto relief = finished ? std::nullopt : measured_on(surface != 0U ? surface : evaluation.before, 0U, {.shelters = shelters, .radius = radius});
         const auto first = relief ? relief->survey : 0UZ;
-        const auto pieces = once && !domain.covers_all() ? measured_on(evaluation.before, first, {.shelters = shelters, .radius = stated.radius, .pieces = true, .relief = relief}) : std::nullopt;
+        const auto pieces = once && !domain.covers_all() ? measured_on(evaluation.before, first, {.shelters = shelters, .radius = radius, .pieces = true, .relief = relief}) : std::nullopt;
         const Field_reading made{.field = number, .relief = relief, .pieces = pieces};
         std::ranges::for_each(made.surveys(), [&](std::size_t survey) { held[survey].entire = held[survey].entire || once; });
         return made;
@@ -256,7 +257,6 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
         };
     };
     const auto stated = [&] {
-        const auto texel = domain.relief.texel_size.x;
         const bool shapes = !environment.finishes(material_property_convexity) && (environment.finest > 0.0F || (wanted.shape && !exposed));
         return Relief_requests{
             .search = environment.exposure.value_or(imaging_relief_sky_view{}),
@@ -266,7 +266,7 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
             .grouping = environment.finishes(material_property_region) ? std::nullopt : environment.grouping,
             .finest = !shapes                     ? 0.0F
                       : environment.finest > 0.0F ? environment.finest
-                                                  : std::max(texel, finest())
+                                                  : std::max(domain.finest_pitch(), finest())
         };
     };
     return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
@@ -291,7 +291,7 @@ auto Surveys::pitch() const -> float {
 // --- [WINDOWS]
 
 auto Surveys::support_of(const Relief_survey& survey) const -> Support {
-    const auto texel = domain.relief.texel_size.x;
+    const auto texel = domain.finest_pitch();
     const auto requests = requests_of(survey);
     const auto washed = [&](const material_wash& wash) {
         const auto slope = Support::disc(wash.slope.radius, texel);

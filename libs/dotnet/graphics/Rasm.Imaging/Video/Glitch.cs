@@ -22,6 +22,7 @@ namespace Rasm.Imaging.Video;
 public sealed partial class MatrixCoefficients {
     public static readonly MatrixCoefficients Rec601 = new("rec601", YbrConfiguration.Rec601);
     public static readonly MatrixCoefficients Rec709 = new("rec709", YbrConfiguration.Rec709);
+    public static readonly MatrixCoefficients Rec2020 = new("rec2020", YbrConfiguration.Rec2020);
 
     public YbrConfiguration Ybr { get; }
 

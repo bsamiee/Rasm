@@ -95,7 +95,9 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
                 {settings, domain, dose},
                 {},
                 {},
-                {{.index = imaging_erosion_constant_crossings, .value = false}, {.index = imaging_erosion_constant_arrivals, .value = false}});
+                {{.index = imaging_erosion_constant_crossings, .value = false},
+                    {.index = imaging_erosion_constant_arrivals, .value = false},
+                    {.index = imaging_erosion_constant_ending, .value = false}});
         };
         const std::vector still(std::size_t{side} * side, std::array{1.0F, 0.0F, 1.0F, static_cast<float>(load)});
         image.each_pixel(std::ranges::fold_left(std::views::indices(steps), still, stepped), [&](std::size_t x, std::size_t y, const auto& state) {
@@ -124,11 +126,14 @@ TEST_CASE("Coarse erosion refines onto finer relief, keeping its detail and ever
                 .buffers = {{.index = 0, .buffer = image.uniform(imaging_relief_erosion{})}, {.index = 1, .buffer = image.uniform(domain)}},
                 .textures =
                     {{.index = 3, .texture = nil},
-                        {.index = 4, .texture = coarse},
-                        {.index = 5, .texture = nil},
+                        {.index = 4, .texture = nil},
+                        {.index = 5, .texture = coarse},
                         {.index = 6, .texture = nil},
-                        {.index = 7, .texture = levels(stage, domain, detail)},
-                        {.index = 18, .texture = nil}},
+                        {.index = 7, .texture = nil},
+                        {.index = 8, .texture = nil},
+                        {.index = 9, .texture = nil},
+                        {.index = 10, .texture = levels(stage, domain, detail)},
+                        {.index = 21, .texture = nil}},
                 .constants = {{.index = imaging_erosion_constant_crossings, .value = false}}
             });
             image.each_pixel(refined, [&](std::size_t x, std::size_t y, const auto& state) {

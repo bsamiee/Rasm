@@ -264,8 +264,7 @@ template <typename Light, typename Seen>
         const float3 goal = settings.light(color);
         fold(Steps<most>(count), float3(0.0F), [&](const uint part, const float3 owed) {
             const float3 sought = rgb_to_oklab(goal + settings.amount * owed);
-            const uint found = nearest_entry<imaging_dither_palette_limit_cached>(
-                metal::min(colors, uint(imaging_dither_palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
+            const uint found = nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
             const float3 taken = light(found);
             parts[part] = {found, luminance(taken)};
             return owed + goal - taken;

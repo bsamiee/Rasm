@@ -50,7 +50,7 @@ constant bool tops_stated [[function_constant(material_tops_constant)]];
     const uint texels = region.stride * region.stride;
     each(Steps<material_readings_limit>(count), [&](const uint row) {
         const uint entry = row * texels + texel;
-        const float depth = worn[entry].depth.x;
+        const float depth = metal::abs(worn[entry].depth.x);
         metal::atomic_fetch_min_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].least), as_type<uint>(depth), metal::memory_order_relaxed);
         metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].risen), depth > 0.0F ? as_type<uint>(risen[entry]) : 0U, metal::memory_order_relaxed);
     });

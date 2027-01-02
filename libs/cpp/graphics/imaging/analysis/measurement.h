@@ -294,7 +294,7 @@ MEANING("Role of the drawing, the counts or the cells of a scope, by its place a
     return first + STATIC_CAST(uint32_t, role) - STATIC_CAST(uint32_t, imaging_measurement_role_drawing);
 }
 
-static inline uint32_t imaging_scope_bytes(const imaging_scope* _Nonnull scope) { return scope->columns * scope->rows * scope->planes * 4U; }
+static inline uint64_t imaging_scope_bytes(const imaging_scope* _Nonnull scope) { return STATIC_CAST(uint64_t, scope->columns) * scope->rows * scope->planes * sizeof(uint32_t); }
 
 static inline imaging_scope_mark imaging_scope_line(const packed_float3 from, const packed_float3 to, const float first_place, const float last_place, const float width, const packed_float4 ink) {
     const imaging_scope_mark mark = {.from = from, .to = to, .from_place = {first_place, first_place}, .to_place = {last_place, last_place}, .width = width, .ink = ink};

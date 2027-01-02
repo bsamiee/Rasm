@@ -77,9 +77,21 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
 
     public SceneLighting Turned(Quaternion turn) {
         Matrix4x4 frame = Matrix4x4.CreateFromQuaternion(turn);
+        Quaternion inverse = turn == default ? Quaternion.Identity : Quaternion.Inverse(turn);
         return this with {
+            Surroundings = Moved(Surroundings),
+            Reflection = Reflection.Map(Moved),
+            Background = Background.Map(Moved),
             Lamps = Lamps.Map(lamp => lamp with { Lamp = lamp.Lamp.Placed(frame) }).Strict(),
             Masks = Masks.Map(mask => mask with { Mask = mask.Mask.Placed(frame) }).Strict(),
+        };
+
+        Quaternion Mapped(Quaternion held) => held == default ? inverse : Quaternion.Concatenate(inverse, held);
+
+        SceneSurroundings Moved(SceneSurroundings held) => held switch {
+            SceneSurroundings.Panorama image => image with { Turn = Mapped(image.Turn) },
+            SceneSurroundings.Radiance sky => sky with { Turn = Mapped(sky.Turn) },
+            SceneSurroundings.Backdrop => held,
         };
     }
 

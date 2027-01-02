@@ -453,6 +453,10 @@ struct sparse_color {
     constexpr auto value() const -> Value { return held; }
 };
 
+enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_texture = 4, mem_threadgroup_imageblock = 8, mem_object_data = 16 };
+
+enum thread_scope { thread_scope_thread, thread_scope_simdgroup, thread_scope_threadgroup, thread_scope_device };
+
 enum class access { read, write, read_write, sample };
 
 enum memory_coherence { memory_coherence_threadgroup, memory_coherence_device, memory_coherence_command_buffer };

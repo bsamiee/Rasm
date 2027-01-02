@@ -301,12 +301,13 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
         const imaging_motion_layer layer = layers[index];
         const float2 at = graphics::shading::sample_position(position) - frame * float2(layer.corner);
         const auto reader = graphics::shading::Motion_reader::over(pictures[index], layer.field, frame * float2(layer.extent));
-        const graphics::shading::Motion found = reader(at, layer.share * seconds);
+        const float interval = layer.share * seconds;
+        const graphics::shading::Motion found = reader(at, interval);
         const float3 own = found.confidence * float3(found.offset, found.recession);
         const float below = (1.0F - found.confidence) * held.confidence;
         const float known = found.confidence + below;
         const float3 way = layer.join == imaging_motion_join_added ? held.way + own : safe_div(own + below * held.way, float3(known));
-        return Joined{way, known, held.cut || reader.cut(at, seconds)};
+        return Joined{way, known, held.cut || reader.cut(at, interval)};
     });
     output.write(float4(joined.way.xy, joined.confidence > 0.0F ? joined.confidence : -float(joined.cut), joined.way.z), position);
 }
