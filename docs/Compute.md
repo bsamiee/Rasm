@@ -80,7 +80,7 @@ Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integra
 - `run-on darwin <command>` syncs to a leased worktree on the Mac, runs in its login session and returns the output, status and tracked edits.
 - `run-on darwin --detach <command>` leaves the call running. Invoke `run-on darwin` to collect its result. An attached call forwards cancellation.
 - A final `unchecked:` line names Nx targets without a result. See [Nx](Nx.md#01-plugins) for target and missing-result semantics.
-- Linux checks can type-check AppKit and SwiftUI with the shell's macOS SDK. Xcode builds, tests that load macOS applications and GPU benchmarks still need a Mac.
+- Swift targets, Xcode builds, tests that load macOS applications and GPU benchmarks need a Mac.
 - GitHub selects its runners from `CI_RUNNERS`. A job needing sandbox contents can run a commit explicitly. Host-only effects such as installs can use `fetch` to bring an ignored build output back.
 
 ### [02.4]-[PROBES]
@@ -132,7 +132,7 @@ In a Forge flake, set `perSystem.devSandbox.enable = true` to use the shell’s 
 
 Navgan overlays the optional root file on that profile. Tables merge by key and arrays replace the earlier array. For `--commit`, a root file in the selected commit takes precedence over the live file. The helper keeps the selected commit in either case.
 
-Rasm requests full history for Nx and fetches sparse assets during sandbox preparation. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
+Rasm requests full history for Nx, and `dev-setup` hydrates sparse `Rasm-Assets` on both local checkouts and sandboxes. The `store` step mounts the Nix image when a base supplies one, `nix` installs Nix for the sandbox user, and `tools` realizes the shell by its store path. A toolchain change can update that closure without rerunning every dependency installation. Forge resolves `XDG_CACHE_HOME` references when it generates `[run.env]` so alphabetical export cannot leave dependent paths empty.
 
 ### [03.2]-[ACCOUNT]
 
