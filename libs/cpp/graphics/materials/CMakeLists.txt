@@ -68,7 +68,7 @@ set(lowered
     ${preparation}
 )
 list(FILTER lowered EXCLUDE REGEX "/materials/scene\\.metal$")
-target_compile_options(${PROJECT_NAME}-processor PRIVATE "$<$<CONFIG:Debug>:-Og>")
+target_compile_options(${PROJECT_NAME}-processor PRIVATE "$<$<AND:$<CONFIG:Debug>,$<NOT:$<BOOL:${CMAKE_CXX_CLANG_TIDY}>>>:-Og>")
 target_sources(${PROJECT_NAME}-processor PRIVATE ${processor} PUBLIC FILE_SET HEADERS FILES processor/printing.h)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
 target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} FUNCTIONS ${PROJECT_NAME}-processor INCLUDES "${native_include_root}")

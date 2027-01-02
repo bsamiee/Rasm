@@ -306,19 +306,19 @@ struct Lighting {
 // --- [SURFACES]
 
 struct Surface_rows {
+    material_texel texel;
+    std::uint64_t row_mask;
+    id<MTLTexture> _Nullable rows;
+    id<MTLTexture> _Nullable ranges{};
     std::shared_ptr<const Surface_key> key{};
     std::shared_ptr<const Program> program{};
     std::shared_ptr<const Program> outlined{};
     std::vector<id<MTLTexture>> inputs{};
-    material_texel texel;
-    std::uint64_t row_mask;
-    id<MTLTexture> _Nullable rows;
-    packed_float2 extent;
     std::optional<Sampled_surface> source{};
-    id<MTLTexture> _Nullable ranges{};
-    packed_float2 heights{};
     float margin{};
     float depth = 1.0F;
+    packed_float2 extent;
+    packed_float2 heights{};
 
     auto forms() const -> bool { return source && (source->spatial || rows != nil); }
 

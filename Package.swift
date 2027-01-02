@@ -15,8 +15,10 @@ let disabledClangWarnings = [
     "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative", "undefined-func-template"
 ]
 let cSettings: [CSetting] =
-    [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
-let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d", "-fobjc-arc"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
+    [.unsafeFlags([cDialect, "-ferror-limit=0"]), .treatAllWarnings(as: .error), .enableWarning("everything")]
+    + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
+let cxxSettings: [CXXSetting] =
+    [.unsafeFlags(["-std=c++2d", "-fobjc-arc", "-ferror-limit=0"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
 }
@@ -211,7 +213,7 @@ func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Ta
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let metalCompiler = Target.executableTarget(
-    name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
+    name: "MetalCompiler", dependencies: ["Concurrency", "Encoding", "Files", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
     linkerSettings: linkerSettings)
 let interfaceDigest = buildTool("libs/swift/system/InterfaceDigestPlugin")
 let metalShader = buildTool("libs/swift/graphics/MetalShaderPlugin", using: [.target(name: metalCompiler.name)])

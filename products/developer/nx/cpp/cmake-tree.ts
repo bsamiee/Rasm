@@ -281,9 +281,10 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         yield* Ref.set(unread, text.slice(end));
                         yield* print((text.slice(0, end).match(STATUS) ?? []).join(''));
                     });
+                    const keepGoing = ninja ? [...(forwarded.includes('--') ? [] : ['--']), '-k', '0'] : [];
                     return ninja && members.length > 1
-                        ? buildTogether([...command, ...(forwarded.includes('--') ? [] : ['--']), '-k', '0'], members, report)
-                        : runProcess(command, { ...commandOptions, stdout: observed(showSteps) }).pipe(
+                        ? buildTogether([...command, ...keepGoing], members, report)
+                        : runProcess([...command, ...keepGoing], { ...commandOptions, stdout: observed(showSteps) }).pipe(
                               Effect.map(({ stdout, stderr }) => stdout.replaceAll(STATUS, '') + stderr),
                               Effect.catchTag('ProcessError', (error) => error.withOutput({ stdout: error.stdout.replaceAll(STATUS, '') })),
                               Effect.exit,

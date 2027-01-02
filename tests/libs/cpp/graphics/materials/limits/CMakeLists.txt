@@ -8,7 +8,7 @@ find_program(jq jq REQUIRED)
 
 # --- [FUNCTIONS]
 
-add_executable(${PROJECT_NAME} functions_test.cpp)
+add_test_executable(${PROJECT_NAME} functions_test.cpp)
 target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES functions.hxx)
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-parameters rasm-shading)
 target_metal_sources(${PROJECT_NAME} SOURCES functions.cpp "${native_include_root}/graphics/materials/fields/stages.metal" INCLUDES "${native_include_root}" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -27,7 +27,7 @@ add_custom_command(
     VERBATIM
 )
 
-add_executable(
+add_test_executable(
     rasm-stage-limits-tests
     atlas_test.cpp
     designs_test.cpp

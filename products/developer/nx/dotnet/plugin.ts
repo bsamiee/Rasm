@@ -133,9 +133,10 @@ const plugin = Plugin({
                     const nativeAssets = runtimeProjects.flatMap(Struct.get('nativeAssets'));
                     const nativeFiles = ({ file, bound }: (typeof nativeAssets)[number]) => (bound ? [file, `${file}.digest`] : [file]);
                     const nativeInputs = nativeAssets.length > 0 ? produced(['**/bindings/*.digest', ...nativeAssets.flatMap(nativeFiles).map(literal)]) : [];
+                    const supportsHost = node.platforms.length === 0 || node.platforms.some((system) => system === platform);
                     const steps = {
                         Build: { switches: [], staged: [] },
-                        Publish: { switches: ['-p:_IsPublishing=true'], staged: runtimeProjects.flatMap(Struct.get('staged')).filter(({ runtime }) => node.publishRuntimes.includes(runtime)) },
+                        Publish: { switches: ['-p:_IsPublishing=true'], staged: supportsHost ? runtimeProjects.flatMap(Struct.get('staged')).filter(({ runtime }) => node.publishRuntimes.includes(runtime)) : [] },
                         Pack: { switches: ['-p:_IsPacking=true', '-p:NoBuild=true'], staged: node.staged },
                     };
                     const [resources, content] = Array.partition(
@@ -159,7 +160,7 @@ const plugin = Plugin({
                         ]),
                     ];
                     const assembles = node.implicit.some(Struct.get('copied')) || runtimeProjects.length > 1;
-                    const natives = assembles && (node.platforms.length === 0 || node.platforms.some((system) => system === platform)) ? runtimeProjects.flatMap(Struct.get('nativeBuilds')) : [];
+                    const natives = assembles && supportsHost ? runtimeProjects.flatMap(Struct.get('nativeBuilds')) : [];
                     const prerequisites =
                         node.nativeContent.length > 0 || node.implicit.some(({ native, configuration }) => native || configuration !== '')
                             ? builds([...direct.map(({ target }) => ({ name: target.name, configuration: '' })), ...node.implicit.filter(({ native }) => !native), ...resources, ...natives])
@@ -320,7 +321,7 @@ const plugin = Plugin({
                                         release: node.released,
                                         platforms: packers,
                                         target: {
-                                            ...compile('Pack', [...assembleInputs('default', '{projectRoot}/README.md'), ...produced(content.map(({ path }) => posix.join(literal(path), '**/*'))), ...(archives.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])], ({ packed }) => [
+                                            ...compile('Pack', [...assembleInputs('{projectRoot}/**/*', '!{projectRoot}/*/**/*.md'), ...produced(content.map(({ path }) => posix.join(literal(path), '**/*'))), ...(archives.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])], ({ packed }) => [
                                                 posix.join(escapeGlob(packed || node.root), '*.nupkg'),
                                             ]),
                                             dependsOn: [buildName, ...builds([...node.nativeBuilds, ...content]), ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],

@@ -117,7 +117,7 @@ const configuration = Effect.gen(function* () {
         treatConfigHintsAsErrors: true,
         treatTagHintsAsErrors: true,
 
-        ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
+        ignoreBinaries: ['lsappinfo', 'osacompile', 'uv'],
         ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', PluginLayout.module],
         ignoreIssues: Record.fromIterableWith(Record.keys(Record.filter(manifests, ({ imports = {} }) => Record.toEntries(imports).some(([row, target]) => row.includes('?') || (Predicate.isString(target) && PACKAGE.test(target))))), (root) => [join(root, packageFile), ['subpaths' as const]]),
 

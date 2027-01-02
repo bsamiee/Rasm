@@ -89,13 +89,9 @@ const analysis = Effect.fnUntraced(function* (root: string) {
     });
     return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly textures: string | undefined }>(shader: S) {
         const { unit, words, textures } = shader;
-        const compiled = yield* compile(unit, words, textures);
-        const read = Effect.gen(function* () {
-            const [inspectedAir, analyzed] = yield* Effect.all([sidecar(compiled.at, inspection, inspected(unit, compiled.at)), analyze(unit, words)]);
-            return [...(yield* decodeFindings(inspectedAir.text)), ...diagnosed(root, unit, analyzed)];
-        });
-        const findings = compiled.failed ? [] : yield* read;
-        return { ...shader, reused: compiled.reused, findings: [...diagnosed(root, unit, compiled), ...findings] };
+        const [compiled, analyzed] = yield* Effect.all([compile(unit, words, textures), analyze(unit, words)]);
+        const inspectedAir = compiled.failed ? [] : yield* Effect.flatMap(sidecar(compiled.at, inspection, inspected(unit, compiled.at)), ({ text }) => decodeFindings(text));
+        return { ...shader, reused: compiled.reused, findings: [...diagnosed(root, unit, compiled), ...inspectedAir, ...diagnosed(root, unit, analyzed)] };
     });
 });
 

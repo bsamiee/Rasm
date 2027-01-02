@@ -117,7 +117,7 @@ endfunction()
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(rasm-test-metal-tests compute_test.mm)
+add_test_executable(rasm-test-metal-tests compute_test.mm)
 target_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
 discover_metal_cases(rasm-test-metal-tests)
 target_precompile_headers(

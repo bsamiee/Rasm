@@ -21,9 +21,9 @@ target_compile_definitions(
 )
 target_frameworks(rasm-test-materials PRIVATE Accelerate ImageIO)
 
-add_executable(material-comparison comparison.mm)
+add_test_executable(material-comparison comparison.mm)
 target_link_libraries(material-comparison PRIVATE rasm-outcomes rasm-test-materials magic_enum::magic_enum)
 
-add_executable(material-stand stand.mm)
+add_test_executable(material-stand stand.mm)
 target_link_libraries(material-stand PRIVATE rasm-outcomes rasm-test-materials)
 target_frameworks(material-stand PRIVATE Foundation ImageIO Metal)

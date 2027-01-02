@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.PlugIns.Commands;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
@@ -8,6 +7,7 @@ using Rhino.DocObjects;
 using Xunit;
 #if !WINDOWS
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.PlugIns.Commands;
 #endif
 
 namespace Rasm.RhinoCommon.Tests.Documents;

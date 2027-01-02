@@ -41,7 +41,7 @@ function(target_metal_sources target)
                 SKIP_PRECOMPILE_HEADERS ON
                 OBJECT_DEPENDS "${emulation}/language.rsp"
                 COMPILE_OPTIONS
-                    "-xc++-cpp-output;@${emulation}/language.rsp;${architecture};$<$<CONFIG:Debug>:-O2>;-fno-sanitize=integer,implicit-conversion,float-divide-by-zero,float-cast-overflow,null,vptr;$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-fsanitize=integer-divide-by-zero>"
+                    "-xc++-cpp-output;@${emulation}/language.rsp;${architecture};$<$<AND:$<CONFIG:Debug>,$<NOT:$<BOOL:${CMAKE_CXX_CLANG_TIDY}>>>:-O2>;-fno-sanitize=integer,implicit-conversion,float-divide-by-zero,float-cast-overflow,null,vptr;$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-fsanitize=integer-divide-by-zero>"
         )
         target_sources(${target} PRIVATE "${lowered}")
         set_property(TARGET ${target} APPEND PROPERTY LOWERED_SHADERS "${lowered}")

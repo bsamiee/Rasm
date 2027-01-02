@@ -27,7 +27,7 @@ endif()
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(rasm-background-tests background_test.mm)
+add_test_executable(rasm-background-tests background_test.mm)
 set_target_properties(rasm-background-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_include_directories(rasm-background-tests PRIVATE "${templates}")
 target_link_libraries(rasm-background-tests PRIVATE rasm-background)
