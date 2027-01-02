@@ -317,7 +317,11 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
 
         IEnumerable<ISymbol> Expand(ISymbol symbol)
             => symbol is INamedTypeSymbol container
-                ? container.GetMembers().Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol && runtime.IsDisposable(MemberType(member)))
+                ? from member in container.GetMembers()
+                  where member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol
+                  let type = MemberType(member)
+                  where runtime.IsDisposable(type) || type is ITypeParameterSymbol parameter && parameter.ConstraintTypes.Any(runtime.IsDisposable)
+                  select member
                 : [symbol];
 
         static ITypeSymbol? OperationType(IOperation operation)
@@ -373,7 +377,7 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                         from entry in conditional
                         where IsSame(entry.Member, symbol)
                         select entry.Owner).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-                    from member in Origins(resource, isWrapped, flow, cancellation, target).Where(item => origins.Contains(item)).Select(TargetSymbol).OfType<ISymbol>()
+                    from member in Origins(resource, isWrapped, flow, cancellation, target).Where(origins.Contains).Select(TargetSymbol).OfType<ISymbol>()
                     where MayOverlap(MemberType(member), target)
                         && conditional.Any(entry => IsSame(entry.Member, member) && IsSame(entry.Owner, target))
                     select member);
