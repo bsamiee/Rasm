@@ -1,6 +1,6 @@
 ---
 name: inspect
-description: "Use when code for a vendor host (plug-in, extension, script, MCP client) needs a fact its documentation lacks or contradicts, covering evidence order across installed files, host state, binaries, and a running instance"
+description: "Use when code for a vendor host needs a fact its documentation lacks or contradicts"
 ---
 
 # [TOOL_INSPECT]

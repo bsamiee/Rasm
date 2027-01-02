@@ -1,7 +1,7 @@
 ---
 name: media-audio
 trigger: model_decision
-description: "Apply for audio loudness measurement, normalization, speech cleanup, mastering, limiting, transcription, subtitles, or narration (ffmpeg, whisper-cli, yt-dlp, jiwer, voicebox)."
+description: "Apply for audio loudness, speech cleanup, mastering, transcription, subtitles, or narration"
 ---
 
 # [AUDIO]

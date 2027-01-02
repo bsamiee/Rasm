@@ -1,6 +1,6 @@
 ---
 name: diagnostics
-description: "Use when diagnosing a .NET build that fails, runs slow, or repeats work, covering binary logs, evaluated values, and BuildCheck"
+description: "Use when diagnosing a .NET build that fails, runs slow, or repeats work"
 argument-hint: "[binlog or request]"
 ---
 

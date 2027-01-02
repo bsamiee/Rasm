@@ -1,6 +1,6 @@
 ---
 name: actions
-description: "Use when writing, reviewing, measuring, or debugging GitHub Actions workflows, composite actions, reusable workflows, runners, and caches, covering job graphs, matrices, concurrency, cache scope, tokens, releases, and run-history analysis"
+description: "Use when writing, reviewing, measuring, or debugging GitHub Actions workflows, actions, runners, or caches"
 argument-hint: "[analyze|diagnose|change] [workflow files] [run id or URL]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: python-debugging
-description: "Use when debugging Python at runtime (failing test, wrong value, swallowed exception, hang, crash, slow or growing process), covering debugpy environments, pytest stops, exception filters, attaches through pdb, and the interpreter's stack, fault, and profiling tools"
+description: "Use when a Python test or process misbehaves, hangs, crashes, runs slow, or grows"
 ---
 
 # [PYTHON_DEBUGGING]

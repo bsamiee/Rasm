@@ -1,6 +1,6 @@
 ---
 name: effect
-description: "Use when calling an Effect domain module family, covering SQL, persistence, clusters, workflows, event logs, AI, MCP, chat platforms, child processes, workers, CLIs, files, encodings, protobuf, crypto, JOSE, and observability"
+description: "Use when calling Effect modules for SQL, persistence, clusters, workflows, AI, MCP, processes, files, encodings, or crypto"
 ---
 
 # [TYPESCRIPT_EFFECT]

@@ -1,6 +1,6 @@
 ---
 name: pydantic
-description: "Use when writing or reviewing pydantic models, adapters, validators, serializers, or settings, covering validation and schemas at untrusted boundaries"
+description: "Use when writing or reviewing pydantic models, adapters, validators, serializers, or settings"
 ---
 
 # [PYTHON_PYDANTIC]

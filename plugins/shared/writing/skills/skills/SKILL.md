@@ -1,6 +1,6 @@
 ---
 name: skills
-description: "Use when writing, refactoring, improving, or reviewing an agent skill, covering content, structure, descriptions, and line rebuilds"
+description: "Use when writing, improving, or reviewing an agent skill"
 argument-hint: "[write|rebuild|review] [<skill folder>]"
 ---
 
@@ -119,7 +119,7 @@ Templates and assets:
 - Assets hold files a step copies or reads unchanged
 
 Hosts:
-- Hosts list each skill by `name` and `description` until a task matches, and shorten or drop descriptions once that list passes its budget
+- Hosts list each skill by `name` and `description` in every session, and some shorten or drop descriptions once that list passes a budget
 - Put standing rules and common decisions first so readers can act when the host supplies only part of a skill
 - Keep `SKILL.md` focused on common work. Host guidance favors fewer than 500 lines, with specialized material in references
 - Hosts ignore a frontmatter field they do not know without an error, so a misspelled field fails silently
@@ -132,7 +132,7 @@ Hosts:
 
 Frontmatter decides whether a skill loads at all:
 - `name`: domain noun matching the folder, invoked as `<plugin>:<skill>`, repeating no word of its plugin
-- `description`: `Use when <situations>, covering <categories>`, under 25 words with 30 as the hard limit, categories in place of member lists
+- `description`: `Use when <situations>`, in the fewest words that separate the skill from its siblings, categories in place of member lists
 - `argument-hint`: modes and targets, set when arguments select a skill's work
 - Hosts pick a skill from its description alone and cut long descriptions from the end, so a task its opening words miss runs without the skill
 - Use `writing:names` for plugin and skill names

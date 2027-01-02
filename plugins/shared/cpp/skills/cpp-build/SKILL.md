@@ -1,6 +1,6 @@
 ---
 name: cpp-build
-description: "Use when configuring, building, packaging, or checking C, C++, Objective-C++, or mixed Swift targets with CMake, vcpkg, and SwiftPM, covering presets, toolchains, package export, compiler diagnostics, and clang tooling"
+description: "Use when configuring, building, packaging, or checking C, C++, or mixed Swift targets with CMake, vcpkg, SwiftPM, or clang-tidy"
 ---
 
 # [BUILD]

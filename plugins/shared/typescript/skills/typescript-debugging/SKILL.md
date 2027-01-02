@@ -1,6 +1,6 @@
 ---
 name: typescript-debugging
-description: "Use when JavaScript or TypeScript misbehaves at runtime or type checking slows down, covering Node probe mode, js-debug launch and attach, ECMA-426 source maps, Effect fibers and DevTools, process timeouts and profiles, Vitest and Playwright diagnostics, browser attach, and native tsc profiling"
+description: "Use when JavaScript or TypeScript misbehaves at runtime or type checking slows down"
 ---
 
 # [TYPESCRIPT_DEBUGGING]

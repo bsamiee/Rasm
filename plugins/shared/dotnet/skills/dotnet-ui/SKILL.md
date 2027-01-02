@@ -1,6 +1,6 @@
 ---
 name: dotnet-ui
-description: "Use when drawing or hosting .NET UI, covering interaction, layout, rendering, shaped text, and native control integration"
+description: "Use when drawing or hosting .NET UI"
 ---
 
 # [DOTNET_UI]

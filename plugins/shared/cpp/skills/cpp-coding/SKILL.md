@@ -1,6 +1,6 @@
 ---
 name: cpp-coding
-description: "Use when writing or reviewing C++, covering algebraic types, function objects, range pipelines, std::expected outcomes, and boundary design"
+description: "Use when writing or reviewing C++"
 ---
 
 # [CPP_CODING]

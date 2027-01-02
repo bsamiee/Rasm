@@ -1,6 +1,6 @@
 ---
 name: rebuild
-description: "Use when implementing or restructuring code or configuration across declarations and consumers, covering ownership, public contracts, removal, and logic shape"
+description: "Use when implementing or restructuring code or configuration across declarations and consumers"
 ---
 
 # [CODE_REBUILD]

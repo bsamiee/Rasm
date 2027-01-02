@@ -1,6 +1,6 @@
 ---
 name: web
-description: "Use when a task needs facts, pages, or whole documentation sections from the open web, covering search rounds, page reads, filters, PDFs, and long research"
+description: "Use when a task needs facts, pages, or whole documentation sections from the open web"
 argument-hint: "[question or URL]"
 ---
 

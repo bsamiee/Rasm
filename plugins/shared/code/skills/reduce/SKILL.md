@@ -1,6 +1,6 @@
 ---
 name: reduce
-description: "Use when eliminating repeated decisions, indirection, or work in code, covering focused refactors, owning declarations, consumers, and public contracts"
+description: "Use when eliminating repeated decisions, indirection, or work in code"
 argument-hint: "<target> [<concern>]"
 arguments: [target, concern]
 ---

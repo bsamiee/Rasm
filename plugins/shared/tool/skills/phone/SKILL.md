@@ -1,6 +1,6 @@
 ---
 name: phone
-description: "Use when work reads or drives the owner's paired iPhone from this Mac (screenshots, taps, typing, apps, URLs, pasteboard, settings, location, logs, files, metrics), covering devicectl, pymobiledevice3 taps and typing that take no Mac focus, Device Hub's mirror read through Rasad, lock and owner steps, and Xcode's simulator-only DeviceInteraction tools"
+description: "Use when work reads or drives the owner's paired iPhone from this Mac"
 ---
 
 # [TOOL_PHONE]

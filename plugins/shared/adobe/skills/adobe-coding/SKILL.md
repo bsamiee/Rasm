@@ -1,6 +1,6 @@
 ---
 name: adobe-coding
-description: "Use when writing or reviewing code that runs inside an Adobe application, covering UXP plugins, ExtendScript, Acrobat JavaScript, and host boundaries"
+description: "Use when writing or reviewing UXP, ExtendScript, or Acrobat JavaScript that runs inside an Adobe application"
 ---
 
 # [ADOBE_CODING]

@@ -1,6 +1,6 @@
 ---
 name: cpp-testing
-description: "Use when writing, running, or reviewing C++, Objective-C++, or Metal tests, covering Catch2 and CTest, typed outcomes, generated inputs, compile-time checks, ownership and ABI contracts, GPU readback, and sanitizers"
+description: "Use when writing, running, or reviewing C++, Objective-C++, or Metal tests"
 ---
 
 # [CPP_TESTING]

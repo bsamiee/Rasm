@@ -1,6 +1,6 @@
 ---
 name: node
-description: Use when writing or configuring TypeScript for Node, covering execution, ESM manifests, tsconfig runtimes, builds, V8 globals, host compatibility, node built-ins, CLI flags, and @effect/platform-node layers.
+description: "Use when writing or configuring TypeScript for Node, its ESM manifests, tsconfig, built-ins, or CLI flags"
 ---
 
 # [TYPESCRIPT_NODE]

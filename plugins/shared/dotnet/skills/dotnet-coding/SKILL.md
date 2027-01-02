@@ -1,6 +1,6 @@
 ---
 name: dotnet-coding
-description: "Use when writing or reviewing C#, covering functional design with result and effect types"
+description: "Use when writing or reviewing C#"
 ---
 
 # [DOTNET_CODING]

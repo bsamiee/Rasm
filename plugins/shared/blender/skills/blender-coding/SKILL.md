@@ -1,6 +1,6 @@
 ---
 name: blender-coding
-description: "Use when writing or reviewing Python that runs inside Blender, covering bpy code from data references to host boundaries"
+description: "Use when writing or reviewing Python that runs inside Blender"
 ---
 
 # [BLENDER_CODING]

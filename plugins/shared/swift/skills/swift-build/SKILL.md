@@ -1,6 +1,6 @@
 ---
 name: swift-build
-description: "Use when building or distributing Swift packages and Xcode projects, covering toolchains, manifests, compiler settings, workspaces, caching, plugins, Metal, and notarization"
+description: "Use when building or distributing Swift packages and Xcode projects"
 ---
 
 # [SWIFT_BUILD]

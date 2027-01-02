@@ -1,6 +1,6 @@
 ---
 name: blender-debugging
-description: "Use when Python or native code inside Blender gives a wrong value, raises, hangs, crashes, runs slow, or never stops at a breakpoint, covering debug endpoints, stops by code kind, extension reloads, stack dumps, crash reports, native frames, and GPU captures"
+description: "Use when Python or native code inside Blender misbehaves, hangs, crashes, or runs slow"
 ---
 
 # [BLENDER_DEBUGGING]

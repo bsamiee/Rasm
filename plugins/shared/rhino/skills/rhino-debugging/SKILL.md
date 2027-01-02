@@ -1,6 +1,6 @@
 ---
 name: rhino-debugging
-description: "Use when code running inside Rhino on macOS misbehaves and its cause is unproven (wrong value, hang, crash, breakpoint that never stops, refused attach), covering plug-in and Grasshopper 2 attaches, C# and Python 3 scripts, native stops, Rhino-hosted tests, triggers, logs, and re-signing"
+description: "Use when code inside Rhino on macOS misbehaves, hangs, crashes, or refuses a debugger and its cause is unproven"
 ---
 
 # [RHINO_DEBUGGING]

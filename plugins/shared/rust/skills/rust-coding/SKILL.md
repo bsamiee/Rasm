@@ -1,6 +1,6 @@
 ---
 name: rust-coding
-description: "Use when writing or reviewing Rust, covering functional design with algebraic types, results, traits, and async effects"
+description: "Use when writing or reviewing Rust"
 ---
 
 # [RUST_CODING]

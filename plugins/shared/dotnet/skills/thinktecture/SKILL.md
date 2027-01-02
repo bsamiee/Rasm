@@ -1,6 +1,6 @@
 ---
 name: thinktecture
-description: "Use when declaring a Thinktecture type or fixing a TTRESG diagnostic, covering generated API and framework integration"
+description: "Use when declaring a Thinktecture type or fixing a TTRESG diagnostic"
 ---
 
 # [DOTNET_THINKTECTURE]

@@ -1,6 +1,6 @@
 ---
 name: rust-testing
-description: "Use when writing or reviewing Rust tests, covering observable behavior, compiler diagnostics, cancellation, concurrency, generated inputs, fixtures, snapshots, and mutation testing"
+description: "Use when writing or reviewing Rust tests"
 ---
 
 # [RUST_TESTING]

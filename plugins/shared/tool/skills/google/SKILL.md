@@ -1,6 +1,6 @@
 ---
 name: google
-description: "Use when choosing a Google account, working in signed-in Chrome or Workspace, running Colab jobs, or calling Gemini, Drive, NotebookLM and Google Cloud"
+description: "Use when choosing a Google account, working in signed-in Chrome or Workspace, running Colab jobs, or calling Gemini, Drive, or Google Cloud"
 ---
 
 # [TOOL_GOOGLE]

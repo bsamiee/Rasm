@@ -1,6 +1,6 @@
 ---
 name: storage
-description: "Use when measuring, freeing, or moving data across machines and cloud drives, covering shared storage, caches, duplicates, and transfers"
+description: "Use when measuring, freeing, or moving data across machines and cloud drives"
 argument-hint: "[analyze|clean] [targets] [threshold]"
 ---
 

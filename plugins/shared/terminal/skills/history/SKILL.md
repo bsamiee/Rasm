@@ -1,6 +1,6 @@
 ---
 name: history
-description: "Use before answering what earlier shell work ran, printed, or failed, after a compaction, and before rerunning a slow command, covering atuin shell history and output"
+description: "Use before answering what earlier shell work ran, printed, or failed, after a compaction, and before rerunning a slow command"
 ---
 
 # [TERMINAL_HISTORY]

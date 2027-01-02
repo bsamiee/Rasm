@@ -1,6 +1,6 @@
 ---
 name: arena
-description: "Use when a task reads or writes Are.na channels, blocks, users, or groups, covering search, channel reads, image and file retrieval, and connections"
+description: "Use when a task reads or writes Are.na channels, blocks, users, or groups"
 argument-hint: "[query or channel]"
 ---
 

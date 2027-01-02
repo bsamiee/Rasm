@@ -1,6 +1,6 @@
 ---
 name: dotnet-memory
-description: "Use when writing or reviewing C# over spans, memory, or pooled buffers, covering ownership, views, kernels, lanes, parallel passes, and binary formats"
+description: "Use when writing or reviewing C# over spans, memory, or pooled buffers"
 ---
 
 # [DOTNET_MEMORY]

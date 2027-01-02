@@ -1,6 +1,6 @@
 ---
 name: python-coding
-description: "Use when writing or reviewing Python, covering functional design with result and record types"
+description: "Use when writing or reviewing Python"
 ---
 
 # [PYTHON_CODING]

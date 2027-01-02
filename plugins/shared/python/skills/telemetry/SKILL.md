@@ -1,6 +1,6 @@
 ---
 name: telemetry
-description: "Use when writing or reviewing Python that logs, traces, or measures, covering structlog and OpenTelemetry from setup to correlation"
+description: "Use when writing or reviewing Python that logs, traces, or measures"
 ---
 
 # [PYTHON_TELEMETRY]

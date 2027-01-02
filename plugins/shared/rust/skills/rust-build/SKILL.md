@@ -1,6 +1,6 @@
 ---
 name: rust-build
-description: "Use when configuring, packaging, or tuning Cargo builds, covering targets, features, build scripts, profiles, and toolchains"
+description: "Use when configuring, packaging, or tuning Cargo builds"
 ---
 
 # [RUST_BUILD]

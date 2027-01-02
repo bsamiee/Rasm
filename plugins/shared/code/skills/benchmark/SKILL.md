@@ -1,6 +1,6 @@
 ---
 name: benchmark
-description: "Use when writing, reviewing, or rebuilding benchmarks or proving code faster, slower, or heavier in any language, covering workloads, checks, noise, comparison, and harnesses"
+description: "Use when writing or reviewing benchmarks, or proving code faster, slower, or heavier in any language"
 ---
 
 # [CODE_BENCHMARK]

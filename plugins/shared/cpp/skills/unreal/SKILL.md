@@ -1,6 +1,6 @@
 ---
 name: unreal
-description: "Use when writing, building, reloading, or debugging Unreal Engine modules and their native dependencies on macOS, including headless automation, embedded Python, Blueprint stops, crash reports, and Unreal Insights"
+description: "Use when writing, building, reloading, or debugging Unreal Engine modules on macOS"
 ---
 
 # [CPP_UNREAL]

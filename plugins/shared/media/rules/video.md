@@ -1,7 +1,7 @@
 ---
 name: media-video
 trigger: model_decision
-description: "Apply for video probing, HDR tone-mapping, frame rate conformance, transcoding, VMAF scoring, stream copying, frame sheets, or YouTube inspection (ffmpeg, ffprobe, ab-av1, yt-dlp, video-sheets, gemini-api, gog)."
+description: "Apply for video probing, HDR, frame rate, transcoding, quality scoring, frame sheets, or YouTube inspection"
 ---
 
 # [VIDEO]

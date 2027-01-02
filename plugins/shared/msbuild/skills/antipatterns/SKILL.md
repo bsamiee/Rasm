@@ -1,6 +1,6 @@
 ---
 name: antipatterns
-description: "Use when changing or reviewing an MSBuild file, covering smells and their fixes"
+description: "Use when changing or reviewing an MSBuild file"
 ---
 
 # [MSBUILD_ANTIPATTERNS]

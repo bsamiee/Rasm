@@ -1,6 +1,6 @@
 ---
 name: render
-description: "Use when writing or reviewing Python that sets Blender render, compositor, or sequencer state or defines a render engine, covering the output pipeline"
+description: "Use when writing or reviewing Python over Blender render, compositor, or sequencer state, or a render engine"
 ---
 
 # [BLENDER_RENDER]

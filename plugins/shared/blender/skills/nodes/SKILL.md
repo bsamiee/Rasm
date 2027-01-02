@@ -1,6 +1,6 @@
 ---
 name: nodes
-description: "Use when writing or reviewing Python over a Blender node tree, covering tree structure and reconciliation"
+description: "Use when writing or reviewing Python over a Blender node tree"
 ---
 
 # [BLENDER_NODES]

@@ -1,6 +1,6 @@
 ---
 name: blender-host
-description: "Use when driving Blender or reading bpy members from the installed build, covering host control and installed-extension workflows"
+description: "Use when driving Blender or reading bpy members from the installed build"
 ---
 
 # [BLENDER_HOST]

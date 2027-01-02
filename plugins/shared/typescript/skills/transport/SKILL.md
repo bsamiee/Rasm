@@ -1,6 +1,6 @@
 ---
 name: transport
-description: Use when building HTTP APIs, HTTP clients and servers, RPC endpoints, sockets, datagrams, DNS/network utilities, or GraphQL clients with Effect.
+description: "Use when building HTTP, RPC, socket, DNS, or GraphQL clients and servers with Effect"
 ---
 
 # [TYPESCRIPT_TRANSPORT]

@@ -81,5 +81,5 @@ BEFORE, 38 words listing members:
 Use when the owner asks to refine guidance (a doc, skill, or memory) from code rebuilt against it, for a language, a principle, or a package, covering guidance sets, focus, files, base commits, concurrent rounds, outside edits, and results
 ```
 
-- AFTER: `Use when revising guidance after implementation changes, covering ownership, applicability, and examples`
+- AFTER: `Use when revising guidance after implementation changes`
 - WRONG: `Use when refining docs, skills, or memory for a language, principle, or package` (enumeration moved into situation)

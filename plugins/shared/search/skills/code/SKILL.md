@@ -1,6 +1,6 @@
 ---
 name: code
-description: "Use when a task needs facts about a dependency, SDK, or repository, covering versioned signatures, usage, source at a tag, releases, and surveys of public code"
+description: "Use when a task needs facts about a dependency, SDK, or repository"
 argument-hint: "[question, package, or repository]"
 ---
 

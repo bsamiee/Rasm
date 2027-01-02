@@ -1,6 +1,6 @@
 ---
 name: execution
-description: "Use when writing or ordering an MSBuild target, covering the execution phase"
+description: "Use when writing or ordering an MSBuild target"
 ---
 
 # [MSBUILD_EXECUTION]

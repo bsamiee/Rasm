@@ -1,6 +1,6 @@
 ---
 name: interoperability
-description: "Use when designing, implementing, or reviewing C and C++ interoperability, including foreign ownership, callbacks, Objective-C++, Swift imports and exports, and dynamic libraries"
+description: "Use when writing or reviewing C or C++ bindings to Objective-C++, Swift, or dynamic libraries"
 ---
 
 # [INTEROPERABILITY]

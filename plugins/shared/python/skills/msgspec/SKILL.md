@@ -1,6 +1,6 @@
 ---
 name: msgspec
-description: "Use when declaring msgspec records or codecs, covering struct options, constraints, validation, hooks, and conversion"
+description: "Use when declaring msgspec records or codecs"
 ---
 
 # [PYTHON_MSGSPEC]

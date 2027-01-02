@@ -1,6 +1,6 @@
 ---
 name: metal
-description: "Use when writing, reviewing, profiling, or debugging Metal shaders and host code, including visual effects, sampling, GPU families, shared layouts, dispatch, synchronization, residency, compilation, tensors, and framework interop"
+description: "Use when writing, reviewing, profiling, or debugging Metal shaders and host code"
 ---
 
 # [METAL]

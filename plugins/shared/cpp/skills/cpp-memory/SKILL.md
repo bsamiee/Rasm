@@ -1,6 +1,6 @@
 ---
 name: cpp-memory
-description: "Use when writing or reviewing memory-sensitive C++, covering data layout, containers, allocators, views, SIMD, parallel passes, and binary formats"
+description: "Use when writing or reviewing C++ over data layout, allocators, SIMD, or parallel passes"
 ---
 
 # [CPP_MEMORY]

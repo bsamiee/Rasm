@@ -1,6 +1,6 @@
 ---
 name: dotnet-debugging
-description: "Use when C# or another CoreCLR program misbehaves at runtime and its cause is unproven (wrong value, failing test, exception, hang, crash, breakpoint that never stops), covering DNCDbg launches and attaches, held starts, test runners, PDB documents, exception stops, expressions, live process reads, and dumps"
+description: "Use when C# or another CoreCLR program misbehaves, hangs, or crashes and its cause is unproven"
 ---
 
 # [DOTNET_DEBUGGING]

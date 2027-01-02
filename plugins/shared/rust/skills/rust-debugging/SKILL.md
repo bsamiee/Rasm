@@ -1,6 +1,6 @@
 ---
 name: rust-debugging
-description: "Use when Rust fails to compile, crashes, stalls, or changes under optimization, covering compiler diagnostics, debugger sessions, suspension, and memory faults"
+description: "Use when Rust fails to compile, crashes, stalls, or changes under optimization"
 ---
 
 # [RUST_DEBUGGING]

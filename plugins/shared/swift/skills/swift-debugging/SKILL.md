@@ -1,6 +1,6 @@
 ---
 name: swift-debugging
-description: "Use when diagnosing Swift compiler crashes or runtime failures, covering LLDB, crash reports, task hangs, races, memory, sanitizers, Instruments, and optimization"
+description: "Use when diagnosing Swift compiler crashes or runtime failures"
 ---
 
 # [SWIFT_DEBUGGING]

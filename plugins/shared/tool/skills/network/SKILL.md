@@ -1,6 +1,6 @@
 ---
 name: network
-description: "Use when diagnosing, tuning, benchmarking, or organizing macOS and Linux networks, covering WAN, LAN, Wi-Fi 6E and 7, DNS, TLS, HTTP/3, bufferbloat, Tailscale, VPS and router firewalls, VMs and containers, observability, packet capture, and exposure audits"
+description: "Use when diagnosing, tuning, benchmarking, or auditing macOS and Linux networks, Wi-Fi, Tailscale, or firewalls"
 argument-hint: "[diagnose|tune|monitor|wifi|lan|tailscale|remote|vm|bench|audit|capture] [target]"
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: media-images
 trigger: model_decision
-description: "Apply for raster image acquisition, deduplication, color conversion, cropping, scaling, encoding, or metadata (vips, magick, exiftool, cjpegli, jpegtran, oxipng, ssimulacra2, czkawka_cli, gallery-dl)."
+description: "Apply for raster image acquisition, deduplication, color, cropping, scaling, encoding, or metadata"
 ---
 
 # [IMAGES]

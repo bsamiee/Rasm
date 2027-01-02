@@ -1,6 +1,6 @@
 ---
 name: rhino-testing
-description: "Use when writing, running, or debugging tests of code that calls RhinoCommon or Grasshopper 2, covering in-process hosts, macOS setup, CI, and test design"
+description: "Use when writing, running, or debugging tests of code that calls RhinoCommon or Grasshopper 2"
 ---
 
 # [RHINO_TESTING]

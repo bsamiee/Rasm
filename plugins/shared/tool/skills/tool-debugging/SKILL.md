@@ -1,6 +1,6 @@
 ---
 name: tool-debugging
-description: "Use when a program misbehaves at runtime and its cause is unproven (crash, hang, wrong value, breakpoint that never stops), covering the method from stop to report, debugger sessions, breakpoints, stops, hang and crash evidence, and cleanup"
+description: "Use when a program misbehaves at runtime and its cause is unproven"
 ---
 
 # [TOOL_DEBUGGING]

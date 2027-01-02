@@ -1,6 +1,6 @@
 ---
 name: swift-testing
-description: "Use when writing, running, fixing, or reviewing Swift tests, covering suites, expectations, concurrency, doubles, generated inputs, snapshots, Metal, app hosts, and failure output"
+description: "Use when writing, running, fixing, or reviewing Swift tests"
 ---
 
 # [SWIFT_TESTING]

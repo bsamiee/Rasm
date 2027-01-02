@@ -1,6 +1,6 @@
 ---
 name: notebooklm
-description: "Use when working with Gemini Notebook or NotebookLM accounts, sources, grounded chat, research, Studio artifacts and sharing through Google's hosted MCP server or the notebooklm CLI"
+description: "Use when working with Gemini Notebook or NotebookLM sources, grounded chat, research, or artifacts"
 ---
 
 # [SEARCH_NOTEBOOKLM]

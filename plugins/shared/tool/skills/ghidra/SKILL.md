@@ -1,6 +1,6 @@
 ---
 name: ghidra
-description: "Use when reading, annotating, or emulating a binary through Ghidra, covering headless scripts and the Serve process"
+description: "Use when reading, annotating, or emulating a binary through Ghidra"
 ---
 
 # [TOOL_GHIDRA]

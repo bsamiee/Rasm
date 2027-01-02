@@ -1,6 +1,6 @@
 ---
 name: cyclopts
-description: "Use when writing or reviewing a cyclopts app, covering commands, parameters, user classes, meta apps, configuration, completion, and exit codes"
+description: "Use when writing or reviewing a cyclopts app"
 ---
 
 # [PYTHON_CYCLOPTS]

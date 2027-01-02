@@ -1,6 +1,6 @@
 ---
 name: test
-description: "Use when designing, reviewing, or rebuilding tests and their infrastructure, covering independent expectations, cases, fixtures, suite layout, and deliberate fault studies"
+description: "Use when designing, reviewing, or rebuilding tests and their infrastructure in any language"
 ---
 
 # [CODE_TEST]

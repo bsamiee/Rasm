@@ -1,6 +1,6 @@
 ---
 name: packaging
-description: "Use when changing NuGet configuration, package references, or a .slnx, covering package management and NU codes"
+description: "Use when changing NuGet configuration, package references, or a .slnx"
 ---
 
 # [MSBUILD_PACKAGING]

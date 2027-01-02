@@ -1,6 +1,6 @@
 ---
 name: mapperly
-description: "Use when writing or reviewing a Mapperly mapper, covering mapping at the host boundary"
+description: "Use when writing or reviewing a Mapperly mapper"
 ---
 
 # [DOTNET_MAPPERLY]

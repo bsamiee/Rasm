@@ -1,6 +1,6 @@
 ---
 name: prose
-description: "Use when drafting, rewriting, or reviewing project prose, covering terminology, technical explanations, Markdown, comments, and messages"
+description: "Use when drafting, rewriting, or reviewing project prose, Markdown, comments, or messages"
 ---
 
 # [WRITING_PROSE]

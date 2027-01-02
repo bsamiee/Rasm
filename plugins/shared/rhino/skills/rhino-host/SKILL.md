@@ -1,6 +1,6 @@
 ---
 name: rhino-host
-description: "Use when driving a Rhino document, .3dm file, Grasshopper 2 canvas or Rhino.Compute request, or writing against RhinoCommon, Grasshopper 2, or the C++ SDK"
+description: "Use when driving a Rhino document, .3dm file, Grasshopper 2 canvas, or Rhino.Compute, or writing against their SDKs"
 ---
 
 # [RHINO_HOST]

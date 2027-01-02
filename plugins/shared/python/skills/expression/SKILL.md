@@ -1,6 +1,6 @@
 ---
 name: expression
-description: "Use when calling an expression member, covering cases, results, options, unions, persistent collections, composition, effects, and codec boundaries"
+description: "Use when calling a member of Python's expression package"
 ---
 
 # [PYTHON_EXPRESSION]

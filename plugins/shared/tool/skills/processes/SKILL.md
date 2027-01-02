@@ -1,6 +1,6 @@
 ---
 name: processes
-description: "Use when machines run slow, hot, or short of memory, or work leaves processes behind, covering owners, reaping, sockets, temp folders, and launch jobs"
+description: "Use when machines run slow, hot, or short of memory, or work leaves processes behind"
 argument-hint: "[reap|analyze] [targets] [classes]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: interface
-description: "Use when writing or reviewing Python that builds Blender's interface or draws in editors, covering interface elements and redraw"
+description: "Use when writing or reviewing Python that builds Blender's interface or draws in its editors"
 ---
 
 # [BLENDER_INTERFACE]

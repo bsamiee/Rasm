@@ -1,6 +1,6 @@
 ---
 name: extensions
-description: "Use when writing or reviewing a Blender extension's registration, preferences, or manifest, covering lifecycle and packaging"
+description: "Use when writing or reviewing a Blender extension's registration, preferences, or manifest"
 ---
 
 # [BLENDER_EXTENSIONS]

@@ -1,6 +1,6 @@
 ---
 name: document
-description: "Use when writing or reviewing Python docstrings or fixing ruff D or DOC findings, covering scope and Google-style syntax"
+description: "Use when writing or reviewing Python docstrings or fixing ruff D or DOC findings"
 ---
 
 # [PYTHON_DOCUMENT]

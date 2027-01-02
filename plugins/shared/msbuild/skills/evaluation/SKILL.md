@@ -1,6 +1,6 @@
 ---
 name: evaluation
-description: "Use when writing or diagnosing an MSBuild declaration, covering the evaluation phase"
+description: "Use when writing or diagnosing an MSBuild declaration"
 ---
 
 # [MSBUILD_EVALUATION]

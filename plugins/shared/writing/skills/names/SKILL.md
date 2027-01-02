@@ -1,6 +1,6 @@
 ---
 name: names
-description: "Use when naming or renaming a repository, product, app, package, command, or folder, covering identity and structural names"
+description: "Use when naming or renaming a repository, product, app, package, command, or folder"
 ---
 
 # [WRITING_NAMES]

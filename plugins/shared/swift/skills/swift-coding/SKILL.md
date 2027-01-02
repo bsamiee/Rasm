@@ -1,6 +1,6 @@
 ---
 name: swift-coding
-description: "Use when writing or reviewing Swift source, covering expression-oriented APIs, algebraic types, collections, typed errors, ownership, concurrency, effects, interoperability, and performance"
+description: "Use when writing or reviewing Swift"
 ---
 
 # [SWIFT_CODING]

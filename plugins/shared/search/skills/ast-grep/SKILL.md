@@ -1,6 +1,6 @@
 ---
 name: ast-grep
-description: "Use when outlining, searching, or rewriting code with ast-grep or writing a rule, covering matching and rule configuration"
+description: "Use when outlining, searching, or rewriting code with ast-grep or writing a rule"
 ---
 
 # [SEARCH_AST_GREP]

@@ -1,7 +1,7 @@
 ---
 name: media-vector
 trigger: model_decision
-description: "Apply for SVG editing, vector optimization, rasterization, tracing, vector PDF export, font subsetting, or text shaping (resvg, svgo, typst, potrace, pyftsubset, hb-shape)."
+description: "Apply for SVG editing, optimization, rasterization, tracing, vector PDF, font subsetting, or text shaping"
 ---
 
 # [VECTOR]

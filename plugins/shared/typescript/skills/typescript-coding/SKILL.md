@@ -1,6 +1,6 @@
 ---
 name: typescript-coding
-description: "Use when writing or reviewing TypeScript, covering Effect, Schema, algebraic data types, expression control flow, and module boundaries"
+description: "Use when writing or reviewing TypeScript"
 ---
 
 # [TYPESCRIPT_CODING]

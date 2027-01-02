@@ -1,6 +1,6 @@
 ---
 name: typescript-testing
-description: "Use when writing, fixing, or reviewing TypeScript tests, covering Vitest and Effect suites, real peers and doubles, controlled time, generated inputs, interfaces, and browsers"
+description: "Use when writing, fixing, or reviewing TypeScript tests"
 ---
 
 # [TYPESCRIPT_TESTING]
