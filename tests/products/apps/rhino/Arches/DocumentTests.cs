@@ -175,7 +175,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
         static IO<Unit> Cancel(RhinoDoc doc, Guid id, double metre) {
             uint[] prior = ArchDocument.Undone(doc);
-            return ArchState.Selected(doc, Some(id)).Open(RhinoQuantities.Of(doc)).Using<Unit>(store =>
+            return ArchState.Selected(doc, Some(id)).Open(RhinoQuantities.Of(doc)).Using(store =>
                 from opening in store.Now
                 let crown = ArchParameters.Rise.In(opening)
                 from begun in crown.Write(EditPhase.Begin, 3d)
@@ -213,7 +213,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             uint[] prior = ArchDocument.Undone(doc);
             QuantityFormat format = RhinoQuantities.Of(doc);
             double equilateral = 2d * double.Sqrt(3d);
-            return ArchState.Selected(doc, Some(first)).Open(format).Using<Unit>(store =>
+            return ArchState.Selected(doc, Some(first)).Open(format).Using(store =>
                 from opening in store.Now
                 let crown = ArchParameters.Rise.In(opening)
                 from begun in crown.Write(EditPhase.Begin, 2d)
