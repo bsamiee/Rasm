@@ -47,7 +47,7 @@ pub(crate) fn active<'state>(state: &'state ProjectState, project: &Definition, 
     state
         .pool()
         .filter(|member| !member.is_unowned() && !member.deleting() && member.broken.is_none() && (member.busy() || member.running(now) && recent(member.last_used_at)))
-        .filter_map(|member| member.affinity.as_deref())
+        .filter_map(Member::owner)
         .collect()
 }
 
@@ -58,8 +58,10 @@ pub(crate) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
     }
 }
 
+pub(crate) fn task(project: &Definition) -> Task { Task::Supply { project: project.name.clone(), revision: project.revision.clone() } }
+
 pub(crate) fn request(store: &Store, project: &Definition) {
-    let task = Task::Supply { project: project.name.clone(), revision: project.revision.clone() };
+    let task = task(project);
     match store.try_lock(task.into_str()) {
         Ok(Some(lock)) => {
             drop(lock);
@@ -167,7 +169,7 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let headroom = (project.settings.max_sandboxes as usize).saturating_sub(live.len());
     let launch = missing.min(headroom);
     let owners = active(state, project, now);
-    let belongs_to_active_checkout = |member: &Member| member.commands > 0 && member.last_workspace.as_deref().is_some_and(|owner| owners.contains(owner));
+    let belongs_to_active_checkout = |member: &Member| member.commands > 0 && member.affinity.try_as_spare_ref().is_some_and(|owner| owners.contains(owner.as_str()));
     let elsewhere = |member: &Member| requests.iter().any(|request| &request.requirements != requirements && member.serves(&request.requirements));
     let (retained, candidates): (Vec<_>, Vec<_>) = live
         .into_iter()
@@ -184,7 +186,7 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let surplus = surplus.iter().filter(|(member, ..)| can_discard(member)).filter_map(|(member, ..)| member.id.clone()).collect_vec();
     let replacements = missing.saturating_sub(headroom + surplus.len());
     let obsolete = |member: &Member| {
-        let mut owned = requests.iter().copied().filter(|request| request.workspace.as_deref() == member.affinity.as_deref());
+        let mut owned = requests.iter().copied().filter(|request| request.workspace.as_deref() == member.owner());
         can_discard(member) && owned.clone().filter(admitted).any(|request| &request.requirements == requirements) && !owned.any(|request| member.serves(&request.requirements))
     };
     let retiring: BTreeSet<_> = retained.iter().filter(|(member, free, fits)| !free && !fits && obsolete(member)).filter_map(|(member, ..)| member.id.as_deref()).take(replacements).collect();

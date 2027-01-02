@@ -41,7 +41,7 @@ pub(crate) fn dispatch(ctx: &Context, command: Command) -> Result<u8, AppError> 
             match task {
                 Task::Base { project } => base::refresh::run(ctx, &project),
                 Task::Supply { project, revision } => supply(ctx, name, &project, revision.as_deref()),
-                Task::Prune { project, ids } => rm::prune(ctx, &project, &ids),
+                Task::Prune { project } => rm::prune(ctx, &project),
             }
         }
     }

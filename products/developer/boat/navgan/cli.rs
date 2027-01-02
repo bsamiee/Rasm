@@ -194,5 +194,5 @@ pub(crate) struct RmArgs {
 pub(crate) enum Task {
     Base { project: String },
     Supply { project: String, revision: Option<String> },
-    Prune { project: String, ids: Vec<String> },
+    Prune { project: String },
 }

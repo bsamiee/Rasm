@@ -41,7 +41,7 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 - A serve without a command prints links for `--expose` and `--desktop`. It waits while holding local or reverse forwards.
 - A serve holds one lease and opens its own SSH connection for forwarding. Use `run` to send edits to its checkout. A serve command stops after `--max-minutes`, which defaults to 120. Zero disables the cap.
 - `fetch` resolves relative paths inside the sandbox checkout, follows symlinks and defaults to copying into the current directory. Pass `--merge` to merge into an existing copy. `--member` or `NAVGAN_MEMBER` selects the sandbox when the checkout ran on a different one.
-- `start` reserves a sandbox. `release` clears assignments across pools, including earlier project names. Active commands keep their leases. An unassigned checkout succeeds without contacting Boat. A helper can reclaim idle workers after worktree removal. It respects new assignments, waiting requests and start limits. Boat confirms deletions separately.
+- `start` reserves a sandbox. `release` clears primary and spare assignments across pools, including earlier project names. Active commands keep their leases. When the last lease ends, a helper can reclaim the released worker even after worktree removal. It respects new assignments, waiting requests and start limits. An unassigned checkout succeeds without contacting Boat. Boat confirms deletions separately.
 
 ### [02.1]-[LINKED_PROGRAMS]
 

@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use super::{Pool, PoolError, lease, millis, supply, wait};
-use crate::state::{Lease, LeaseKind, Member, ProjectState, Request, StateError};
+use crate::state::{Affinity, Lease, LeaseKind, Member, ProjectState, Request, StateError};
 use crate::transport::TransferError;
 use crate::{output, system, transport};
 
@@ -138,10 +138,14 @@ impl Acquisition<'_, '_> {
                 let id = chosen.id.clone().ok_or(PoolError::NoLease)?;
                 let owns = self.want.is_own() && !matches!(how, How::Borrowed) && state.working_member(workspace).is_none_or(|own| own.id.as_ref() == Some(&id) || !own.busy());
                 state.drop_own_leases();
-                state.members.iter_mut().filter(|member| owns && member.affinity.as_deref() == Some(workspace) && member.id.as_ref() != Some(&id)).for_each(|member| member.affinity = None);
+                state.members.iter_mut().filter(|member| owns && member.owner() == Some(workspace) && member.id.as_ref() != Some(&id)).for_each(|member| member.affinity = Affinity::Free);
                 let member = state.find_mut(&id).ok_or(PoolError::NoLease)?;
-                member.out_of_memory &= !owns || member.affinity.as_deref() == Some(workspace);
-                (owns || matches!(how, How::Spare)).then(|| member.affinity = owns.then(|| workspace.to_owned()));
+                member.out_of_memory &= !owns || member.owner() == Some(workspace);
+                match how {
+                    _ if owns => member.affinity = Affinity::Primary(workspace.to_owned()),
+                    How::Spare => member.affinity = Affinity::Spare(workspace.to_owned()),
+                    How::Own | How::Borrowed => {}
+                }
                 self.lease.into_iter().for_each(|lease| member.hold(lease, Some(workspace), now));
                 member.last_used_at = now;
                 let taken = member.clone();
@@ -180,7 +184,7 @@ impl Acquisition<'_, '_> {
         match how {
             How::Own => {}
             How::Spare => output::note(format_args!("using the free sandbox {}", member.name)),
-            How::Borrowed => member.affinity.as_deref().into_iter().for_each(|owner| output::note(format_args!("borrowing {} from {owner} until this command ends", member.name))),
+            How::Borrowed => member.owner().into_iter().for_each(|owner| output::note(format_args!("borrowing {} from {owner} until this command ends", member.name))),
         }
     }
 
@@ -312,5 +316,5 @@ pub(crate) fn check_idle(member: &Member, action: &'static str) -> Result<(), Po
 fn check_owner(member: &Member, workspace: &str) -> Result<(), PoolError> {
     let pid = std::process::id();
     let borrowed = || member.live_leases().any(|lease| lease.pid == pid && lease.workspace.as_deref() == Some(workspace));
-    member.affinity.as_deref().filter(|&owner| owner != workspace && !borrowed()).map_or(Ok(()), |owner| Err(PoolError::OtherWorkspace { name: member.name.clone(), owner: owner.to_owned() }))
+    member.owner().filter(|&owner| owner != workspace && !borrowed()).map_or(Ok(()), |owner| Err(PoolError::OtherWorkspace { name: member.name.clone(), owner: owner.to_owned() }))
 }

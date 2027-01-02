@@ -201,7 +201,7 @@ impl<'member> Supplied<'member> {
             project,
             member: &member.name,
             sandbox: member.id.as_deref(),
-            workspace: member.affinity.as_deref(),
+            workspace: member.owner(),
             thread_mib_per_second: member.thread_mib_per_second,
             start: member.start.as_ref().filter(|start| start.at >= system::milliseconds(timing.started)).map_or_default(Started::from),
             steps: BTreeMap::new(),

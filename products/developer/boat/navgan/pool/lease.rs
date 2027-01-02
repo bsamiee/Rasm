@@ -59,7 +59,7 @@ pub(crate) fn detach(task: Task) {
         match task {
             Task::Base { project } => command.arg(project),
             Task::Supply { project, revision } => command.arg(project).args(revision),
-            Task::Prune { project, ids } => command.current_dir("/").arg(project).args(ids),
+            Task::Prune { project } => command.current_dir("/").arg(project),
         };
         tokio::process::Command::from(command).spawn()
     });
