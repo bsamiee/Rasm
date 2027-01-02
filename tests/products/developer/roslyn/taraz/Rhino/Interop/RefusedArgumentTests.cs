@@ -291,4 +291,95 @@ public sealed class RefusedArgumentTests : RhinoRuleTest<RefusedArgumentRule> {
                     => target?.SetDisplayModeOverride(mode) ?? false;
             }
             """);
+
+    [Fact]
+    public Task ASerialBelongsToOneDomainEvenWhenCopied()
+        => VerifySourceAsync("""
+            using Rhino;
+            using Rhino.Input;
+            using Rhino.Display;
+            using Rhino.DocObjects;
+            using Rhino.Commands;
+
+            internal static class SerialNumbers {
+                internal static void Use(CommandLineEventArgs args, RhinoDoc doc, UndoRedoEventArgs record, RhinoObject obj, bool choose,
+                    ObjRef reference, DocumentEventArgs document, CustomUndoEventArgs edit) {
+                    var serial = args.ScriptSerialNumber;
+                    RhinoApp.RunScript({|TNET0207:reference.RuntimeSerialNumber|}, "_Line", false);
+                    RhinoApp.PostCancelEvent({|TNET0207:edit.UndoSerialNumber|});
+                    RhinoApp.PostEnterEvent({|TNET0207:serial|}, false);
+                    RhinoApp.PostCancelEvent(document.DocumentSerialNumber);
+                    _ = RhinoObject.FromRuntimeSerialNumber({|TNET0207:document.DocumentSerialNumber|});
+                    RhinoApp.RunScript({|TNET0207:serial|}, "_Line", false);
+                    _ = RhinoDoc.FromRuntimeSerialNumber({|TNET0207:choose ? serial : obj.RuntimeSerialNumber|});
+                    _ = RhinoView.FromRuntimeSerialNumber({|TNET0207:doc.CurrentUndoRecordSerialNumber|});
+                    _ = RhinoObject.FromRuntimeSerialNumber({|TNET0207:record.DocumentSerialNumber|});
+                    _ = doc.Objects.Find({|TNET0207:doc.RuntimeSerialNumber|});
+                    doc.EndUndoRecord({|TNET0207:serial|});
+                    doc.EndUndoRecord(record.UndoSerialNumber);
+                    _ = RhinoDoc.FromRuntimeSerialNumber(choose ? serial : doc.RuntimeSerialNumber);
+                    _ = doc.Objects.Find(obj.RuntimeSerialNumber);
+                    RhinoApp.RunScript(0, "_Line", false);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task DomainLimitsPreserveSentinelsAndInclusiveBounds()
+        => VerifySourceAsync("""
+            using Grasshopper2.Components;
+            using Grasshopper2.Parameters;
+            using Rhino.Geometry;
+            using Rhino.Input.Custom;
+            using Rhino.Render;
+
+            internal static class Bounds {
+                internal static void Apply(ComponentParameters ports, IParameter port, Grasshopper2.Undo.ActionList undo,
+                    GetObject pick, BrepFace face, RenderWindow.Channel pixels) {
+                    ports.AddOutput(port, {|TNET0207:-1|}, undo);
+                    ports.AddInput(port, ports.InputCount, undo);
+                    ports.RemoveInput({|TNET0207:-1|}, undo);
+                    _ = ports.Output({|TNET0207:-1|});
+                    _ = ports.Requirement(0);
+                    pick.GetMultiple(3, {|TNET0207:2|});
+                    pick.GetMultiple(3, 3);
+                    pick.GetMultiple(3, 0);
+                    pick.GetMultiple(3, -1);
+                    face.MaterialChannelIndex = {|TNET0207:-1|};
+                    face.MaterialChannelIndex = 0;
+                    face.MaterialChannelIndex = 65535;
+                    face.MaterialChannelIndex = {|TNET0207:65536|};
+                    pixels.SetValue(0, {|TNET0207:-1|}, 0f);
+                    pixels.SetValue(0, 0, 0f);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task VariantPayloadsAreClassifiedAfterNumericConversion()
+        => VerifySourceAsync("""
+            using Rhino.Render;
+            using Rhino.FileIO;
+
+            internal abstract class Custom : RenderMaterial {
+                public override bool SetParameter(string name, object value) => true;
+                internal void Write(File3dmRenderContent file, decimal amount, object unknown) {
+                    RenderContent content = this;
+                    content.SetParameter("a", amount);
+                    base.SetParameter("b", {|TNET0207:amount|});
+                    file.SetParameter("a", {|TNET0207:amount|});
+                    file.SetParameter("a", (double)amount);
+                    short small = 3;
+                    int integer = 3;
+                    file.SetParameter("a", (int)small);
+                    file.SetParameter("a", {|TNET0207:(short)integer|});
+                    object boxed = (short)integer;
+                    file.SetParameter("a", {|TNET0207:boxed|});
+                    file.SetParameter("a", unknown);
+                    file.SetParameter("a", null);
+                    file.SetChild(null, {|TNET0207:""|});
+                    content.SetChild({|TNET0207:null|}, {|TNET0207:""|});
+                }
+            }
+            """);
 }

@@ -43,4 +43,69 @@ public sealed class BlockedReleaseTests : RhinoRuleTest<BlockedReleaseRule> {
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Application.Invoke", "a finalizer"));
+
+    [Fact]
+    public Task AFinalizerOnlyRunsDirectHelpersOnItsBranch()
+        => VerifySourceAsync("""
+            using System;
+            using Eto.Forms;
+
+            internal sealed class Preview : IDisposable {
+                ~Preview() => Dispose(false);
+                public void Dispose() => Dispose(true);
+                private void Dispose(bool disposing) {
+                    if (disposing) { Foreground(); return; }
+                    Background();
+                    Action later = () => Application.Instance.Invoke(() => { });
+                }
+
+                private void Foreground() => Application.Instance.Invoke(() => { });
+                private void Background() => Application.Instance.{|TRH0109:Invoke(() => { })|};
+            }
+            """);
+
+    [Fact]
+    public Task EqualSetsOfTaskOriginsDoNotProveEqualTasks()
+        => VerifySourceAsync("""
+            using System;
+            using Eto.Forms;
+
+            internal sealed class Preview(bool choose) : IDisposable {
+                public void Dispose() {
+                    var a = Application.Instance.InvokeAsync(() => { });
+                    var b = Application.Instance.InvokeAsync(() => { });
+                    var x = choose ? a : b;
+                    var y = choose ? b : a;
+                    if (x.IsCompleted) {
+                        x.Wait();
+                        {|TRH0109:y.Wait()|};
+                    }
+                    var alias = a;
+                    if (a.IsCompleted) alias.Wait();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task VirtualReleaseDispatchKeepsTheFinalizerBranchUntilYield()
+        => VerifySourceAsync("""
+            using System;
+            using System.Threading.Tasks;
+            using Eto.Forms;
+
+            internal class Owner : IDisposable {
+                ~Owner() => Dispose(false);
+                public void Dispose() => Dispose(true);
+                protected virtual void Dispose(bool disposing) {
+                    if (disposing) Application.Instance.Invoke(() => { });
+                    else Application.Instance.{|TRH0109:Invoke(() => { })|};
+                    _ = Posted();
+                }
+
+                private static async Task Posted() {
+                    await Task.Yield();
+                    Application.Instance.Invoke(() => { });
+                }
+            }
+            """);
 }

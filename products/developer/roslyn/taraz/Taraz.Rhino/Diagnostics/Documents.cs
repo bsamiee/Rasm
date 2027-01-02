@@ -18,7 +18,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor ForeignTableIndex = Create(
         "TRH0202", DocumentsCategory,
         "Resolve a table index in the target document",
-        "`{0}` passes an index that `{1}` gave for another document, find its row by name or id in the target document",
+        "`{0}` uses an index from `{1}` without establishing a shared document, resolve the row in the target table",
         "A table index identifies a layer, material, linetype, dimension style, instance definition, group, hatch pattern or section style within one document. " +
         "Resolve the component in the destination table before reusing its index. A document identity guard can establish that the tables belong to the same document.");
 

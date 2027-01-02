@@ -36,7 +36,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor RetriedEffect = Create(
         "TNET0305", StateCategory,
         "Effect or resource built where a retry or race discards it, build it once",
-        "`{0}` can discard a result of `{1}` and repeat its effects, keep the callback pure or initialize its resource once under a lock or `Lazy<T>`",
+        "`{0}` can discard the result of `{1}` or repeat its effects, keep the callback pure or initialize its resource once under a lock or `Lazy<T>`",
         "A transition can retry after a conflict, and several callers can race to create a value. " +
             "Keep effects and resource acquisition out of work that can run again or be abandoned.",
         [WellKnownDiagnosticTags.CompilationEnd]);

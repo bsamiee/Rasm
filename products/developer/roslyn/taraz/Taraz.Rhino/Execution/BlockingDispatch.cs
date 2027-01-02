@@ -18,45 +18,23 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
         if (dispatchers.IsEmpty && sdk.BlockingDispatchers.IsEmpty) return [];
 
         EffectSdk effects = host.Table(static start => new EffectSdk(start));
-        ImmutableArray<ISymbol> completions = host.Members(
-            $"P:{typeof(Task).FullName}.{nameof(Task.IsCompleted)}", "P:System.Threading.Tasks.Task.IsCompletedSuccessfully",
-            $"P:{typeof(Task).FullName}.{nameof(Task.IsFaulted)}", $"P:{typeof(Task).FullName}.{nameof(Task.IsCanceled)}");
+        ReleasePaths releases = host.Table(static start => new ReleasePaths(start));
         INamedTypeSymbol? duration = host.Type(typeof(TimeSpan));
         ImmutableArray<ISymbol> infinite = host.Members($"F:{typeof(Timeout).FullName}.{nameof(Timeout.InfiniteTimeSpan)}");
 
-        static bool IsDisposePattern(IMethodSymbol method)
-            => method is { MethodKind: MethodKind.Ordinary, Name: nameof(IDisposable.Dispose), ReturnsVoid: true, Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
-            && method.ContainingType.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_IDisposable);
-
-        bool RunsInFinalizer(IMethodSymbol method, CancellationToken cancellation)
-            => method.MethodKind is MethodKind.Destructor || (IsDisposePattern(method)
-                && BaseTypesAndSelf(method.ContainingType).Where(IsInSource).SelectMany(static type => type.GetMembers(WellKnownMemberNames.DestructorName))
-                    .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor }).SelectMany(static destructor => destructor.DeclaringSyntaxReferences)
-                    .SelectMany(declaration => host.Operation(declaration.GetSyntax(cancellation), cancellation)?
-                        .Descendants(InSameFunction) ?? [])
-                    .OfType<IInvocationOperation>().Any(call => call.Instance is IInstanceReferenceOperation && OverriddenMembersAndSelf(method).Any(target => IsSame(target, call.TargetMethod))
-                        && Argument(call, 0)?.ConstantValue.Value is false));
-
-        string? ReleaseName(IOperation wait, ISymbol container)
-            => (CallGraph.EnclosingFunction(wait), container) switch {
+        string? ReleaseName(IOperation wait, OperationAnalysisContext analysis)
+            => (CallGraph.EnclosingFunction(wait), analysis.ContainingSymbol) switch {
                 (IAnonymousFunctionOperation lambda, _) when ExplicitParent(lambda) is IDelegateCreationOperation creation
                     && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation call, Parameter: { } parameter }
                     && effects.IsReleaseArgument(call, parameter) => $"the release passed to `{call.TargetMethod.Name}`",
                 (null, IMethodSymbol { MethodKind: MethodKind.Destructor }) => "a finalizer",
-                (null, IMethodSymbol method) when IsDisposePattern(method) || OverridesOrImplements(method, member => IsOneOf(member, sdk.Disposals)) => $"`{method.Name}`",
+                (null, IMethodSymbol method) when releases.Reaches(method, wait, () => host.Flow(analysis), analysis.CancellationToken) => $"`{method.Name}`",
                 _ => null,
             };
 
-        bool IsPending(IOperation task, IOperation wait, DataFlow flow) {
-            ImmutableArray<IOperation> posts = flow.ReachingDefinitions(task, sdk.AwaitedTask);
-            ImmutableHashSet<SyntaxNode> sites = [.. posts.Select(static origin => origin.Syntax)];
-            bool SameTasks(IOperation value) => sites.SetEquals(flow.ReachingDefinitions(value, sdk.AwaitedTask).Select(static origin => origin.Syntax));
-
-            return !posts.IsEmpty && posts.All(origin => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, dispatchers))
-                && !flow.Guarded(wait, (condition, outcome) => outcome && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var property }
-                    && IsOneOf(property, completions) && SameTasks(tested))
-                && flow.Before(wait, step => step is IAwaitOperation { Operation: var awaited } && SameTasks(awaited)).FromEntry;
-        }
+        bool IsPending(IOperation task, IOperation wait, DataFlow flow)
+            => flow.ReachingDefinitions(task, sdk.Tasks.AwaitedTask) is { IsEmpty: false } posts
+            && posts.All(origin => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, dispatchers)) && !sdk.Tasks.Completed(task, wait, flow);
 
         bool IsUnlimited(IArgumentOperation argument)
             => argument.Parameter?.Type.SpecialType is SpecialType.System_Int32
@@ -66,15 +44,13 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
         return [
             new AnalyzerAction.MemberReference(dispatchers.IsEmpty ? [] : sdk.Waits, (wait, analysis)
                 => wait is not IMethodReferenceOperation && CallGraph.Instance(wait) is { } task && CallGraph.Arguments(wait).All(IsUnlimited)
-                    && ReleaseName(wait, analysis.ContainingSymbol) is { } release
+                    && ReleaseName(wait, analysis) is { } release
                     && IsPending(task, wait, host.Flow(analysis))
                     ? [Diagnostic.Create(Descriptors.BlockedRelease, wait.Syntax.GetLocation(), wait.Syntax, release)]
                     : []),
             new AnalyzerAction.MemberReference(sdk.BlockingDispatchers, (dispatch, analysis)
                 => dispatch is IInvocationOperation { TargetMethod: var dispatcher } call && analysis.ContainingSymbol is IMethodSymbol release
-                    && CallGraph.EnclosingFunction(call) is null && RunsInFinalizer(release, analysis.CancellationToken)
-                    && (release.Parameters is not [var disposing] || !host.Flow(analysis)
-                        .Guarded(call, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing)))
+                    && CallGraph.EnclosingFunction(call) is null && releases.Reaches(release, call, () => host.Flow(analysis), analysis.CancellationToken, finalizing: true)
                     ? [Diagnostic.Create(Descriptors.BlockedRelease, NameLocation(call), DisplayName(dispatcher), "a finalizer")]
                     : []),
         ];

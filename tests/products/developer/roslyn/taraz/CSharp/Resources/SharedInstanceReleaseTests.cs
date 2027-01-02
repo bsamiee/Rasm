@@ -149,4 +149,47 @@ public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceRe
                 internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
             }
             """);
+
+    [Fact]
+    public Task GenericResultsCanBeCopiesOrReplacements()
+        => VerifyUnfixedAsync("""
+            using Eto.Drawing;
+            using System;
+            using System.Threading.Tasks;
+
+            internal static class Labels {
+                private static T Copy<T>(T input) => input is Font font ? (T)(object)new Font(font.Family, font.Size) : input;
+                private static T Replace<T>(T input, T replacement) { input = replacement; return input; }
+                private static T Ignore<T>(Func<T> factory, T value) => value;
+                private static T Same<T>(T input) => input;
+
+                internal static async Task Use(bool copied) {
+                    using var copy = Copy(SystemFonts.User());
+                    using var replacement = Replace(SystemFonts.User(), Copy(SystemFonts.User()));
+                    using var selected = Ignore(() => SystemFonts.User(), Copy(SystemFonts.User()));
+                    using ({|TNET0409:Same(SystemFonts.User())|}) { }
+                    using ({|TNET0409:await Task.FromResult(SystemFonts.User())|}) { }
+                    using ({|TNET0409:await Task.FromResult(SystemFonts.User()).ConfigureAwait(false)|}) { }
+                    using var inner = await Task.FromResult(Task.FromResult(SystemFonts.User()));
+                    System.Linq.Expressions.Expression<Action> query = () => Brushes.Black.Dispose();
+                    using var mixed = {|TNET0409:copied ? Copy(SystemFonts.User()) : SystemFonts.User()|};
+                }
+            }
+            """);
+
+    [Fact]
+    public Task TheCommandRetainsItsGetter()
+        => VerifyUnfixedAsync("""
+            using Rhino.Input;
+            using Rhino.Input.Custom;
+
+            internal static class Commands {
+                internal static void Read(GetCompletedEventArgs args) {
+                    var borrowed = args.Get;
+                    using ({|TNET0409:borrowed|}) { }
+                    {|TNET0409:args.Get|}.Dispose();
+                    using var owned = new GetObject();
+                }
+            }
+            """);
 }

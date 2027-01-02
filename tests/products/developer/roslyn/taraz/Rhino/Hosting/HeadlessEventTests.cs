@@ -40,4 +40,25 @@ public sealed class HeadlessEventTests : RhinoRuleTest<HostModeRule> {
             }
         }
         """);
+
+    [Fact]
+    public Task AReadOnlyWatcherCanExcludeTheHeadlessDocument()
+        => VerifySourceAsync("""
+            using System;
+            using Rhino;
+            using Rhino.DocObjects;
+
+            internal static class Batch {
+                private static EventWatcher Interactive { get; } = new(false);
+
+                internal static void Subscribe(Action found) {
+                    using var doc = RhinoDoc.CreateHeadless(null);
+                    void Headless(object? sender, RhinoObjectEventArgs e) {
+                        if (ReferenceEquals(e.TheObject.Document, doc)) found();
+                    }
+
+                    {|TRH0110:Interactive.AddRhinoObject += Headless|};
+                }
+            }
+            """);
 }

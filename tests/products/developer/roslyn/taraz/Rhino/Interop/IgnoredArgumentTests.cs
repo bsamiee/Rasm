@@ -155,4 +155,86 @@ public sealed class IgnoredArgumentTests : RhinoRuleTest<IgnoredArgumentRule> {
                 => Curve.ProjectToPlane(curve, Plane.WorldXY)!.ClosedCurveOrientation();
         }
         """);
+
+    [Fact]
+    public Task FieldTypesAreIndependentOfVariantConversions()
+        => VerifySourceAsync("""
+            using Rhino.Render.Fields;
+            using Rhino.Display;
+
+            internal static class Values {
+                internal static T Read<T>(Field field) => field.GetValue<T>();
+                internal static void Read(Field field) {
+                    _ = {|TRH0402:field.GetValue<decimal>()|};
+                    _ = {|TRH0402:field.GetValue<int?>()|};
+                    _ = {|TRH0402:field.GetValue<System.Drawing.Color>()|};
+                    _ = {|TRH0402:field.GetValue<object>()|};
+                    _ = field.GetValue<Color4f>();
+                    _ = field.GetValue<byte[]>();
+                    _ = field.GetValue<string>();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task AnOutputCanUseTheInputIdentifierButNeedsItsOwnWriteChannel()
+        => VerifySourceAsync("""
+            using Rhino.Render.PostEffects;
+            using System;
+
+            internal static class Effect {
+                internal static void Process(PostEffectPipeline pipeline, Guid id, bool write) {
+                    var input = pipeline.GetChannelForRead(id);
+                    var output = pipeline.GetChannelForWrite(id);
+                    var pixels = input.CPU();
+                    {|TRH0402:pixels|}.SetValue(0, 0, 1f);
+                    using var gpu = input.GPU();
+                    gpu.CopyTo({|TRH0402:pixels|});
+                    {|TRH0402:gpu|}.Close();
+                    {|TRH0402:input|}.Commit();
+                    var selected = write ? output : input;
+                    selected.Commit();
+                    using var clone = pixels.Clone();
+                    clone.SetValue(0, 0, 1f);
+                    gpu.CopyTo(output.CPU());
+                    output.Commit();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task BorrowedMetalReferencesRemainUnderPipelineControl()
+        => VerifySourceAsync("""
+            using Metal;
+            using ObjCRuntime;
+            using Rhino.Display;
+
+            internal static class Drawing {
+                internal static void Draw(DisplayPipeline pipeline, nint retained, IMTLCommandEncoder created) {
+                    _ = Runtime.GetINativeObject<IMTLDevice>(pipeline.GetMetalDevice(), owns: {|TRH0402:true|});
+                    _ = Runtime.GetNSObject<Foundation.NSObject>(pipeline.GetMetalDevice(), owns: {|TRH0402:true|});
+                    _ = Runtime.GetNSObject(pipeline.GetMetalDevice(), owns: {|TRH0402:true|});
+                    _ = Runtime.GetNSObject<Foundation.NSObject>(pipeline.GetMetalDevice(), owns: false);
+                    var current = Runtime.GetINativeObject<IMTLRenderCommandEncoder>(pipeline.GetMetalRenderCommandEncoder(), owns: false);
+                    {|TRH0402:current|}!.EndEncoding();
+                    _ = Runtime.GetINativeObject<IMTLCommandQueue>(retained, owns: true);
+                    created.EndEncoding();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task OnlyTheContentUnderConstructionMustDelayChildAttachment()
+        => VerifySourceAsync("""
+            using Rhino.Render;
+            using System;
+
+            internal abstract class Material : RenderMaterial {
+                protected Material(RenderContent sibling, RenderContent child) {
+                    {|TRH0402:SetChild(child, "opacity")|};
+                    sibling.SetChild(child, "opacity");
+                    Action later = () => SetChild(child, "opacity");
+                }
+            }
+            """);
 }

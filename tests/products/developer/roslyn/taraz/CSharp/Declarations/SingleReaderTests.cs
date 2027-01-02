@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CSharp;
 using Taraz.CSharp.Declarations;
 using Xunit;
 
@@ -318,6 +319,76 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
             },
         });
     }
+
+    [Theory]
+    [InlineData("!PORTABLE")]
+    [InlineData("!PORTABLE && PRECISE")]
+    [InlineData("!PORTABLE && PRECISE && !COMPACT")]
+    public Task KeepsAMemberReadInAnInactiveBranch(string condition)
+        => VerifyAsync(new() {
+            SolutionTransforms = {
+                static (solution, project) => solution.WithProjectParseOptions(project, new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["PORTABLE"])),
+            },
+            TestCode = $$"""
+                internal static class Scale {
+                    private static int Scaled(int value, int factor) => value * factor;
+
+                    internal static int Width(int value) => Scaled(value, 2);
+
+                #if {{condition}}
+                    internal static int Height(int value) => Scaled(value, 3);
+                #endif
+                }
+                """,
+        });
+
+    [Fact]
+    public Task KeepsReadsInNestedAlternativesOfAnotherPartialDeclaration()
+        => VerifyFilesAsync([
+            ("/Scale.cs", """
+                internal static partial class Scale {
+                    private static int Scaled(int value) => value * 2;
+                    internal static int Width(int value) => Scaled(value);
+                }
+                """),
+            ("/Height.cs", """
+                internal static partial class Scale {
+                    internal static string Height(int value) =>
+                #if !PRECISE
+                        value.ToString();
+                #else
+                #if COMPACT
+                        "";
+                #elif DETAILED
+                        $"{Sc\u0061led(value)}";
+                #else
+                        "height";
+                #endif
+                #endif
+                }
+                """),
+        ]);
+
+    [Fact]
+    public Task FoldsAMemberWhenInactiveNamesReferToAnotherOverloadOrAParameter()
+        => VerifyAsync(new() {
+            Rewrite = static edit => $$"""
+                internal static class Scale {
+                    internal static int Width(int value) => {{edit("Scaled(value)", "value * 2")}};
+                {{edit("\n    private static int {|TNET0101:Scaled|}(int value) => value * 2;\n", "")}}
+                    private static double Scaled(double value) => value * 3;
+
+                    internal static double Width(double value) => Scaled(value);
+
+                #if false
+                    internal static int Unreachable(int value) => Scaled(value);
+                #elif PRECISE
+                    internal static double Height(double value) => Scaled(value);
+                    internal static int Size(int Scaled) => Scaled;
+                #endif
+                }
+                """,
+        });
 
     [Fact]
     public Task KeepsConstantsNamingTheirLiteralsReadOnce()

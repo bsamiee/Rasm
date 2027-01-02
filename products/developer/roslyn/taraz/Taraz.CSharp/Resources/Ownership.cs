@@ -22,6 +22,10 @@ internal sealed class Ownership(CompilationStart host) {
     private readonly ImmutableArray<ISymbol> _newResources = host.Members(MemberRole.NewResource);
     private readonly ImmutableArray<ISymbol> _ownedOutputs = host.Members(MemberRole.OwnedOutput);
     private readonly ImmutableArray<ISymbol> _conditionalOwners = host.Members(MemberRole.ConditionalOwner);
+    private readonly ImmutableArray<ISymbol> _completions = host.Members("O:System.Threading.Tasks.TaskCompletionSource`1.TrySetResult");
+    private readonly ImmutableArray<ISymbol> _leases = host.Members("O:BitFaster.Caching.IScopedAsyncCache`2.ScopedGetOrAddAsync",
+        "O:BitFaster.Caching.IScopedAsyncAlternateLookup`3.ScopedGetOrAddAsync");
+    private readonly TaskFacts _taskFacts = host.Table(static start => new TaskFacts(start));
     private readonly ImmutableArray<ISymbol> _nativeWrappers = host.Members("O:ObjCRuntime.Runtime.GetINativeObject");
     private readonly ImmutableArray<ISymbol> _files = host.Members("T:System.IO.File", "T:System.IO.FileInfo");
     private readonly ImmutableArray<ISymbol> _ignores = host.Members("O:LanguageExt.Prelude.ignore");
@@ -46,7 +50,7 @@ internal sealed class Ownership(CompilationStart host) {
     private readonly ImmutableArray<ISymbol> _wrappers = host.Members(
         "T:LanguageExt.Option`1", "T:LanguageExt.Fin`1", "T:LanguageExt.Either`2", "T:LanguageExt.Validation`2");
 
-    internal bool TracksArguments => !_ownedOutputs.IsEmpty || !_conditionalOwners.IsEmpty;
+    internal bool TracksArguments => !_ownedOutputs.IsEmpty || !_conditionalOwners.IsEmpty || !_leases.IsEmpty;
 
     // --- [CREATION]
 
@@ -84,6 +88,7 @@ internal sealed class Ownership(CompilationStart host) {
             IMemberReferenceOperation read when IsWriteOnly(read) || IsPlainResult(read.Type) => [],
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } or INameOfOperation => [],
             IExpressionStatementOperation when use is IAssignmentOperation || IsNewResource(use) => [],
+            ISimpleAssignmentOperation { Target: IDiscardOperation } when IsNewResource(use) => [],
             IConditionalAccessOperation access when SkipConversions(access.Operation) == use
                 => access.WhenNotNull.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>().Take(1),
             (IConditionalAccessOperation or ICoalesceOperation or IConditionalOperation) and var choice => [choice],
@@ -115,16 +120,34 @@ internal sealed class Ownership(CompilationStart host) {
             _ => false,
         };
 
-    internal IOperation? RejectedResource(IArgumentOperation argument, OperationAnalysisContext analysis)
-        => argument is { Value: var value, Parent: IInvocationOperation { TargetMethod: var method } call } && IsOneOf(method, _conditionalOwners)
-        && host.Flow(analysis, argument) is var flow
-        && flow.ReachingDefinitions(value) is [var resource] && IsNewInstance(resource, analysis.CancellationToken)
-        && (resource is not IObjectCreationOperation || IsInside<IAnonymousFunctionOperation>(resource))
-        && SkipConversions(value) is var source && (source is not ILocalReferenceOperation { Local: { IsUsing: var isUsing } local }
-            ? source == resource
-            : !isUsing && Transfers(call, local, source, analysis.CancellationToken) is var transfers
-                && transfers.All(read => ContainingBody(read) == ContainingBody(call)) && flow.Before(call, transfers.Contains).Nearest.IsEmpty
-                && flow.Exits(call, transfers.Contains, rejected: (condition, outcome) => outcome && condition == call)) ? resource : null;
+    internal IOperation? RejectedResource(IArgumentOperation argument, OperationAnalysisContext analysis) {
+        if (argument is not { Value: var value, Parent: IInvocationOperation { TargetMethod: var method } call }
+            || (!IsOneOf(method, _conditionalOwners) && !IsOneOf(method, _completions))) return null;
+        DataFlow flow = host.Flow(analysis, argument);
+        if (flow.ReachingDefinitions(value) is not [var resource]) return null;
+
+        IOperation? acquisition = resource switch {
+            IAwaitOperation awaited when IsOneOf(method, _completions) && flow.ReachingDefinitions(awaited.Operation, _taskFacts.ConfiguredTask)
+                is [IInvocationOperation created] && OverridesOrImplements(created.TargetMethod, target => IsOneOf(target, _leases)) => created,
+            _ when IsOneOf(method, _conditionalOwners) && (resource is not IObjectCreationOperation || IsInside<IAnonymousFunctionOperation>(resource))
+                && IsNewInstance(resource, analysis.CancellationToken) => resource,
+            _ => null,
+        };
+        if (acquisition is null || (IsOneOf(method, _completions) && call.Instance is { } promise
+            && flow.ReachingDefinitions(promise) is [IObjectCreationOperation createdPromise]
+            && flow.Copies(createdPromise).All(copy => copy == promise || copy == createdPromise
+                || ExplicitParent(copy) is IVariableInitializerOperation || !flow.Reaches(copy, call, static _ => false)))) return null;
+
+        IOperation source = SkipConversions(value);
+        if (source is not ILocalReferenceOperation { Local: var local }) return source == resource ? acquisition : null;
+
+        ImmutableArray<IOperation> transfers = Transfers(call, local, source, analysis.CancellationToken);
+        return !local.IsUsing && transfers.All(read => ContainingBody(read) == ContainingBody(call))
+            && !flow.Copies(resource).Any(copy => copy != resource && copy != source && Variable(copy) is ILocalSymbol other && !IsSame(other, local)
+                && (other.IsUsing || !IsUnreleased(copy, analysis.CancellationToken)))
+            && flow.Before(call, transfers.Contains).Nearest.IsEmpty
+            && flow.Exits(call, transfers.Contains, rejected: (condition, outcome) => outcome && condition == call) ? acquisition : null;
+    }
 
     internal IOperation? RejectedResource(IConditionalOperation choice, OperationAnalysisContext analysis)
         => ExplicitParent(choice) is IReturnOperation
@@ -256,7 +279,8 @@ public sealed class UnownedTemporaryRule() : CompilationStartAnalyzer(Descriptor
                         IArgumentOperation { Parameter.Type: var type, Parent: IInvocationOperation { TargetMethod: var method } } output when ownership.IsAbandonedOutput(output, analysis)
                             => [Diagnostic.Create(Descriptors.UnownedTemporary, output.Syntax.GetLocation(), DisplayName(method), type.ToDisplayString(s_displayFormat))],
                         IArgumentOperation argument when ownership.RejectedResource(argument, analysis) is { } resource && TargetSymbol(resource) is { } creator
-                            => [Diagnostic.Create(Descriptors.UnownedTemporary, resource.Syntax.GetLocation(), DisplayName(creator), resource.Type?.ToDisplayString(s_displayFormat))],
+                            => [Diagnostic.Create(Descriptors.UnownedTemporary, resource.Syntax.GetLocation(), DisplayName(creator),
+                                SkipConversions(argument.Value).Type?.ToDisplayString(s_displayFormat))],
                         _ => [],
                     }),
                 ]
@@ -270,6 +294,8 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Disposal runtime = host.Table(static start => new Disposal(start));
         LanguageExtSymbols package = LanguageExtSymbols.For(host);
+        TaskFacts tasks = host.Table(static start => new TaskFacts(start));
+        ImmutableArray<ISymbol> completed = host.Members("O:System.Threading.Tasks.Task.FromResult", "O:System.Threading.Tasks.ValueTask.FromResult");
         ImmutableArray<ISymbol> shared = [
             .. from row in host.Members(MemberRole.SharedInstance)
                from member in row is INamedTypeSymbol owner
@@ -287,17 +313,34 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                 => Releases(operation, DeclaredOperations.UsingResources(operation).Select(static item => item.Resource), isWrapped: false, analysis)),
         ];
 
+        IEnumerable<IOperation> Sources(IOperation origin, bool wrapped, DataFlow flow, CancellationToken cancellation)
+            => origin switch {
+                IInvocationOperation { Arguments: [{ Value: var input }] } call when wrapped
+                    && (IsOneOf(call.TargetMethod, package.Pures) || IsOneOf(call.TargetMethod, package.Lifts)) => [input],
+                IInvocationOperation { TargetMethod: var method } call when IsNonVirtual(method)
+                    && host.ReturnedValue(method, cancellation) is IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } parameter }
+                    && SymbolEqualityComparer.Default.Equals(method.OriginalDefinition.ReturnType, parameter.Type) && IsSame(parameter.ContainingSymbol, method) && Argument(call, parameter.Ordinal) is { } passed => [passed],
+                IAwaitOperation { Operation: var awaited } => flow.ReachingDefinitions(awaited, tasks.ConfiguredTask)
+                    .Select(task => task is IInvocationOperation { Arguments: [{ Value: var result }] } completedTask && IsOneOf(completedTask.TargetMethod, completed)
+                        ? result : task),
+                IAnonymousFunctionOperation { Body: var body } when wrapped => body.Descendants(InSameFunction)
+                    .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>(),
+                _ => [],
+            };
+
         bool IsShared(ISymbol? member) => IsOneOf(member, shared);
 
         IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
-            => release.SemanticModel is not { } model ? [] :
+            => release.SemanticModel is not { } model || IsQuoted(release, host) ? [] :
                from resource in resources
                let flow = host.Flow(analysis, resource)
                let origins = TraverseBreadthFirst(
-                       flow.ReachingDefinitions(resource).Select(value => (Value: value, IsWrapped: isWrapped)),
-                       row => Sources(row.Value, row.IsWrapped).SelectMany(source => flow.ReachingDefinitions(source)).Select(static value => (Value: value, IsWrapped: true)))
-                   .Where(static row => !Sources(row.Value, row.IsWrapped).Any())
-                   .Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
+                       flow.ReachingDefinitions(resource).Select(value => (Value: value, Wrapped: isWrapped, Terminal: false)),
+                       row => row.Terminal ? [] : Sources(row.Value, row.Wrapped, flow, analysis.CancellationToken)
+                           .SelectMany(source => flow.ReachingDefinitions(source).DefaultIfEmpty(source))
+                           .Select(value => (Value: value, Wrapped: row.Wrapped && row.Value is IInvocationOperation call && !IsOneOf(call.TargetMethod, package.Pures), Terminal: false))
+                           .DefaultIfEmpty((row.Value, row.Wrapped, Terminal: true)))
+                   .Where(static row => row.Terminal).Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
                from owner in origins.OfType<ISymbol>().Where(IsShared).Take(1)
                let edits = release switch {
                    _ when !origins.All(IsShared) => ImmutableArray<Edit>.Empty,
@@ -312,22 +355,4 @@ public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descr
                }
                select Descriptors.SharedInstanceRelease.With(resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, DisplayName(owner));
     }
-
-    private static IEnumerable<IOperation> Sources(IOperation origin, bool isWrapped)
-        => origin switch {
-            IInvocationOperation { TargetMethod.OriginalDefinition: { ReturnType: var returnType, ContainingType: var containingType } method } call
-                => from parameter in method.TypeParameters.Concat(containingType.TypeParameters)
-                   where !parameter.HasConstructorConstraint && parameter.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
-                       && (SymbolEqualityComparer.Default.Equals(returnType, parameter) || (isWrapped && ContainsTypeParameter(returnType, parameter)))
-                   let inputs = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var type }
-                           && ContainsTypeParameter(type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var result } ? result : type, parameter))
-                       .Select(static argument => argument.Value)
-                       .Concat(call.Instance is { } receiver && parameter.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
-                   where inputs.Length is 1
-                   select inputs[0],
-            IAwaitOperation { Operation: var awaited } => [awaited],
-            IAnonymousFunctionOperation { Body: var body } => body.Descendants(InSameFunction)
-                .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>(),
-            _ => [],
-        };
 }

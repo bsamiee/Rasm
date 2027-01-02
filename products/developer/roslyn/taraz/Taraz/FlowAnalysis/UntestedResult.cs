@@ -11,7 +11,7 @@ namespace Taraz;
 
 internal sealed record ResultFamily(
     ImmutableArray<ISymbol> Members, ImmutableArray<object?> Values, ImmutableArray<ISymbol> Refusing, ImmutableArray<ISymbol> Guards = default,
-    ImmutableArray<ISymbol> CachedProperties = default) {
+    ImmutableArray<ISymbol> CachedProperties = default, Func<IOperation, DataFlow, bool>? Applies = null) {
     internal string ValueText
         => string.Join(" or ", Values.Select(static value => value switch {
             null => "null",
@@ -234,7 +234,8 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
                 && !OverriddenOrImplementedMembers(member).Any(contract => Annotation(contract) is NullableAnnotation.NotAnnotated && IsOneOf(contract, family.Members)));
 
     private static IEnumerable<IOperation> UntestedUses(IOperation operation, ResultFamily family, TestSymbols tests, DataFlow flow)
-        => from read in flow.Copies(operation)
+        => family.Applies?.Invoke(operation, flow) is false ? [] :
+           from read in flow.Copies(operation)
            where read == operation || Variable(read) is not null
            from use in family.Values.Select(value => FindUse(read, value, family, tests) is { } candidate && IsUntested(operation, read, value, family, tests, flow) ? candidate : null)
                .OfType<IOperation>().Take(1)

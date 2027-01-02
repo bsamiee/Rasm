@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Grasshopper;
@@ -10,17 +12,26 @@ namespace Taraz.Rhino.Results;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.UntestedResult) {
-    internal override IEnumerable<ResultFamily> Families(CompilationStart host)
-        => [
-            new(
-                [.. host.Members([.. host.Rows("NullResults").Select(static row => row[0])]).Where(static member => Annotation(member) is not NullableAnnotation.NotAnnotated)],
-                [null], [], CachedProperties: host.Members("P:Rhino.Display.DrawEventArgs.Viewport", "P:Rhino.Display.DisplayPipeline.Viewport")),
+    internal override IEnumerable<ResultFamily> Families(CompilationStart host) {
+        ImmutableArray<ISymbol> render = host.Members("M:Rhino.DocObjects.RhinoObject.GetCustomRenderMeshParameter(System.Guid,System.String)",
+            "M:Rhino.Render.RenderContent.GetParameter(System.String)");
+        ImmutableArray<ISymbol> nullable = [.. host.Members([.. host.Rows("NullResults").Select(static row => row[0])])
+            .Where(static member => Annotation(member) is not NullableAnnotation.NotAnnotated)];
+        return [
+            new(nullable.RemoveAll(member => IsOneOf(member, render)), [null], [],
+                CachedProperties: host.Members("P:Rhino.Display.DrawEventArgs.Viewport", "P:Rhino.Display.DisplayPipeline.Viewport")),
+            new([.. render.Where(member => IsOneOf(member, nullable))], [null], [],
+                Applies: (operation, flow) => operation is IInvocationOperation { TargetMethod: var target } call
+                    && IsOneOf(target, render) && MemberDispatch.UsesImplementation(call, flow, target)),
+            new(host.Members("O:Rhino.Render.Fields.Field.GetValue"), [null], [],
+                Applies: static (operation, _) => operation is IInvocationOperation { TargetMethod.TypeArguments: [{ SpecialType: SpecialType.System_String }] }),
             new(host.Members("O:Rhino.Geometry.Curve.JoinCurves", "O:Rhino.Geometry.Brep.GetConnectedComponents",
                 "O:Rhino.Geometry.Brep.GetTangentConnectedComponents", "O:Rhino.Geometry.Brep.GetRegions", "O:Rhino.Geometry.Brep.Split", "O:Rhino.Geometry.Brep.CreateBooleanSplit"),
                 [Array.Empty<object>()], []),
             new(host.Members("O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.NearestItem", "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.FurthestItem"), [-1d], []),
             new(host.Members("O:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength"), [-1d, -2d], []),
         ];
+    }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -30,6 +41,10 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
         GrasshopperSymbols grasshopper = host.Table(static start => new GrasshopperSymbols(start));
         ImmutableArray<ISymbol> ignores = host.Members("O:LanguageExt.Prelude.ignore");
         ImmutableArray<ISymbol> successes = host.Members("F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
+        ImmutableArray<ISymbol> preconditions = host.Members(MemberRole.Precondition);
+        ImmutableArray<ISymbol> lookups = host.Members("M:Rhino.PlugIns.PlugIn.Find(System.Guid)");
+        ImmutableArray<ISymbol> identities = host.Members("M:Rhino.PlugIns.PlugIn.IdFromFileName(System.String)", "M:Rhino.PlugIns.PlugIn.IdFromPath(System.String)",
+            "P:Rhino.PlugIns.PlugIn.Id");
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         ImmutableArray<ISymbol> emptyIds = host.Members($"F:{typeof(Guid).FullName}.{nameof(Guid.Empty)}");
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
@@ -72,7 +87,7 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                     ? from output in load.Arguments
                       where output.Parameter?.RefKind is RefKind.Out
                       from read in flow.Copies(output)
-                      where Variable(read) is not null && IsReturned(read) && flow.ReachingDefinitions(read) is [var origin] && origin.Syntax == output.Syntax
+                      where Variable(read) is not null && UsesIdentity(read, flow, analysis.CancellationToken) && flow.ReachingDefinitions(read) is [var origin] && origin.Syntax == output.Syntax
                           && flow.Guarded(read, (condition, outcome) => Compares(condition, load, IsSuccess, outcome, flow))
                           && !flow.Guarded(read, (condition, outcome) => Compares(condition, output, IsEmptyId, !outcome, flow))
                       select Diagnostic.Create(Descriptors.LoadedPlugInId, read.Syntax.GetLocation(), read.Syntax)
@@ -91,6 +106,29 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
         ];
 
         // --- [PLUG_INS]
+
+        bool UsesIdentity(IOperation read, DataFlow flow, CancellationToken cancellation) {
+            bool Expected(IOperation value)
+                => IsOneOf(TargetSymbol(value), identities)
+                || (value is IObjectCreationOperation { Arguments: [{ Value.ConstantValue.Value: string text }] } && IsSame(value.Type, guid)
+                    && Guid.TryParse(text, out Guid expected) && expected != Guid.Empty)
+                || (value is IObjectCreationOperation { Arguments.Length: 11 } parts && IsSame(value.Type, guid)
+                    && parts.Arguments.All(static argument => argument.Value.ConstantValue.Value is int or uint or short or ushort or byte)
+                    && parts.Arguments.Any(static argument => Convert.ToInt64(argument.Value.ConstantValue.Value, CultureInfo.InvariantCulture) != 0))
+                || (value is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true, DeclaringSyntaxReferences: [var source] } field }
+                    && field.ContainingType.StaticConstructors.All(static constructor => constructor.IsImplicitlyDeclared)
+                    && source.GetSyntax(cancellation) is VariableDeclaratorSyntax { Initializer.Value: var initializer }
+                    && host.Operation(initializer, cancellation) is IObjectCreationOperation creation && Expected(creation));
+
+            IOperation? parent = ExplicitParent(read) is IArgumentOperation argument ? argument.Parent : ExplicitParent(read);
+            return IsReturned(read) || (parent is IInvocationOperation find && IsOneOf(find.TargetMethod, lookups) && IsReturned(find))
+                || (parent is not null && DataFlow.Compared(parent, sdk.ValueEqualities) is (var left, var right, _)
+                    && flow.ReachingDefinitions(SkipConversions(left) == read ? right : left) is [var other] && Expected(other)
+                    && (IsReturned(parent) || (ExplicitParent(parent) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation precondition }
+                            && IsOneOf(precondition.TargetMethod, preconditions) && IsReturned(precondition))
+                        || (ExplicitParent(parent) is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd } both && IsReturned(both))
+                        || ExplicitParent(parent) is IConditionalOperation { WhenTrue: IThrowOperation or IBlockOperation { Operations: [IThrowOperation] } }));
+        }
 
         bool IsSuccess(IOperation value) => IsOneOf(TargetSymbol(SkipConversions(value)), successes);
 

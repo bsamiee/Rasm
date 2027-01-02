@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Documents;
 using Taraz.Rhino.Grasshopper;
@@ -48,6 +49,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
 
     private readonly ComponentThreading _components = new(host, grasshopper);
     private readonly ThreadAccess _threads = new(host, rhino, grasshopper);
+    private readonly EffectCalls _effects = host.Table(static start => new EffectCalls(start));
     private readonly DocumentEdits _documents = new(host, rhino);
     private readonly SolutionWork? _solution = grasshopper.Processes.IsEmpty && grasshopper.BatchProcess is null ? null : new(host, rhino, grasshopper);
 
@@ -63,11 +65,11 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         "P:System.Runtime.Loader.AssemblyLoadContext.Default", $"P:{typeof(AppDomain).FullName}.{nameof(AppDomain.CurrentDomain)}");
 
     private readonly ImmutableArray<ISymbol> _assemblyLoaders = host.Members(
-        "O:System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath", "O:System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyName",
-        $"O:{typeof(Assembly).FullName}.{nameof(Assembly.Load)}", $"O:{typeof(Assembly).FullName}.{nameof(Assembly.LoadFrom)}");
-
-    private readonly ImmutableArray<ISymbol> _requestedNames = host.Members(
-        $"P:{typeof(AssemblyName).FullName}.{nameof(AssemblyName.Name)}", $"P:{typeof(ResolveEventArgs).FullName}.{nameof(ResolveEventArgs.Name)}");
+        "O:System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath", $"O:{typeof(Assembly).FullName}.{nameof(Assembly.LoadFrom)}");
+    private readonly ImmutableArray<ISymbol> _equals = host.Members("O:System.String.Equals");
+    private readonly ImmutableArray<ISymbol> _paths = host.Members("O:System.IO.Path.Combine", "O:System.IO.Path.Join");
+    private readonly ImmutableArray<ISymbol> _simpleNames = host.Members($"P:{typeof(AssemblyName).FullName}.{nameof(AssemblyName.Name)}");
+    private readonly ImmutableArray<ISymbol> _displayNames = host.Members($"P:{typeof(ResolveEventArgs).FullName}.{nameof(ResolveEventArgs.Name)}");
 
     internal override ImmutableArray<OperationKind> Kinds => field.IsDefault ? field = [
         .. CallGraph.s_kinds,
@@ -83,7 +85,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     protected override IEnumerable<Observation> Facts(OperationBlockAnalysisContext block) => _components.Facts(block);
 
     protected override IEnumerable<Observation> Facts(IOperation operation, OperationAnalysisContext analysis) {
-        ImmutableArray<CallGraph.Edge> edges = [.. CallGraph.Edges(host, operation, analysis)];
+        ImmutableArray<CallGraph.Edge> edges = [.. _effects.Edges(operation, analysis, includeDeferred: !grasshopper.Processes.IsEmpty)];
         DataFlow? flow = null;
         DataFlow Flow() => flow ??= host.Flow(analysis);
         return [
@@ -96,7 +98,8 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
 
     protected override IEnumerable<Diagnostic> Find(ImmutableArray<Observation> facts, CompilationAnalysisContext end) {
         ImmutableArray<Observation.Call> calls = [.. facts.OfType<Observation.Call>()];
-        CallGraph graph = new(host, calls.Select(static call => call.Edge));
+        CallGraph graph = new(host, calls.Where(static call => !call.Edge.Deferred).Select(static call => call.Edge));
+        CallGraph callbacks = calls.Any(static call => call.Edge.Deferred) ? new(host, calls.Select(static call => call.Edge)) : graph;
         ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands = [.. graph.Implementations(rhino.RunCommand)];
         ImmutableArray<(IMethodSymbol Process, ImmutableArray<ExecutionThread> Threads)> solves = [.. _components.Solves(graph, facts)];
         ImmutableArray<(ISymbol Solve, ImmutableArray<ISymbol> Bodies)> solutions = [
@@ -106,9 +109,9 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         ImmutableArray<Observation.Document> documents = [.. facts.OfType<Observation.Document>()];
         ImmutableHashSet<Location> headless = _documents.HeadlessSites(documents);
         return [
-            .. Scripts(graph, commands),
+            .. Scripts(graph, commands, calls),
             .. _documents.Unrecorded(graph, documents, facts.OfType<Observation.Record>(), headless, end.CancellationToken),
-            .. _threads.Find(graph, calls, commands, solves, facts.OfType<Observation.ParameterInvocation>(), headless, end.CancellationToken),
+            .. _threads.Find(callbacks, calls, commands, solves, facts.OfType<Observation.ParameterInvocation>(), headless, end.CancellationToken),
             .. _solution is null || solutions.IsEmpty ? [] : _solution.Find(graph, facts, solutions, headless, end.CancellationToken),
             .. _resolvers.IsEmpty ? [] : ResolverOrder(graph, facts),
         ];
@@ -128,21 +131,25 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
     }
 
     private Body Describe(IOperation body) {
-        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(InSameFunction)];
+        ImmutableArray<IOperation> steps = [.. body.DescendantsAndSelf(step => step == body || InSameFunction(step))];
         return new(steps.Any(step => step is IAwaitOperation || rhino.TestsThread(step)),
             steps.Any(step => IsOneOf(TargetSymbol(step), grasshopper.Iterations)), [.. steps.Where(step => _documents.IsUndoStart(TargetSymbol(step)))]);
     }
 
-    private IEnumerable<Diagnostic> Scripts(CallGraph graph, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands) {
+    private IEnumerable<Diagnostic> Scripts(CallGraph graph, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands,
+        ImmutableArray<Observation.Call> calls) {
+        ILookup<ISymbol?, CallGraph.Edge> subscriptions = calls.Select(static call => call.Edge).Where(static edge => edge.Taker is IEventSymbol)
+            .ToLookup(static edge => edge.Taker, SymbolEqualityComparer.Default);
         bool IsPosted(ISymbol member) => IsOneOf(member, rhino.AsynchronousDispatchers);
         return [
-            .. from watcher in rhino.Deletions
-               from call in graph.Reached(graph.HandlersOf(raised => IsSame(raised, watcher)), rhino.Edits.Scripts.Contains, IsPosted)
+            .. from watcher in rhino.Deletions.Concat(rhino.CommandLineEvents)
+               let commandLine = IsOneOf(watcher, rhino.CommandLineEvents)
+               from call in graph.Reached(subscriptions[watcher].SelectMany(static edge => edge.Bodies),
+                   member => rhino.Edits.Scripts.Contains(member) || (commandLine && IsOneOf(member, rhino.CommandInput)), IsPosted)
                group DisplayName(watcher) by call.Site into sites
                select Diagnostic.Create(Descriptors.ScriptInEventWatcher, sites.Key, sites.OrderBy(static name => name, StringComparer.Ordinal).First()),
             .. from command in commands
-               let style = BaseTypesAndSelf(command.Type).Select(type => FindAttribute(type, rhino.CommandStyle)).FirstOrDefault(static attribute => attribute is not null)
-               where style?.ConstructorArguments is not [{ Value: int flags }] || rhino.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
+               where !rhino.ScriptsSynchronously(command.Type)
                where graph.Reached([command.Method], rhino.Edits.Scripts.Contains, member => IsPosted(member) || rhino.Workers.Contains(member)).Any()
                from location in command.Type.Locations.Where(static location => location.IsInSource).Take(1)
                select Diagnostic.Create(Descriptors.ScriptRunner, location, command.Type.Name),
@@ -164,15 +171,63 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
             _ => [],
         };
 
-    private bool LoadsRhino(ISymbol handler, CancellationToken token)
-        => rhino.Document?.ContainingAssembly.Name is { } name && handler.DeclaringSyntaxReferences
-            .Select(reference => host.Operation(reference.GetSyntax(token), token)).OfType<IOperation>()
-            .SelectMany(static body => body.Descendants(InSameFunction))
-            .OfType<IInvocationOperation>().Any(call => IsOneOf(call.TargetMethod, _assemblyLoaders)
-                && call.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Any(value => IsOneOf(TargetSymbol(value), _requestedNames)
-                    || (value.ConstantValue.Value is string path
-                        && (string.Equals(path, name, StringComparison.OrdinalIgnoreCase) || path.EndsWith($"/{name}.dll", StringComparison.OrdinalIgnoreCase)
-                            || path.EndsWith($"\\{name}.dll", StringComparison.OrdinalIgnoreCase) || string.Equals(path, $"{name}.dll", StringComparison.OrdinalIgnoreCase)))));
+    private bool LoadsRhino(ISymbol handler, CancellationToken token) {
+        if (rhino.Document?.ContainingAssembly.Name is not { } name || handler is not IMethodSymbol { Parameters: [var sender, var request] }
+            || handler.DeclaringSyntaxReferences is not [var declaration] || host.Operation(declaration.GetSyntax(token), token) is not { } body) return false;
+
+        if (ControlFlowGraph.Create(Root(body).Syntax, host.Model(body.Syntax.SyntaxTree), token) is not { } root) return false;
+        DataFlow flow = host.Flow(body, root, token);
+        IOperation Source(IOperation value) => flow.ReachingDefinitions(value) is [var origin] ? origin : value;
+        bool Original(IOperation owner, ISymbol input)
+            => IsSame(Variable(Source(owner)), input) && flow.Before(owner, step => step is IPropertyReferenceOperation property && IsWrite(property)
+                && IsOneOf(property.Property, _simpleNames) && property.Instance is { } receiver && IsSame(Variable(Source(receiver)), input)).Nearest.IsEmpty;
+
+        bool Requested(IOperation value)
+            => Source(value) is IPropertyReferenceOperation { Property: var property, Instance: { } owner } && IsOneOf(property, _simpleNames)
+            && (Original(owner, request) || (Source(owner) is IObjectCreationOperation { Arguments: [{ Value: var display }] }
+                && Source(display) is IPropertyReferenceOperation { Property: var full, Instance: { } args }
+                && IsOneOf(full, _displayNames) && Original(args, request)));
+
+        bool? Matches(IOperation condition) {
+            bool? Equal(IOperation left, IOperation right, StringComparison comparison = StringComparison.Ordinal)
+                => (Requested(left) ? Source(right) : Requested(right) ? Source(left) : null)?.ConstantValue.Value is string expected
+                    ? string.Equals(name, expected, comparison) : null;
+            return Source(condition) switch {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test
+                    when Equal(test.LeftOperand, test.RightOperand) is bool same => same == (test.OperatorKind is BinaryOperatorKind.Equals),
+                IInvocationOperation call when IsOneOf(call.TargetMethod, _equals) && Receiver(call) is { } left
+                    && Argument(call, call.Instance is null ? 1 : 0) is { } right
+                    => Equal(left, right, Argument(call, call.Instance is null ? 2 : 1)?.ConstantValue.Value is (int)StringComparison.OrdinalIgnoreCase
+                        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal),
+                IIsPatternOperation { Value: var tested, Pattern: IConstantPatternOperation pattern } => Equal(tested, pattern.Value),
+                IIsPatternOperation { Value: var tested, Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation pattern } } => !Equal(tested, pattern.Value),
+                IConstantPatternOperation pattern when MatchedValue(pattern) is { } tested => Equal(tested, pattern.Value),
+                _ => null,
+            };
+        }
+
+        bool FileName(IOperation value)
+            => Source(value) switch {
+                { ConstantValue.Value: string path } => string.Equals(path[(path.LastIndexOfAny(['/', '\\']) + 1)..], $"{name}.dll", StringComparison.OrdinalIgnoreCase),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, LeftOperand: var stem, RightOperand.ConstantValue.Value: ".dll" } => Requested(stem),
+                IInterpolatedStringOperation {
+                    Parts: [IInterpolationOperation { Expression: var stem, Alignment: null, FormatString: null },
+                    IInterpolatedStringTextOperation { Text.ConstantValue.Value: ".dll" }]
+                } => Requested(stem),
+                IInvocationOperation combine when IsOneOf(combine.TargetMethod, _paths)
+                    && Argument(combine, combine.TargetMethod.Parameters.Length - 1) is { } last => FileName(last),
+                _ => false,
+            };
+
+        bool Excluded(IOperation operation) => flow.Guarded(operation, (condition, outcome) => Matches(condition) is bool expected && outcome != expected);
+
+        return body.DescendantsAndSelf(step => step == body || InSameFunction(step)).OfType<IReturnOperation>()
+            .Select(static result => result.ReturnedValue).OfType<IOperation>().Where(result => !Excluded(result))
+            .SelectMany(result => flow.ReachingDefinitions(result)).OfType<IInvocationOperation>()
+            .Any(call => IsOneOf(call.TargetMethod, _assemblyLoaders) && Argument(call, 0) is { } path && FileName(path) && !Excluded(call)
+                && (call.Instance is null || ((Original(call.Instance, sender) || IsOneOf(TargetSymbol(Source(call.Instance)), _defaultLoadContexts))
+                    && (Source(path).ConstantValue.Value is not string constant || !IsRelativePath(constant)))));
+    }
 
     private IEnumerable<Diagnostic> ResolverOrder(CallGraph graph, ImmutableArray<Observation> facts) {
         ImmutableHashSet<Location> unconditional = [.. facts.OfType<Observation.Unconditional>().Select(static call => call.Site)];
@@ -184,15 +239,15 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
             && CallGraph.Types(host.Compilation.Assembly.GlobalNamespace).SelectMany(static type => type.GetMembers()).OfType<IMethodSymbol>()
                 .Any(method => FindAttribute(method, _moduleInitializer) is not null && HasResolver(method));
         bool Initializes(ISymbol member) => IsOneOf(member, _resolvers);
-        return moduleResolves ? []
-            : from references in facts.OfType<Observation.SdkReference>().GroupBy(static reference => reference.Body, SymbolEqualityComparer.Default)
-              where registrations.IsEmpty || references.Key.ContainingType?.StaticConstructors
-                  .Any(constructor => !constructor.IsImplicitlyDeclared && !IsSame(constructor, references.Key) && HasResolver(constructor)) is not true
-              where graph.EdgesFrom(references.Key, static _ => false, static edge => edge.Taker is not null).Any(edge => Initializes(edge.Member)
-                  || graph.Reached(edge.Bodies, Initializes, static _ => false, inner => inner.Taker is not null || !unconditional.Contains(inner.Site)).Any())
-              let first = references.OrderBy(static reference => reference.Site.SourceSpan)
-                  .ThenBy(static reference => reference.Site.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static reference => reference.Name, StringComparer.Ordinal).First()
-              select Diagnostic.Create(Descriptors.TypeBeforeResolver, first.Site, first.Name, DisplayName(_resolvers[0]));
+        return from references in facts.OfType<Observation.SdkReference>().GroupBy(static reference => reference.Body, SymbolEqualityComparer.Default)
+               where !moduleResolves || (_moduleInitializer is not null && FindAttribute(references.Key, _moduleInitializer) is not null)
+               where registrations.IsEmpty || references.Key.ContainingType?.StaticConstructors
+                   .Any(constructor => !constructor.IsImplicitlyDeclared && !IsSame(constructor, references.Key) && HasResolver(constructor)) is not true
+               where graph.EdgesFrom(references.Key, static _ => false, static edge => edge.Taker is not null).Any(edge => Initializes(edge.Member)
+                   || graph.Reached(edge.Bodies, Initializes, static _ => false, inner => inner.Taker is not null || !unconditional.Contains(inner.Site)).Any())
+               let first = references.OrderBy(static reference => reference.Site.SourceSpan)
+                   .ThenBy(static reference => reference.Site.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static reference => reference.Name, StringComparer.Ordinal).First()
+               select Diagnostic.Create(Descriptors.TypeBeforeResolver, first.Site, first.Name, DisplayName(_resolvers[0]));
     }
 
     private ISymbol? ReferencedSdkMember(IOperation operation)

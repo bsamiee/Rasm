@@ -343,4 +343,243 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 entries.GetOrAdd(key, _ => lease);
         }
         """);
+
+    [Fact]
+    public Task DelegateValuesRemainDeferredInBothDirectAndNestedInsertions()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+            using System.Collections.Concurrent;
+            using System.Runtime.CompilerServices;
+            using System.Runtime.InteropServices;
+
+            internal static class Cache {
+                internal static void Open(ConditionalWeakTable<object, Stream> streams, ConcurrentDictionary<int, Func<Stream>> readers,
+                    ConcurrentDictionary<int, nint> handles, object key, string path) {
+                    streams.GetValue(key, {|TNET0305:_ => File.OpenRead(path)|});
+                    streams.GetOrAdd(key, {|TNET0305:_ => File.OpenRead(path)|});
+                    streams.TryAdd(key, {|TNET0305:File.OpenRead(path)|});
+                    readers.GetOrAdd(1, () => File.OpenRead(path));
+                    var factories = new ConcurrentDictionary<int, Stream>();
+                    factories.GetOrAdd<Func<Stream>>(1, {|TNET0305:static (_, open) => open()|}, () => File.OpenRead(path));
+                    factories.AddOrUpdate<Func<Stream>>(1, static (_, _) => Stream.Null, {|TNET0305:static (_, _, open) => open()|}, () => File.OpenRead(path));
+                    readers.GetOrAdd<Func<Stream>>(3, static (_, open) => open, () => File.OpenRead(path));
+                    readers.GetOrAdd(2, _ => readers.GetOrAdd(3, () => File.OpenRead(path)));
+                    handles.GetOrAdd(1, {|TNET0305:_ => NativeLibrary.Load(path)|});
+                    handles.GetOrAdd(2, _ => NativeLibrary.GetExport(0, path));
+                }
+            }
+            """);
+
+    [Fact]
+    public Task CapturingAnArgumentNameStillEvaluatesTheArgumentButQuotingACallDefersIt()
+        => VerifySourceAsync("""
+            using System;
+            using System.Collections.Concurrent;
+            using System.IO;
+            using System.Linq.Expressions;
+            using System.Runtime.CompilerServices;
+
+            internal static class Cache {
+                private static void Trace(Stream value, [CallerArgumentExpression(nameof(value))] string? text = null) { }
+
+                internal static void Open(ConcurrentDictionary<int, Stream> streams)
+                    => Trace(streams.GetOrAdd(0, {|TNET0305:static _ => new MemoryStream()|}));
+
+                internal static Expression<Func<Stream>> Plan(ConcurrentDictionary<int, Stream> streams)
+                    => () => streams.GetOrAdd(0, _ => new MemoryStream());
+            }
+            """);
+
+    [Fact]
+    public Task APositionalDelegateRunsOnlyWhenConstructionOrTheFactoryInvokesIt()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+            using System.Runtime.CompilerServices;
+
+            internal sealed record Reader<T>(Func<T> Read) {
+                internal T Run() => Read();
+                internal Reader<T> Shared() => new(() => Read());
+            }
+
+            internal sealed record Eager<T>(Func<T> Read) {
+                internal T Value { get; } = Read();
+            }
+
+            internal static class Cache {
+                internal static void Open(ConditionalWeakTable<object, object> cache, object key, string path) {
+                    cache.GetValue(key, _ => new Reader<Stream>(() => File.OpenRead(path)).Shared());
+                    cache.GetValue(key, _ => new Reader<Stream>(() => File.OpenRead(path)).Read);
+                    cache.GetValue(key, {|TNET0305:_ => new Reader<Stream>(() => File.OpenRead(path)).Read()|});
+                    cache.GetValue(key, {|TNET0305:_ => new Reader<Stream>(() => File.OpenRead(path)).Run()|});
+                    cache.GetValue(key, {|TNET0305:_ => new Eager<Stream>(() => File.OpenRead(path))|});
+                }
+            }
+            """);
+
+    [Fact]
+    public Task ADelegateInvocationBelongsToOneReceiverAndOneConstructorArgument()
+        => VerifySourceAsync("""
+            using System;
+            using System.IO;
+            using System.Runtime.CompilerServices;
+
+            internal sealed record Reader(Func<Stream> Open, Func<Stream> Fallback) {
+                internal Stream Read() => Open();
+                internal Stream Value => Read();
+                internal Stream Other(Reader other) => other.Read();
+            }
+
+            internal static class Cache {
+                private static Stream Open(Reader source) => source.Value;
+                private static Reader Build(string path) => new(() => File.OpenRead(path), () => Stream.Null);
+
+                internal static void Read(ConditionalWeakTable<object, object> cache, object key, string path) {
+                    cache.GetValue(key, _ => Build(path).Fallback());
+                    cache.GetValue(key, {|TNET0305:_ => Build(path).Read()|});
+                    cache.GetValue(key, _ => {
+                        var saved = new Reader(() => File.OpenRead(path), () => Stream.Null);
+                        Func<Stream> empty = () => Stream.Null;
+                        var other = new Reader(empty, () => File.OpenRead(path));
+                        other.Open();
+                        return (saved, other.Open(), saved.Other(other), Open(other));
+                    });
+                    cache.GetValue(key, {|TNET0305:_ => {
+                        var reader = new Reader(() => Stream.Null, () => File.OpenRead(path));
+                        reader.Fallback();
+                        return reader;
+                    }|});
+                    cache.GetValue(key, _ => new Reader(Fallback: () => File.OpenRead(path), Open: () => Stream.Null).Value);
+                    cache.GetValue(key, _ => {
+                        var reader = new Reader(() => File.OpenRead(path), () => Stream.Null);
+                        reader = new Reader(() => Stream.Null, () => File.OpenRead(path));
+                        return reader.Read();
+                    });
+                    cache.GetValue(key, {|TNET0305:_ => {
+                        var reader = new Reader(() => File.OpenRead(path), () => Stream.Null);
+                        var open = reader.Open;
+                        reader = new Reader(() => Stream.Null, () => Stream.Null);
+                        return (reader, open());
+                    }|});
+                    cache.GetValue(key, {|TNET0305:_ => Open(new Reader(() => File.OpenRead(path), () => Stream.Null))|});
+                    cache.GetValue(key, {|TNET0305:_ => new Reader(() => Stream.Null, () => Stream.Null).Other(new Reader(() => File.OpenRead(path), () => Stream.Null))|});
+                }
+            }
+            """);
+
+    [Fact]
+    public Task AGetterCanPopulateItsOwnBackingFieldButTheComputationStillRuns()
+        => VerifySourceAsync("""
+            using System.Runtime.CompilerServices;
+            using System.Threading;
+
+            internal readonly record struct Sample(int Count) {
+                internal bool Ready => Count > 0;
+            }
+
+            internal sealed class Entry {
+                private static int attempts;
+                private Sample shared;
+                internal Sample Cached => field.Ready ? field : field = new Sample(1);
+                internal Sample Reversed => !field.Ready ? field = new Sample(1) : field;
+                internal Sample Counted => field.Ready ? field : field = new Sample(Interlocked.Increment(ref attempts));
+                internal Sample Incremented => field.Ready ? field : field = new Sample(++attempts);
+                internal Sample Changed => shared.Ready ? shared : shared = new Sample(1);
+                internal Sample Advanced => field.Ready ? field : field = new Sample(field.Count + 1);
+                internal Sample Unrelated => shared.Ready ? field : field = new Sample(1);
+            }
+
+            internal static class Cache {
+                internal static void Read(ConditionalWeakTable<Entry, object> cache, Entry key) {
+                    cache.GetValue(key, static value => value.Cached);
+                    cache.GetValue(key, static value => value.Reversed);
+                    cache.GetValue(key, {|TNET0305:static value => value.Counted|});
+                    cache.GetValue(key, {|TNET0305:static value => value.Incremented|});
+                    cache.GetValue(key, {|TNET0305:static value => value.Changed|});
+                    cache.GetValue(key, {|TNET0305:static value => value.Advanced|});
+                    cache.GetValue(key, {|TNET0305:static value => value.Unrelated|});
+                }
+            }
+            """);
+
+    [Fact]
+    public Task ConstructorWritesRequireAnUnaliasedFreshReceiverOnEveryPath()
+        => VerifySourceAsync("""
+            using System.Runtime.CompilerServices;
+            using System.IO;
+
+            internal sealed class Settings {
+                internal int Value { get; set; }
+                internal object[] Sources { get; set; } = [];
+            }
+
+            internal sealed class Entry {
+                private readonly Settings _options;
+                private readonly Settings _borrowed;
+
+                internal Entry(Settings shared, int size) {
+                    _borrowed = shared;
+                    _options = new Settings { Value = size };
+                    _options.Sources = [shared, .. _options.Sources];
+                }
+
+                internal Entry(Settings shared) : this(shared, 1) => _borrowed.Value = 1;
+            }
+
+            internal sealed class Mixed {
+                private readonly Settings _options;
+                internal Mixed(Settings shared, bool replace) {
+                    _options = new();
+                    if (replace) _options = shared;
+                    _options.Value = 1;
+                }
+            }
+
+            internal sealed class Fresh {
+                private readonly Settings _options;
+                internal Fresh(bool replace) {
+                    _options = new();
+                    if (replace) _options = new();
+                    _options.Value = 1;
+                }
+            }
+
+            internal sealed class Incomplete {
+                private readonly Settings? _options;
+                internal Incomplete(bool initialize) {
+                    if (initialize) _options = new();
+                    _options!.Value = 2;
+                }
+            }
+
+            internal sealed class Alias {
+                private readonly Settings _options;
+                internal Alias(Settings shared) {
+                    _options = shared;
+                    var alias = _options;
+                    alias.Value = 3;
+                }
+            }
+
+            internal sealed class Owned {
+                private readonly Settings _options;
+                internal Owned(string path) {
+                    _options = new();
+                    _options.Sources = [File.OpenRead(path)];
+                }
+            }
+
+            internal static class Cache {
+                internal static void Open(ConditionalWeakTable<Settings, object> cache, Settings shared, string path) {
+                    cache.GetOrAdd(shared, static (key, size) => new Entry(key, size), 4);
+                    cache.GetOrAdd(shared, static key => new Fresh(key.Value > 0));
+                    cache.GetOrAdd(shared, {|TNET0305:static key => new Entry(key)|});
+                    cache.GetOrAdd(shared, {|TNET0305:static key => new Mixed(key, true)|});
+                    cache.GetOrAdd(shared, {|TNET0305:static _ => new Incomplete(false)|});
+                    cache.GetOrAdd(shared, {|TNET0305:static key => new Alias(key)|});
+                    cache.GetOrAdd(shared, {|TNET0305:_ => new Owned(path)|});
+                }
+            }
+            """);
 }

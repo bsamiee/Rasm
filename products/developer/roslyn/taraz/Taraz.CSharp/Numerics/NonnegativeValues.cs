@@ -18,6 +18,7 @@ internal sealed class NonnegativeValues(CompilationStart host, NumericTypes runt
     private readonly ImmutableArray<ISymbol> _counts = [
         .. runtime.IntegerMethods(nameof(Math.Abs)), .. tests.Counts, .. tests.Lengths,
         .. GetMethods(host.Type(typeof(Array)), nameof(Array.GetLength), nameof(Array.GetLongLength)),
+        .. host.Compilation.GetSpecialType(SpecialType.System_Array).GetMembers("MaxLength"),
         .. GetMethods(host.Type("T:System.Numerics.BitOperations"), "PopCount", "LeadingZeroCount", "TrailingZeroCount", "Log2"),
         .. host.Members($"P:{typeof(Array).FullName}.{nameof(Array.Rank)}", "M:System.Numerics.INumberBase`1.Abs(`0)"),
     ];

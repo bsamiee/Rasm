@@ -28,7 +28,8 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
         private readonly ISymbol? _degree = host.Member($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
         private readonly INamedTypeSymbol? _random = host.Type("T:System.Random");
-        private readonly ImmutableArray<ISymbol> _tasks = host.Members($"T:{typeof(Task).FullName}", "T:System.Threading.Tasks.ValueTask");
+        private readonly ImmutableArray<ISymbol> _tasks = host.Members(
+            $"T:{typeof(Task).FullName}", $"T:{typeof(Task<>).FullName}", "T:System.Threading.Tasks.ValueTask", "T:System.Threading.Tasks.ValueTask`1");
         private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
 
         private readonly ImmutableArray<ISymbol> _counters = host.Members(
@@ -110,7 +111,8 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 && model.GetSymbolInfo(name, analysis.CancellationToken).Symbol is IRangeVariableSymbol variable
                 && call.Syntax.Ancestors().OfType<QueryClauseSyntax>().FirstOrDefault() is { } clause
                 && !EnclosingFunctions(call).Any(function => operation.Syntax.Span.Contains(function.Syntax.Span) && !function.IsImplicit && !IsSuspended(function))
-                && reads[variable] is var uses && uses.Any(use => use.Syntax.SpanStart >= clause.Span.End && IsValueRead(use, variable, analysis.CancellationToken))
+                && ResultlessWork(call, operation) is var work && reads[variable] is var uses
+                && uses.Any(use => use.Syntax.SpanStart >= clause.Span.End && work?.Syntax.Span.Contains(use.Syntax.Span) is not false && IsValueRead(use, variable, analysis.CancellationToken))
                 && !(IsAtom(receiver.Type) && uses.Any(IsInRecovery))
                     ? [Diagnostic.Create(Descriptors.CapturedWrite, call.Syntax.GetLocation(), variable.Name)]
                     : Enumerable.Empty<Diagnostic>());
@@ -225,8 +227,8 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         private bool IsReadAfter(
             (IOperation Write, ISymbol Variable, IOperation? Receiver) write, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
-            => ResultlessWork(call) is var work && Root(call).DescendantsAndSelf().Any(read
-                => !callback.Syntax.Span.Contains(read.Syntax.Span) && work?.Span.Contains(read.Syntax.Span) is not false
+            => (ResultlessWork(write.Write, call) ?? Root(call)).DescendantsAndSelf().Any(read
+                => !callback.Syntax.Span.Contains(read.Syntax.Span)
                 && (write.Receiver is null
                     ? IsSame(Storage(read), write.Variable)
                     : Variable(read) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
@@ -240,16 +242,16 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 ? operation is IInvocationOperation invoked && IsSame(invoked.TargetMethod, local) && package.EvaluatesHere(invoked)
                 : operation.Syntax == start.Syntax).Nearest is { IsEmpty: false };
 
-        private SyntaxNode? ResultlessWork(IOperation call)
-            => Iterate(call.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().FirstOrDefault(argument
-                => argument is { Parameter.Type: var work, Parent: IInvocationOperation { TargetMethod: var consumer } }
-                && (work.TypeKind is TypeKind.Delegate || package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
-                && !IsCombinator(consumer)
-                && !InAssemblyOf(consumer, package.Option))?.Syntax;
+        private IArgumentOperation? ResultlessWork(IOperation write, IOperation call)
+            => EnclosingFunctions(write).Select(DeclaredOperations.DelegateArgument).OfType<IOperation>().Prepend(write).Append(call)
+                .SelectMany(start => Iterate(start, step => step is IArgumentOperation || !package.EvaluatesHere(step) ? step.Parent : null))
+                .OfType<IArgumentOperation>().FirstOrDefault(argument => argument is { Parameter.Type: var work, Parent: IInvocationOperation { TargetMethod: var consumer } }
+                    && (work.TypeKind is TypeKind.Delegate || package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
+                    && !InAssemblyOf(consumer, package.Prelude) && !IsCombinator(consumer));
 
         private bool HasNoValue(ITypeSymbol type)
-            => type.SpecialType is SpecialType.System_Void || IsSame(type, package.Unit) || IsOneOf(type, _tasks)
-            || (type is INamedTypeSymbol { TypeArguments: [.., var result] } && IsSame(result, package.Unit));
+            => type.SpecialType is SpecialType.System_Void || IsSame(type, package.Unit) || IsSame(package.EffectValue(type), package.Unit)
+            || (IsOneOf(type, _tasks) && type is INamedTypeSymbol task && (task.TypeArguments.IsEmpty || IsSame(task.TypeArguments[0], package.Unit)));
 
         private bool IsReadInRecovery(IOperation root, ISymbol variable) => root.Descendants().Any(read => IsSame(Storage(read), variable) && IsInRecovery(read));
 

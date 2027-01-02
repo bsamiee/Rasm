@@ -25,8 +25,8 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         const string Guard = "guard it with `!OperatingSystem.IsMacOS()`";
         ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless");
         bool isLibrary = host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary;
-        Lazy<bool> isPlugIn = new(() => CallGraph.Types(host.Compilation.Assembly.GlobalNamespace)
-            .Any(type => type.TypeKind is TypeKind.Class && BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, plugInTypes))));
+        Lazy<bool> isPlugIn = new(() => host.PlugInRole is not null || CallGraph.Types(host.Compilation.Assembly.GlobalNamespace)
+            .Any(type => type is { TypeKind: TypeKind.Class, IsAbstract: false } && BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, plugInTypes))));
         ImmutableDictionary<ISymbol, (string Fact, string Remedy)> limits = new[] {
             (Members: host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.RestoreWithAspectRatio"),
                 Fact: "asserts and aborts Rhino when a docked target's aspect differs from its named view's", Remedy: Guard),

@@ -14,46 +14,65 @@ namespace Taraz.CSharp.Resources;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descriptors.TeardownConstruction) {
     private sealed class LazyProperties(CompilationStart host) {
-        private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
+        private readonly ReleasePaths _paths = host.Table(static start => new ReleasePaths(start));
         private readonly LanguageExtSymbols _package = LanguageExtSymbols.For(host);
+        private readonly INamedTypeSymbol? _threadLocal = host.Type(typeof(ThreadLocal<>));
 
         private readonly ImmutableArray<ISymbol> _values = host.Members(
-            $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.Value)}");
+            $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.Value)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.Value)}",
+            "O:Microsoft.VisualStudio.Threading.AsyncLazy`1.GetValue", "O:Microsoft.VisualStudio.Threading.AsyncLazy`1.GetValueAsync");
 
         private readonly ImmutableArray<ISymbol> _valueTests = host.Members(
-            $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.IsValueCreated)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.IsValueCreated)}");
+            $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.IsValueCreated)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.IsValueCreated)}",
+            "P:Microsoft.VisualStudio.Threading.AsyncLazy`1.IsValueCreated", "P:Microsoft.VisualStudio.Threading.AsyncLazy`1.IsValueFactoryCompleted");
 
         private readonly ImmutableArray<ISymbol> _initializers = host.Members($"O:{typeof(LazyInitializer).FullName}.{nameof(LazyInitializer.EnsureInitialized)}");
 
-        internal IEnumerable<Diagnostic> ReleaseConstructions(IOperation operation, OperationAnalysisContext analysis) {
-            if (operation is not IPropertyReferenceOperation { Property: var property } read || IsWrite(read)
-                || ReleaseName(read, analysis.ContainingSymbol) is not { } release)
-                return [];
-
-            bool isLazyValue = IsOneOf(property, _values);
-            ImmutableArray<IFieldSymbol> fields = isLazyValue ? [] : [.. BackingFields(property, analysis.CancellationToken)];
-            if (!isLazyValue && fields.IsEmpty) return [];
+        internal IEnumerable<Diagnostic> ReleaseConstructions(IOperation read, OperationAnalysisContext analysis) {
+            bool lazy = IsOneOf(TargetSymbol(read), _values);
+            if ((!lazy && read is not IPropertyReferenceOperation) || IsWrite(read) || IsInside<INameOfOperation>(read)
+                || IsCapturedAsSyntax(read, host) || ReleaseName(read, analysis) is not { } release) return [];
 
             DataFlow flow = host.Flow(analysis);
+            IOperation? receiver = CallGraph.Instance(read);
+
+            bool Unchanged(IOperation tested, IFieldSymbol? field)
+                => flow.Before(read, step => step == tested || (step is IAwaitOperation && (field is not null || IsSame(receiver?.Type, _threadLocal)))
+                    || (field is not null && (step is IInvocationOperation || (step is IFieldReferenceOperation item && IsSame(item.Field, field) && IsWrite(item)))))
+                    is ([var nearest], false) && nearest == tested;
+
+            bool Created(IOperation condition, bool outcome)
+                => outcome && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } owner, Property: var property } test && IsOneOf(property, _valueTests)
+                && ((flow.SameOrigin(owner, receiver, DeclaredOperations.IsStable) && (!IsSame(receiver?.Type, _threadLocal) || Unchanged(test, field: null)))
+                    || (owner is IFieldReferenceOperation first && receiver is IFieldReferenceOperation second && IsSame(first.Field, second.Field)
+                        && flow.SameOrigin(first.Instance, second.Instance, DeclaredOperations.IsStable) && Unchanged(test, first.Field)));
+
+            bool Present(IOperation condition, bool outcome, IFieldSymbol field)
+                => IsSame(TypePatterns.NonNullSymbol(condition, outcome), field) && condition.DescendantsAndSelf().OfType<IFieldReferenceOperation>()
+                    .Any(test => IsSame(test.Field, field) && (field.IsStatic || flow.SameOrigin(test.Instance, receiver, DeclaredOperations.IsStable))
+                        && Unchanged(test, field));
+
             Diagnostic Describe(string remedy) => Diagnostic.Create(Descriptors.TeardownConstruction, read.Syntax.GetLocation(), read.Syntax, release, remedy);
-            return isLazyValue
-                ? flow.Guarded(read, (condition, outcome) => outcome && TestsValue(condition, read)) ? [] : [Describe(TestFirst)]
-                : from field in fields
-                  where !flow.Guarded(read, (condition, outcome) => IsSame(TypePatterns.NonNullSymbol(condition, outcome), field))
+            bool Protected(IInvocationOperation call, DataFlow caller)
+                => receiver is IFieldReferenceOperation { Field.IsReadOnly: true, Instance: IInstanceReferenceOperation } field
+                && !IsSame(field.Type, _threadLocal) && caller.Guarded(call, (condition, outcome) => outcome
+                    && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } owner, Property: var property } && IsOneOf(property, _valueTests)
+                    && caller.ReachingDefinitions(owner) is [IFieldReferenceOperation { Instance: IInstanceReferenceOperation } guarded] && IsSame(guarded.Field, field.Field));
+
+            return lazy ? flow.Guarded(read, Created) || (CallGraph.EnclosingFunction(read) is null && analysis.ContainingSymbol is IMethodSymbol method
+                && !_paths.Reaches(method, read, () => flow, analysis.CancellationToken, protectedCall: Protected)) ? [] : [Describe(TestFirst)]
+                : from field in BackingFields(((IPropertyReferenceOperation)read).Property, analysis.CancellationToken)
+                  where !flow.Guarded(read, (condition, outcome) => Present(condition, outcome, field))
                   select Describe(field.IsImplicitlyDeclared ? KeepInField : $"release `{field.Name}` where it is set");
         }
 
-        private bool TestsValue(IOperation condition, IPropertyReferenceOperation read)
-            => SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } owner, Property: var property } && IsOneOf(property, _valueTests)
-            && read.Instance is { } instance && (IsSameValue(owner, instance) || IsSame(ReferencedSymbol(owner), ReferencedSymbol(instance)));
-
-        private string? ReleaseName(IOperation read, ISymbol container)
-            => container is IMethodSymbol { MethodKind: MethodKind.Destructor }
-                or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
-                || (container is IMethodSymbol method && _runtime.IsDispose(method))
-                ? DisplayName(container)
-                : Iterate(read.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>()
-                    .Select(_package.ReleaseMethod).OfType<IMethodSymbol>().Select(DisplayName).FirstOrDefault();
+        private string? ReleaseName(IOperation read, OperationAnalysisContext analysis)
+            => (CallGraph.EnclosingFunction(read), analysis.ContainingSymbol) switch {
+                (null, IMethodSymbol method) when _paths.Reaches(method, read, () => host.Flow(analysis), analysis.CancellationToken) => DisplayName(method),
+                (IAnonymousFunctionOperation lambda, _) when ExplicitParent(lambda) is IDelegateCreationOperation creation
+                    && ExplicitParent(creation) is IArgumentOperation argument && _package.ReleaseMethod(argument) is { } release => DisplayName(release),
+                _ => null,
+            };
 
         private IEnumerable<IFieldSymbol> BackingFields(IPropertySymbol property, CancellationToken token)
             => property.GetMethod is { } getter && DeclaredOperations.Block(host.Declaration(getter, token)) is { } block
@@ -82,7 +101,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
     private const string KeepInField = "keep the value in a field the release can test";
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.Operation([OperationKind.PropertyReference], host.Table(static start => new LazyProperties(start)).ReleaseConstructions)];
+        => [new AnalyzerAction.Operation([OperationKind.PropertyReference, OperationKind.Invocation], host.Table(static start => new LazyProperties(start)).ReleaseConstructions)];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

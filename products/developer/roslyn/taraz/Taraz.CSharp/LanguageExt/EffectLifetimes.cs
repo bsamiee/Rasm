@@ -23,7 +23,6 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
         ISymbol? envIOToken = host.Member("F:LanguageExt.EnvIO.Token");
         ImmutableArray<ISymbol> registrations = [.. package.Acquisitions, .. host.Members("O:LanguageExt.Resources.Acquire", "O:LanguageExt.Resources.AcquireAsync")];
         ImmutableArray<ISymbol> blockingReleases = host.Members(MemberRole.BlockingRelease);
-        ImmutableArray<ISymbol> suspendingDisposals = host.Members(MemberRole.SuspendingDisposal);
         ImmutableArray<ISymbol> awaitableUnits = host.Members(
             "M:LanguageExt.ValueTaskExtensions.ToUnit(System.Threading.Tasks.ValueTask)", "M:LanguageExt.TaskExtensions.ToUnit(System.Threading.Tasks.Task)");
         ImmutableArray<INamedTypeSymbol> contentEqualities = [.. host.Members(MemberRole.ContentEquality).OfType<INamedTypeSymbol>()];
@@ -78,12 +77,16 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
                 IInvocationOperation { TargetMethod: { ReturnsVoid: false } method } call when disposal.IsDispose(method) => call,
                 _ => null,
             };
+        IInvocationOperation? Disposal(IInvocationOperation release, IParameterSymbol resource)
+            => IsOneOf(release.TargetMethod, disposal.SuspendingDisposals) && package.IsEffect(release.Type) ? release
+                : IsOneOf(release.TargetMethod, package.Lifts) && release.Arguments is [{ Value: var work }] && Lambda(work) is { } cleanup
+                    && AwaitedDisposal(SingleOperation(cleanup.Body)) is { } call
+                    && (IsOneOf(call.TargetMethod, disposal.SuspendingDisposals) || disposal.HasAsyncDispose(resource.Type)) ? call : null;
+
         IEnumerable<Diagnostic> BlockingRelease(IInvocationOperation registration)
             => Argument(registration, 1) is { } release && Lambda(release) is { Symbol.Parameters: [var resource] } callback
-                && SingleOperation(callback.Body) is IInvocationOperation lift && IsOneOf(lift.TargetMethod, package.Lifts)
-                && lift.Arguments is [{ Value: var work }] && Lambda(work) is { } cleanup
-                && AwaitedDisposal(SingleOperation(cleanup.Body)) is { Instance: { } receiver } call && IsSame(Variable(SkipConversions(receiver)), resource)
-                && (IsOneOf(call.TargetMethod, suspendingDisposals) || disposal.HasAsyncDispose(resource.Type))
+                && SingleOperation(callback.Body) is IInvocationOperation work && Disposal(work, resource) is { Instance: { } receiver } call
+                && IsSame(Variable(SkipConversions(receiver)), resource)
                 ? [
                     Diagnostic.Create(Descriptors.SynchronousRelease, registration.Syntax.GetLocation(), [call.Syntax.GetLocation()],
                         registration.Syntax, resource.Type.ToDisplayString(s_displayFormat)),
@@ -114,7 +117,8 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
                     ? [Diagnostic.Create(Descriptors.TriedDispose, run.Syntax.GetLocation(), run.Syntax, resource.Syntax)]
                     : []),
             new AnalyzerAction.MemberReference(package.Acquisitions, (operation, analysis)
-                => operation is IInvocationOperation call && Argument(call, 0) is { } acquisition ? Releases(call, acquisition, analysis.CancellationToken) : []),
+                => operation is IInvocationOperation call && Argument(call, 0) is { } acquisition
+                    ? Releases(call, acquisition, analysis.CancellationToken).Concat(BlockingRelease(call)).Take(1) : []),
             new AnalyzerAction.MemberReference(blockingReleases, (operation, _)
                 => operation is IInvocationOperation registration ? BlockingRelease(registration) : []),
             new AnalyzerAction.MemberReference(registrations, (operation, _) =>

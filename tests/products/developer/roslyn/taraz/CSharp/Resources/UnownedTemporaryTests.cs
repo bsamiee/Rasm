@@ -35,4 +35,49 @@ public sealed class UnownedTemporaryTests : CSharpRuleTest<UnownedTemporaryRule>
             internal static Func<StreamReader> Opened(string path) => () => new StreamReader(path);
         }
         """);
+
+    [Fact]
+    public Task ARefusedChildAndAClonedChannelStayOwnedByTheCaller()
+        => VerifySourceAsync("""
+            using Rhino.Render;
+
+            internal static class Resources {
+                internal static void Assign(RenderContent parent, RenderContent source, RenderWindow.Channel channel) {
+                    parent.SetChild({|TNET0405:source.MakeCopy()|}, "diffuse");
+                    var child = source.MakeCopy();
+                    if (!parent.SetChild(child, "opacity")) child.Dispose();
+                    _ = {|TNET0405:channel.Clone()|}.PixelSize();
+                    _ = {|TNET0405:channel.Clone()|};
+                    using var copy = channel.Clone();
+                    _ = copy.PixelSize();
+                }
+            }
+            """);
+
+    [Fact]
+    public Task CancellationCanRejectAPreviouslyAcquiredLease()
+        => VerifySourceAsync("""
+            using BitFaster.Caching;
+            using System;
+            using System.IO;
+            using System.Threading.Tasks;
+
+            internal static class Leases {
+                internal static async Task Publish(IScopedAsyncCache<int, Stream> cache, Func<int, Task<Scoped<Stream>>> create,
+                    TaskCompletionSource<Lifetime<Stream>> promise, Lifetime<Stream> existing) {
+                    var abandoned = await {|TNET0405:cache.ScopedGetOrAddAsync(1, create)|}.ConfigureAwait(false);
+                    promise.TrySetResult(abandoned);
+                    var offered = await cache.ScopedGetOrAddAsync(2, create);
+                    if (!promise.TrySetResult(offered)) offered.Dispose();
+                    promise.TrySetResult(existing);
+                    promise.TrySetResult(await {|TNET0405:cache.ScopedGetOrAddAsync(3, create)|}.AsTask());
+                }
+
+                internal static async Task<Task<Lifetime<Stream>>> Private(IScopedAsyncCache<int, Stream> cache, Func<int, Task<Scoped<Stream>>> create) {
+                    var promise = new TaskCompletionSource<Lifetime<Stream>>();
+                    promise.TrySetResult(await cache.ScopedGetOrAddAsync(1, create));
+                    return promise.Task;
+                }
+            }
+            """);
 }

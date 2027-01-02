@@ -147,4 +147,15 @@ public sealed class MacGuardTests : RhinoRuleTest<MacGuardRule> {
                 }
                 """,
         });
+
+    [Fact]
+    public Task AnIsolatedBodyStillRunsInTheHost()
+        => VerifyAsync(new() {
+            GlobalConfig = "is_global = true\nbuild_property.RhinoPlugInRole = Body",
+            TestCode = """
+                internal static class Startup {
+                    internal static string[] Read() => {|TRH0103:System.Environment.GetCommandLineArgs()|};
+                }
+                """,
+        });
 }

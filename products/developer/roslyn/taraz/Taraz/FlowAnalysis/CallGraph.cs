@@ -11,7 +11,7 @@ namespace Taraz;
 
 internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edge> edges) {
     internal sealed record Edge(ISymbol Caller, ISymbol Member, ImmutableArray<ISymbol> Bodies, ISymbol? Taker, Location Site, ISymbol? Consumer = null,
-        bool CallsBase = false, IParameterSymbol? CallbackParameter = null);
+        bool CallsBase = false, IParameterSymbol? CallbackParameter = null, bool Deferred = false);
 
     private sealed class ReachabilityComparer<TState>(IEqualityComparer<TState> comparer) : IEqualityComparer<(Edge Edge, TState State)> {
         public bool Equals((Edge Edge, TState State) left, (Edge Edge, TState State) right)
@@ -118,7 +118,7 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             .. from callback in callbacks
                from target in DelegateTargets(host, callback.Value, analysis)
                select new Edge(caller, OriginalDeclaration(target.Method), target.Bodies, OriginalDeclaration(callback.Taker), callback.Value.Syntax.GetLocation(),
-                   consumer, target.CallsBase, target.CallsBase && ExplicitParent(callback.Value) is IArgumentOperation argument ? argument.Parameter : null),
+                   consumer, target.CallsBase, ExplicitParent(callback.Value) is IArgumentOperation argument ? argument.Parameter : null),
         ];
     }
 

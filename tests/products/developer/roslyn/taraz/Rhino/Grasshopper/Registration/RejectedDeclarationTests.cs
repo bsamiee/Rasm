@@ -253,4 +253,45 @@ public sealed class RejectedDeclarationTests : RhinoRuleTest<RegistrationRule> {
                 => RhinoApp.IsRunningHeadless && new DocumentIO(document, resolvePlugins: false).Open(path);
         }
         """);
+
+    [Fact]
+    public Task HistoryCursorsChangeDuringReplay()
+        => VerifySourceAsync("""
+            using Grasshopper2.Undo;
+            internal static class Changes {
+                internal static void Apply(History history) {
+                    history.Undo({|TRH0609:history.FirstRedo|});
+                    var first = history.FirstUndo;
+                    if (first is null) return;
+                    history.Redo({|TRH0609:first|});
+                    var saved = history.FirstUndo;
+                    if (saved is null) return;
+                    history.Undo();
+                    history.Redo(saved);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task OnlyRemovalOnTheOriginalSideCanDetachAnIndexedParameter()
+        => VerifySourceAsync("""
+            using Grasshopper2.Components;
+            using Grasshopper2.Parameters;
+
+            internal static class Ports {
+                internal static void Reattach(Component owner, IParameter item, Grasshopper2.Undo.ActionList undo) {
+                    owner.Parameters.AddInput(item, 0, undo);
+                    owner.Parameters.RemoveInput(0, undo);
+                    owner.Parameters.AddInput(item, 0, undo);
+                }
+                internal static void Reattach(ComponentParameters owner, ComponentParameters other, IParameter item, Grasshopper2.Undo.ActionList undo) {
+                    owner.AddInput(item, 0, undo);
+                    owner.RemoveInput(0, undo);
+                    owner.AddInput(item, 0, undo);
+                    owner.RemoveOutput(0, undo);
+                    other.RemoveInput(0, undo);
+                    owner.AddInput({|TRH0609:item|}, 0, undo);
+                }
+            }
+            """);
 }

@@ -51,3 +51,5 @@ O:NodaTime.Text.AnnualDatePattern.Create;patternText;matches ^[^G]?\z;throws `In
 O:NodaTime.Text.AnnualDatePattern.CreateWithCurrentCulture;patternText;matches ^[^G]?\z;throws `InvalidPatternException`, write `%` before a custom pattern of one letter
 O:NodaTime.Text.AnnualDatePattern.CreateWithInvariantCulture;patternText;matches ^[^G]?\z;throws `InvalidPatternException`, write `%` before a custom pattern of one letter
 T:System.ConsoleKey;char;=12|=19|>32&<48|>90;gives a character other than the one the key types, write the character
+M:System.Runtime.Loader.AssemblyLoadContext.LoadFromAssemblyPath(System.String);assemblyPath;relative;requires a fully qualified assembly path
+M:System.Runtime.Loader.AssemblyLoadContext.LoadUnmanagedDllFromPath(System.String);unmanagedDllPath;relative;requires a fully qualified native library path

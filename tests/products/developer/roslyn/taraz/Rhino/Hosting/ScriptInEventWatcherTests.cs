@@ -38,4 +38,35 @@ public sealed class ScriptInEventWatcherTests : RhinoRuleTest<CallReachabilityRu
         ],
         Diagnostic("TRH0104").WithLocation(0).WithArguments("RhinoDoc.DeleteRhinoObject"),
         Diagnostic("TRH0104").WithLocation(1).WithArguments("RhinoDoc.DeleteRhinoObject"));
+
+    [Fact]
+    public Task CommandLineEventsExcludeCommandInputAndExecutedScripts()
+        => VerifySourceAsync("""
+            using LanguageExt;
+            using Rhino;
+            using Rhino.Input;
+
+            internal static class Scripts {
+                internal static void Subscribe() {
+                    CommandLineEvents.Ready += (_, _) => {|TRH0104:RhinoApp.SendKeystrokes("_Point", false)|};
+                    CommandLineEvents.Ready += (_, _) => Run();
+                    CommandLineEvents.Ready += (_, _) => {|TRH0104:RhinoApp.PostEnterEvent(0, false)|};
+                    CommandLineEvents.Ready += (_, _) => {|TRH0104:RhinoApp.PostCancelEvent(0)|};
+                    CommandLineEvents.Ready += (_, _) => Script().Run();
+                    CommandLineEvents.Ready += (_, _) => IO.lift(() => {|TRH0104:RhinoApp.RunScript("_Point", false)|}).Map(x => x).Run();
+                    CommandLineEvents.Ready += (_, _) => IO.pure(1).Map(x => RhinoApp.RunScript("_Circle", false));
+                    CommandLineEvents.GetCompleted += (_, _) => {
+                        var effect = IO.lift(() => {|TRH0104:RhinoApp.RunScript(0, "_Line", false)|});
+                        effect.Run();
+                    };
+                    CommandLineEvents.Ready += (_, _) => {
+                        var later = IO.lift(() => RhinoApp.RunScript("_Point", false));
+                        RhinoApp.Idle += (_, _) => later.Run();
+                    };
+                }
+
+                private static IO<bool> Script() => IO.lift(() => {|TRH0104:RhinoApp.RunScript("_Zoom", false)|});
+                private static void Run() => {|TRH0104:RhinoApp.RunMenuScript("_Circle")|};
+            }
+            """);
 }

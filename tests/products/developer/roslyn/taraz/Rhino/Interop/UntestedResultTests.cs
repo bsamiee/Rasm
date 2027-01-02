@@ -103,4 +103,45 @@ public sealed class UntestedResultTests : RhinoRuleTest<UntestedResultRule> {
             }
         }
         """);
+
+    [Fact]
+    public Task DocumentAndPortLookupsNeedPresenceAtTheRead()
+        => VerifySourceAsync("""
+            using Grasshopper2.Components;
+            using Rhino;
+            using Rhino.Input;
+            using System;
+
+            internal static class Lookup {
+                internal static void Read(CommandLineEventArgs args, ComponentParameters ports, Guid port, uint serial) {
+                    _ = {|TRH0401:args.Document.Views|};
+                    if (args.Document is { } active) {
+                        _ = {|TRH0401:active.Objects.FindId(port).Geometry|};
+                        _ = active.Objects.FindId(port)?.Geometry;
+                    }
+                    _ = {|TRH0401:RhinoDoc.FromRuntimeSerialNumber(serial).Objects|};
+                    _ = {|TRH0401:ports.Input(port).Requirement|};
+                    _ = ports.Input(port)?.Requirement;
+                    _ = ports.Input(0).Requirement;
+                    if (args.Document is { } doc) _ = doc.Objects;
+                }
+            }
+            """);
+
+    [Fact]
+    public Task ARenderSlotCanHoldAnEmptyVariantWhileAParameterCanBeAbsent()
+        => VerifySourceAsync("""
+            using Rhino.Render;
+            using Rhino.Render.Fields;
+
+            internal static class Values {
+                internal static void Read(RenderContent content, Field field) {
+                    _ = {|TRH0401:content.GetParameter("a").ToString()|};
+                    _ = content.GetChildSlotParameter("slot", "amount").ToString();
+                    _ = {|TRH0401:field.GetValue<string>().Length|};
+                    _ = field.GetValue<string>()?.Length;
+                    _ = field.GetValue<int>().ToString();
+                }
+            }
+            """);
 }

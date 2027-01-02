@@ -34,8 +34,8 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor UnownedTemporary = Create(
         "TNET0405", ResourcesCategory,
-        "New disposable read and dropped, hold it under `using` or `use`",
-        "`{0}` creates a `{1}` that code here can drop without disposing, hold it under `using` or `use`",
+        "Release a disposable when ownership stays with the caller",
+        "`{0}` creates a `{1}` that code here can drop, release it on paths where ownership stays with the caller",
         "Some members return a new native copy on each call, some fill an output even when they fail, and some refuse an argument its caller still owns. " +
             "Uses are followed through locals, patterns, options and helpers, and a value returned, stored or passed to code out of reach is kept.");
 

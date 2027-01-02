@@ -27,7 +27,7 @@ public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLif
         """);
 
     [Fact]
-    public Task ReportsAComputedGetterButNotWhereTheErrorHasNoResultToEnter()
+    public Task OnlyADeclaredResultGetterHasAFailureChannel()
         => VerifyAnalyzerAsync(
             """
         using LanguageExt;
@@ -35,7 +35,13 @@ public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLif
         internal interface ISized { int Size { get; } }
 
         internal sealed class Plan(Fin<int> length) : ISized {
-            internal int Length => {|#0:length.ThrowIfFail()|};
+            internal Fin<int> Result => {|#0:length.ThrowIfFail()|};
+            internal int Length => length.ThrowIfFail();
+            internal int Selected => length switch {
+                Fin<int>.Succ(var value) => value,
+                _ => Current.ThrowIfFail(),
+            };
+            private Fin<int> Current => length;
 
             internal int Width { get; } = length.ThrowIfFail();
 

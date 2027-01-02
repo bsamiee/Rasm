@@ -18,6 +18,7 @@ internal sealed class Disposal(CompilationStart host) {
         .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)),
         .. GetMethods(host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
     ];
+    internal ImmutableArray<ISymbol> SuspendingDisposals { get; } = host.Members(MemberRole.SuspendingDisposal);
 
     internal bool IsDisposable(ITypeSymbol? type)
         => type is not null && _isDisposable.GetOrAdd(type, candidate => !InheritsFrom(candidate, _task)
@@ -27,7 +28,8 @@ internal sealed class Disposal(CompilationStart host) {
 
     internal bool HasAsyncDispose(ITypeSymbol? type)
         => type is not null && DisposeMethods.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } contract
-        && type.FindImplementationForInterfaceMember(contract) is IMethodSymbol method && (method.IsAsync || FindAttribute(method, _asyncStateMachine) is not null);
+        && type.FindImplementationForInterfaceMember(contract) is IMethodSymbol method
+        && (method.IsAsync || FindAttribute(method, _asyncStateMachine) is not null || IsOneOf(method, SuspendingDisposals));
 
     internal IOperation? ReleasedValue(IOperation? operation)
         => (operation is null ? null : SkipConversions(operation)) switch {

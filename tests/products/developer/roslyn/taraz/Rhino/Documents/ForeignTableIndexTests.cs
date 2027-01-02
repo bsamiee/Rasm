@@ -81,4 +81,22 @@ public sealed class ForeignTableIndexTests : RhinoRuleTest<ForeignTableIndexRule
             }
         }
         """);
+
+    [Fact]
+    public Task AFileTableIndexStaysWithTheFileThatAssignedIt()
+        => VerifySourceAsync("""
+            using Rhino.FileIO;
+            using Rhino.DocObjects;
+
+            internal static class Palette {
+                internal static void Apply(File3dm source, File3dm target, Material material) {
+                    var materials = source.AllMaterials;
+                    var index = materials.AddMaterial(material);
+                    _ = {|TRH0202:target.AllMaterials.FindIndex(index)|};
+                    _ = materials.FindIndex(index);
+                    if (ReferenceEquals(source, target)) _ = target.AllMaterials.FindIndex(index);
+                    _ = target.AllMaterials.FindId(material.Id)?.Index;
+                }
+            }
+            """);
 }
