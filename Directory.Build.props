@@ -28,6 +28,7 @@
         <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
         <NativePreset>release</NativePreset>
         <NativePreset Condition="$([MSBuild]::IsOSPlatform(`OSX`))">xcode</NativePreset>
+        <NativePreset Condition="$([MSBuild]::IsOSPlatform(`Windows`))">$(NETCoreSdkRuntimeIdentifier)</NativePreset>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">

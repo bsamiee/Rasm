@@ -427,10 +427,8 @@ Rhino host harness:
 - `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
-- On the Mac, `nx test-host Rasm.RhinoCommon.Tests` runs only the local suite, even when Parallels is running
-- For suites with Windows support, pass `--windows=auto` to follow the local run with the headless suite in a running guest using the same seed and filters. Pass `--windows=only` for the guest alone. Add `--excludeTaskDependencies` to omit the Mac build, as in `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only --excludeTaskDependencies` from Ogden
-- Parallels shares the checkout. Windows builds under `.artifacts/dotnet-windows` and places reports in the suite’s `windows` subdirectory. The Mac and guest run one after the other to share the seat
-- `windows rhino` starts or resumes the guest for interactive sign-in. Close Rhino in Windows before the first batch run. `windows suspend` puts the guest to sleep
+- `nx test-host <suite>` runs the suite on the system that calls it
+- Builds on Windows read native libraries from `.artifacts/cmake/win-arm64` or `.artifacts/cmake/win-x64`, as the SDK's processor decides
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
 - In-process projects run on Rhino's bundled `dotnet` on macOS and on the shell's .NET, under `DOTNET_ROOT`, on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
